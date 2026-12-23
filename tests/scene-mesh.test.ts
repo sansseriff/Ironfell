@@ -63,3 +63,13 @@ test('roughness and metallic pass through, default to null and reject out-of-ran
   for (const bad of [{ roughness: -0.1 }, { metallic: 1.5 }, { roughness: NaN }, { metallic: '1' }, { roughness: 0.5, unlit: true }])
     expect(() => item(bad)).toThrow();
 });
+
+test('a clipped primitive carries a validated section mesh and local plane', () => {
+  const section = (plane: number[], cap: unknown) => normaliseScene([
+    { kind: 'mesh3d', key: 'wall', shape: 'box', clip: { plane, cap } }
+  ], []).scene[0].geometry;
+  const plane = [0,0,1,0], cap = { positions, indices };
+  expect(section(plane, cap)).toEqual({ surface: null, clip: { plane, cap } });
+  for (const bad of [[0,0,0,1], [1,0,0,NaN], [0,1]]) expect(() => section(bad, cap)).toThrow(/clip.plane/);
+  expect(() => section(plane, { positions, indices: [1,2,3] })).toThrow(/clip.cap/);
+});

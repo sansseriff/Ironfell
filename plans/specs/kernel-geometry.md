@@ -124,3 +124,55 @@ expansion until an actual retry. In the reviewed 2× run the cut waited
 | Ising | 60 | 60 |
 
 Single runs on the same M5. Small differences can reflect timing noise.
+
+## Sections in iron_engine
+
+A kernel can set `clip` on a primitive or indexed scene mesh. For authored
+nodes bind `mesh.geometry` to `record(surface: body, clip: cut)`, where
+`body` is indexed geometry and `cut` has a local `plane` and optional
+indexed `cap`. A primitive needs only the clip. The section kernel owns
+the triangulation and interior samples. This keeps a continuous field
+independent of surface tessellation. Keep cap triangles inside the body
+on the plane. The renderer keeps the whole body's bounds for framing.
+
+iron_engine transforms plane coefficients by the inverse transpose and
+uses the fourth column of the normal transform (unused by directions)
+for the world half-space. The cap is a two-sided draw with the same
+owner, pose and material, its own vertex colors and no discard. Hits test
+the same plane in local space and keep searching beyond removed faces.
+Cap triangle numbers follow the surface's triangles. A native WebGPU
+pixel check moved a half-space across a triangle using 160 B per update.
+A transformed pick test reached the rear triangle without a cap and hit
+the cap under the parent ID when supplied.
+
+The heatsink has a whole body and a translucent copy on opposing sides.
+Both reference the same position, normal and index columns. The cut
+kernel samples the base at 120 × 10 cells and intersects the actual
+20-sided pins, sampling their interiors over ten axial intervals. Only
+the cap, guide and drag handle depend on the cut coordinate. No general
+solid boolean operation is needed.
+
+In the 2× Chrome run on M5 with iron_engine, moving the cut sent 96 KiB
+instead of 758 KiB. No body job ran. Collection fell from 2.8 to 1.2 ms
+per draw, uploads from 413 to 56 KiB, and both runs drew 50.7 frames/s.
+Airflow now sends a larger, complete uncut body (1,091 KiB), and drew
+40.7/s after 43.3/s. Next separate field updates from shape. Other
+draws/s in the same run were beam 42.7, rim 56.7, filter 41.3, solar
+19.3, coax 60.7 and Ising 59.3. Six smoke assertions and the 2× demo,
+boxes and parts checks passed.
+
+After independent review, a surface and its clip may both publish a
+`revision` (the heatsink uses pin count and airflow). While only one job
+has delivered the new value, rendering and spatial queries retain the
+previous matching pair. A cold read waits for agreement. The test changes
+the two halves in both orders. At the minimum cut, the removed plane is
+outside the body so no coplanar ghost covers the end face. The assembly is
+inert. A real drag on the body turns the view and leaves both poses alone.
+This mechanism targets iron_engine WebGPU. The frozen Bevy host has no
+section support and cannot display the two wrapped meshes.
+
+The reviewed run included 78 airflow inputs (normally 88–90) and drew
+35.3/s for airflow, 48.7/s for cut, 42 for beam, 58 for rim, 42.7 for
+filter, 19.3 for solar, 60.7 for coax and 59.3 for Ising. Cut collection
+was 1.3 ms/draw with 57 KiB uploaded. At 2× the boxes comparison found
+one text pixel off by 7 within tolerance. Parts, demo and smoke passed.

@@ -339,7 +339,8 @@ type SceneItem =
       // NaN clear; up to 4096 cells a side and 64 rasters, apart from the 5000 items. Never one rect per cell.
   | { kind: 'group'; key: string; x?: number; y?: number; opacity?: number; children: SceneItem[] }  // children keep their own keys
   | { kind: 'mesh3d'; key: string; shape: 'box' | 'cylinder' | 'sphere' | 'plane' | 'torus' | 'indexed'; pos: [number, number, number];
-      geometry?: { positions: ArrayLike<number>; indices: ArrayLike<number>; normals?: ArrayLike<number>; colors?: ArrayLike<number> };
+      geometry?: MeshGeometry;
+      clip?: { plane: [number, number, number, number]; cap?: MeshGeometry };  // local ax+by+cz+d >= 0. Supply a section mesh for a filled cut.
       rot?: [number, number, number]; scale?: [number, number, number]; color?: string; opacity?: number; glass?: boolean; unlit?: boolean;
       roughness?: number; metallic?: number } & Interactive  // 0..1 each (default matte 0.7 / glass 0.06, metallic 0); not with unlit
       // glass: smooth and see-through (a lens, a prism); color tints it;
@@ -347,6 +348,7 @@ type SceneItem =
   | { kind: 'polyline3'; key: string; points: [number, number, number][]; color?: string; opacity?: number };
       // a line through 3D points (a ray; NaN breaks it), at most 2000
 
+interface MeshGeometry { positions: ArrayLike<number>; indices: ArrayLike<number>; normals?: ArrayLike<number>; colors?: ArrayLike<number>; uvs?: ArrayLike<number> }
 interface Paint { fill?: string; stroke?: string; strokeWidth?: number; strokeDasharray?: string; opacity?: number }  // a token '@series-1' (follows the theme) or any CSS colour; strokeDasharray "6 3"
 interface Interactive {
   meta?: Record<string, unknown>;   // yours: read back via iron.query / humanDelta covers

@@ -91,6 +91,20 @@ try {
     }
     if (spin) {
       const facets = async () => JSON.parse(await page.evaluate(() => __iron.save())).facets;
+      if (name === "heatsink") {
+        const before = await facets();
+        await drag([590, 590], [660, 568]);
+        const after = await facets();
+        assert.deepEqual(after.transform3d, before.transform3d, "the body stays with the ghost");
+        assert.notDeepEqual(after.orbit, before.orbit, "dragging the body turns the view");
+        await page.keyboard.press("Meta+z");
+        await page.waitForTimeout(400);
+        // The first orbit adds a facet. Undo restores the original camera there.
+        const frame = Object.keys(after.orbit).find(k => after.orbit[k].yaw !== before.orbit?.[k]?.yaw);
+        assert.ok(frame);
+        assert.deepEqual((await facets()).orbit[frame], before.orbit?.[frame] ??
+          { yaw: 0, pitch: Math.fround(0.5743), zoom: 1 }, "one undo restores the view");
+      }
       const was = await facets();
       await drag(spin, [spin[0] + 100, spin[1] - 25]);
       const now = await facets();

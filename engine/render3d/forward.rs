@@ -907,6 +907,12 @@ fn forward_pages_rebind_patch_and_retire() {
     };
     assert_eq!(center(), [255, 0, 0]);
     assert_eq!(run(&mut p, &frame), 0);
+    frame.draws[1025].object[28..32].copy_from_slice(&[1., 0., 0., -0.1]);
+    assert_eq!(run(&mut p, &frame), 160, "moving the plane only updates its object");
+    assert_eq!(center(), [0, 0, 0]);
+    frame.draws[1025].object[31] = 0.1;
+    assert_eq!(run(&mut p, &frame), 160);
+    assert_eq!(center(), [255, 0, 0]);
     frame.scalars[0] = 1.;
     frame.scalars[1024] = 1.;
     assert_eq!(run(&mut p, &frame), 8);

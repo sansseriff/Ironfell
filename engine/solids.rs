@@ -1,13 +1,16 @@
 //! The solids of a 3D page: what is drawn of each mesh, and where a ray meets
 //! it. Drawing and asking use the same triangles.
 use crate::forward::Geometry;
-use glam::{DAffine3, DVec3, Vec3};
+use glam::{DAffine3, DVec3, Vec3, Vec4};
 use iron_document::{NodeId, Store, Value};
 use std::{cell::OnceCell, collections::HashMap, rc::Rc};
 
 /// A geometry and, once something asks, a tree over its triangles. Primitives
 /// share one.
+#[derive(Clone)]
 pub struct Shape {
+    pub plane: Option<Vec4>,
+    pub cap: Option<Rc<Shape>>,
     pub geometry: Rc<Geometry>,
     lo: Vec3,
     hi: Vec3,
@@ -49,8 +52,17 @@ impl Model {
             "indexed" => get(doc, id, "mesh.geometry"),
             "line3" => get(doc, id, "line3.points"),
             "image" => Some(plane(doc, id)?),
-            _ => None,
+            _ => get(doc, id, "mesh.geometry").filter(|v| v.field("clip").is_some()),
         };
+        // Independently scheduled surface and section jobs can finish in
+        // different frames. Never draw or pick a mixed pair.
+        if let Some(value) = data.as_ref()
+            && let Some(clip) = value.field("clip")
+            && let Some(surface) = value.field("surface")
+            && surface.field("revision") != clip.field("revision")
+        {
+            return old.filter(|m| m.asset == asset).ok_or_else(|| format!("{id}: waiting for matching surface and section revisions"));
+        }
         let photo = (asset == "image")
             .then(|| {
                 let hash = get(doc, id, "mesh.image").and_then(|v| v.as_asset()?.hash().map(str::to_owned));
@@ -60,19 +72,20 @@ impl Model {
         if let Some(old) = old.as_ref().filter(|old| old.asset == asset && old.data == data).cloned() {
             return Ok(Self { photo, ..old });
         }
+        let surface = |v: &Value| v.field("surface").unwrap_or(v).clone();
         let shape = match asset.as_str() {
             "indexed" => {
-                let made = data.as_ref().ok_or("missing mesh.geometry".to_owned()).and_then(indexed);
-                let geometry = made.map_err(|e| format!("invalid indexed geometry: {id}: {e}"))?;
-                if let Some(prev) = &old
-                    && prev.asset == asset
-                    && let (Some(before), Some(after)) = (&prev.data, &data)
+                let after = surface(data.as_ref().ok_or_else(|| format!("{id}: missing mesh.geometry"))?);
+                let previous = old.as_ref().filter(|m| m.asset == asset);
+                let before = previous.and_then(|m| m.data.as_ref()).map(surface);
+                let make = || indexed(&after).map_err(|e| format!("invalid indexed geometry: {id}: {e}"));
+                if let (Some(prev), Some(before)) = (previous, before)
                     && ["positions", "indices"].iter().all(|k| before.field(k) == after.field(k))
                 {
-                    let shape = &prev.shape;
-                    Rc::new(Shape { geometry: Rc::new(geometry), lo: shape.lo, hi: shape.hi, tree: shape.tree.clone() })
+                    let geometry = if before == after { prev.shape.geometry.clone() } else { Rc::new(make()?) };
+                    Rc::new(Shape { geometry, plane: None, cap: None, ..(*prev.shape).clone() })
                 } else {
-                    Shape::new(geometry)?
+                    Shape::new(make()?)?
                 }
             }
             "image" => Shape::new(card(data.as_ref().unwrap()))?,
@@ -86,6 +99,18 @@ impl Model {
                     shape
                 }
             },
+        };
+        let shape = if let Some(clip) = data.as_ref().and_then(|v| v.field("clip")) {
+            let error = || format!("{id}: clip.plane needs four finite values and a nonzero normal");
+            let (coefficients, _) = clip.field("plane").and_then(Value::as_series).ok_or_else(error)?;
+            let [x,y,z,w] = coefficients.as_ref() else { return Err(error()) };
+            let plane = Vec4::new(*x as f32, *y as f32, *z as f32, *w as f32);
+            if !plane.is_finite() || plane.truncate() == Vec3::ZERO { return Err(error()); }
+            let cap = clip.field("cap").map(|v| Shape::new(indexed(v)?)).transpose()
+                .map_err(|e| format!("{id}: invalid clip.cap: {e}"))?;
+            Rc::new(Shape { plane: Some(plane), cap, ..(*shape).clone() })
+        } else {
+            shape
         };
         Ok(Self { asset, data, photo, shape })
     }
@@ -341,7 +366,7 @@ impl Shape {
         if !geometry.vertices.iter().all(|v| point(v).is_finite()) || !lo.is_finite() {
             return Err("its geometry is not finite".into());
         }
-        Ok(Rc::new(Self { geometry: Rc::new(geometry), lo, hi, tree: Rc::default() }))
+        Ok(Rc::new(Self { geometry: Rc::new(geometry), lo, hi, tree: Rc::default(), plane: None, cap: None }))
     }
     pub fn center(&self) -> Vec3 {
         (self.lo + self.hi) * 0.5
@@ -387,11 +412,17 @@ impl Shape {
         // flattened solid has no way back, so its triangles are all tried.
         let back = pose.inverse();
         let own = Ray { origin: back.transform_point3(ray.origin), direction: back.transform_vector3(ray.direction) };
-        let mut best: Option<Hit> = None;
+        // The section belongs to this solid. Its faces follow the surface's.
+        let mut best = self.cap.as_ref().and_then(|cap| cap.hit(pose, ray)).map(|mut h| {
+            h.triangle += self.geometry.indices.len() / 3;
+            h
+        });
         let mut try_one = |i: usize| {
             let t = ray.crosses(self.triangle(i).map(|p| pose.transform_point3(p.as_dvec3())));
             let nearer = |b: &Hit, t: f64| t < b.distance || t == b.distance && i < b.triangle;
-            if let Some(distance) = t.filter(|&t| best.as_ref().is_none_or(|b| nearer(b, t))) {
+            if let Some(distance) = t.filter(|&t| best.as_ref().is_none_or(|b| nearer(b, t)))
+                && self.plane.is_none_or(|p| p.as_dvec4().dot((own.origin + own.direction * distance).extend(1.)) >= 0.)
+            {
                 best = Some(Hit { distance, triangle: i });
             }
             best.map_or(f64::INFINITY, |b| b.distance)

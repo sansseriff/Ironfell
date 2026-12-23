@@ -5,7 +5,7 @@ new timings. It extends [rendering-3d](rendering-3d.md), [adaptive updates](adap
 [resources](resource-management.md) and [batching](batching-and-visibility.md), which
 already cover resource ownership, sparse uploads, material parameters and command
 replay. The design built on it is [3D components](../../specs/component-3d.md) and the
-[3D engine roadmap](../implementation/engine-3d-roadmap.md) (`TD-1`…`TD-10`).
+[3D engine roadmap](../implementation/engine-3d-roadmap.md) (`TD-1`…`TD-12`).
 
 ## The short answer
 
@@ -75,6 +75,41 @@ Read from `engine/panels.rs`, `engine/render3d/forward.rs`, `forward.wgsl` and
 * **Unlit truth.** Scientific colours must survive lighting changes. Keep `unlit`
   outside the tone curve and every light.
 
+## Events: a shot in Aardvark, Bevy and Iron
+
+**Aardvark.Rendering has no event system.** A scene can offer a set of pickable shapes, and
+`PickTree` keeps them in a tree of boxes that follows the scene. The application asks that
+tree for the nearest hit and decides what it means. It then changes ordinary model values
+inside one transaction, and everything that depends on them updates. So a shot is a query,
+a decision in application code, and one change to shared state. The target needs no link to
+the gun; both read the same model. Nothing runs "on the hit object". (Aardvark's separate
+application layer adds messages and an `update` function in the Elm style.)
+
+**Bevy** runs the hit as an event on the entity. Observers attached to it or to its parents
+run, and an event can climb until someone stops it (`bevy_picking/src/events.rs`).
+
+**Take** Aardvark's shared ray query and single transaction for edits by a person, which
+Iron already has. For simulation, take Bevy's rule that an event climbs to the nearest
+owner that declares it. [Systems §4](../../specs/systems.md#4-events-between-things-that-were-never-connected)
+combines them.
+
+## Bevy and Solari
+
+Bevy 0.20's source is already on disk through Iron's frozen host, so it needs no clone. Its
+renderer keeps a second world and scheduler that Iron does not need. These parts are worth
+reading at the step that needs them: `bevy_light` for shadow bias defaults and its fit of
+the shadow map (`TD-6b`), `bevy_pbr`'s environment map filtering (`TD-7`) and its contact
+shadows and ambient occlusion (`TD-12`), and `bevy_picking` for hover and drag events
+(`TD-3`). No other Rust engine offers something these steps lack.
+
+**Solari** (`bevy_solari` 0.20, called experimental by its authors) lights a scene live with
+bounced light. It samples many lights cleverly per pixel, keeps a cache of light in world
+space, and cleans up the noise with NVIDIA's DLSS where that exists. It needs hardware ray
+queries and large tables of bound textures. `wgpu` 30 marks ray queries as experimental and
+native only, so **this cannot run in the browser version of Iron.** Its own reference path
+tracer is the more useful lesson now: the same idea with a software triangle tree works in
+a browser when the picture is still. That is `TD-12`.
+
 ## Kept as deferred
 
 Screen-space occlusion, reflections, temporal smoothing, volumetrics, mesh LOD, GPU
@@ -90,4 +125,5 @@ Aardvark.Rendering `6b3a2eba`: `Aardvark.SceneGraph/Core/Core.fs`,
 `CommandTask.Perform`). Filament `3cd45c52`: `src/components/TransformManager.cpp`,
 `src/Culler.cpp`, `src/ShadowMap.cpp`, `src/RenderPass.h`, `src/fg/FrameGraph.cpp`,
 `include/filament/{IndirectLight,ToneMapper,LightManager}.h`. Both are Apache 2.0; they
-were read, not copied. PBR Neutral has its own notice to check before its code is used.
+were read, not copied. Also `bevy_picking`, `bevy_light`, `bevy_pbr` and `bevy_solari`
+0.20.0 (MIT or Apache 2.0) and Aardvark's `HighLevelSceneGraph/Picking.fs`. PBR Neutral has its own notice to check before its code is used.

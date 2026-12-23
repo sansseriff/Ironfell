@@ -1,8 +1,8 @@
 # Components in 3D
 
-**Status:** Designed 2026-12-22 for iron_engine, waiting on the user's approval. Not
-built. Replaces the proposal of 2026-11-06. The build order and checks are the
-[3D engine roadmap](../rendering/implementation/engine-3d-roadmap.md) (`TD-1`…`TD-10`);
+**Status:** Designed 2026-12-22 for iron_engine. The build waits for the user's
+go-ahead. Replaces the proposal of 2026-11-06. The build order and checks are the
+[3D engine roadmap](../rendering/implementation/engine-3d-roadmap.md) (`TD-1`…`TD-12`);
 the reasons behind the renderer are in the [source study](../rendering/research/engine-3d.md).
 Geometry transport, sections and shape helpers belong to
 [kernel geometry](kernel-geometry.md), which this design builds on. That file is on
@@ -201,7 +201,8 @@ another constant or asset. Bindings cannot reach into an instance; add an input 
 
 A new `light` node (`kind` `sun`, `point` or `spot`; colour, intensity, range, cone,
 `shadow`) stands anywhere a mesh can, so a lamp can be a component whose switch is a
-port. Its details and the page's environment are `TD-6` and `TD-7`.
+port. Its details and the page's environment are `TD-6b` and `TD-7`. Tables of thousands of
+moving copies are not `use`s; they are [systems](systems.md).
 
 ## 10. The agent and the SDK
 

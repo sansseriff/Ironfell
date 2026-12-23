@@ -6,7 +6,7 @@ native host. Shared logic lives in core. Every performance result must name
 the executable, entry point, document, backend, and capabilities exercised.
 
 3D work from 22 December 2026 is ordered in the [3D engine roadmap](engine-3d-roadmap.md)
-(`TD-1`–`TD-10`), waiting on the user's approval.
+(`TD-1`–`TD-12`). 3D no longer has to run on WebGL2.
 
 ## A · Independent build and isolated reference — complete
 
@@ -286,8 +286,8 @@ fresh pixels. The full qualification matrix and production producer remain open.
   Verify marker pixels appear, move and disappear on disable.
 
 After this proof, follow the [reference documents](reference-demos.md) for
-larger acceptance workloads. [Trusted simulation components](simulation-components.md)
-are a separate optional extension. No shared-memory dependency in this gate.
+larger acceptance workloads. [Systems](../../specs/systems.md)
+(`TD-11`) take this further. No shared-memory dependency in this gate.
 
 ## Second milestone · sparse delivery and typed model output
 

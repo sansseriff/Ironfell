@@ -51,22 +51,7 @@ impl Editor {
     }
 
     pub fn call(&mut self, name: &str, args: &[Json]) -> Result<String, String> {
-        let expected = match name {
-            "save" | "version" | "scope_info" | "scope_template" | "schema" | "commands" | "compositions" | "selection" | "entities" | "undo" | "redo"
-            | "library_list" | "workspace_strip" | "contexts" | "narrative_list" | "tokens" | "problems" => 0,
-            "load" | "scope_assign" | "scope_log" | "edit_plan" | "edit_math_sources" | "index" | "view" | "agent_undo" | "inspect" | "inspect_nodes"
-            | "connections" | "library_describe" | "settled" | "doc_tree" | "doc_find" | "doc_changes" | "colors" | "image_assets" | "image_demand"
-            | "composition_info" | "counterparts" | "spatial_query" | "room_open" | "follow_peer" => 1,
-            "scope_freeze" | "edit_plan_math" | "tx_apply" | "tx_plan" | "layers" | "select" | "inspect_patch" | "leaf_json" | "set_run_mode"
-            | "scene_views" | "to_path" | "clear_peers" => 2,
-            "apply" | "inspect_set" | "inspect_bind" | "component" | "inspect_list" | "room_exchange" => 3,
-            "scope_open" => 4,
-            "inspect_scrub" => 6,
-            _ => return Err(format!("unknown document operation: {name}")),
-        };
-        if args.len() != expected {
-            return Err(format!("expected {expected} arguments, got {}", args.len()));
-        }
+        crate::protocol::check_arity(name, args.len())?;
         let s = |i: usize| args[i].as_str().ok_or_else(|| format!("argument {i}: expected string"));
         let guard = match name {
             "apply" => Some(2),
@@ -316,7 +301,7 @@ impl Editor {
                     json!({"id":n,"name":iron_document::narrative::name(doc,n),"blocks":doc.children(n).len()})).collect::<Vec<_>>()})
                 .to_string()
             }
-            _ => unreachable!(),
+            _ => return Err(format!("unknown document operation: {name}")),
         };
         if self.doc.authored().version().0 != version {
             self.changed = true;

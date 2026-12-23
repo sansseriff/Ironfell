@@ -173,8 +173,7 @@ impl Host {
             }
             if matches!(request, Request::ProbeStats) {
                 self.bridge.send(json!({"ty":"probeStats","stats":{
-                    "frames":self.frames, "renderThreadEnabled":false,
-                    "requestedRenderMode":pacing::render_mode(),
+                    "frames":self.frames,
                     "pacing":self.pacing.mode(), "backend":"Metal", "engine":"iron_engine",
                     "pointerSource":if self.input.is_some(){"native"}else{"webview"},
                     "nativePointerSamples":self.native_samples,
@@ -316,11 +315,6 @@ fn native_test(
             let path = std::env::var("IRON_NATIVE_DRAG_TRACE_OUT").map_err(|_| "set IRON_NATIVE_DRAG_TRACE_OUT")?;
             std::fs::write(path, serde_json::to_vec(&report).unwrap()).map_err(|e| e.to_string())?
         }
-        "trace" => std::fs::write(
-            ".agents/native-concurrency.json",
-            serde_json::to_vec_pretty(&report).unwrap(),
-        )
-        .map_err(|e| e.to_string())?,
         "phase" => println!("IRON_NATIVE_PHASE {}", report.unwrap_or_default()),
         "report" => println!("IRON_NATIVE_TEST {}", report.unwrap_or_default()),
         "resize" => window
@@ -368,10 +362,6 @@ fn main() {
             if std::env::var_os("IRON_NATIVE_SELF_TEST").is_some()
                 && matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)
             {
-                let film = std::env::var_os("IRON_NATIVE_FILM").is_some();
-                if film && !payload.url().query_pairs().any(|(k,v)| k == "latencyFilm" && v == "1") {
-                    return;
-                }
                 // The coax drag baseline loads a document from a file the
                 // harness names (a disposable copy), before its script runs.
                 if let Ok(path) = std::env::var("IRON_NATIVE_COAX_FIXTURE") {
@@ -395,8 +385,6 @@ fn main() {
                     include_str!("../test/chrome.js")
                 } else if std::env::var_os("IRON_NATIVE_RESIZE_TEST").is_some() {
                     include_str!("../test/resize.js")
-                } else if film {
-                    include_str!("../test/film.js")
                 } else if std::env::var_os("IRON_NATIVE_CURSOR_TEST").is_some() {
                     include_str!("../test/cursors.js")
                 } else {
@@ -413,9 +401,7 @@ fn main() {
             let native = app
                 .get_webview_window("main")
                 .ok_or("missing native window")?;
-            if std::env::var_os("IRON_NATIVE_AGENT_TOKEN").is_some()
-                && std::env::var_os("IRON_NATIVE_FILM").is_none()
-            {
+            if std::env::var_os("IRON_NATIVE_AGENT_TOKEN").is_some() {
                 let mut url = native.url()?;
                 if std::env::var_os("IRON_NATIVE_AGENT_TEST").is_some() {
                     url.query_pairs_mut().append_pair("demo", "");
@@ -431,7 +417,6 @@ fn main() {
             // agent test above, run on an unsaved demo, as web scripts do.
             if std::env::var_os("IRON_NATIVE_SELF_TEST").is_some()
                 && std::env::var_os("IRON_NATIVE_AGENT_TOKEN").is_none()
-                && std::env::var_os("IRON_NATIVE_FILM").is_none()
                 && std::env::var_os("IRON_NATIVE_LATENCY").is_none()
                 && std::env::var_os("IRON_NATIVE_SURFACE_TEST").is_none()
                 && std::env::var_os("IRON_NATIVE_START_QUERY").is_none()
@@ -447,15 +432,6 @@ fn main() {
                 url.set_query(Some(&query));
                 native.navigate(url)?;
             }
-            if std::env::var_os("IRON_NATIVE_FILM").is_some() {
-                let mut url = native.url()?;
-                let render = pacing::render_mode();
-                let pacing = pacing::pacing_mode();
-                url.query_pairs_mut().append_pair("latencyFilm", "1")
-                    .append_pair("filmLabel", &format!("Native · {render} / {pacing}"));
-                native.navigate(url)?;
-                native.set_title(&format!("Iron — filming · {render} / {pacing}"))?;
-            }
             // The Latency view in a fixed layout (plans/rendering/latency-view.md):
             // `IRON_NATIVE_LATENCY=solo|panels|full`, as `?latency=` on the web.
             if let Ok(layout) = std::env::var("IRON_NATIVE_LATENCY") {
@@ -464,9 +440,8 @@ fn main() {
                 // neither opens the scopes page nor writes to a stored scope.
                 url.query_pairs_mut().append_pair("latency", &layout).append_pair("demo", "");
                 native.navigate(url)?;
-                let render = pacing::render_mode();
                 let pacing = pacing::pacing_mode();
-                native.set_title(&format!("Iron — latency · {layout} · {render} / {pacing}"))?;
+                native.set_title(&format!("Iron — latency · {layout} · iron_engine / {pacing}"))?;
                 // Room for the sweep beside the Model and Inspector views.
                 native.set_size(tauri::LogicalSize::new(1600.0, 1000.0))?;
             }

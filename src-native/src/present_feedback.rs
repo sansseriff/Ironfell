@@ -7,8 +7,6 @@
 //! up a refresh at a time. When present→glass stays above its recent floor, the
 //! pacer skips one refresh so the queue drains. wgpu keeps drawables private, so
 //! `-[CAMetalLayer nextDrawable]` is wrapped to attach a presented handler.
-//! Present times are taken after `app.frame()`, so they are exact only with sync
-//! rendering; pipelined rendering presents later on its render thread.
 use block2::RcBlock;
 use objc2::{
     msg_send,
@@ -73,7 +71,7 @@ struct Frame {
     present: f64,
     /// The vsync the pacer aimed at; 0.0 when it didn't plan one.
     planned: f64,
-    /// Bevy `Time` delta of the update that produced this frame.
+    /// Editor time delta of the update that produced this frame.
     step: f64,
     /// `adaptive`: produced while the user was dragging.
     engaged: bool,

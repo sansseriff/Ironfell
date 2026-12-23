@@ -5,6 +5,12 @@ use glam::{DAffine3, DVec3, Vec3};
 use iron_document::{NodeId, Store, Value};
 use std::{cell::OnceCell, collections::HashMap, rc::Rc};
 
+const MIN_INDEXED_POSITIONS: usize = 9;
+const MAX_INDEXED_POSITIONS: usize = 3_000_000;
+const MIN_INDEXED_INDICES: usize = 3;
+const MAX_INDEXED_INDICES: usize = 6_000_000;
+const INDEXED_NAME: &'static str = "indexed";
+
 /// A geometry and, once something asks, a tree over its triangles. Primitives
 /// share one.
 pub struct Shape {
@@ -46,7 +52,7 @@ impl Model {
             named.as_ref().and_then(|v| v.as_str()).unwrap_or("torus").to_owned()
         };
         let data = match asset.as_str() {
-            "indexed" => get(doc, id, "mesh.geometry"),
+            INDEXED_NAME => get(doc, id, "mesh.geometry"),
             "line3" => get(doc, id, "line3.points"),
             "image" => Some(plane(doc, id)?),
             _ => None,
@@ -61,7 +67,7 @@ impl Model {
             return Ok(Self { photo, ..old });
         }
         let shape = match asset.as_str() {
-            "indexed" => {
+            INDEXED_NAME => {
                 let made = data.as_ref().ok_or("missing mesh.geometry".to_owned()).and_then(indexed);
                 Shape::new(made.map_err(|e| format!("invalid indexed geometry: {id}: {e}"))?)?
             }
@@ -157,11 +163,11 @@ pub fn indexed(value: &Value) -> Result<Geometry, String> {
         false => Err(format!("geometry.{name} contains non-finite f32 values")),
     };
     let positions = need("positions")?;
-    if !(9..=3_000_000).contains(&positions.len()) || positions.len() % 3 != 0 {
+    if !(MIN_INDEXED_POSITIONS..=MAX_INDEXED_POSITIONS).contains(&positions.len()) || positions.len() % 3 != 0 {
         return Err(size("positions", positions.len()));
     }
     let raw = need("indices")?;
-    if !(3..=6_000_000).contains(&raw.len()) || raw.len() % 3 != 0 {
+    if !(MIN_INDEXED_INDICES..=MAX_INDEXED_INDICES).contains(&raw.len()) || raw.len() % 3 != 0 {
         return Err(size("indices", raw.len()));
     }
     let count = positions.len() / 3;

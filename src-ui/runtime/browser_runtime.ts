@@ -2,10 +2,9 @@
  * https://github.com/jinleili/bevy-in-web-worker.
  * Ordinary input/control semantics live in Rust's engine_protocol. */
 import { documentArguments } from './protocol.generated';
-import { loadGlue, type Glue } from './glue';
 import { FrameHoldWriter } from './frame_hold';
 import { CadenceProbe } from './cadence_probe';
-import { dispatchEngineMessage } from './engine_messages';
+import { dispatchEngineMessage, type Glue } from './engine_messages';
 import { FontLoader } from './font_loader';
 import { ModelLoader } from './model_loader';
 import type { UiEvent, UiRequest } from './protocol';
@@ -28,7 +27,6 @@ export class BrowserRuntime {
   private glue: Glue | null = null;
   private appHandle = 0n;
   private canvas: Canvas | null = null;
-  private variantFlags = 0;
   private prepared = false;
   private running = true;
   private disposed = false;
@@ -38,7 +36,7 @@ export class BrowserRuntime {
   private fonts = new FontLoader(
     bytes => {
       const names = this.engine.register_font(bytes);
-      if (__IRON_ENGINE__ === 'retained') this.scheduleFrame();
+      this.scheduleFrame();
       return names;
     },
     (families, pending) => this.emit({ ty: 'fontsLoaded', families, pending }),
@@ -55,7 +53,7 @@ export class BrowserRuntime {
     const { fn, args } = documentArguments({ op: 'query_result', node, seq, ok, payload: this.packets.stage(node, seq, payload) });
     try { this.engine.document_call(this.appHandle, fn, JSON.stringify(args)); }
     finally { this.packets.clear(); }
-    if (__IRON_ENGINE__ === 'retained') this.scheduleFrame();
+    this.scheduleFrame();
   });
 
   constructor(private readonly mode: BrowserMode) {
@@ -71,11 +69,10 @@ export class BrowserRuntime {
     if (this.disposed) return;
     switch (data.ty) {
       case 'wasmData':
-        this.glue = await loadGlue(data.backend);
+        this.glue = await import('iron-wasm/ironfell.js');
         if (this.disposed) return;
         await this.glue.default({ module_or_path: data.wasmData });
         if (this.disposed) return;
-        this.variantFlags = data.variantFlags >>> 0;
         this.emit({ ty: 'workerIsReady' });
         return;
       case 'init':
@@ -95,7 +92,7 @@ export class BrowserRuntime {
           this.canvas.width = data.width;
           this.canvas.height = data.height;
           this.engine.resize(this.appHandle, data.width, data.height);
-          if (__IRON_ENGINE__ === 'retained') this.scheduleFrame();
+          this.scheduleFrame();
         }
         return;
       case 'startRunning':
@@ -111,7 +108,7 @@ export class BrowserRuntime {
       case 'mousemove':
         // An early worker tick still needs a rAF to release the frame hold
         // and allow the next motion to tick immediately.
-        if (__IRON_ENGINE__ === 'retained') this.scheduleFrame();
+        this.scheduleFrame();
         if (this.mode === 'worker') {
           this.motionSeq++;
           this.pointer = { x: data.x, y: data.y, sent: (data as { t?: number }).t, arrived: performance.timeOrigin + performance.now() };
@@ -131,14 +128,14 @@ export class BrowserRuntime {
         return;
       default: {
         const handle = this.appHandle;
-        if (__IRON_ENGINE__ === 'retained' && handle && this.pointer &&
+        if (handle && this.pointer &&
             (data.ty === 'leftBtUp' || data.ty === 'middleBt')) {
           this.engine.mouse_move(handle, this.pointer.x, this.pointer.y);
           this.pointer = null;
         }
         await dispatchEngineMessage(this.glue, handle, data, this.emit);
         // Read-only calls (including periodic frame stats) can leave us asleep.
-        if (__IRON_ENGINE__ === 'retained') this.scheduleIfNeeded();
+        this.scheduleIfNeeded();
       }
     }
   }
@@ -167,11 +164,7 @@ export class BrowserRuntime {
 
   private attachCanvas(canvas: Canvas, dpr: number): void {
     this.canvas = canvas;
-    const init = __IRON_ENGINE__ === 'bevy'
-      ? this.engine.init_bevy_app_with_canvas
-      : this.engine.init_retained_app_with_canvas;
-    if (!init) throw new Error(`Missing ${__IRON_ENGINE__} canvas initializer`);
-    this.appHandle = init(canvas, dpr, this.mode === 'worker', this.variantFlags);
+    this.appHandle = this.engine.init_retained_app_with_canvas(canvas, dpr);
     this.checkPrepared();
     this.scheduleFrame();
   }
@@ -234,7 +227,7 @@ export class BrowserRuntime {
       // No page waits on this tick; leave no stale "ticking" for early mode.
       this.releasePending = false;
       this.hold?.idle();
-      if (__IRON_ENGINE__ === 'retained') this.scheduleIfNeeded();
+      this.scheduleIfNeeded();
     };
     return channel;
   })();
@@ -309,7 +302,7 @@ export class BrowserRuntime {
           if (!this.halfRate || (Math.round(timestamp / this.interval()) & 1) === 0) {
             this.lateTick.port2.postMessage(timestamp);
             // The task decides whether to continue after consuming this wake.
-            if (__IRON_ENGINE__ === 'retained') return;
+            return;
           }
         } else {
           if (this.ahead) { this.engine.set_frame_time(this.appHandle, NaN); this.ahead = false; }
@@ -325,12 +318,9 @@ export class BrowserRuntime {
             this.releasePending = false;
             this.release.port2.postMessage(0);
           }
-          if (__IRON_ENGINE__ === 'retained') {
-            // A command or another motion can arrive between an early tick
-            // and this callback. Check demand even when the tick was covered.
-            this.scheduleIfNeeded();
-            return;
-          }
+          // A command or motion can arrive between an early tick and this callback.
+          this.scheduleIfNeeded();
+          return;
         }
       } else {
         this.checkPrepared();

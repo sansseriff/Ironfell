@@ -31,10 +31,9 @@ type RustMainHandle = {
 type RustModule = {
   default: (input?: unknown) => Promise<unknown>;
   start_winit_main?: (canvas: HTMLCanvasElement, options: TestOptions, onFrame: (frame: RustFrame) => void) => RustMainHandle;
-  start_bevy_main?: (canvasId: string, options: TestOptions, onFrame: (frame: RustFrame) => void) => RustMainHandle;
 };
 
-const MAIN_RUST_APPS = new Set<TestAppId>(['rust-winit-main', 'rust-bevy-main']);
+const MAIN_RUST_APPS = new Set<TestAppId>(['rust-winit-main']);
 
 export class RustWasmApp implements LatencyTestApp {
   readonly name: string;
@@ -117,13 +116,8 @@ export class RustWasmApp implements LatencyTestApp {
   private async mountMainThreadRust() {
     const module = await loadRustModule();
     await module.default();
-    if (this.appId === 'rust-winit-main') {
-      if (!module.start_winit_main) throw new Error('latency_rust wasm does not export start_winit_main');
-      this.mainHandle = module.start_winit_main(this.canvas, this.options, (frame) => this.onRendered(frame, 'raf'));
-      return;
-    }
-    if (!module.start_bevy_main) throw new Error('latency_rust wasm does not export start_bevy_main');
-    this.mainHandle = module.start_bevy_main(this.canvas.id, this.options, (frame) => this.onRendered(frame, 'raf'));
+    if (!module.start_winit_main) throw new Error('latency_rust wasm does not export start_winit_main');
+    this.mainHandle = module.start_winit_main(this.canvas, this.options, (frame) => this.onRendered(frame, 'raf'));
   }
 
   private async mountWorkerRust() {

@@ -15,8 +15,7 @@
   const suppressed = !forced && (
     params.has('demo') ||
     Number(params.get('stress')) > 0 ||
-    Number(params.get('meters')) > 0 ||
-    params.get('latencyFilm') === '1'
+    Number(params.get('meters')) > 0
   );
   const enabled = forced || isNativeHost() || params.has('agents');
   const agents = enabled ? agentClient() : null;

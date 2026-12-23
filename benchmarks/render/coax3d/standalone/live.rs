@@ -83,7 +83,7 @@ impl Live {
         let mut old = std::mem::take(&mut self.layers).into_iter();
         self.source = None;
         self.camera = None;
-        self.layers = projection::project(doc, self.page)
+        self.layers = projection::project_page(doc, self.page, &mut Default::default())
             .into_iter()
             .map(|mut item| {
                 if item.embed

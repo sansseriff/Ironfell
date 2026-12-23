@@ -10,10 +10,10 @@ The generated definitions load in Rust without a JavaScript host.
 
 [engine](engine/README.md) is the active WebGPU editor. Run `bun install`,
 then `bun run dev`. Check `__iron.engine` in the browser console.
-The expected value is `retained`. [engine-bevy](engine-bevy/README.md)
-is the frozen reference and still hosts native. [core](core) contains
+The expected value is `retained`. The [macOS app](src-native/README.md) hosts
+the same editor on a Metal surface. [core](core) contains
 the shared Rust libraries. The [milestone record](plans/rendering/implementation/production-roadmap.md)
-lists the tested subset and known gaps. Older walkthroughs below may require the reference.
+lists the tested subset and known gaps. Older comparisons are documented at revision `d100ad80`.
 
 ## Run it
 
@@ -29,13 +29,12 @@ lists the tested subset and known gaps. Older walkthroughs below may require the
 | `native:dmg` | the optimised native `.app` and `.dmg` (`native-release`, fat LTO; slow) |
 | `native:ui` | the native app's frontend only (the other `native:` commands run it) |
 | `wasm`, `test:engine` | build retained WebGPU, or test the running editor |
-| `wasm:bevy`, `dev:bevy`, `build:bevy` | build the frozen binaries, serve them, or bundle them |
 | `build`, `preview` | the web app's static build, and serving it |
 | `check` | type checks, including that the generated protocol is current |
 | `protocol` | regenerates `src-ui/runtime/protocol.generated.ts` after an engine call changes |
 
 Native frame-mode comparisons and the latency/filming diagnostics are environment
-variables on `native:run`: `src-native/README.md`, “Frame modes”.
+variables on `native:run`: `src-native/README.md`, “Display pacing”.
 
 ### Iron + Codex and Claude (one terminal)
 
@@ -111,11 +110,6 @@ The app follows the system's light/dark appearance unless Settings forces one.
 imported per icon (`@lucide/svelte/icons/<name>`). Colours are the tokens in
 `src-ui/app.css`; shared component styles are in `src-ui/ui.css`.
 
-**Stress test (Bevy reference only)** click **+** in any tab bar and pick a size under *Stress test*
-(1,000–20,000 shapes). It opens a Stress tab there; the slider at its top rotates
-the whole field. Picking another size replaces the scene. `?stress=N` in the URL,
-or `await __iron.stress(N)` in the console, does the same.
-
 ## Shared controls for a fiber and its shadow
 
 Attach points from separate paths to the same empty controls so a fiber and its
@@ -171,6 +165,6 @@ Ironfell is licensed under the [GNU Affero General Public License, version 3](LI
 (AGPL-3.0). If you run a changed version for others to use over a network, you must offer
 them its source.
 
-Some included work keeps its own licence: `bevy_remote_inspector` (MIT), code adapted from
+Some included work keeps its own licence, including code adapted from
 T3 Code ([MIT](third-party-licenses/t3code.txt)), and the fonts and image decoders in the
 [third-party notices](public/THIRD_PARTY_NOTICES.txt).

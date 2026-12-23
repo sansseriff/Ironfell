@@ -40,7 +40,7 @@
     };
     await settledReads();
     await mark('reads settled');
-    check('native canvas has no browser GPU context', document.getElementById('bevy-canvas').getContext('2d') != null);
+    check('native canvas has no browser GPU context', document.getElementById('engine-canvas').getContext('2d') != null);
     const reloaded = sessionStorage.getItem('iron.native.protocol.reload');
     if (reloaded) {
       sessionStorage.removeItem('iron.native.protocol.reload');
@@ -71,7 +71,7 @@
     check('authored state changed', authored !== baseline && authored.includes('native test'));
     const invalid = await timed(__iron.edit('<edit><set id="#zz" x="4"/></edit>'));
     check('rejected edit is atomic', !invalid.ok && await timed(__iron.save()) === authored, invalid);
-    document.getElementById('bevy-canvas').focus();
+    document.getElementById('engine-canvas').focus();
     key('z', {metaKey:true}); await sleep(400);
     const undone = JSON.parse(await timed(__iron.save())).nodes[result.aliases.$native];
     check('keyboard undo', undone?.tombstoned != null, undone);
@@ -85,21 +85,9 @@
     __probe(); await sleep(200); const after = window.__lastProbeStats;
     check('native engine survives JS stall', after.frames-before.frames > 30, {beforeFrames:before.frames,afterFrames:after.frames});
     check('retained Metal renderer is active', after.engine==='iron_engine' && after.backend==='Metal' && after.renderedFrames>0 && 'surface' in document.documentElement.dataset, after);
-    if (after.simulation) {
-      const {spans,...summary}=after.simulation;
-      check('runtime population and authored parameter', summary.entities===100000 && summary.documentSpeeds.includes(50), summary);
-      check('parallel ECS execution', summary.ecsParallelIntervals>0, summary.ecsParallelIntervals);
-      check('render/simulation overlap matches mode', after.renderThreadEnabled
-        ? summary.renderSimulationOverlapIntervals>0 : summary.renderSimulationOverlapIntervals===0,
-        summary.renderSimulationOverlapIntervals);
-      await core.invoke('native_test', {action:'trace',report:after.simulation});
-    } else {
-      // Nothing in the default workspace is live (the Stats view, which was,
-      // became each view's optional FPS readout), so an idle wait is enough.
-      await sleep(2000); __probe(); await sleep(150); const idle=window.__lastProbeStats;
-      await sleep(1200); __probe(); await sleep(150);
-      check('idle submits no GPU frames', window.__lastProbeStats.renderedFrames===idle.renderedFrames, {before:idle.renderedFrames,after:window.__lastProbeStats.renderedFrames,work:(await __iron.command({op:'frame_stats'})).work});
-    }
+    await sleep(2000); __probe(); await sleep(150); const idle=window.__lastProbeStats;
+    await sleep(1200); __probe(); await sleep(150);
+    check('idle submits no GPU frames', window.__lastProbeStats.renderedFrames===idle.renderedFrames, {before:idle.renderedFrames,after:window.__lastProbeStats.renderedFrames,work:(await __iron.command({op:'frame_stats'})).work});
     await mark('resizing');
     await core.invoke('native_test', {action:'resize'}); await sleep(700);
     check('native resize updates DOM', innerWidth > 0 && innerHeight > 0, {innerWidth,innerHeight,dpr:devicePixelRatio});

@@ -40,6 +40,7 @@ wgpu = { version = "30", default-features = false, features = ["metal"] }
 
 [features]
 coax-probe = []
+mesh-bench = []
 
 [dev-dependencies]
 # The reference edges are measured against, and a GPU to draw ours with.

@@ -1,5 +1,5 @@
 import type { UiRequest, UiEvent } from './protocol';
-import type { Glue } from './glue';
+export type Glue = typeof import('iron-wasm/ironfell.js');
 export async function dispatchEngineMessage(
   glue: Glue | null, handle: bigint, data: UiRequest, emit: (reply: UiEvent) => void,
 ): Promise<void> {

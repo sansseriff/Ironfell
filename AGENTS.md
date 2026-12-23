@@ -2,9 +2,10 @@
 
 ## Engine ownership
 
-Develop the web editor in [engine](engine/README.md), package `iron_engine`.
-Keep Bevy and Vello out of its dependency tree. [engine-bevy](engine-bevy/README.md)
-is the frozen comparison and native host. Use [core](core) for shared document,
+Develop the shared web and native editor in [engine](engine/README.md),
+package `iron_engine`. Keep Bevy and Vello out of its shipped dependency
+tree. [src-native](src-native/README.md) hosts the editor on macOS.
+Use [core](core) for shared document,
 spatial and drawing code. Name the engine in every rendering result. The
 [rendering roadmap](plans/rendering/implementation/production-roadmap.md)
 records the mandatory research review before Milestone C.

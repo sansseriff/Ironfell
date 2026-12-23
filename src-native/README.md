@@ -103,5 +103,4 @@ For the visible pointer check, keep the display unlocked and use the
 measurements exclude physical panel response time.
 
 The [previous host and experiments](../plans/vision/08_native-target-via-tauri.md)
-are historical. The separate Bevy composition probe remains available with
-`--features composition-probe --bin iron-native-probe` pending TD-10.3.
+are historical. TD-10.3 retired the standalone composition probe.

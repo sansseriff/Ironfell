@@ -26,8 +26,6 @@ type RustWorkerHandle = {
 type RustModule = {
   default: (input?: unknown) => Promise<unknown>;
   start_wgpu_worker?: (canvas: OffscreenCanvas, options: TestOptions, onFrame: (frame: RustWorkerFrame) => void) => Promise<RustWorkerHandle> | RustWorkerHandle;
-  start_bevy_worker?: (canvas: OffscreenCanvas, options: TestOptions, onFrame: (frame: RustWorkerFrame) => void) => Promise<RustWorkerHandle> | RustWorkerHandle;
-  start_bevy_vello_worker?: (canvas: OffscreenCanvas, options: TestOptions, onFrame: (frame: RustWorkerFrame) => void) => Promise<RustWorkerHandle> | RustWorkerHandle;
 };
 
 let handle: RustWorkerHandle | null = null;
@@ -84,12 +82,6 @@ async function init(appId: TestAppId, canvas: OffscreenCanvas, options: TestOpti
   if (appId === 'rust-wgpu-worker') {
     if (!module.start_wgpu_worker) throw new Error('latency_rust wasm does not export start_wgpu_worker');
     handle = await module.start_wgpu_worker(canvas, options, onFrame);
-  } else if (appId === 'rust-bevy-worker') {
-    if (!module.start_bevy_worker) throw new Error('latency_rust wasm does not export start_bevy_worker');
-    handle = await module.start_bevy_worker(canvas, options, onFrame);
-  } else if (appId === 'rust-bevy-vello-worker') {
-    if (!module.start_bevy_vello_worker) throw new Error('latency_rust wasm does not export start_bevy_vello_worker');
-    handle = await module.start_bevy_vello_worker(canvas, options, onFrame);
   } else {
     throw new Error(`Unsupported Rust worker app: ${appId}`);
   }

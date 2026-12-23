@@ -5,13 +5,10 @@
   import ConvertDialog from "./lib/ConvertDialog.svelte";
   import LinkPopover from "./lib/LinkPopover.svelte";
   import { controllerManager } from "./controller-manager.svelte";
-  import LatencyFilm from "./lib/LatencyFilm.svelte";
   import CanvasMenu from "./lib/CanvasMenu.svelte";
   import WelcomeOverlay from "./agent/WelcomeOverlay.svelte";
   import { isNativeHost } from "./runtime/native_host";
   import { agentClient } from "./agent/client.svelte";
-
-  const filming = new URLSearchParams(location.search).get('latencyFilm') === '1';
 
   let canvasEl: HTMLCanvasElement;
 
@@ -41,17 +38,13 @@
   <!-- The one canvas: full window, never resized during pane drags -->
   <canvas
     bind:this={canvasEl}
-    id="bevy-canvas"
+    id="engine-canvas"
     tabindex="0"
   ></canvas>
 
   <!-- HTML UI layer floats above; only interactive elements re-enable pointer events -->
   <div class="ui-layer">
-    {#if filming}
-      <LatencyFilm />
-    {:else}
-      <Workspace />
-    {/if}
+    <Workspace />
   </div>
 
   <ConvertDialog />
@@ -79,7 +72,7 @@
     overflow: hidden;
   }
 
-  #bevy-canvas {
+  #engine-canvas {
     position: absolute;
     inset: 0;
     width: 100%;
@@ -88,7 +81,7 @@
     z-index: 0;
   }
 
-  #bevy-canvas:focus {
+  #engine-canvas:focus {
     outline: none;
   }
 

@@ -23,7 +23,6 @@ const browser = await chromium.launch({
   args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--no-sandbox', '--enable-unsafe-webgpu'],
 });
 const base = new URL(process.env.URL ?? 'http://127.0.0.1:5185/Ironfell/?demo');
-if (!headed && !base.searchParams.has('gfx')) base.searchParams.set('gfx', 'webgpu');
 
 // The trackers' colours (LatencyView.svelte TRACKERS) and hue windows.
 const TRACKERS = [
@@ -109,6 +108,16 @@ try {
       for (const t of drawn) {
         assert.ok(c[t.key].n > 20, `${label}: ${t.key} drawn (${c[t.key].n} px)`);
         assert.ok(Math.hypot(c[t.key].x - centre.x, c[t.key].y - centre.y) <= 1.5, `${label}: ${t.key} centred at rest: ${JSON.stringify(c[t.key])} vs ${JSON.stringify(centre)}`);
+      }
+
+      // Full layout opens the tour too. A startup model answer can advance
+      // resolvedVersion independently of pointer motion. Drain those reads
+      // before taking the baseline, keeping the entire drag under assertion.
+      if (layout === 'full') {
+        await page.waitForFunction(async () => {
+          const iron = (window as any).__iron;
+          return (await iron.command({ op: 'settled', nodes: [] })).done;
+        }, undefined, { polling: 100, timeout: 15000 });
       }
 
       // Drag 150 px right and hold still: the square follows, all concentric.

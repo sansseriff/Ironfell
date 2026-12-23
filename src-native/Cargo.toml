@@ -11,14 +11,14 @@ path = "src/probe.rs"
 required-features = ["composition-probe"]
 
 [dependencies]
-bevy = { workspace = true, features = ["multi_threaded"] }
+iron_engine = { path = "../engine" }
+wgpu = { version = "30", default-features = false, features = ["metal"] }
+pollster = "0.4"
+bevy = { workspace = true, optional = true, features = ["multi_threaded"] }
 tauri = { version = "2", features = ["macos-private-api"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
-ironfell = { path = "../engine-bevy", features = ["native"] }
-iron_document = { path = "../core/iron_document" }
 iron_text = { path = "../core/iron_text", features = ["system"] }
-raw-window-handle = "0.6"
 block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", features = ["NSView", "objc2-quartz-core"] }
@@ -32,4 +32,4 @@ tauri-build = { version = "2", features = [] }
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
-composition-probe = []
+composition-probe = ["dep:bevy"]

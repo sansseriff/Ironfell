@@ -1064,6 +1064,10 @@ pub struct Hit {
 }
 
 impl Panels {
+    /// Complete native readback callbacks without blocking the display link.
+    pub fn poll(&self) {
+        let _ = self.d.poll(PollType::Poll);
+    }
     /// A panel needs a later frame: it shows scaled geometry, or part of a page.
     pub fn unfinished(&self) -> bool {
         self.panels.values().any(|p| p.rough.is_some() || p.coarse.is_some() || p.patchy.is_some() || p.loading) || self.worlds.values().any(|w| w.arrived)
@@ -1849,10 +1853,14 @@ impl Panels {
                 })],
                 ..Default::default()
             });
+            let (target_w, target_h) = (w, h);
             for ([x, y, w, h], group, pipeline) in &outputs {
+                // A window resize can reach the surface before the DOM sends
+                // its new panel bounds. Clip the old viewport to the drawable.
+                if *x >= target_w || *y >= target_h { continue; }
                 pass.set_pipeline(pipeline);
                 pass.set_viewport(*x as f32, *y as f32, *w as f32, *h as f32, 0., 1.);
-                pass.set_scissor_rect(*x, *y, *w, *h);
+                pass.set_scissor_rect(*x, *y, (*w).min(target_w - *x), (*h).min(target_h - *y));
                 pass.set_bind_group(0, group, &[]);
                 pass.draw(0..3, 0..1);
             }

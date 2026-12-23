@@ -2,6 +2,8 @@
   const core = window.__TAURI__.core;
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const report = { checks: [], errors: [] };
+  const mark = phase => core.invoke('native_test', {action:'phase', report:phase});
+  await mark(sessionStorage.getItem('iron.native.protocol.reload') ? 'reloaded' : 'starting');
   window.addEventListener('error', e => report.errors.push(e.message));
   window.addEventListener('unhandledrejection', e => report.errors.push(String(e.reason)));
   const check = (name, condition, detail) => { report.checks.push({name, pass:!!condition, detail}); if (!condition) throw new Error(name + ': ' + JSON.stringify(detail)); };
@@ -20,16 +22,24 @@
     for (let i=0; i<300 && !ready(); i++) await sleep(100);
     check('shared workspace ready', ready());
     const settledReads = async () => {
-      let quiet = 0;
-      for (let i=0; i<150; i++) {
-        await sleep(100);
+      // The timeline polls every 100 ms. Sampling on that same period
+      // can catch the next request every time even when each one drains
+      // within a frame. Require ten separate drains over at least a second.
+      const end = performance.now() + 15000;
+      let drains = 0;
+      while (performance.now() < end) {
         const state = __iron.protocolState();
-        quiet = state.pending === 0 ? quiet + 1 : 0;
-        if (quiet === 10) return state;
+        if (state.pending === 0) {
+          if (++drains === 10) return state;
+          await sleep(115);
+        } else {
+          await sleep(10);
+        }
       }
       throw new Error('workspace reads did not settle: ' + JSON.stringify(__iron.protocolState()));
     };
     await settledReads();
+    await mark('reads settled');
     check('native canvas has no browser GPU context', document.getElementById('bevy-canvas').getContext('2d') != null);
     const reloaded = sessionStorage.getItem('iron.native.protocol.reload');
     if (reloaded) {
@@ -74,7 +84,7 @@
     const start = performance.now(); while(performance.now()-start < 1500) {}
     __probe(); await sleep(200); const after = window.__lastProbeStats;
     check('native engine survives JS stall', after.frames-before.frames > 30, {beforeFrames:before.frames,afterFrames:after.frames});
-    check('requested render mode active', after.renderThreadEnabled === (after.requestedRenderMode === 'pipelined'), {requested:after.requestedRenderMode,renderThreadEnabled:after.renderThreadEnabled});
+    check('retained Metal renderer is active', after.engine==='iron_engine' && after.backend==='Metal' && after.renderedFrames>0 && 'surface' in document.documentElement.dataset, after);
     if (after.simulation) {
       const {spans,...summary}=after.simulation;
       check('runtime population and authored parameter', summary.entities===100000 && summary.documentSpeeds.includes(50), summary);
@@ -88,8 +98,9 @@
       // became each view's optional FPS readout), so an idle wait is enough.
       await sleep(2000); __probe(); await sleep(150); const idle=window.__lastProbeStats;
       await sleep(1200); __probe(); await sleep(150);
-      check('idle submits no GPU frames', window.__lastProbeStats.renderedFrames===idle.renderedFrames, {before:idle.renderedFrames,after:window.__lastProbeStats.renderedFrames,timings:await __iron.timings(false)});
+      check('idle submits no GPU frames', window.__lastProbeStats.renderedFrames===idle.renderedFrames, {before:idle.renderedFrames,after:window.__lastProbeStats.renderedFrames,work:(await __iron.command({op:'frame_stats'})).work});
     }
+    await mark('resizing');
     await core.invoke('native_test', {action:'resize'}); await sleep(700);
     check('native resize updates DOM', innerWidth > 0 && innerHeight > 0, {innerWidth,innerHeight,dpr:devicePixelRatio});
     __probe(); await sleep(150);
@@ -104,6 +115,7 @@
     if (!reloadEdit.ok) throw new Error(JSON.stringify(reloadEdit));
     await sleep(200);
     sessionStorage.setItem('iron.native.protocol.reload', JSON.stringify({report, baseline, authored: await timed(__iron.save())}));
+    await mark('reloading');
     location.reload();
     return;
     }

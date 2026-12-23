@@ -6,7 +6,7 @@
  *   ../../../scripts/latency/build.sh
  *   BROWSER=chrome RUNTIMES=worker,main LAYOUTS=solo,panels bun run latency-measure.ts
  *   BROWSER=safari RUNTIMES=worker LAYOUTS=solo bun run latency-measure.ts
- *   BROWSER=native MODES=baseline,adaptive LAYOUTS=solo,panels bun run latency-measure.ts
+ *   BROWSER=native MODES=display,adaptive LAYOUTS=solo,panels bun run latency-measure.ts
  *
  * Chrome: a separate instance (its own temporary profile) launched headed by
  * Playwright, with the real GPU (WebGPU on macOS). Safari: opened with
@@ -151,21 +151,19 @@ if (browserName === 'chrome') {
     }
   }
 } else if (browserName === 'native') {
-  // The Tauri host's dev binary (bun run native:ui, then cargo build -p
-  // iron-native --profile dev-opt), launched directly with the Latency view
-  // in front. MODES picks presets: baseline (pipelined, display pacing),
-  // adaptive (the native default, what bun run native:run uses), late-fifo.
+  // The retained host uses synchronous submission and a FIFO surface.
   const presets: Record<string, Record<string, string>> = {
-    baseline: { IRON_NATIVE_RENDER_MODE: 'pipelined', IRON_NATIVE_PACING: 'display' },
-    adaptive: { IRON_NATIVE_RENDER_MODE: 'sync', IRON_NATIVE_PACING: 'adaptive', IRON_NATIVE_FRAME_LATENCY: '2' },
-    'late-fifo': { IRON_NATIVE_RENDER_MODE: 'sync', IRON_NATIVE_PACING: 'late-fifo', IRON_NATIVE_FRAME_LATENCY: '1' },
+    display: { IRON_NATIVE_PACING: 'display' },
+    adaptive: { IRON_NATIVE_PACING: 'adaptive' },
+    'late-fifo': { IRON_NATIVE_PACING: 'late-fifo' },
   };
   const bin = process.env.NATIVE_BIN ?? '../../../target/aarch64-apple-darwin/dev-opt/iron-native';
-  for (let n = 0; n < repeat; n++) for (const mode of (process.env.MODES ?? 'baseline,adaptive').split(',')) for (const layout of layouts) {
+  for (let n = 0; n < repeat; n++) for (const mode of (process.env.MODES ?? 'adaptive').split(',')) for (const layout of layouts) {
+    if (!Object.hasOwn(presets, mode)) throw Error('Unknown native pacing mode: ' + mode);
     const child = Bun.spawn([bin], { env: { ...process.env, ...presets[mode], IRON_NATIVE_LATENCY: layout }, stdout: 'ignore', stderr: 'ignore' });
     try {
       await Bun.sleep(5000);
-      measure(`native-${mode}-${layout}${tag}${repeat > 1 ? `-${n + 1}` : ''}`, { browser: 'native', mode, layout, env: presets[mode] }, 60);
+      measure(`native-${mode}-${layout}${tag}${repeat > 1 ? `-${n + 1}` : ''}`, { browser: 'native', engine: 'iron_engine', mode, layout, env: presets[mode] }, 60);
     } finally {
       child.kill();
       await child.exited;

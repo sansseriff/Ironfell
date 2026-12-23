@@ -9,8 +9,15 @@
     await sleep(3000);
     const canvas=document.getElementById('bevy-canvas');
     canvas.focus();
-    window.dispatchEvent(new KeyboardEvent('keydown',{key:'p',bubbles:true}));
-    window.dispatchEvent(new KeyboardEvent('keyup',{key:'p',bubbles:true}));
+    // The editor chooses a cursor only inside a visible composition. Put
+    // the synthetic pointer there, independent of the physical mouse.
+    const panel = __dock.panels.find(p => p.params?.spec?.notation === "composition" && p.api.isVisible);
+    const rect = document.querySelector(`[data-panel-id="${panel.id}"]`).getBoundingClientRect();
+    canvas.dispatchEvent(new PointerEvent('pointermove', {
+      bubbles:true, pointerType:'mouse', clientX:rect.x+24, clientY:rect.y+24,
+    }));
+    window.dispatchEvent(new KeyboardEvent('keydown',{key:'p',code:'KeyP',bubbles:true}));
+    window.dispatchEvent(new KeyboardEvent('keyup',{key:'p',code:'KeyP',bubbles:true}));
     await sleep(400);
     const style=canvas.style.cursor, computed=getComputedStyle(canvas).cursor;
     const describe=s=>s.replace(/data:image\/png;base64,[^"]+/g,s=>`data:image/png;[${s.length} characters]`);

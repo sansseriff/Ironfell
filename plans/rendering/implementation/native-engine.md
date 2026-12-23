@@ -1,7 +1,8 @@
 # TD-10 · One editor for web and desktop
 
-**Status:** TD-10.1 verified on Apple M5, macOS 27.3. Next attach the
-editor to Tauri and check the packaged app. No change to the 3D scene.
+**Status:** TD-10.1 verified. TD-10.2 runs the shared editor in the macOS
+package. The remaining gate is input latency in solo and panels. Keep the
+comparison engine until that check passes. No change to the 3D scene.
 
 ## TD-10.1 · Build natively
 
@@ -60,11 +61,111 @@ The native dev-opt library passed 45 tests. The separate iron-render-bench forwa
 
 ## TD-10.2 · macOS acceptance
 
-Use the existing NSView, display link, AppKit pointer monitor and Tauri
-mailbox. Check packaged workspace reload, model replies, all seven demo
-pictures against Chrome at the same revision, and the [latency probe](../latency-view.md)
-against the adaptive host at 60 Hz. An offscreen test cannot establish
-presentation time or window composition.
+The [Tauri host](../../../src-native/src/main.rs) passes its CAMetalLayer
+directly to wgpu 30. The NSView display link keeps adaptive scheduling,
+GPU completion feedback and AppKit motion sampling. The editor skips idle
+ticks and applies pending motion before button release. Webview replacement
+cancels gestures, pending pictures and their observers. It keeps the authored
+document, undo and completed model results. Unanswered model reads get fresh
+sequence numbers. The old host's replies cannot publish and actions never
+replay. Native polling completes agent readbacks while the window is idle.
+Resizing clips old panel rectangles to the drawable until the new bounds arrive.
+
+Apple M5, macOS 27.3, iron_engine dev-opt Metal, packaged unsigned app,
+60 Hz, 2×. The ordinary application dependency tree has neither Bevy nor
+Vello. The separate comparison probe still opts into Bevy. The workspace
+actually has 23 checks. The first launch with a persisted layout failed at
+undo. The test now opens an unsaved demo with the default layout. Two later
+runs failed to return a final report, one after showing the surface again.
+Added progress markers around readiness, resize and navigation. A subsequent failure showed the test sampling the pending reads
+at the timeline's own 100 ms polling interval. It now checks for ten
+actual drains over at least one second within the same timeout. Three
+consecutive packaged launches passed 23/23 in about 15 s each, including
+reload, undo, JS stall and zero idle presentations. Surface lifetime passed 6/6 including ordinary
+`?demo` and back. A 90-step sweep saw 172 viewports and 82 surface size
+changes in 1.52 s. Cursor/CSP passed 6/6 after sending synthetic motion
+inside the active composition over the webview input path.
+
+### Demo pixels and JavaScript replies
+
+The [shared driver](../../../src-native/test/demo.js) pauses both clocks in
+an unsaved transaction before reloading. A running Ising model never reached
+a steady state for the initial comparison. Compare identical simulation time
+and seed on the two hosts. The [checker](../../../.claude/skills/run-iron/native-demo.mjs)
+runs Chrome 159.0.8154.113 with iron_engine fast WebGPU worker on the same M5.
+Dark theme, 1440×900 composition PNGs, including embedded 3D. This tests the
+engine's picture command, excluding the surrounding window and chrome.
+
+Six images were byte-identical. On heatsink, three pixels differed by one
+8-bit level in one channel each, at (425,424), (487,478) and (488,478).
+This repeated in a second comparison. The cross-host check allows one level
+and reports the differing count. Exact equality remains the requirement in
+the fresh-editor test on the same host.
+
+| Host | Requests | Full projections | Placements | Presents |
+|---|---:|---:|---:|---:|
+| Native | 75 | 8 | 8,105 | 37 |
+| Web | 75 | 8 | 11,140 | 39 |
+
+The native model worker returns through WKWebView and the bounded Tauri
+mailbox. No synchronous wait on the AppKit thread. On reload all 39 latest
+model requests landed. Of 75 requests, 28 were superseded in JS. The 47
+accepted replies took 199/266 ms p50/p95 from request to acknowledgment,
+including 104/265 ms from JS delivery to acknowledgment. An earlier run
+took 97/165 and 48/162 ms respectively, with 46 replies accepted out of
+79 requests and 28 superseded at the editor.
+After resuming the coax clock for 1.5 s there were 90 requests, 89 replies
+acknowledged and 88 accepted at cutoff. Accepted replies took 16/17 ms
+and 15/16 ms respectively. Reload has much larger bursts than this live
+model. This measures the full queueing path, including frame scheduling.
+
+### Regression checks
+
+Apple M5, macOS 27.3. Native dev-opt iron_engine 45 tests, iron-native 12
+and iron_document suite code_model 19 passed. Fast wasm-bench iron_engine
+19,607,962 bytes, Chrome 159 WebGPU smoke six assertions without page errors,
+both test:engine scripts and retained-agent.mjs passed. Latency view tests passed all eight checks
+at 2× in Chrome, covering worker/main, solo/panels/full and both developer menu
+states. Both engine dependency checks and the native app tree passed.
+
+### Input to screen capture
+
+Apple M5, macOS 27.3, internal 1710×1107 pt display at 2× and 60 Hz,
+iron_engine dev-opt packaged Metal, adaptive FIFO. Other displays attached.
+The [earlier Bevy host](../latency-view.md#5-results-2026-11-05) used macOS 27.2 and
+only the internal display. This compares screen capture lag, excluding
+physical panel response. Discarded two sweeps with probe interference.
+A clean run measured 36.8/36.5/52.0 ms for the square and 39.2/39.1/53.2 ms
+for the ring (solo/panels/full). Full captured only every other refresh.
+
+A separate full trace measured 13.4 ms median CPU per input frame and 33.17 ms
+between starts. A four-second process sample put 1,177 of 1,198 samples in
+Editor::message under narrative_values. Session-only movement advanced the
+resolved document revision every draw, so the tour repeatedly asked for
+values across the hidden demo pages. The engine now advances the resolved
+revision on a document delta, authored version or reset. The session version
+and explicit node events still reach subscribers. Chrome worker and main
+at 2× passed solo, panels, full and the menu checks. Dragging the session
+square leaves the resolved revision unchanged. Editing the Ising temperature
+in a full-layout demo changed the rendered tour value from 2.27 to 3.12.
+
+After the change, the adaptive run (`td10c`) had 16.7 ms median capture
+interval and zero interference in every layout. Values are p50/p90 ms.
+
+| Layout | Square | Engine ring | DOM canvas |
+|---|---:|---:|---:|
+| Solo | 37.0/38.7 | 39.5/41.2 | 53.3/55.8 |
+| Panels | 36.2/38.0 | 38.8/40.5 | 52.7/54.6 |
+| Full | 35.9/37.2 | 38.0/39.7 | 52.5/54.2 |
+
+The earlier Bevy adaptive range was 35.2–35.9 ms square, 37.4–38.3 ring.
+Full is back in range. Solo and panels retain a roughly one-frame lead
+over the DOM but exceed the earlier upper end by 0.3–1.2 ms. A trial with
+`IRON_NATIVE_PACING_MARGIN_MS=3` yielded 35.8/38.3 ms p50 in full. Discarded
+solo (missing rest trackers) and panels (pointer interference). Kept the
+existing adaptive default. The no-regression check remains open. Next
+repeat with the pointer free and compare against a same-machine control.
+Do not retire the control until this is resolved.
 
 ## TD-10.3 and TD-10.4 · Gates
 
@@ -72,3 +173,7 @@ Keep the comparison engine and probes until TD-10.2 passes. Then list and
 remove the old engine and its dependencies separately, preserving benchmark
 coverage. Windows 11 and Ubuntu each need a real overlay, resize, scale and
 input trial before packaging and workspace verification.
+
+No Windows 11 or Ubuntu environment was linked to this session. Each trial
+needs a graphical desktop with GPU access, its system webview, input and
+a way to test scaling. No installer or overlay result on either platform yet.

@@ -1,14 +1,14 @@
 /**
  * Latency view checks (plans/rendering/latency-view.md), in a real Chrome.
  *
- *   URL=http://127.0.0.1:5185/Ironfell/?demo=gallery bun run latency-view.ts
+ *   URL=http://127.0.0.1:5185/Ironfell/?demo bun run latency-view.ts
  *
- * Per runtime (worker, main) and layout (solo, panels): the view opens from
+ * Per runtime (worker, main) and layout (solo, panels, full): the view opens from
  * `?latency=`, the square sits at the view's centre, every tracker is centred
  * on a still pointer (pixels in a screenshot, per colour), a drag moves the
  * square without adding to the document's history, and Recentre puts it back.
  * HEADED=1 runs a visible window (real GPU, WebGPU); default is headless
- * WebGL2 on Metal ANGLE. Screenshots go to .agents/latency/view-*.png.
+ * WebGPU on Metal. Screenshots go to .agents/latency/view-*.png.
  */
 import { chromium } from 'playwright-core';
 import { mkdirSync } from 'node:fs';
@@ -22,8 +22,8 @@ const browser = await chromium.launch({
   headless: !headed,
   args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--no-sandbox', '--enable-unsafe-webgpu'],
 });
-const base = new URL(process.env.URL ?? 'http://127.0.0.1:5185/Ironfell/?demo=gallery');
-if (!headed && !base.searchParams.has('gfx')) base.searchParams.set('gfx', 'webgl2');
+const base = new URL(process.env.URL ?? 'http://127.0.0.1:5185/Ironfell/?demo');
+if (!headed && !base.searchParams.has('gfx')) base.searchParams.set('gfx', 'webgpu');
 
 // The trackers' colours (LatencyView.svelte TRACKERS) and hue windows.
 const TRACKERS = [
@@ -76,7 +76,7 @@ async function centres(png: Buffer, dpr: number, around: { x: number; y: number 
 }
 
 const runtimes = (process.env.RUNTIMES ?? 'worker,main').split(',');
-const layouts = (process.env.LAYOUTS ?? 'solo,panels').split(',');
+const layouts = (process.env.LAYOUTS ?? 'solo,panels,full').split(',');
 const dpr = Number(process.env.DPR ?? 2);
 let failures = 0;
 decoder = await (await browser.newContext()).newPage();
@@ -113,8 +113,12 @@ try {
 
       // Drag 150 px right and hold still: the square follows, all concentric.
       await page.mouse.down();
+      await page.waitForTimeout(150);
+      const resolved = () => page.evaluate(() => (window as any).__iron.protocolState().resolvedVersion);
+      const beforeDrag = await resolved();
       for (let i = 1; i <= 15; i++) { await page.mouse.move(centre.x + i * 10, centre.y); await page.waitForTimeout(16); }
       await page.waitForTimeout(400);
+      assert.equal(await resolved(), beforeDrag, 'session drag leaves resolved document values alone');
       const held = { x: centre.x + 150, y: centre.y };
       c = await centres(await page.screenshot({ path: `${out}/view-${runtime}-${layout}-held.png` }), dpr, held);
       for (const t of drawn) assert.ok(Math.hypot(c[t.key].x - held.x, c[t.key].y - held.y) <= 1.5, `${label}: ${t.key} centred while held: ${JSON.stringify(c[t.key])}`);
@@ -129,6 +133,15 @@ try {
       await page.waitForTimeout(400);
       c = await centres(await page.screenshot(), dpr, centre);
       assert.ok(Math.hypot(c.square.x - centre.x, c.square.y - centre.y) <= 1.5, `${label}: recentred square ${JSON.stringify(c.square)}`);
+      if (layout === 'full' && !base.searchParams.get('demo')) {
+        // The tour reads a value on a hidden page. Authored changes still
+        // reach the rendered text even though this session drag did not.
+        const value = page.locator('.nb-value').filter({ hasText: /^2\.27$/ });
+        await value.waitFor();
+        const result = await page.evaluate(() => (window as any).__iron.edit('<edit><set id="#6F" value="3.12"/></edit>'));
+        assert.ok(result.ok);
+        await page.locator('.nb-value').filter({ hasText: /^3\.12$/ }).waitFor();
+      }
       const alerts = await page.locator('[data-latency-view] [role=alert]').allInnerTexts();
       assert.deepEqual(alerts, [], `${label}: no error shown`);
       assert.deepEqual(errors, [], `${label}: page errors`);
@@ -150,7 +163,7 @@ try {
     page.on('pageerror', (e) => errors.push(String(e)));
     try {
       await page.goto(base.toString());
-      await page.waitForFunction(() => !!(window as any).__iron?.selection, {}, { timeout: 45000 });
+      await page.waitForFunction(() => !!(window as any).__documentOpened && !!(window as any).__dock?.activePanel && !document.querySelector(".loading"), {}, { timeout: 45000 });
       await page.getByRole('button', { name: 'Open a view' }).first().click();
       const item = page.getByRole('menuitem', { name: /^Latency/ });
       if (developer) {

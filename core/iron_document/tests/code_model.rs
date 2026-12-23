@@ -595,3 +595,20 @@ fn a_drawn_solid_s_drag_writes_its_input_by_how_far_it_moves() {
     store.undo(0).unwrap().unwrap();
     assert_eq!(now(&store), 1.5, "one undo step");
 }
+
+#[test]
+fn replacing_the_model_host_retries_only_unanswered_reads() {
+    let mut store = Store::new();
+    edit(&mut store, SCENE).unwrap();
+    let first = store.advance_queries(0.).pop().unwrap();
+    store.disconnect_models();
+    assert!(store.query_tick_due());
+    let retry = store.advance_queries(0.1).pop().unwrap();
+    assert_eq!(retry.node, first.node);
+    assert!(retry.seq > first.seq);
+    assert!(retry.action.is_none());
+    assert!(!store.resolve_query(first.node, first.seq, Ok(Value::Number(1.))));
+    assert!(store.resolve_query(retry.node, retry.seq, Ok(Value::Number(2.))));
+    store.disconnect_models();
+    assert!(store.advance_queries(0.2).is_empty());
+}

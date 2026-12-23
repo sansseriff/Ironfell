@@ -9,6 +9,7 @@
  *
  * Generic 2D/3D primitives only: nothing here knows any domain.
  */
+import { arrow, lathe, tube, tubeColors } from './revolve';
 import { measureText } from './text-measure';
 
 export type DragTarget = { input: string; key?: string; field?: string };
@@ -129,6 +130,10 @@ const make = <K extends SceneItem['kind']>(kind: K): Make<K> => (p) => ({ kind, 
 
 /** The helpers a program gets as its second argument. */
 export const ui = {
+  arrow, lathe, tube, tubeColors,
+  /** Each copy remains a scene item with its own key, material and drag. */
+  copies: (geometry: Geometry, items: Omit<Extract<SceneItem, { kind: 'mesh3d' }>, 'kind'|'shape'|'geometry'>[]) =>
+    items.map(item => ({ ...item, kind: 'mesh3d' as const, shape: 'indexed' as const, geometry })),
   group: make('group'), rect: make('rect'), circle: make('circle'), ellipse: make('ellipse'), line: make('line'),
   points: make('points'), polyline: make('polyline'), path: make('path'), text: make('text'), mesh3d: make('mesh3d'), raster: make('raster'), polyline3: make('polyline3'),
   /** A drag target: entry `key`'s `field` in the overrides input named `input`. */

@@ -54,6 +54,7 @@ impl Solids {
     ) -> (Vec<Solid>, BTreeMap<NodeId, String>) {
         let tree = doc.tree();
         let mut old = std::mem::take(&mut self.models);
+        let mut copies = crate::solids::Copies::default();
         let (mut out, mut missing) = (Vec::new(), BTreeMap::new());
         for id in tree.descendants(page) {
             let mesh = tree.live(id).is_some_and(|n| n.ty.name() == "mesh");
@@ -61,7 +62,7 @@ impl Solids {
                 continue;
             }
             let kept = old.remove(&id).or_else(|| drawn?.get(&id).cloned());
-            let model = match Model::read(doc, id, "mesh", kept, &mut self.shapes) {
+            let model = match Model::read(doc, id, "mesh", kept, &mut self.shapes, &mut copies) {
                 Ok(m) => m,
                 Err(why) => {
                     missing.insert(id, why);

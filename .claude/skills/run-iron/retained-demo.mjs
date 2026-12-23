@@ -84,6 +84,19 @@ try {
       await drag(a, z);
       const after = await value(let_);
       assert.notEqual(after, before, `${name}: the drag changes ${key}`);
+      if (name === "heatsink") {
+        const world = named("composition", "heatsink 3D");
+        const hits = await run(`return await iron.raycast('${world}', [-5,0.2,0], [1,0,0])`);
+        assert.equal(hits.length, 2, "the ghost and solid are present");
+        const cut = await value(named("let","cut",id));
+        assert.ok(Math.abs(hits[1].point[0]-cut*0.1) < 1e-5, "the filled face follows the section");
+      }
+      if (name === "cryogenic coax") {
+        const world = named("composition", "coax 3D");
+        const meshes = await run(`return (await iron.scene3d('${world}')).map(m => m.id)`);
+        for (const jacket of ["jacket", "open"])
+          assert.ok(meshes.includes(named("mesh", jacket)), "coax jacket present: " + jacket);
+      }
       console.log(name, key, before, "->", after);
       await page.keyboard.press("Meta+z");
       await page.waitForTimeout(400);

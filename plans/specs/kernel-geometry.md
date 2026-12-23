@@ -176,3 +176,43 @@ The reviewed run included 78 airflow inputs (normally 88–90) and drew
 filter, 19.3 for solar, 60.7 for coax and 59.3 for Ising. Cut collection
 was 1.3 ms/draw with 57 KiB uploaded. At 2× the boxes comparison found
 one text pixel off by 7 within tolerance. Parts, demo and smoke passed.
+
+## Shape helpers in iron_engine
+
+All helpers use the same indexed columns. Revolve a profile about local
++X with `ui.lathe({profile,segments})`. Rows give axial coordinate,
+radius and optionally the axial and radial components of the normal.
+Repeat a row with different normals for a sharp corner. Angles start at
++Y toward +Z. `ui.tube({from,to,outer,inner,steps,start,sweep,segments})`
+closes both ends and the two walls of a partial sleeve. Use the same
+options with `ui.tubeColors(options, x => [r,g,b,a])` for a separate
+linear color field. An arrow points along +X from the origin.
+`ui.copies(geometry, items)` makes keyed meshes with separate transforms,
+materials and drag targets. Shared source columns within one world read
+give the same geometry and triangle tree. The forward pass instances
+adjacent compatible copies. Separate equal arrays need not be shared.
+
+The doublet uses the lathe, the beam uses a single draggable load arrow,
+the heatsink uses twelve copies and coax uses sleeves and arrows. The
+168 stressed beam boxes still have independent identities. The coax
+cutaway reads only the cable choice. Jacket temperatures and radiation
+read the temperature series and boundary inputs. The heatsink body reads
+only pin count. Across 4, 7, 8 and 12 pins per side the separate field
+and mesh kernels returned the prior positions, normals, colors and
+indices exactly at 2 m/s. A real ray query checks the sampled face after
+section and airflow drags. The GPU tests check changed-stream uploads.
+
+On the M5, iron_engine at 2× drew 42/s for airflow with a 290 KiB
+temperature answer, zero drops and no body request. The section drew
+50.7/s, beam 43.3, rim 58, filter 42, solar 19.3, coax 60.7 and Ising
+59.3. In a separate worker trace, changing frequency reused a memoized
+jacket field (still a 79,671 byte reply). Changing the hot temperature
+or length ran that field but left the 799,139 byte cutaway asleep. Cable
+choice ran both. Both jacket meshes were present after each edit.
+
+After review the ghost retains its CPU mesh even when a synchronization
+revision changes. A test verifies identity and the demo now requires both
+jacket pieces after the drag. The final 2× iron_engine run drew 44/s for
+airflow, 50.7 for cut, 43.3 for beam, 58.7 for rim, 42.7 for filter,
+19.3 for solar, 60.7 for coax and 59.3 for Ising. All six smoke assertions,
+demo, boxes and parts passed. One text pixel differed by 7 in boxes.

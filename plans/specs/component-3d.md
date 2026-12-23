@@ -5,8 +5,7 @@ go-ahead. Replaces the proposal of 2026-11-06. The build order and checks are th
 [3D engine roadmap](../rendering/implementation/engine-3d-roadmap.md) (`TD-1`…`TD-12`);
 the reasons behind the renderer are in the [source study](../rendering/research/engine-3d.md).
 Geometry transport, sections and shape helpers belong to
-[kernel geometry](kernel-geometry.md), which this design builds on. That file is on
-`t3/demo-performance` (read at `646917fd`) until its PR merges.
+[kernel geometry](kernel-geometry.md), which this design builds on.
 
 ## 1. The goal
 

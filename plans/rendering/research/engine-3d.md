@@ -61,7 +61,7 @@ Read from `engine/panels.rs`, `engine/render3d/forward.rs`, `forward.wgsl` and
 | **Material split.** Parameters are data; only fixed state makes a new program. | Mostly true already. | Keep four pipeline axes: triangles or lines, one- or two-sided, opaque or blended, mirrored or not. | A material compiler and package format. |
 | **Directional shadows.** `ShadowMap.cpp` fits the map to the camera's view. Its stable mode uses a fixed sphere and snaps to texels so edges do not crawl. | None. | Fit the map to **the page's own bounds**. Iron's scenes are objects, not landscapes. Then orbiting never touches the shadow map, two cameras share it, and it needs no cascades. Take its normal-offset bias. | Cascades, light-space warping, blurred maps. |
 | **Environment light.** `IndirectLight.h`: nine diffuse coefficients plus a cube map blurred per roughness. | A constant 8% of base colour. | Both. Compute one built-in studio environment at start-up. No download. | Local probes. |
-| **Tone mapping.** `ToneMapper.h` offers Khronos PBR Neutral; `ColorGrading.cpp` applies it from a lookup texture in a later pass. | `x/(1+x)` in the fragment shader. | [PBR Neutral](https://github.com/KhronosGroup/ToneMapping/blob/main/PBR_Neutral/README.md), in the fragment shader. It is about ten lines and is designed to return the authored base colour under even white light. | The extra full-screen pass and grading controls. |
+| **Tone mapping.** `ToneMapper.h` offers Khronos PBR Neutral; `ColorGrading.cpp` applies it from a lookup texture in a later pass. | `x/(1+x)` in the fragment shader. | No curve by default (`TD-6a`), and Blender's AgX as a page setting (`TD-7`), at the user's request. Filament has a short version with Blender's matrices. | The extra full-screen pass and grading controls. |
 | **Many lights.** `Froxelizer.cpp` assigns lights to view cells. | Two. | A plain list of up to eight. | Light grids, until a page needs more. |
 | **Frame graph.** `fg/FrameGraph.cpp` drops passes nobody reads and shares temporary textures. | A fixed order, written by hand. | One rule: a pass runs only if its key changed and something reads its result. | The graph itself. Iron 3D will have three passes: shadow, opaque, blended. |
 
@@ -126,4 +126,4 @@ Aardvark.Rendering `6b3a2eba`: `Aardvark.SceneGraph/Core/Core.fs`,
 `src/Culler.cpp`, `src/ShadowMap.cpp`, `src/RenderPass.h`, `src/fg/FrameGraph.cpp`,
 `include/filament/{IndirectLight,ToneMapper,LightManager}.h`. Both are Apache 2.0; they
 were read, not copied. Also `bevy_picking`, `bevy_light`, `bevy_pbr` and `bevy_solari`
-0.20.0 (MIT or Apache 2.0) and Aardvark's `HighLevelSceneGraph/Picking.fs`. PBR Neutral has its own notice to check before its code is used.
+0.20.0 (MIT or Apache 2.0) and Aardvark's `HighLevelSceneGraph/Picking.fs`. Blender's AgX tables and Filament's AgX code have notices to check before either is used.

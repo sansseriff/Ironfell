@@ -5,41 +5,34 @@ mod display_link;
 mod drag_trace;
 mod frame_budget;
 mod gpu_timing;
-mod latency_probe;
-mod motion_3d;
 mod native_input;
 mod native_surface;
 mod pacing;
 mod present_feedback;
-mod simulation_probe;
 mod vsync_clock;
-use bevy::{app::PluginsState, prelude::*, window::*};
+use iron_engine::Editor;
 use bridge::{Bridge, Request};
 use serde_json::{Value, json};
 use std::{cell::RefCell, sync::Arc};
 use tauri::{Manager, RunEvent, ipc::Channel};
 thread_local! {static HOST:RefCell<Option<Host>>=const{RefCell::new(None)};}
 struct Host {
-    app: ironfell::WorkerApp,
+    app: Editor,
     native: tauri::WebviewWindow,
     bridge: Arc<Bridge>,
     driver: display_link::DisplayDriver,
     frames: u64,
-    rendered_frames: u64,
-    session_opened: bool,
-    /// Frames the current session has rendered with its views open, until
-    /// the surface is shown (`SURFACE_SHOW_FRAMES`); None once it is shown.
-    surface_pending: Option<u32>,
-    trace: Option<simulation_probe::Trace>,
+    size: [u32; 2],
+    shown: bool,
+    active: bool,
+    last_time: f64,
     surface: native_surface::NativeSurface,
     input: Option<native_input::NativeInput>,
     last_native_sample: Option<std::time::Instant>,
     native_samples: u64,
     native_input_age_ms: f64,
-    deferred_release: Option<Request>,
     pacing: pacing::Pacer,
     present: Option<present_feedback::PresentFeedback>,
-    layer_probe: Option<latency_probe::Probe>,
 }
 impl Host {
     fn new(
@@ -47,63 +40,33 @@ impl Host {
         bridge: Arc<Bridge>,
         webview: *mut std::ffi::c_void,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        let (surface, raw) = unsafe { native_surface::NativeSurface::new(&native, webview) }?;
+        let instance = wgpu::Instance::default();
+        let (surface, target) = unsafe { native_surface::NativeSurface::new(&instance, webview) }?;
         let (width, height) = surface.sync();
-        let mut variant = if std::env::var_os("IRON_NATIVE_SIMULATION").is_some()
-            || std::env::var_os("IRON_NATIVE_ALWAYS_RENDER").is_some()
-        {
-            ironfell::VARIANT_ALWAYS_RENDER
-        } else {
-            0
-        };
-        match pacing::render_mode().as_str() {
-            "sync" => variant |= ironfell::VARIANT_SYNC_RENDER,
-            "pipelined" => {}
-            mode => return Err(format!("unknown IRON_NATIVE_RENDER_MODE: {mode}").into()),
-        }
-        let present = match std::env::var("IRON_NATIVE_PRESENT_MODE").as_deref() {
-            Ok("immediate") => PresentMode::AutoNoVsync,
-            _ => PresentMode::AutoVsync,
-        };
-        let mut app = ironfell::init_app(variant, |app| {
-            let entity = ironfell::surface::spawn_external_window(app, raw, width, height, present);
-            // Use Bevy's usual allowance: a one-frame cap starves Metal's drawable
-            // pool and can stall extraction. Keep an explicit comparison control.
-            let latency = std::env::var("IRON_NATIVE_FRAME_LATENCY")
-                .ok()
-                .and_then(|v| v.parse::<u32>().ok())
-                .unwrap_or(2)
-                .clamp(1, 3);
-            app.world_mut()
-                .get_mut::<Window>(entity)
-                .unwrap()
-                .desired_maximum_frame_latency = std::num::NonZeroU32::new(latency);
-            entity
-        });
-        if app.plugins_state() != PluginsState::Ready {
-            return Err("native engine plugins not ready".into());
-        }
-        let layer_probe = latency_probe::Probe::install(&mut app);
-        let trace = simulation_probe::install(&mut app);
+        let size = [width, height];
+        let events = bridge.clone();
+        let assets = native.app_handle().asset_resolver();
+        let app = pollster::block_on(Editor::on_surface(
+            instance, target, size, native.scale_factor()?, move |event| {
+                if event["ty"] == "fonts" {
+                    for font in event["fonts"].as_array().into_iter().flatten() {
+                        if let Some(file) = font["file"].as_str()
+                            && let Some(asset) = assets.get(format!("fonts/{file}"))
+                        {
+                            iron_text::engine().register(asset.bytes);
+                        }
+                    }
+                } else {
+                    events.send(event);
+                }
+            },
+        ))?;
         drag_trace::install();
-        let pacing = pacing::install(&mut app);
-        motion_3d::install(&mut app);
-        app.finish();
-        app.cleanup();
-        if let Some(info) = app
-            .world()
-            .get_resource::<bevy::render::renderer::RenderAdapterInfo>()
-        {
-            let device = app
-                .world()
-                .resource::<bevy::render::renderer::RenderDevice>();
-            println!(
-                "IRON_NATIVE_GPU {}",
-                json!({"adapter":info.name,"backend":format!("{:?}",info.backend),"features":format!("{:?}",device.features()),"limits":format!("{:?}",device.limits())})
-            );
-        }
+        let pacing = pacing::install();
         let driver = display_link::DisplayDriver::for_view(surface.view(), pacing.clone())?;
-        let input = if std::env::var_os("IRON_NATIVE_JS_POINTER").is_some() {
+        let input = if std::env::var_os("IRON_NATIVE_JS_POINTER").is_some()
+            || std::env::var_os("IRON_NATIVE_CURSOR_TEST").is_some()
+        {
             None
         } else {
             Some(native_input::NativeInput::new(surface.view())?)
@@ -115,48 +78,35 @@ impl Host {
             bridge,
             driver,
             frames: 0,
-            rendered_frames: 0,
-            session_opened: false,
-            surface_pending: None,
-            trace,
+            size,
+            shown: false,
+            active: false,
+            last_time: 0.,
             surface,
             input,
             last_native_sample: None,
             native_samples: 0,
             native_input_age_ms: 0.0,
-            deferred_release: None,
             pacing,
             present,
-            layer_probe,
         })
     }
     fn prepare_session(&mut self) {
         if self.bridge.prepare(self.input.is_some()) {
-            ironfell::engine_api::reset_host_session(&mut self.app);
-            self.deferred_release = None;
-            self.session_opened = true;
-            // Every session starts hidden: the surface still holds the last
-            // session's picture until this one's views have drawn.
+            self.app.reset_session();
+            self.active = true;
+            self.shown = false;
             self.surface.set_shown(false);
-            self.surface_pending = Some(0);
         }
     }
-    /// The page that held the session is gone (the webview is loading another
-    /// page, or the page closed its session). The engine outlives pages, so
-    /// take its views and its picture off screen and stop the frame loop,
-    /// instead of leaving the document showing, and animating, under a page
-    /// that cannot see it. The next session's `prepare_session` starts over.
     fn end_session(&mut self) {
-        ironfell::engine_api::reset_host_session(&mut self.app);
-        self.deferred_release = None;
-        self.session_opened = false;
-        self.surface_pending = None;
+        self.active = false;
         self.surface.set_shown(false);
         self.driver.pause();
     }
     fn wake(&mut self) {
         self.prepare_session();
-        self.driver.wake();
+        if self.active { self.driver.wake(); }
     }
     fn resize(&mut self, width: u32, height: u32) {
         if width == 0 || height == 0 {
@@ -170,25 +120,12 @@ impl Host {
         if width == 0 || height == 0 {
             return false;
         }
-        let entity = self.app.window;
-        let window = self.app.world().get::<Window>(entity).unwrap();
-        if window.physical_size() != UVec2::new(width, height) {
-            println!(
-                "IRON_SURFACE_RESIZE {:?} -> {:?}",
-                window.physical_size(),
-                (width, height)
-            );
-            self.app
-                .world_mut()
-                .get_mut::<Window>(entity)
-                .unwrap()
-                .resolution
-                .set(width as f32, height as f32);
-            self.app.world_mut().write_message(WindowResized {
-                window: entity,
-                width: width as f32,
-                height: height as f32,
-            });
+        if self.size != [width, height] {
+            if std::env::var_os("IRON_NATIVE_RESIZE_TEST").is_some() {
+                println!("IRON_SURFACE_RESIZE {width} {height}");
+            }
+            self.size = [width, height];
+            self.app.resize(self.size);
         }
         true
     }
@@ -201,7 +138,10 @@ impl Host {
         if !self.sync_surface() {
             return;
         }
-        let mut native_moved = false;
+        self.prepare_session();
+        if !self.active { return; }
+        drag_trace::begin_tick(start);
+        let mut motion = None;
         let mut input_age = None;
         let mut input_received = None;
         if self.input.is_some() {
@@ -215,170 +155,76 @@ impl Host {
                         objc2_quartz_core::CACurrentMediaTime()
                             - sample.received.elapsed().as_secs_f64(),
                     );
-                }
-                let (x, y) = self.surface.pointer(sample.point);
-                let physical = self.app.to_physical_size(x, y);
-                if self.app.world().resource::<ironfell::PointerState>().screen != physical {
-                    native_moved = true;
-                    ironfell::engine_api::mouse_move(&mut self.app, x, y);
-                    ironfell::engine_api::set_modifiers(&mut self.app, sample.modifiers);
+                    let (x, y) = self.surface.pointer(sample.point);
+                    self.app.message(Request::Modifiers { m: sample.modifiers });
+                    motion = Some((x, y));
                 }
             }
         }
-        self.prepare_session();
-        let opened = std::mem::take(&mut self.session_opened);
-        drag_trace::begin_tick(start);
         for _ in 0..256 {
-            let deferred = self.deferred_release.is_some();
-            let Some(request) = self.deferred_release.take().or_else(|| self.bridge.pop()) else {
-                break;
-            };
+            let Some(request) = self.bridge.pop() else { break };
             // The resize self-test counts how often view positions arrive.
             if matches!(request, Request::SetPanelViewport { .. }) && std::env::var_os("IRON_NATIVE_RESIZE_TEST").is_some() {
                 println!("IRON_PANEL_VIEWPORT");
             }
-            // Native motion and HTML button ownership arrive independently. Let
-            // tools preview the final held pose before committing a release. A
-            // short gesture can otherwise collapse to a click between ticks.
-            if native_moved
-                && !deferred
-                && matches!(
-                    request,
-                    Request::LeftBtUp | Request::MiddleBt { down: false }
-                )
-            {
-                self.deferred_release = Some(request);
-                break;
+            if let Request::Resize { dpr } = request {
+                self.app.set_scale_factor(dpr as f64);
+                continue;
             }
             if matches!(request, Request::ProbeStats) {
-                let render_thread = self
-                    .app
-                    .world()
-                    .contains_resource::<bevy::render::pipelined_rendering::RenderAppChannels>(
-                );
-                let size = self
-                    .app
-                    .world()
-                    .get::<Window>(self.app.window)
-                    .unwrap()
-                    .physical_size();
                 self.bridge.send(json!({"ty":"probeStats","stats":{
-                    "frames":self.frames,
-                    "renderThreadEnabled":render_thread,
+                    "frames":self.frames, "renderThreadEnabled":false,
                     "requestedRenderMode":pacing::render_mode(),
-                    "pacing":self.pacing.mode(),
-                    "backend":"native",
+                    "pacing":self.pacing.mode(), "backend":"Metal", "engine":"iron_engine",
                     "pointerSource":if self.input.is_some(){"native"}else{"webview"},
                     "nativePointerSamples":self.native_samples,
                     "nativeInputAgeMs":self.native_input_age_ms,
-                    "physicalSize":[size.x,size.y],
-                    "renderedFrames":self.rendered_frames,
-                    "simulation":self.trace.as_ref().map(|t|t.snapshot())
+                    "physicalSize":self.size,
+                    "renderedFrames":self.app.presents()
                 }}));
                 continue;
             }
+            // A press carries its own coordinates. Apply the newest AppKit
+            // motion while held even if both edges arrive in the same tick.
+            if matches!(request, Request::LeftBtUp | Request::MiddleBt { .. })
+                && let Some((x, y)) = motion.take()
+            {
+                self.app.motion(x, y);
+            }
             drag_trace::popped();
             let traced = drag_trace::answer_of(&request);
-            let (answer, edge) = bridge::dispatch(&mut self.app, request);
-            drag_trace::answered(traced, answer.as_ref());
-            if let Some(answer) = answer {
-                self.bridge.send(answer);
-            }
-            // Preserve button/key transitions across engine frames, including when
-            // the webview delivers several events in a single IPC batch.
-            if edge {
-                break;
-            }
+            let reply = self.app.message(request);
+            drag_trace::answered(traced, Some(&reply));
+            if !reply.is_null() { self.bridge.send(reply); }
         }
-        if let Some(probe) = &mut self.layer_probe {
-            probe.before_frame(&mut self.app, &self.surface);
+        if let Some((x, y)) = motion {
+            self.app.motion(x, y);
         }
-        self.pacing.begin(
-            &mut self.app,
-            self.frames + 1,
-            timing,
-            start,
-            input_received,
-        );
+        self.pacing.begin(timing, start);
         self.pacing.set_frame_clock(&mut self.app, timing);
-        self.app.frame();
+        let before = self.app.presents();
+        if self.app.restless() {
+            self.app.tick();
+        }
+        let rendered = self.app.presents() != before;
         if let Some(present) = &mut self.present {
-            let step = self.app.world().resource::<Time>().delta_secs_f64();
+            let step = if self.last_time == 0. { 0. } else { start - self.last_time };
+            self.last_time = start;
             let results =
                 present.after_frame(start, self.pacing.planned_vsync(timing), step, self.pacing.engaged());
             self.pacing.observe_frames(&results);
             drag_trace::presented(&results);
             present.note_margin(self.pacing.margin_ms());
         }
-        // adaptive pacing: low latency while dragging. Left button held over the
-        // canvas (before any movement, so draining the queue doesn't show) or any
-        // document gesture, whatever tool or context runs it.
-        let dragging = self.app.world().resource::<ironfell::PointerState>().buttons.left
-            || self
-                .app
-                .world()
-                .resource::<ironfell::document_bridge::DocumentStore>()
-                .0
-                .active_gesture()
-                .is_some();
+        let dragging = self.app.dragging();
         self.pacing.set_engaged(dragging);
-        drag_trace::end_tick(self.app.rendered_last_frame(), dragging);
+        drag_trace::end_tick(rendered, dragging);
         self.frames += 1;
-        if self.frames == 30 {
+        if rendered && !self.shown && self.app.has_views() {
+            self.shown = true;
+            self.surface.set_shown(true);
+            self.bridge.send(json!({"ty":"surfaceShown"}));
             println!("IRON_NATIVE_PRESENTATION {}", self.surface.presentation());
-        }
-        if self.app.rendered_last_frame() {
-            self.rendered_frames += 1;
-            // Rendering is pipelined: the first frame submitted with the
-            // page's views may not be on screen yet, so show after the second.
-            if let Some(drawn) = self.surface_pending
-                && ironfell::engine_api::panel_count(&self.app) > 0
-            {
-                if drawn + 1 >= SURFACE_SHOW_FRAMES {
-                    self.surface_pending = None;
-                    self.surface.set_shown(true);
-                    self.bridge.send(json!({"ty":"surfaceShown"}));
-                } else {
-                    self.surface_pending = Some(drawn + 1);
-                }
-            }
-        }
-        if opened {
-            let version = self
-                .app
-                .world()
-                .resource::<ironfell::document_bridge::DocumentStore>()
-                .0
-                .authored()
-                .version()
-                .0 as u32;
-            self.bridge
-                .send(json!({"ty":"documentChanged","version":version}));
-        }
-        for event in self
-            .app
-            .world()
-            .resource::<ironfell::host_events::HostEvents>()
-            .drain()
-        {
-            // Font files ship inside the bundled frontend (`public/fonts`),
-            // so the native host reads them in place of the web's fetch
-            // (plans/specs/text.md §4). Installed fonts need no file at all.
-            if let ironfell::host_events::EngineEvent::Fonts { fonts } = &event {
-                use tauri::Manager;
-                let resolver = self.native.app_handle().asset_resolver();
-                for f in fonts {
-                    match resolver.get(format!("fonts/{}", f.file)) {
-                        Some(asset) => {
-                            iron_text::engine().register(asset.bytes);
-                        }
-                        None => eprintln!("font {} ({}) is not in the bundle", f.family, f.file),
-                    }
-                }
-                continue;
-            }
-            let value = serde_json::to_value(event).unwrap();
-            self.bridge.send(value);
         }
         self.pacing.tick(
             timing,
@@ -386,31 +232,17 @@ impl Host {
             start,
             input_received,
             input_age,
-            self.app.rendered_last_frame(),
+            rendered,
         );
-        if self.pacing.should_stop() || self.layer_probe.as_ref().is_some_and(|p|p.finished()) {
+        if self.pacing.should_stop() {
             let _ = self.native.close();
         }
     }
-    fn shutdown(mut self) {
+    fn shutdown(self) {
         self.driver.pause();
-        use bevy::{
-            ecs::schedule::MainThreadExecutor, render::pipelined_rendering::RenderAppChannels,
-            tasks::ComputeTaskPool,
-        };
-        if let Some(mut channels) = self.app.world_mut().remove_resource::<RenderAppChannels>() {
-            let executor = self.app.world().resource::<MainThreadExecutor>();
-            let render =
-                ComputeTaskPool::get().scope_with_executor(true, Some(&*executor.0), |scope| {
-                    scope.spawn(async { channels.recv().await });
-                });
-            drop(render);
-        }
         self.pacing.save();
     }
 }
-/// Frames a new session renders with its views before its surface is shown.
-const SURFACE_SHOW_FRAMES: u32 = 2;
 pub(crate) fn tick(timing: pacing::DisplayTiming) {
     HOST.with(|host| {
         if let Some(host) = host.borrow_mut().as_mut() {
@@ -489,6 +321,7 @@ fn native_test(
             serde_json::to_vec_pretty(&report).unwrap(),
         )
         .map_err(|e| e.to_string())?,
+        "phase" => println!("IRON_NATIVE_PHASE {}", report.unwrap_or_default()),
         "report" => println!("IRON_NATIVE_TEST {}", report.unwrap_or_default()),
         "resize" => window
             .set_size(tauri::PhysicalSize::new(1800, 1200))
@@ -510,8 +343,7 @@ fn native_test(
     Ok(Value::Null)
 }
 fn main() {
-    let mut expose_diagnostic = std::env::var_os("IRON_NATIVE_LAYER_PROBE").is_some()
-        || std::env::var_os("IRON_NATIVE_SELF_TEST").is_some()
+    let mut expose_diagnostic = std::env::var_os("IRON_NATIVE_SELF_TEST").is_some()
         || std::env::var_os("IRON_NATIVE_PACING_TRACE").is_some()
         || std::env::var_os("IRON_NATIVE_LATENCY").is_some();
     let bridge = Arc::new(Bridge::default());
@@ -553,6 +385,8 @@ fn main() {
                 }
                 let script = if std::env::var_os("IRON_NATIVE_COAX_FIXTURE").is_some() {
                     include_str!("../test/coax-drag.js")
+                } else if std::env::var_os("IRON_NATIVE_DEMO_TEST").is_some() {
+                    include_str!("../test/demo.js")
                 } else if std::env::var_os("IRON_NATIVE_AGENT_HOST_TEST").is_some() {
                     include_str!("../test/agent-host.js")
                 } else if std::env::var_os("IRON_NATIVE_SURFACE_TEST").is_some() {
@@ -600,9 +434,10 @@ fn main() {
                 && std::env::var_os("IRON_NATIVE_FILM").is_none()
                 && std::env::var_os("IRON_NATIVE_LATENCY").is_none()
                 && std::env::var_os("IRON_NATIVE_SURFACE_TEST").is_none()
+                && std::env::var_os("IRON_NATIVE_START_QUERY").is_none()
             {
                 let mut url = native.url()?;
-                url.query_pairs_mut().append_pair("demo", "");
+                url.query_pairs_mut().append_pair("demo", "").append_pair("layout", "default");
                 native.navigate(url)?;
             }
             // Open a page directly, for screenshots and manual checks:
@@ -618,15 +453,8 @@ fn main() {
                 let pacing = pacing::pacing_mode();
                 url.query_pairs_mut().append_pair("latencyFilm", "1")
                     .append_pair("filmLabel", &format!("Native · {render} / {pacing}"));
-                if std::env::var_os("IRON_NATIVE_LAYER_PROBE").is_some() {
-                    let view=std::env::var("IRON_NATIVE_PROBE_WEBVIEW").unwrap_or("overlay".into());
-                    url.query_pairs_mut().append_pair("layerProbe","1");
-                    native.set_title(&format!("Iron — layers · {view} · {render} / {pacing}"))?;
-                }
                 native.navigate(url)?;
-                if std::env::var_os("IRON_NATIVE_LAYER_PROBE").is_none() {
-                    native.set_title(&format!("Iron — filming · {render} / {pacing}"))?;
-                }
+                native.set_title(&format!("Iron — filming · {render} / {pacing}"))?;
             }
             // The Latency view in a fixed layout (plans/rendering/latency-view.md):
             // `IRON_NATIVE_LATENCY=solo|panels|full`, as `?latency=` on the web.
@@ -669,11 +497,6 @@ fn main() {
                     }
                 }
                 let _ = window.show();
-                // Bounded GPU-readback controls need an unoccluded drawable.
-                // Keep only these automated test windows above other apps.
-                if std::env::var_os("IRON_NATIVE_PROBE_CAPTURE_DIR").is_some() {
-                    let _ = window.set_always_on_top(true);
-                }
                 let _ = window.unminimize();
                 let _ = window.set_focus();
                 println!(

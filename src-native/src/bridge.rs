@@ -1,5 +1,5 @@
-//! Bounded control mailbox. IPC threads never borrow the ECS world.
-pub use ironfell::engine_protocol::{Request, dispatch};
+//! Bounded control mailbox. IPC threads never borrow the editor.
+pub use iron_engine::Request;
 use serde_json::{Value, json};
 use std::{collections::VecDeque, sync::Mutex};
 use tauri::ipc::Channel;

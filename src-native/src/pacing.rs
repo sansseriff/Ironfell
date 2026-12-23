@@ -1,11 +1,5 @@
 //! Native CPU scheduling and opt-in traces. No GPU completion/scanout claims.
 use crate::frame_budget::FrameBudget;
-use bevy::{
-    prelude::*,
-    render::{
-        Extract, ExtractSchedule, Render, RenderApp, RenderSystems, view::window::prepare_windows,
-    },
-};
 use objc2_quartz_core::CACurrentMediaTime;
 use serde::Serialize;
 use std::{
@@ -21,15 +15,6 @@ pub struct DisplayTiming {
     pub planned_start: f64,
 }
 
-/// Copied during extraction: IDs identify host updates even across idle frames.
-#[derive(Clone, Copy, Default, Resource)]
-struct FrameStamp {
-    frame: u64,
-    start: f64,
-    timing: DisplayTiming,
-    input_received: Option<f64>,
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Scheduling {
     /// Start work at the display callback.
@@ -40,8 +25,8 @@ enum Scheduling {
     /// makes the compositor's pickup for it (≈3–4 ms before vsync in the probe).
     LateFifo,
     /// `adaptive`: `late-fifo` while the user is dragging (left button held or a
-    /// document gesture active), `Display` otherwise. Display pacing keeps stock
-    /// Bevy's queue of finished frames, which absorbs spikes (smooth panning,
+    /// document gesture active), `Display` otherwise. Display pacing keeps
+    /// the queue of finished frames, which absorbs spikes (smooth panning,
     /// flying, animation); dragging gets the low latency. Entering a drag skips
     /// presents until the queued frames have reached the display: at mousedown
     /// nothing has moved yet, so the skipped refreshes don't show.
@@ -58,13 +43,13 @@ struct Engagement {
 /// At most this many refreshes are skipped to drain the queue when a drag starts.
 const ENGAGE_DRAIN_MAX: u32 = 3;
 
-#[derive(Clone, Resource)]
+#[derive(Clone)]
 pub struct Pacer {
     budget: Arc<Mutex<FrameBudget>>,
     trace: Option<Trace>,
     scheduling: Scheduling,
     margin: f64,
-    /// `late-fifo`: advance Bevy `Time` to each frame's planned vsync, not to when
+    /// `late-fifo`: advance the editor clock to each frame's planned vsync, not to when
     /// its update happened to start (`IRON_NATIVE_FRAME_CLOCK=wall` opts out).
     vsync_clock: bool,
     last_instant: Arc<Mutex<Option<std::time::Instant>>>,
@@ -107,12 +92,6 @@ struct Row {
     input_received: Option<f64>,
     input_age_ms: Option<f64>,
     rendered: bool,
-}
-#[derive(Resource, Default)]
-struct Stages {
-    acquire: f64,
-    acquire_wait: f64,
-    render: f64,
 }
 impl Pacer {
     pub fn mode(&self) -> &'static str {
@@ -244,7 +223,7 @@ impl Pacer {
     /// Time-based motion should move by the interval between the frames' display
     /// times. Update starts wander by the budget and timer lateness while the
     /// display interval is a fixed refresh, so wall-clock steps judder.
-    pub fn set_frame_clock(&self, app: &mut ironfell::WorkerApp, timing: DisplayTiming) {
+    pub fn set_frame_clock(&self, app: &mut iron_engine::Editor, timing: DisplayTiming) {
         if !self.vsync_clock {
             return;
         }
@@ -261,8 +240,7 @@ impl Pacer {
             instant = instant.max(previous);
         }
         *last = Some(instant);
-        app.world_mut()
-            .insert_resource(bevy::time::TimeUpdateStrategy::ManualInstant(instant));
+        app.set_frame_time(instant.duration_since(now).as_secs_f64() * 1000.);
     }
     /// The vsync this frame was planned for, when `late-fifo` planned one.
     pub fn planned_vsync(&self, timing: DisplayTiming) -> f64 {
@@ -272,14 +250,7 @@ impl Pacer {
             0.0
         }
     }
-    pub fn begin(
-        &self,
-        app: &mut ironfell::WorkerApp,
-        frame: u64,
-        timing: DisplayTiming,
-        start: f64,
-        input_received: Option<f64>,
-    ) {
+    pub fn begin(&self, timing: DisplayTiming, start: f64) {
         if self.is_late() {
             let overshoot = if timing.planned_start > timing.callback {
                 (start - timing.planned_start).max(0.0)
@@ -287,14 +258,6 @@ impl Pacer {
                 0.0
             };
             self.budget.lock().unwrap().observe_timer(overshoot);
-        }
-        if self.is_late() || self.trace.is_some() {
-            *app.world_mut().resource_mut::<FrameStamp>() = FrameStamp {
-                frame,
-                start,
-                timing,
-                input_received,
-            };
         }
     }
     pub fn tick(
@@ -306,6 +269,9 @@ impl Pacer {
         input_age_ms: Option<f64>,
         rendered: bool,
     ) {
+        if rendered && self.scheduling == Scheduling::Late {
+            self.budget.lock().unwrap().observe(start, CACurrentMediaTime());
+        }
         if let Some(trace) = &self.trace {
             trace.record(Row {
                 name: "tick",
@@ -319,23 +285,6 @@ impl Pacer {
                 input_received,
                 input_age_ms,
                 rendered,
-            });
-        }
-    }
-    fn stage(&self, name: &'static str, stamp: FrameStamp, start: f64, end: f64) {
-        if let Some(trace) = &self.trace {
-            trace.record(Row {
-                name,
-                start,
-                end,
-                frame: stamp.frame,
-                callback: stamp.timing.callback,
-                planned_start: stamp.timing.planned_start,
-                target: stamp.timing.target,
-                timestamp: stamp.timing.timestamp,
-                input_received: stamp.input_received,
-                input_age_ms: None,
-                rendered: true,
             });
         }
     }
@@ -355,8 +304,8 @@ impl Pacer {
             "requestedSeconds":d.seconds,
             "pacing":self.mode(),"marginMs":self.margin * 1000.0,
             "renderMode":render_mode(),
-            "presentMode":std::env::var("IRON_NATIVE_PRESENT_MODE").unwrap_or("fifo".into()),
-            "frameLatency":std::env::var("IRON_NATIVE_FRAME_LATENCY").unwrap_or("2".into())});
+            "presentMode":"fifo",
+            "frameLatency":"2"});
         match std::fs::write(&d.path, serde_json::to_vec(&value).unwrap()) {
             Ok(()) => println!("IRON_NATIVE_PACING {} {} rows", d.path, d.rows.len()),
             Err(e) => eprintln!("could not save pacing trace: {e}"),
@@ -372,52 +321,10 @@ impl Trace {
         data.rows.push_back(row);
     }
 }
-fn extract_stamp(mut stamp: ResMut<FrameStamp>, source: Extract<Res<FrameStamp>>) {
-    *stamp = **source;
-}
-fn acquire_start(mut stages: ResMut<Stages>) {
-    stages.acquire = CACurrentMediaTime();
-}
-fn acquire_end(mut stages: ResMut<Stages>, stamp: Res<FrameStamp>, pacer: Res<Pacer>) {
-    let end = CACurrentMediaTime();
-    stages.acquire_wait = end - stages.acquire;
-    pacer.stage("acquire", *stamp, stages.acquire, end);
-}
-fn render_start(mut stages: ResMut<Stages>) {
-    stages.render = CACurrentMediaTime();
-}
-fn render_end(stages: Res<Stages>, stamp: Res<FrameStamp>, pacer: Res<Pacer>, queue: Res<bevy::render::renderer::RenderQueue>) {
-    let end = CACurrentMediaTime();
-    // Queue backpressure is time we want to spend receiving input instead of
-    // blocking in nextDrawable. It is not CPU work to reserve before the target.
-    // Keep it in traces, but exclude it from the CPU budget prediction.
-    // late-fifo budgets to GPU completion from display feedback instead.
-    if pacer.is_late() && !pacer.is_late_fifo() {
-        pacer
-            .budget
-            .lock()
-            .unwrap()
-            .observe(stamp.start + stages.acquire_wait, end);
-    }
-    pacer.stage("render_submit", *stamp, stages.render, end);
-    if pacer.trace.is_some() && std::env::var_os("IRON_NATIVE_GPU_DONE_TRACE").is_some() {
-        let pacer=pacer.clone(); let stamp=*stamp;
-        // Callback receipt is an upper bound on completion of prior queue work,
-        // including polling delay. It is neither a GPU timestamp nor scanout.
-        queue.on_submitted_work_done(move || {
-            pacer.stage("gpu_done_callback", stamp, end, CACurrentMediaTime());
-        });
-    }
-}
-
-/// The native frame mode unless the environment says otherwise: sync
-/// rendering with adaptive pacing (late-fifo while dragging, display pacing
-/// otherwise) and two frames in flight. `IRON_NATIVE_RENDER_MODE`,
-/// `IRON_NATIVE_PACING` and `IRON_NATIVE_FRAME_LATENCY` override each part.
-pub fn render_mode() -> String { std::env::var("IRON_NATIVE_RENDER_MODE").unwrap_or_else(|_| "sync".into()) }
+pub fn render_mode() -> &'static str { "sync" }
 pub fn pacing_mode() -> String { std::env::var("IRON_NATIVE_PACING").unwrap_or_else(|_| "adaptive".into()) }
 
-pub fn install(app: &mut ironfell::WorkerApp) -> Pacer {
+pub fn install() -> Pacer {
     let scheduling = match pacing_mode().as_str() {
         "late" => Scheduling::Late,
         "late-fifo" => Scheduling::LateFifo,
@@ -477,32 +384,5 @@ pub fn install(app: &mut ironfell::WorkerApp) -> Pacer {
         serde_json::json!({"pacing":pacer.mode(),"frameClock":if pacer.vsync_clock {"vsync"} else {"wall"},"gpuBudget":pacer.gpu_budget,
         "marginMs":margin,"renderMode":render_mode()})
     );
-    if pacer.is_late() || pacer.trace.is_some() {
-        app.init_resource::<FrameStamp>();
-        let render = app
-            .get_sub_app_mut(RenderApp)
-            .expect("install before finalization");
-        render.insert_resource(pacer.clone());
-        render.init_resource::<FrameStamp>();
-        render.init_resource::<Stages>();
-        render.add_systems(ExtractSchedule, extract_stamp);
-        render.add_systems(
-            Render,
-            (
-                acquire_start
-                    .before(prepare_windows)
-                    .in_set(RenderSystems::PrepareViews),
-                acquire_end
-                    .after(prepare_windows)
-                    .in_set(RenderSystems::PrepareViews),
-                render_start
-                    .before(RenderSystems::Render)
-                    .after(RenderSystems::Prepare),
-                render_end
-                    .after(RenderSystems::Render)
-                    .before(RenderSystems::Cleanup),
-            ),
-        );
-    }
     pacer
 }

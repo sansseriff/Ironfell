@@ -4199,19 +4199,19 @@ version = "0.0.1"
 dependencies = [
  "bevy",
  "block2 0.6.2",
- "iron_document",
+ "iron_engine",
  "iron_text",
- "ironfell",
  "objc2 0.6.4",
  "objc2-app-kit 0.3.2",
  "objc2-core-video",
  "objc2-foundation 0.3.2",
  "objc2-quartz-core 0.3.2",
- "raw-window-handle",
+ "pollster",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
+ "wgpu 30.0.1",
 ]
 
 [[package]]

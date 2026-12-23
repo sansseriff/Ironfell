@@ -5,6 +5,12 @@ use glam::{DAffine3, DVec3, Vec3, Vec4};
 use iron_document::{NodeId, Store, Value};
 use std::{cell::OnceCell, collections::HashMap, rc::Rc};
 
+const MIN_INDEXED_POSITIONS: usize = 9;
+const MAX_INDEXED_POSITIONS: usize = 3_000_000;
+const MIN_INDEXED_INDICES: usize = 3;
+const MAX_INDEXED_INDICES: usize = 6_000_000;
+const INDEXED_NAME: &'static str = "indexed";
+
 /// A geometry and, once something asks, a tree over its triangles. Primitives
 /// share one.
 #[derive(Clone)]
@@ -68,7 +74,7 @@ impl Model {
             named.as_ref().and_then(|v| v.as_str()).unwrap_or("torus").to_owned()
         };
         let data = match asset.as_str() {
-            "indexed" => get(doc, id, "mesh.geometry"),
+            INDEXED_NAME => get(doc, id, "mesh.geometry"),
             "line3" => get(doc, id, "line3.points"),
             "image" => Some(plane(doc, id)?),
             _ => get(doc, id, "mesh.geometry").filter(|v| v.field("clip").is_some()),
@@ -88,7 +94,7 @@ impl Model {
                 hash.ok_or_else(|| format!("{id}.mesh.image is not a valid image asset"))
             })
             .transpose()?;
-        let key = data.as_ref().filter(|v| asset == "indexed" && v.field("clip").is_none() && v.field("surface").is_none()).and_then(Copies::key);
+        let key = data.as_ref().filter(|v| asset == INDEXED_NAME && v.field("clip").is_none() && v.field("surface").is_none()).and_then(Copies::key);
         if let Some(shape) = key.and_then(|k| copies.0.get(&k)) {
             return Ok(Self { asset, data, photo, shape: shape.clone() });
         }
@@ -98,7 +104,7 @@ impl Model {
         }
         let surface = |v: &Value| v.field("surface").unwrap_or(v).clone();
         let shape = match asset.as_str() {
-            "indexed" => {
+            INDEXED_NAME => {
                 let after = surface(data.as_ref().ok_or_else(|| format!("{id}: missing mesh.geometry"))?);
                 let previous = old.as_ref().filter(|m| m.asset == asset);
                 let before = previous.and_then(|m| m.data.as_ref()).map(surface);
@@ -222,11 +228,11 @@ pub fn indexed(value: &Value) -> Result<Geometry, String> {
         false => Err(format!("geometry.{name} contains non-finite f32 values")),
     };
     let positions = need("positions")?;
-    if !(9..=3_000_000).contains(&positions.len()) || positions.len() % 3 != 0 {
+    if !(MIN_INDEXED_POSITIONS..=MAX_INDEXED_POSITIONS).contains(&positions.len()) || positions.len() % 3 != 0 {
         return Err(size("positions", positions.len()));
     }
     let raw = need("indices")?;
-    if !(3..=6_000_000).contains(&raw.len()) || raw.len() % 3 != 0 {
+    if !(MIN_INDEXED_INDICES..=MAX_INDEXED_INDICES).contains(&raw.len()) || raw.len() % 3 != 0 {
         return Err(size("indices", raw.len()));
     }
     let count = positions.len() / 3;

@@ -78,7 +78,7 @@ describe('tx.preview', () => {
 });
 
 // The real loader imports the built engine by `?url`; previews here fetch through the stub below.
-mock.module('../src-ui/runtime/variant_policy', () => ({ variantFlagsFromUrl: () => 0 }));
+mock.module('iron-wasm/ironfell_bg.wasm?url', () => ({ default: 'test.wasm' }));
 const EMPTY_WASM = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
 const wasmResponse = () => new Response(EMPTY_WASM, { headers: { 'content-type': 'application/wasm' } });
 const REQUEST: PreviewRequest = { intents: '[]', composition: '#1' };
@@ -153,7 +153,10 @@ function makeSettledWorker(onSettled: (ask: number, args: unknown[]) => unknown)
 
 describe('preview runtime', () => {
   const real = { fetch: globalThis.fetch, Worker: globalThis.Worker, OffscreenCanvas: globalThis.OffscreenCanvas };
-  beforeEach(() => {
+  beforeEach(async () => {
+    const { forgetWasm, prefetchWasm } = await import('../src-ui/runtime/wasm_loader');
+    globalThis.fetch = (async () => wasmResponse()) as unknown as typeof fetch;
+    forgetWasm(prefetchWasm());
     SilentWorker.made = [];
     globalThis.Worker = SilentWorker as unknown as typeof Worker;
     // No engine to fetch unless a test says otherwise.
@@ -165,8 +168,7 @@ describe('preview runtime', () => {
     globalThis.Worker = ClockWorker as unknown as typeof Worker;
     globalThis.OffscreenCanvas = class {} as unknown as typeof OffscreenCanvas;
     globalThis.fetch = (async () => wasmResponse()) as unknown as typeof fetch;
-    // Another backend than the other tests', whose engines never compile: this one's module is kept.
-    const r = await runPreview(saved(5), 'webgpu', REQUEST, 2_000);
+    const r = await runPreview(saved(5), REQUEST, 2_000);
     expect(r).toMatchObject({ ok: true, version: 5, image: { mediaType: 'image/png', data: PNG } });
     const worker = SilentWorker.made[0] as ClockWorker;
     // The first ask is at seq 5; the third publishes 6, the first request made after it.
@@ -185,7 +187,7 @@ describe('preview runtime', () => {
     globalThis.Worker = DerivedWorker as unknown as typeof Worker;
     globalThis.OffscreenCanvas = class {} as unknown as typeof OffscreenCanvas;
     globalThis.fetch = (async () => wasmResponse()) as unknown as typeof fetch;
-    const r = await runPreview(saved(9), 'webgpu', REQUEST, 2_000);
+    const r = await runPreview(saved(9), REQUEST, 2_000);
     expect(r).toMatchObject({ ok: true, version: 9, image: { mediaType: 'image/png', data: PNG } });
     const worker = SilentWorker.made[0] as InstanceType<typeof DerivedWorker>;
     expect(worker.settledAsks).toBe(3);
@@ -199,7 +201,7 @@ describe('preview runtime', () => {
     globalThis.Worker = EmptyModelsWorker as unknown as typeof Worker;
     globalThis.OffscreenCanvas = class {} as unknown as typeof OffscreenCanvas;
     globalThis.fetch = (async () => wasmResponse()) as unknown as typeof fetch;
-    const r = await runPreview(saved(10), 'webgpu', REQUEST, 2_000);
+    const r = await runPreview(saved(10), REQUEST, 2_000);
     expect(r).toMatchObject({ ok: true, version: 10, image: { mediaType: 'image/png', data: PNG } });
     const worker = SilentWorker.made[0] as InstanceType<typeof EmptyModelsWorker>;
     expect(worker.settledAsks).toBe(1);
@@ -232,8 +234,8 @@ describe('preview runtime', () => {
       return `{"schema": 40, "version": ${name === 'a' ? 5 : 6}}`;
     };
     // No engine can be fetched, so each ends in an error answer after its snapshot.
-    const a = runPreview(snapshot('a', held), 'webgl2', { intents: '[]', composition: '#1' });
-    const b = runPreview(snapshot('b'), 'webgl2', { intents: '[]', composition: '#1' });
+    const a = runPreview(snapshot('a', held), { intents: '[]', composition: '#1' });
+    const b = runPreview(snapshot('b'), { intents: '[]', composition: '#1' });
     await new Promise((r) => setTimeout(r, 10));
     expect(order).toEqual(['a start']);
     release();
@@ -245,8 +247,8 @@ describe('preview runtime', () => {
   });
 
   test('a snapshot that never comes ends at the deadline, and the next preview still runs', async () => {
-    const stalled = runPreview(() => new Promise<string>(() => {}), 'webgl2', REQUEST, 20);
-    const next = runPreview(saved(6), 'webgl2', REQUEST, 20);
+    const stalled = runPreview(() => new Promise<string>(() => {}), REQUEST, 20);
+    const next = runPreview(saved(6), REQUEST, 20);
     const r = await stalled;
     expect(r.ok).toBe(false);
     expect(r.version).toBeUndefined();
@@ -259,11 +261,11 @@ describe('preview runtime', () => {
     const first = new Promise<void>((r) => { release = r; });
     let fetches = 0;
     globalThis.fetch = (async () => { if (fetches++ === 0) await first; return wasmResponse(); }) as unknown as typeof fetch;
-    const a = await runPreview(saved(5), 'webgl2', REQUEST, 20);
+    const a = await runPreview(saved(5), REQUEST, 20);
     expect(a).toMatchObject({ ok: false, version: 5, errors: [{ message: 'preview took longer than 0.02 s' }] });
     expect(SilentWorker.made).toHaveLength(0);
     // The next preview compiles afresh; its worker never answers, so the deadline ends it and cleans up.
-    const b = await runPreview(saved(6), 'webgl2', REQUEST, 20);
+    const b = await runPreview(saved(6), REQUEST, 20);
     expect(b).toMatchObject({ ok: false, version: 6, errors: [{ message: 'preview took longer than 0.02 s' }] });
     expect(SilentWorker.made).toHaveLength(1);
     expect(SilentWorker.made[0]).toMatchObject({ terminated: true, onmessage: null, onerror: null });
@@ -279,9 +281,9 @@ test('a queued document can cancel while another document still owns the rendere
   let release!: () => void;
   const hold = new Promise<void>(resolve => { release = resolve; });
   const request = { composition: '#1', intents: '[]' };
-  const active = runPreview(async () => { await hold; throw Error('done'); }, 'webgl2', request);
+  const active = runPreview(async () => { await hold; throw Error('done'); }, request);
   try {
-    const queued = runPreview(async () => { throw Error('must never read'); }, 'webgl2', request, 1000, undefined, controller.signal);
+    const queued = runPreview(async () => { throw Error('must never read'); }, request, 1000, undefined, controller.signal);
     controller.abort();
     const answer = await Promise.race([queued, Bun.sleep(200).then(() => null)]);
     expect(answer?.errors?.[0].message).toContain('document changed');

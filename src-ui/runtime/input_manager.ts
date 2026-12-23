@@ -300,14 +300,11 @@ export class InputManager {
                 const send = () => this.post({ ty: 'toolKey', key: `chord:${chord}`, m: 0 });
                 if (copies) beginCopy(send);
                 else send();
-                // Without Cmd/Ctrl the key goes on to Bevy too (Shift+A also
+                // Without Cmd/Ctrl the key goes on to the engine too (Shift+A also
                 // moves a 3D camera left).
                 if (event.metaKey || event.ctrlKey) return;
             }
         }
-        // NOTE: keys are whitelisted twice — here and in `map_key_str_to_bevy_key`
-        // in src/engine_api.rs. A new shortcut must be added to both or it silently
-        // never reaches Bevy.
         const valid = ["w", "a", "s", "d", "f", "shift", "g", "control", "controlleft", " "]; // include space & control variants
         if (!valid.includes(key)) return;
         // Don't steal keystrokes from HTML form controls layered over the canvas

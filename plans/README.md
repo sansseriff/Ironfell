@@ -18,7 +18,7 @@ the product handoff, numbered Bitter Lesson plans and integration recovery queue
      [`specs/engine.md`](specs/engine.md), the grounded discrete-variation & inspectability
      plan in [`specs/patches.md`](specs/patches.md), and the post-mortem of the reverted
      universal patch algebra in [`notes/postmortem-universal-patch-algebra.md`](notes/postmortem-universal-patch-algebra.md).
-   - **Active renderer** · [A–C evidence and remaining checks](rendering/implementation/production-roadmap.md). Web development belongs in `engine/`. `engine-bevy/` is frozen.
+   - **Active renderer** · [A–C evidence and remaining checks](rendering/implementation/production-roadmap.md). Web and desktop share `engine/`. See [native verification](rendering/implementation/native-engine.md).
    - **Historical rendering performance** (stage H) uses [the rendering handoff](handoff-render.md) §4. See the
   [retained mesh renderer](rendering/retained-mesh.md) for the current implementation and the
   [Trial D investigation report](rendering/investigation-report.md) for earlier measurements.
@@ -56,6 +56,7 @@ work under a plan gets the next free number.
 | `PD` | [`handoff-product.md`](handoff-product.md) | its §4 subsections and items (`PD-4.2.3`); historical keys only |
 | `BL` | [`bitter-lesson/plan-1.md`](bitter-lesson/plan-1.md) (the bitter-lesson crusade, [`bitter-lesson/README.md`](bitter-lesson/README.md)) | `BL-1`–`BL-11` in plan 1 (built; `BL-8` run 2026-12-09); `BL-12`–`BL-23` in [`bitter-lesson/plan-2.md`](bitter-lesson/plan-2.md) (drafted 2026-12-09); historical keys only |
 | `AF` | [`agent-feedback/recommendations.md`](agent-feedback/recommendations.md) | `AF-1`–`AF-35` (the built-in agent's own feedback, sessions 2026-11-06 to 12-01; its Status section says what is fixed, what is left and why, and where to start) |
+| `LD` | [`specs/large-documents.md`](specs/large-documents.md) | `LD-1`–`LD-8` (designed 2026-12-22, not built): what large documents cost, chunked snapshots, room memory, partial loading and links between scopes. What to load for which use: [`notes/partial-loading-by-use.md`](notes/partial-loading-by-use.md) |
 | `NA` | [`specs/native-agents.md`](specs/native-agents.md) | `NA-1`–`NA-7` (drafted 2026-12-14): native CLI agents (Claude Code, Codex, ACP) with Iron's chat and an `iron` MCP server, after T3 Code; supersedes `specs/agent-runtimes.md` |
 | `TD` | [`rendering/implementation/engine-3d-roadmap.md`](rendering/implementation/engine-3d-roadmap.md) | `TD-1`–`TD-12` (designed 2026-12-22; `TD-10` started, the rest wait for the user's go-ahead): the default look, 3D components, a retained 3D scene, materials, lights, simulation systems, glTF, ports in 3D and the native app on iron_engine |
 

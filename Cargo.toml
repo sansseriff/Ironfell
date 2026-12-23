@@ -4,32 +4,10 @@ cargo-features = ["panic-immediate-abort"]
 [workspace]
 resolver = "3"
 default-members = ["engine"]
-exclude = ["core/iron_latency_probe"]
-members = ["engine", "benchmarks/render", "engine-bevy", "core/iron_document", "core/iron_solve", "core/iron_engine_kernel", "core/iron_spatial", "core/iron_renderer_probe", "core/iron_svg", "core/iron_text", "core/iron_layout", "core/iron_sync", "src-native"]
+members = ["engine", "benchmarks/render", "core/iron_document", "core/iron_solve", "core/iron_engine_kernel", "core/iron_spatial", "core/iron_renderer_probe", "core/iron_svg", "core/iron_text", "core/iron_layout", "core/iron_sync", "src-native"]
 
 
 [workspace.dependencies]
-bevy = { version = "0.20", features = [
-    "std",
-
-    "bevy_pbr",
-    "bevy_gizmos",
-    # Without it gizmos are recorded but never drawn: 3D selection outlines.
-    "bevy_gizmos_render",
-    "tonemapping_luts",
-    "bevy_window",
-    "bevy_log",
-    # The view composites are `Material2d`s. No `bevy_ui`/`bevy_text`: the
-    # Stats composition replaced the UI overlay (free-running.md §4).
-    "bevy_sprite_render",
-    "bevy_image",
-    "png",
-    "jpeg",
-    "bevy_render",
-    # bevy 0.18 no longer picks a zstd backend for you (used by KTX2/basis textures).
-    # zstd_rust is the pure-Rust one — no C toolchain needed for the wasm build.
-    "zstd_rust",
-], default-features = false }
 serde = { version = "1.0", features = ["derive"] }
 # `float_roundtrip`: parse every float back to the same bits, so a saved
 # document reloads identical (the default parser can miss by one ulp).
@@ -62,7 +40,7 @@ opt-level = "z"
 lto = "fat"
 # `panic_immediate_abort` used to be a -Z build-std-features flag; newer nightlies
 # promoted it to a real panic strategy, so it is selected here instead. Still
-# requires -Z build-std (see build-wasm.sh) to rebuild core with it.
+# requires -Z build-std (see engine/build.sh small) to rebuild core with it.
 panic = "immediate-abort"
 codegen-units = 1
 incremental = false
@@ -97,7 +75,7 @@ debug = true
 overflow-checks = true
 
 # The native app as shipped (`bun run native:dmg`): full optimisation, whole-program
-# LTO across Bevy/wgpu/Tauri, one codegen unit, no debuginfo. Slow to build (cold
+# LTO across wgpu/Tauri, one codegen unit, no debuginfo. Slow to build (cold
 # and warm alike: fat LTO relinks everything); use dev-opt while iterating.
 # panic = "abort" is safe: only tests catch_unwind, and they use the test profile.
 # rustc already targets apple-m1 for aarch64-apple-darwin, so no target-cpu flag.

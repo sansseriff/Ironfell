@@ -1,4 +1,3 @@
-#![cfg(target_arch = "wasm32")]
 type ImageRef = u64;
 use glam::UVec2;
 mod crop;
@@ -9,9 +8,11 @@ mod display_list;
 mod forward;
 mod heap;
 mod interaction;
-#[allow(dead_code, unexpected_cfgs)]
+#[allow(dead_code)]
 #[path = "../core/render/mesh.rs"]
 mod mesh;
+#[cfg(all(feature = "mesh-bench", not(target_arch = "wasm32")))]
+pub mod qualification;
 mod pen;
 mod photos;
 mod picture;
@@ -39,12 +40,13 @@ mod sight;
 use forward::{Draw, Forward, Frame};
 use iron_document::{Interest, NodeId, Store, query};
 use serde_json::{Value, json};
+#[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
 use wgpu::*;
 
 // Resolve indexed meshes directly after the JS queries settle. Coax has
 // immutable topology, material class and finish while time advances.
-#[cfg(feature = "coax-probe")]
+#[cfg(all(target_arch = "wasm32", feature = "coax-probe"))]
 fn draw_from_doc(doc: &Store, id: NodeId) -> Option<Draw> {
     let get = |name: &str| doc.resolved(id, name.parse().unwrap());
     if get("mesh.asset").is_some_and(|v| v.as_str() == Some("cylinder")) {
@@ -82,11 +84,6 @@ fn draw_from_doc(doc: &Store, id: NodeId) -> Option<Draw> {
     })
 }
 
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(js_namespace=performance, js_name=now)]
-    fn now_ms() -> f64;
-}
 fn pipeline(
     d: &Device,
     src: String,
@@ -124,7 +121,7 @@ fn pipeline(
         cache: None,
     })
 }
-#[cfg(feature = "coax-probe")]
+#[cfg(all(target_arch = "wasm32", feature = "coax-probe"))]
 // The coax pulse is a matte cylinder.
 fn pulse() -> Draw {
     let mut object = [0.; 28];
@@ -159,18 +156,39 @@ fn texture(d: &Device, [width, height]: [u32; 2], format: TextureFormat) -> Text
 
 #[path = "../core/answers.rs"]
 mod answers;
+mod protocol;
+#[cfg(any(test, debug_assertions))]
+mod document_replies;
+#[cfg(any(test, debug_assertions))]
+mod ui_replies;
+#[cfg(any(test, debug_assertions))]
+mod host_events;
+#[cfg(any(test, debug_assertions))]
+#[path = "reply_checks.generated.rs"]
+mod reply_checks;
 mod document;
 mod ops;
 mod panels;
 #[path = "../core/request.rs"]
 mod request;
+mod editor;
+use editor::View;
+pub use editor::Editor;
+pub use request::Request;
+#[cfg(target_arch = "wasm32")]
 mod web_ffi;
-use web_ffi::{Editor, View};
+#[cfg(target_arch = "wasm32")]
+use web_ffi as host;
+#[cfg(not(target_arch = "wasm32"))]
+mod native;
+#[cfg(not(target_arch = "wasm32"))]
+use native as host;
+use host::{Host, now_ms};
 
 #[path = "../core/clock.rs"]
 mod clock;
 
-#[cfg(feature = "coax-probe")]
+#[cfg(all(target_arch = "wasm32", feature = "coax-probe"))]
 #[path = "../benchmarks/render/coax3d/standalone/viewer.rs"]
 mod probe;
 

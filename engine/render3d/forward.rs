@@ -710,16 +710,14 @@ fn attachment(d: &Device, target: &Texture, samples: u32, format: TextureFormat)
     .create_view(&Default::default())
 }
 
-// The native renderer harness includes this module directly.
+// Called by the native renderer harness, which owns GPU setup and readback.
 #[cfg(all(test, not(target_arch = "wasm32")))]
-#[test]
-#[ignore = "requires a GPU"]
-fn forward_pages_rebind_patch_and_retire() {
-    use crate::{Gpu, H, W};
-    let g = futures_lite::future::block_on(Gpu::new());
+pub(crate) fn check_forward_pages(
+    device: &Device, queue: &Queue, view: &TextureView, size: [u32; 2], pixels: impl Fn() -> Vec<u8>,
+) {
     let mut page = Buffers::default();
-    let mut a = CameraPass::new(&g.device, g.view.texture(), 1);
-    let mut b = CameraPass::new(&g.device, g.view.texture(), 1);
+    let mut a = CameraPass::new(device, view.texture(), 1);
+    let mut b = CameraPass::new(device, view.texture(), 1);
     a.page_len = 2;
     b.page_len = 2;
     let triangle = |alpha| {
@@ -748,14 +746,14 @@ fn forward_pages_rebind_patch_and_retire() {
     page.order = vec![0, 1, 2];
     let render = |p: &mut CameraPass, page: &mut Buffers, f: &Frame, dirty: &[usize]| {
         page.dirty.extend(dirty);
-        let mut enc = g.device.create_command_encoder(&Default::default());
-        let bytes = p.record(&g.device, &g.queue, &mut enc, &g.view, [W, H], f, page);
-        g.queue.submit([enc.finish()]);
+        let mut enc = device.create_command_encoder(&Default::default());
+        let bytes = p.record(device, queue, &mut enc, view, size, f, page);
+        queue.submit([enc.finish()]);
         bytes
     };
     let center = || {
-        let i = ((H / 2 * W + W / 2) * 4) as usize;
-        g.pixels()[i..i + 3].to_vec()
+        let i = ((size[1] / 2 * size[0] + size[0] / 2) * 4) as usize;
+        pixels()[i..i + 3].to_vec()
     };
     assert_eq!(render(&mut a, &mut page, &frame, &[0, 1, 2]), 80 + 3 * 96 + 132);
     assert_eq!(center(), [255, 0, 0]);

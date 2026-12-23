@@ -3,14 +3,13 @@ import { PendingRequests } from './pending_requests';
 import { CaptureFonts } from './capture_fonts';
 import type { UiEvent, UiRequest } from './protocol';
 import { documentArguments, type DocumentCommand, type ReplyOf } from './protocol.generated';
-import type { Backend } from './backend_policy';
 type Reply = Extract<UiEvent, { requestId: number }>;
 
 export class DetachedEngine {
   onEvent?: (data: UiEvent) => void;
 
-  async start(backend: Backend, module: WebAssembly.Module, size: [number, number]) {
-    this.worker.postMessage({ ty: 'wasmData', backend, wasmData: module, variantFlags: 0 } satisfies UiRequest);
+  async start(module: WebAssembly.Module, size: [number, number]) {
+    this.worker.postMessage({ ty: 'wasmData', wasmData: module } satisfies UiRequest);
     await this.event('workerIsReady');
     const canvas = new OffscreenCanvas(...size);
     this.worker.postMessage({ ty: 'init', canvas, devicePixelRatio: 1, tick: 'raf' } satisfies UiRequest, [canvas]);

@@ -1,24 +1,19 @@
 //! Native GPU view below WKWebView. Tauri's root NSView includes the title bar;
 //! the renderer must instead use the exact content rectangle the HTML measures.
-use bevy::window::{RawHandleWrapper, WindowWrapper};
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{NSColor, NSView, NSWindowOrderingMode};
-use raw_window_handle::{AppKitWindowHandle, RawWindowHandle};
-use std::ptr::NonNull;
-
 pub struct NativeSurface {
     view: Retained<NSView>,
     webview: Retained<NSView>,
     parent: Retained<NSView>,
-    probe_frame: std::cell::Cell<Option<objc2_foundation::NSRect>>,
 }
 impl NativeSurface {
     /// Called only from Tauri's supported with_webview callback on the OS main thread.
     pub unsafe fn new(
-        window: &tauri::WebviewWindow,
+        instance: &wgpu::Instance,
         webview: *mut std::ffi::c_void,
-    ) -> Result<(Self, RawHandleWrapper), Box<dyn std::error::Error>> {
+    ) -> Result<(Self, wgpu::Surface<'static>), Box<dyn std::error::Error>> {
         let mtm = MainThreadMarker::new().ok_or("native surface requires OS main thread")?;
         let webview =
             unsafe { Retained::retain(webview.cast::<NSView>()) }.ok_or("missing WKWebView")?;
@@ -32,9 +27,6 @@ impl NativeSurface {
         native_window.setAlphaValue(1.0);
         let parent = unsafe { webview.superview() }.ok_or("WKWebView has no parent")?;
         let view = NSView::initWithFrame(NSView::alloc(mtm), content_frame(&webview, &parent));
-        // Both adapter selection and the final Bevy surface see this same
-        // host-owned layer. Otherwise raw-window-metal creates helper sublayers
-        // for each surface, including the temporary adapter-selection surface.
         let metal = objc2_quartz_core::CAMetalLayer::new();
         metal.setContentsScale(native_window.backingScaleFactor());
         // While the window is being resized, the view takes its new size
@@ -51,24 +43,13 @@ impl NativeSurface {
         // on the next frame's `sync`.
         view.setAutoresizingMask(webview.autoresizingMask());
         parent.addSubview_positioned_relativeTo(&view, NSWindowOrderingMode::Below, Some(&webview));
-        let mut raw = RawHandleWrapper::new(&WindowWrapper::new(window.clone()))?;
-        // The parent view retains this child for the Tauri window's lifetime;
-        // RawHandleWrapper retains that window. Host also retains both views and
-        // drains/drops the renderer before removing the GPU view on main thread.
-        unsafe {
-            raw.set_window_handle(RawWindowHandle::AppKit(AppKitWindowHandle::new(
-                NonNull::from(&*view).cast(),
-            )));
-        }
-        Ok((
-            Self {
-                view,
-                webview,
-                parent,
-                probe_frame: std::cell::Cell::new(None),
-            },
-            raw,
-        ))
+        // SAFETY: the view retains this CAMetalLayer. Host drops Editor and
+        // its surface before removing the view, all on the AppKit thread.
+        let target = wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(
+            Retained::as_ptr(&metal).cast_mut().cast(),
+        );
+        let surface = unsafe { instance.create_surface_unsafe(target) }?;
+        Ok((Self { view, webview, parent }, surface))
     }
     pub fn view(&self) -> &NSView {
         &self.view
@@ -85,18 +66,6 @@ impl NativeSurface {
             self.view.setAlphaValue(alpha);
             println!("IRON_SURFACE_SHOWN {shown}");
         }
-    }
-    /// Diagnostic only: keep the native surface and its parent unchanged.
-    pub fn probe_webview(&self, mode: &str) -> serde_json::Value {
-        if mode != "overlay" { self.probe_frame.set(Some(self.view.frame())); }
-        match mode {
-            "hidden" => self.webview.setHidden(true),
-            "detached" => self.webview.removeFromSuperview(),
-            "overlay" => {},
-            _ => unreachable!(),
-        }
-        serde_json::json!({"attached":unsafe {self.webview.superview()}.is_some(), "hidden":self.webview.isHidden(),
-            "fixedNativeViewport":self.probe_frame.get().map(|r|[r.origin.x,r.origin.y,r.size.width,r.size.height])})
     }
     pub fn presentation(&self) -> serde_json::Value {
         let window = self.view.window().unwrap();
@@ -135,7 +104,7 @@ impl NativeSurface {
                 layer.setContentsScale(scale);
             }
         }
-        let frame = self.probe_frame.get().unwrap_or_else(||content_frame(&self.webview, &self.parent));
+        let frame = content_frame(&self.webview, &self.parent);
         if self.view.frame() != frame {
             println!("IRON_SURFACE_FRAME {:?} -> {:?}", self.view.frame(), frame);
             self.view.setFrame(frame);

@@ -1,6 +1,6 @@
 // plans/specs/scopes.md phase 2: the durable log's segments, compaction, a gap
 // in the feed, a replay that fails, and a second tab. The engine is a fake
-// with the real calls' shapes (engine-bevy/src/engine_api.rs `scope_open`, `scope_log`,
+// with the real calls' shapes (engine/document.rs `scope_open`, `scope_log`,
 // `scope_assign`); the Rust side is tests/scopes.rs in iron_document.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

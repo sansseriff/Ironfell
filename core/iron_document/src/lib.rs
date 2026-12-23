@@ -3764,6 +3764,12 @@ impl StoreCore {
         self.queries.fail(node, why);
     }
 
+    /// The webview running the models has closed, but its document lives on.
+    pub fn disconnect_models(&mut self) {
+        self.action_requests.clear();
+        self.queries.disconnect();
+    }
+
     /// Does a callback-driven host need another tick before a reply arrives?
     pub fn query_tick_due(&self) -> bool {
         self.queries.tick_due()

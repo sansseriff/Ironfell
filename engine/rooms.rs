@@ -272,7 +272,7 @@ impl Editor {
             let by = middle(v).to_vec2() - at.to_vec2() * scale;
             v.transform = Affine::translate(by.round()) * Affine::scale(scale);
             v.rest = Default::default();
-            v.fit = crate::web_ffi::Fit::No;
+            v.fit = crate::editor::Fit::No;
             self.changed = true;
             self.hover_dirty = true;
         }
@@ -285,7 +285,7 @@ impl Editor {
         let peers = &mut live.peers;
         let roster = (peers.all.keys().copied().collect::<Vec<_>>(), peers.following.as_ref().map(|f| f.0));
         if roster != peers.announced {
-            emit(json!({"ty":"peers","clients":roster.0,"following":roster.1}));
+            self.host.emit(json!({"ty":"peers","clients":roster.0,"following":roster.1}));
             peers.announced = roster;
         }
         let tree = self.doc.tree();
@@ -311,7 +311,7 @@ impl Editor {
             return;
         }
         if let Ok(frame) = iron_sync::encode_local_presence(&state) {
-            emit(json!({"ty":"presence","frame":frame}));
+            self.host.emit(json!({"ty":"presence","frame":frame}));
         }
         (peers.sent, peers.reported, peers.waiting) = (Some(state), now, false);
     }

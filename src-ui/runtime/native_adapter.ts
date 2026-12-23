@@ -42,7 +42,7 @@ function markSurface(shown: boolean) {
   else delete document.documentElement.dataset.surface;
 }
 
-/** Same UI protocol as the web adapters. Native display callbacks drive Bevy;
+/** Same UI protocol as the web adapters. Native display callbacks drive the editor;
  * this adapter batches control traffic and never sends frame ticks. */
 export class NativeAdapter {
   onmessage: ((event: { data: any }) => void) | null = null;

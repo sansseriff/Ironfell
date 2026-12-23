@@ -3,9 +3,10 @@ name: run-iron
 description: Build, run, drive, screenshot, and test the Iron app (retained WebGPU in wasm, Svelte shell). Use when asked to start Iron, build the wasm, take a screenshot of the running app, drag something in the viewer, check the console for applied transactions, or run the document store tests.
 ---
 
-The default browser editor is `engine/` (WebGPU, no Bevy or Vello).
-`engine-bevy/` is frozen for comparisons and native. Most dated procedures
-below describe the Bevy reference. Identify the build with `__iron.engine`.
+The web and macOS apps share `iron_engine` (WebGPU in Chrome, Metal on macOS).
+`__iron.engine` identifies the host as `retained` or `native`. Historical procedures
+for Bevy, Vello, WebGL2 and the old probes require the corresponding earlier
+revision. See [TD-10](../../../plans/rendering/implementation/native-engine.md).
 In a worktree, use an unused port, never the main checkout's server.
 Run the following from the repository root in separate terminals.
 
@@ -42,7 +43,7 @@ synthetic clock, which does not establish physical display cadence.
 
 [Demo qualification](../../../benchmarks/render/coax3d/retained-demo.md)
 from the root with BASE exported. Run each with Bun under .claude/skills/run-iron.
-Allow ~30 s for retained-gallery.mjs per theme (27 views, three motion pairs,
+Allow ~20 s for retained-gallery.mjs per theme (25 views, three motion pairs,
 zero errors), ~100 s for retained-vq.ts with VQ pointing at the private vq-1
 folder (32 rows), ~70 s for retained-passes.mjs with DISPLAY_XY and COUNTERS
 (16 rows, scaled LG only). retained-editor.mjs checks a JavaScript component with c.repeat, keyed reorder, empty/refill and cold pixels, plus two 1,026-cube
@@ -101,6 +102,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 
 | step | typical time |
 |---|---|
+| [TD-10.4 standalone wgpu 30 overlay](../../../src-native/trials/overlay/README.md), debug, after build | Windows 11 RTX 4080 PowerShell ~13 s, Ubuntu GTX 1650 private Sway ~27 s for both scales. Expect three stages per run with overlay colours and mapped input. |
 | `bun .claude/skills/run-iron/fps.mjs` (set BASE, headed macOS Chrome at 2×) | ~30 s. Run alone after builds finish. Expect eight iron_engine drag windows, a moving rim and one linked answer per upstream job. ORBITS=1 measures four orbits instead. |
 | ⏱ `bun .claude/skills/run-iron/retained-fourier.mjs` (set BASE) | ~75 s. Expect ten iron_engine windows in .agents/fourier. Both cursor modes require zero requests and full projections after warmup. |
 | ⏱ `bun .claude/skills/run-iron/fourier-input.mjs` (set BASE) | ~20 s. iron_engine 5K drags. Time requires zero requests and projections, harmonics requests models and splices keyed rows without page projection. |
@@ -129,6 +131,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `bun .claude/skills/run-iron/retained-tools.mjs` (set BASE and DPR=1 or 2) | ~15 s. Expect iron_engine shapes, pen and handle editing, group selection and stationary hover, and SDK overrides passed. |
 | `bun .claude/skills/run-iron/retained-plot.mjs` (set BASE and DPR=1 or 2) | ~12 s. Expect iron_engine phase portrait pan and undo passed, SDK drag through inert overlay passed, and standalone curve, dash, trim, fill and click-through passed. |
 | `bun .claude/skills/run-iron/retained-trace.mjs` (set BASE) | ~40 s. Expect five iron_engine edit summaries, including a synthetic 26 ms worker delay that freezes on a burst. Expect iron_engine archive with Refraction slider.value while hidden, reload/export, clear and 64-window eviction. Checks idle sleep, trace export, automatic hold, hold off, main and nonisolated Chrome. OVERHEAD=1 runs a separate ~25 s worker comparison. |
+| `cargo test -p iron_engine --lib --profile dev-opt --target aarch64-apple-darwin` | Apple M5, ~2 s after compilation. Includes Metal editor drag and undo compared to fresh frames at 1× and 2×. No window required. |
 | `bun run wasm` retained WebGPU, warm M5 | 6–12 s |
 | ⏱ `bun run wasm:small`, size-optimized, M5 | ~2 min |
 | `bun run test:engine` with live Coax and interactions, M5 | ~20 s |
@@ -190,7 +193,6 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | ⏱ [WebGL2 and WebGPU AA](../../../benchmarks/render/coax3d/post.md) on M5 | ~4 min for 16 combinations, ~90 s forced backend, ~90 s completion checks |
 | ⏱ [AA and custom pass controls](../../../benchmarks/render/coax3d/controls.md) on M5 | ~4 min solid AA, ~2 min traces, ~2 min rigid, ~30 s live timeline |
 | ⏱ [Packed Bevy](../../../benchmarks/render/coax3d/inside.md) on M5, warm build | ~2 min 30 s per inside sweep, ~45 s plain, ~16 s live graph |
-| ⏱ [Bevy stage and command audit](../../../benchmarks/render/coax3d/bevy.md) (`STUDY=bevy MS=2000`) | M5 ~2 min 15 s for four launches, excluding build |
 | ⏱ [JS and live CPU comparison](../../../benchmarks/render/coax3d/comparison.md) (`CUTS=compare PROBE3D=1 MS=3000`) | M5 ~100 s per Chrome mode plus ~30 s for the standalone cube, including screenshots |
 | ⏱ [Browser CPU cuts](../../../benchmarks/render/coax3d/cpu.md) (`CUTS=1 PROBE3D=1 MS=3000`) | ~80 s per Chrome mode plus 28 s for the blank canvas control on M5 |
 | `smoke.txt` (`GPU=1`), fast default | ~5 s warm (4.72 s, 2026-11-04; 4.29 s, 2026-12-16); startup-dependent |
@@ -272,20 +274,19 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | ⏱ `bun run native:build`, warm, after a `src-native` source or `test/*.js` change (agent host, 2026-12-14) | ~2–2.3 min (2m 20s) |
 | ⏱ `bun run native:build`, after shared engine + native IPC changes | ~2 min (1m 59s, 2026-11-04) |
 | ⏱ `bun run native:dmg`, cold (`native-release`: fat LTO, one codegen unit; app + `.dmg` in `target/aarch64-apple-darwin/native-release/bundle/`) | ~11 min (11m 04s, 2026-12-16); warm rebuilds still relink the whole graph |
-| native Rust bin tests, warm (2 mailbox + 5 frame-budget checks) | ~3 s |
+| native Rust bin tests, warm (7 mailbox + 5 frame-budget checks) | ~3 s |
 | ⏱ native Rust bin tests, cold test/build feature graph | ~2 min (2m 00s for native connection test, 2026-11-04) |
-| ⏱ first standalone Bevy/winit dependency build | ~3 min |
-| standalone Bevy control rebuild, warm | ~2 s |
 | ⏱ `cargo build -p iron-native`, warm, after adding a native dependency (objc2-core-video) | ~2 min (2m 02s, 2026-10-27) |
-| five-second Metal HUD report of the host via System Events (`.agents/latency/standalone-hud/capture-host.sh`) | ~25 s |
 | native CPU pacing capture, with unlocked screen | ~25 s plus startup |
 | `zsh benchmarks/coax-drag/run.sh` ([fixture and dev-opt build](../../../benchmarks/coax-drag/README.md)) | ~70–90 s after build, keep the native window visible. Expect `IRON_NATIVE_TEST` with 15 passing checks, no errors and four condition summaries with plot samples. The runner stops after 180 s. |
-| packaged native workspace self-test (23 checks, including reload/mode) | ~19–23 s |
-| packaged native filming self-test (14 checks, warm) | ~4 s |
-| `validate-layers.py`, six native GPU readback controls | ~25 s when drawables are available |
+| ⏱ iron_engine `bun run native:build`, Apple M5 dev-opt | ~39–60 s after JS probe or native host edits, ~90 s after shared Rust, ~2m20 after the demo integration with a concurrent wasm build, ~2m30 cold, 3m44 after removing Bevy and rebuilding shared dependencies |
+| packaged iron_engine workspace self-test (23 checks, including Metal and reload) | ~15–23 s |
+| iron_engine demo test, Apple M5 dev-opt Metal + Chrome 159 fast WebGPU | ~13 s native + ~11 s web |
+| iron_engine adaptive latency sweep (solo, panels, full) | ~44 s total, unlocked display, moves the mouse |
+| ⏱ iron_engine qualification Metal test, dev-opt, Apple M5 | 65 s including first Vello reference build, 0.05 s test |
+| ⏱ packaged dev-opt adaptive comparison, Apple M5 (iron_engine solo and panels, three margin trials, Bevy solo and panels) | ~102 s for seven sweeps plus switching builds. Reserve two minutes with the pointer free. |
 | five-second Metal HUD report, including startup/menu/countdown | ~15–30 s |
-| `latency-film.ts`, three runtime/DPR configurations per backend | ~10–15 s |
-| `latency-view.ts`, two runtimes × two layouts, DPR 2, plus the menu | ~15 s (15.4 s, 2026-11-05) |
+| `latency-view.ts`, two runtimes × three layouts, DPR 2, plus the menu | ~24 s (23.5 s, iron_engine Chrome 159, 2026-12-22) |
 | `latency-measure.ts`, one run (OS pointer, hands off) | ~15 s (Chrome launch, 6 s sweep, analysis) |
 | ⏱ `latency-measure.ts`, Chrome `REPEAT=2` (8 runs) | ~3 min |
 | ⏱ `latency-measure.ts`, Chrome `REPEAT=2`, worker+main × solo+panels+full (12 runs) | ~4 min |
@@ -294,11 +295,9 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | ⏱ `cargo build -p iron-native`, warm, after a `main.rs` edit (`dev-opt`) | ~1 min (58.7 s, 2026-11-05) |
 | `scripts/latency/build.sh` (Swift probe) | ~5 s |
 | ⏱ `cargo build -p iron-native` cold in a fresh worktree (`dev-opt`) | ~6 min (5m 43s, 2026-11-05) |
-| `check-latency-film.py`, six screenshots | ~2 s |
 | `appearance.ts` (DPR 1, warm) | ~30 s |
 | ⏱ `instance_cost` (native, release) | ~1.5 min |
 | a short ad-hoc driver script (a few commands) | 20–40 s |
-| ⏱ `PROFILE=wasm-bench build.sh` (`PROFILE=wasm-bench bun run wasm:bevy`), cold in a fresh T3 worktree | ~5.5 min (5m 35s, 2026-12-03: the main checkout's cache is dev-opt, so every crate compiles) |
 | ⏱ `cargo test -p iron_document`, after a dependency change | a few minutes (not yet timed) |
 
 ## The composition grid, text edits under a pan, tokens (2026-11-11)
@@ -920,27 +919,17 @@ cd .claude/skills/run-iron && bun install && cd -
 `bun run wasm` builds the active engine with SIMD and opt level 3.
 `bun run build` includes that build and its dependency guard.
 
-### Frozen Bevy reference only
+### Shipped dependencies and native replay
 
-Use `bun run wasm:bevy` then `bun run dev:bevy` on a separate port.
-The reference build script is `.claude/skills/run-iron/build.sh`.
+`bash engine/check-deps.sh` checks the WebGPU editor, the host library and
+the macOS app. The separate benchmark compares the same renderer with a
+fresh draw and independent reference libraries. Run its Metal test with
 
-Builds the `dev-opt` profile twice, with the `webgpu` and the `webgl2`
-feature, and binds each into `src-ui/wasm/<backend>/`; the loader picks one per
-browser (`src-ui/runtime/backend_policy.ts`), so desktop Chromium on macOS gets
-the WebGPU build. About 2.5 minutes cold, 15 seconds warm, per backend.
-`BACKENDS=webgl2` builds only what the headless smoke runs; a backend that has
-never been built is then stubbed with a copy (marked `.stub`) so Vite's import
-of both artifact URLs resolves. The wasm is ~1.4 GB before binding and well over
-100 MB after because the profile keeps debug info; that is expected, and says
-nothing about the shipped size (`build-wasm.sh`, ~20 MB, ~4.6 MB brotli).
+```sh
+cargo test --target aarch64-apple-darwin --profile dev-opt -p iron-render-bench --features qualification --bin qualify -- --include-ignored
+```
 
-**Performance comparisons require `PROFILE=wasm-bench`.** The default dev-opt
-artifact is level 1 and the helper does not enable SIMD for it; it can make the
-1k selected-group drag ~19 FPS even when optimized SIMD is near 60. A localhost
-link alone does not identify the build. Do not publish development timings as
-renderer ceilings. The 2026-10-13 sanity investigation intentionally leaves the
-optimized artifacts served for the owner; a normal build replaces them.
+Expect `shared_ramps_and_bounded_group_opacity` to pass on Metal.
 
 ## Problems and the engine log (2026-12-03)
 
@@ -1700,7 +1689,7 @@ cd -
 
 | command | what it does |
 |---|---|
-| `nav [url]` | open the app; default `$URL`, else `http://localhost:5173/Ironfell/?gfx=webgl2&demo=scene&bevy=debuglog` (`&demo`: an unsaved demo, not the last scope; plans/specs/scopes.md D11). With `URL` set, a script's own `nav <url>` keeps its path and query but goes to URL's host, so a worktree's Vite on 5185 runs every script |
+| `nav [url]` | open the app; default `$URL`, else `http://localhost:5173/Ironfell/?demo=scene` (`&demo`: an unsaved demo, not the last scope; plans/specs/scopes.md D11). With `URL` set, a script's own `nav <url>` keeps its path and query but goes to URL's host, so a worktree's Vite on 5185 runs every script |
 | `ready` | wait until the `.loading` overlay leaves the DOM and the frame loop is cycling (cadence probe frame count advancing between polls), then read the viewer panel rect. About 6 s under SwiftShader |
 | `shot <name>` | screenshot to `screenshots/<name>.png` |
 | `move x y`, `down [button]`, `up [button]`, `drag x0 y0 x1 y1 [steps]` | pointer in window pixels; `down right` … `up right` around `move`s orbits a 3D panel's camera |
@@ -1906,9 +1895,7 @@ display plus a 144 Hz external display, 2026-12-04): `40 passed, 0 failed, 1 inf
 bun run dev   # -> http://localhost:5173/Ironfell/ ; Ctrl-C to stop
 ```
 
-Opens the WebGPU build in desktop Chromium on macOS or Windows, the WebGL2
-build elsewhere; `build.sh` builds both. `./build-wasm.sh` makes the release
-artifacts, which this skill does not run.
+Use a browser with a WebGPU adapter. Native uses Metal directly.
 
 ## Test
 
@@ -1961,9 +1948,6 @@ tests), and so does SVG: `cargo test -p iron_svg --target aarch64-apple-darwin`
 - **`vite did not start`**: something else holds `:5173`. `serve.sh stop`
   then `start` again; it kills the listener first, so a stale Vite from a
   previous session is the usual cause.
-- **Build fails with "no graphics backend selected"**: `cargo build` was run
-  without `--features webgl2` (or `webgpu`). `build.sh` passes it; the old
-  `run-wasm.sh` does not and is stale.
 - **`wasm-bindgen` "schema version" mismatch**: CLI and crate versions
   differ. `build.sh` reinstalls the CLI at the `Cargo.lock` version.
 
@@ -2028,18 +2012,40 @@ pixels: automatic stroke bounds update after edits; explicit frame clips pass
 no page errors
 ```
 
-## Native feasibility target (2026-10-16)
+## Native iron_engine (TD-10, 2026-12-22)
 
-See `src-native/README.md` for build, packaged self-test and opt-in concurrency
-commands. The normal target is native Rust/Metal under the shared Svelte shell;
-it does not load wasm. Keep the existing web smoke above as a regression gate.
+See [the macOS host](../../../src-native/README.md) for build and pacing.
+The shared Svelte shell sits above Metal. Run the ordinary web smoke too.
+After `bun run native:build`, with Vite serving a matching `bun run wasm`,
+run these from the repository root, one window at a time.
 
-Native pacing diagnostics are documented in that README. The normal window is
-opaque and only the HTML overlay is transparent. `IRON_NATIVE_PRESENTATION`
-confirms actual Metal layer settings: default FIFO/2 has display sync on and three
-drawables; the opt-in Immediate/2 comparison has sync off and three. Timing traces
-measure CPU scopes, not displayed input latency. Do not report the acquisition
-improvement as an event-to-photon measurement or declare the latency waves fixed.
+```sh
+export NATIVE_BIN="$PWD/target/aarch64-apple-darwin/dev-opt/bundle/macos/Iron Native.app/Contents/MacOS/iron-native"
+IRON_NATIVE_SELF_TEST=1 "$NATIVE_BIN"
+mkdir -p .agents/native-demo
+export IRON_NATIVE_DRAG_TRACE_OUT="$PWD/.agents/native-demo/report.json"
+IRON_NATIVE_SELF_TEST=1 IRON_NATIVE_DEMO_TEST=1 "$NATIVE_BIN"
+(cd .claude/skills/run-iron && BASE=http://localhost:5173/Ironfell/ bun native-demo.mjs "$IRON_NATIVE_DRAG_TRACE_OUT")
+```
+
+Expect 23 passing workspace checks, then seven nonblank 1440×900
+composition captures. The driver pauses Ising and coax through document
+ops, reloads the snapshot, checks the latest reply per model and compares
+each RGBA channel to Chrome (maximum difference one level). It reports
+superseded requests separately and resumes the coax clock for 1.5 seconds.
+Compare the saved PNGs in `.agents/native-demo/{native,web}`. These pictures
+exclude OS and webview chrome.
+
+The following **moves the mouse** and uses screen recording and Accessibility.
+Check in first. Leave the main display unlocked and hands off. Discard any
+run flagged for interference. Also check that every tracker has samples
+and a zero `rest_offset_pt` in the JSON. Use distinct `TAG` values across
+runs. This measures screen capture lag.
+
+```sh
+scripts/latency/build.sh
+(cd .claude/skills/run-iron && BROWSER=native MODES=adaptive LAYOUTS=solo,panels,full bun run latency-measure.ts)
+```
 
 The native cursor probe (`IRON_NATIVE_SELF_TEST=1 IRON_NATIVE_CURSOR_TEST=1`) has
 six passing checks: pen event → CSS, packaged cursor loading, native 64px raster,
@@ -3365,54 +3371,11 @@ latency worktree's `.agents/latency/`. Mouse-to-photon, 120 Hz and multi-display
 measurements remain open; these checks do not close the native latency gate.
 
 
-### Optical filming scene — 2026-10-27
-
-Apply this skill when building or checking the opt-in filming scene. From the
-worktree root, `IRON_NATIVE_FILM=1 IRON_NATIVE_PACING=late bun run native:run` opens sync/late and `IRON_NATIVE_FILM=1 IRON_NATIVE_RENDER_MODE=pipelined IRON_NATIVE_PACING=display bun run native:run`
-opens pipelined/display. Browser URLs append `latencyFilm=1`. Normal workspace
-launches are unchanged. Usage/recording protocol: `src-native/README.md`, “Filming
-visible pointer delay”. Keep the cursor visible, grab the yellow square at its
-centre and move horizontally; cyan/magenta centres are offset −96/+96 CSS px.
-Continuous defaults off. Reset after resize/display-scale changes.
-
-Browser integration uses the worktree server and real Playwright pointer input:
-
-```sh
-cd .claude/skills/run-iron
-URL='http://127.0.0.1:5185/Ironfell/?gfx=webgl2' bun latency-film.ts
-URL='http://127.0.0.1:5185/Ironfell/?gfx=webgpu' bun latency-film.ts
-cd ../../..
-python3 .claude/skills/run-iron/check-latency-film.py
-```
-
-Each backend prints three passing runtime/DPR cases (worker 1×, worker 2×, main 1×).
-Checks cover single fixture, target/guide alignment, normal drag/undo, always/auto,
-exported actual backend, reload and reset with no page errors. Pixel checking prints
-six `all three target centres/offsets pass` lines after both backends. Images and
-manifests live under `.agents/latency/`; run from the indicated directory because
-the browser script's output path is relative to it.
-
-After native packaging, run each preset separately with `IRON_NATIVE_FILM=1` and
-`IRON_NATIVE_SELF_TEST=1` on the packaged binary. Set `IRON_NATIVE_RENDER_MODE` and
-`IRON_NATIVE_PACING` explicitly to sync/late or pipelined/display; keep the screen
-unlocked (use process-scoped `caffeinate -d -u` if needed). The app auto-exits and
-prints `IRON_NATIVE_TEST` with **14 checks, all pass, errors: []**. It verifies the
-native pointer path, actual render mode/caption, normal transaction edits, CSS-sized
-fixture and qualified reset leaves, guide alignment, no duplicates, run modes and
-actual webview reload preserving the target ID/canonical document.
-
-The ordinary production-preview full smoke still passes with its existing semantic
-expectations and `(no page errors)` (211 s in the filming-mode run). Both backends
-and native package compile; frontend check remains zero errors/ten existing warnings.
-These are functional/pixel checks, not measured optical latency. Setup export records
-camera sampling rate but does not calculate a photon-latency value.
-
-
 ### Latency view and measured latency — 2026-11-05
 
 Owning plan: [`plans/rendering/latency-view.md`](../../../plans/rendering/latency-view.md).
 A developer view (Settings → Developer, then "+" → Developer → **Latency**) with a
-yellow square dragged through the select tool and seven pointer trackers (Vello
+yellow square dragged through the select tool and seven pointer trackers (iron_engine
 engine ring, Canvas2D in the event, Canvas2D on rAF, SVG, and the controls Konva,
 raw WebGPU and raw WebGL2), all concentric at rest.
 `?latency=solo|panels|full` opens it in a fixed layout and does not save the
@@ -3428,13 +3391,15 @@ check the served file with curl; otherwise every run measures the old code:
 bun run latency-view.ts          # DPR=1, RUNTIMES=worker, LAYOUTS=panels narrow it
 ```
 
-Expected (six lines):
+Expected (eight lines):
 
 ```text
 PASS LATENCY VIEW worker/solo/dpr2: opens, concentric at rest and held, drag outside history, recentre; no page errors
 PASS LATENCY VIEW worker/panels/dpr2: opens, concentric at rest and held, drag outside history, recentre; no page errors
+PASS LATENCY VIEW worker/full/dpr2: opens, concentric at rest and held, drag outside history, recentre; no page errors
 PASS LATENCY VIEW main/solo/dpr2: opens, concentric at rest and held, drag outside history, recentre; no page errors
 PASS LATENCY VIEW main/panels/dpr2: opens, concentric at rest and held, drag outside history, recentre; no page errors
+PASS LATENCY VIEW main/full/dpr2: opens, concentric at rest and held, drag outside history, recentre; no page errors
 PASS LATENCY VIEW menu/developer-on: opens from the + menu; no page errors
 PASS LATENCY VIEW menu/developer-off: not offered; no page errors
 ```
@@ -3454,7 +3419,7 @@ Automation prompt over the screen. Build the probe once, then from
 ../../../scripts/latency/build.sh
 URL='http://127.0.0.1:5185/Ironfell/?demo=gallery' REPEAT=2 bun run latency-measure.ts      # Chrome (own profile), worker+main × solo+panels
 BROWSER=safari URL='http://127.0.0.1:5185/Ironfell/?demo=gallery' bun run latency-measure.ts
-BROWSER=native MODES=baseline,adaptive LAYOUTS=solo,panels bun run latency-measure.ts   # after native:ui + cargo build -p iron-native
+BROWSER=native MODES=display,adaptive LAYOUTS=solo,panels bun run latency-measure.ts   # after native:ui + cargo build -p iron-native
 ../../../scripts/latency/summarize.py ../../../.agents/latency/measure/*.json
 ```
 
@@ -3477,87 +3442,9 @@ worker ≈36 / 36 / 36 in every layout (with `?workerTick=raf`: ≈36 / 50 / 52 
 ≈52 / 38 / 36. The five page-thread trackers agree within 0.4 ms. All trackers must report
 `concentric at rest: yes`.
 
-### Native layer / presentation controls — 2026-10-27
-
-`IRON_NATIVE_FILM=1 IRON_NATIVE_LAYER_PROBE=1 IRON_NATIVE_RENDER_MODE=pipelined IRON_NATIVE_PACING=display bun run native:run` adds a green native Bevy sprite at −192 CSS px on
-the final window camera, bypassing Vello. `IRON_NATIVE_PROBE_WEBVIEW=detached` removes WKWebView
-after fixture setup, freezing the native drawable rectangle first. Use unheld
-cursor motion in the detached case; HTML button ownership is absent. Restart to
-restore the webview. Both shortcuts select pipelined/display; use
-`IRON_NATIVE_LAYER_PROBE=1 IRON_NATIVE_FILM=1 IRON_NATIVE_PACING=late bun run native:run` for sync/late. Normal app launch
-is unchanged. Idle marker updates do not dirty unchanged sprite/visibility state.
-
-After native packaging, run `python3 src-native/test/validate-layers.py` from the
-worktree root. Expected: six cases (overlay/hidden/detached × pipelined/display
-or sync/late), **12 available GPU readbacks passing per case**, zero difference
-between corrected direct-sprite and Vello marker input positions. It checks actual
-attachment/hidden state and rejects any native viewport resize after detachment.
-These correctness controls force continuous rendering and scripted pointer positions.
-Capture windows temporarily stay above other apps, then close. Keep the screen
-unlocked. Fully transparent surface readbacks are recorded as unavailable and
-retried; they do not establish a stale frame or a successful check. Fewer than
-12 available captures fails the suite. Readback/PNG work perturbs frame timing.
-
-For presentation timing, omit readback and use the process-local Metal HUD flags
-in `src-native/README.md`. Show `presentdelay`, not just CPU frame time. Generate a
-five-second report using the HUD menu; set `MTL_HUD_REPORT_URL` to a writable path.
-`MTL_HUD_LOG_ENABLED=1` is the current logging flag (the old
-`MTL_HUD_LOGGING_ENABLED` spelling did not enable it). Save reports beneath
-`.agents/latency/hud-reports/`, with matching `present-<case>.log` native logs.
-`python3 src-native/test/analyze-presentation.py` extracts metrics and source hashes
-into `plans/rendering/benchmarks/native-presentation-2026-10-27.json`.
-
-Completed reports: sync/late FIFO/2 with overlay **40.60 ms** average Present Delay,
-webview detached **35.81 ms**, FIFO/1 (two drawables) **30.57 ms**; sync/display with
-native display sync disabled **46.38 ms**. GPU averages are **2.22–2.72 ms**. These
-are separate five-second exploratory captures, not randomized repeated trials.
-The smaller queue also increases CPU acquisition waits. Live HUD showed Composited
-with the webview removed, and Direct in the VSync-off control; neither removal nor
-VSync off eliminated the long post-submit wait. Pipelined/display and sync/display
-FIFO report attempts did not produce completed saved reports and are excluded from
-quantitative report comparisons. The baseline's live HUD observation is recorded
-separately. No absolute input-to-photon or 3D/standalone-Bevy result is inferred.
-
-Optional `IRON_NATIVE_GPU_DONE_TRACE=1` adds queue completion callback receipt to
-CPU traces. Receipt can wait for device polling: it is not a GPU timestamp or actual
-presentation feedback. Early detached measurements that changed the viewport from
-2560×1636 to 2560×1700 were excluded; the diagnostic now freezes the original view.
-Owning record: vision 08, “Native layer / presentation controls”.
-
-
-Final control validation: **72/72** GPU captures in 24.89 s, zero unavailable
-readbacks, zero corrected sprite/Vello position difference, all attachment/viewport
-checks pass. The native package builds; seven Rust tests and frontend checking
-(zero errors, ten existing warnings) pass. Ordinary native workspace **23/23**
-and native filming **14/14** regressions pass in 18.44/2.99 s. No new full browser
-smoke is claimed for these native controls; the prior filming-mode full smoke passes.
-
-The native filming suite also passes 14/14 with the direct Bevy sprite enabled.
-
-
-### Standalone Bevy/winit control — 2026-10-27
-
-`core/iron_latency_probe/run.sh` runs the isolated Cargo project in
-`core/iron_latency_probe`. It enables native winit in its own workspace, not the
-shared Iron workspace, and reuses the worktree target cache with the same dev-opt
-profile. Its dependency graph has no Tauri, Vello or Iron engine. Use the ordinary
-pipelined/FIFO default first; `IRON_BEVY_RENDER_MODE=sync` is an optional comparison.
-
-Expected startup `IRON_BEVY_PROBE`: runner `Bevy DefaultPlugins / winit`,
-`renderThreadEnabled:true`, `presentMode:Fifo`, logical size `[1280,818]`, physical
-size `[2560,1636]`, DPR 2 on the tested screen, requested maximum frame latency null
-(backend default). Green diamond follows the pointer at −192 logical px; yellow
-48 logical px square drags, R resets. Keep only one comparison app running and match
-the hosted control's continuous-rendering setting to the focused Bevy app.
-
-`bundle-macos.sh` in that project creates the minimal macOS app wrapper under
-`.agents/latency/standalone/` around the same executable, for native GUI automation.
-The unbundled executable works normally but has no bundle ID in the app inventory.
-Input trace (`IRON_BEVY_INPUT_TRACE=1`) is observational and off by default. It
-records original OS event timestamp, monitor receipt and PostUpdate, plus cursor,
-button and target state. Live validation shows held target motion and release;
-these input ages are not presentation/photon measurements. No hosted-versus-standalone
-latency conclusion is claimed yet. Details: the standalone project's README.
+The previous native layer, presentation and standalone Bevy controls
+were retired in TD-10.3. Their historical instructions are in revision
+`d100ad80`. Use the packaged [macOS checks](#native-iron_engine-td-10-2026-12-22).
 
 ### Shared point controls / fiber and separate shadow — 2026-11-03
 

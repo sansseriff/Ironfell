@@ -442,7 +442,7 @@ test('burst of valid images interleaved with pointer, keyboard and room messages
     recordPeak();
     assert.ok(host.mailboxFullCount() >= 1, 'expected byte backpressure during 8-image burst');
 
-    // Drain incrementally like Bevy frames until all traffic completes.
+    // Drain incrementally like editor frames until all traffic completes.
     while (host.pendingMessages() > 0 || adapter.bufferedMessages > 0) {
       for (let step = 0; step < 3; step++) {
         const next = host.pop();

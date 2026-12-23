@@ -38,7 +38,7 @@ function crossOriginIsolation(): Plugin {
 
 // Resolve both the worker and page imports before Vite builds the module graph.
 // Only the selected engine's wasm-bindgen output needs to exist.
-const engine = process.env.IRON_ENGINE === 'bevy' ? 'bevy' : 'retained'
+const engine = 'retained'
 const wasmDir = fileURLToPath(new URL('./src-ui/wasm/', import.meta.url))
 // Which build of the retained engine to load (engine/build.sh): the quick one,
 // or `IRON_WASM=small`. Each has its own directory, so neither replaces the other.
@@ -72,7 +72,7 @@ export default defineConfig(({ mode }) => ({
   },
   resolve: {
     alias: [
-      { find: /^iron-wasm\/(webgpu|webgl2)\//, replacement: wasmDir + (engine === 'bevy' ? '$1/' : retainedDir) },
+      { find: /^iron-wasm\//, replacement: wasmDir + retainedDir },
       ...(mode === 'native' ? [
         { find: /^\.\/adapter_bridge$/, replacement: fileURLToPath(new URL('./src-ui/runtime/native_bridge.ts', import.meta.url)) },
         { find: /^\.\/document_agent$/, replacement: fileURLToPath(new URL('./src-ui/runtime/document_agent_native.ts', import.meta.url)) },

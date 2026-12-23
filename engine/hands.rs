@@ -121,7 +121,7 @@ impl Editor {
         };
         match wiring::Plug::begin(&mut self.doc, port, at) {
             Ok(plug) => self.gesture = Some((panel, Gesture::Plug(plug))),
-            Err(reason) => emit(json!({"ty":"commandFailed","id":"connect","reason":reason})),
+            Err(reason) => self.host.emit(json!({"ty":"commandFailed","id":"connect","reason":reason})),
         }
     }
 
@@ -141,7 +141,7 @@ impl Editor {
             Linked::Nothing => {}
             Linked::Ask { spec, part } => {
                 let at = self.pointer.to_vec2() / self.dpr;
-                emit(json!({"ty":"linkDrop","spec":spec,"node":part,"x":at.x,"y":at.y}));
+                self.host.emit(json!({"ty":"linkDrop","spec":spec,"node":part,"x":at.x,"y":at.y}));
             }
             Linked::Connect(a, b, label) => {
                 let read = |l: iron_document::Leaf| self.doc.resolved(l.node, l.path);
@@ -149,10 +149,44 @@ impl Editor {
                     Ok(ops) => {
                         self.commit("connect", commands::step(label, ops));
                     }
-                    Err(reason) => emit(json!({"ty":"commandFailed","id":"connect","reason":reason})),
+                    Err(reason) => self.host.emit(json!({"ty":"commandFailed","id":"connect","reason":reason})),
                 }
             }
         }
+    }
+
+    /// The Latency panel tracks a normal draggable square in session space.
+    pub(super) fn latency(&mut self, args: &[Value]) -> Result<Value, String> {
+        use iron_document::{Op, OrderKey, Slot, Value as V};
+        let [Value::String(panel), Value::String(fields)] = args else {
+            return Err("latency expects a panel and fields".into());
+        };
+        let fields: Value = serde_json::from_str(fields).map_err(|e| e.to_string())?;
+        let tree = self.doc.tree();
+        let Some(page) = tree.roots_named(standard::LATENCY).into_iter().find(|n| n.is_session()) else {
+            let id = tree.next_session_ids(1)[0];
+            let last = tree.roots().last().and_then(|&r| tree.order_of(r));
+            let order = last.map_or_else(OrderKey::first, OrderKey::after);
+            self.doc.apply_session(standard::latency_ops(id, order)).map_err(|e| e.to_string())?;
+            self.layout = true;
+            self.changed = true;
+            return Ok(json!({"ok":true, "ready":false}));
+        };
+        let Some(v) = self.views.iter().find(|v| v.id == *panel && v.page == page) else {
+            return Ok(json!({"ok":true, "ready":false}));
+        };
+        let target = *tree.children(page).first().ok_or("missing latency target")?;
+        let half = standard::LATENCY_TARGET_SIZE / 2.;
+        if let Some(place) = fields.get("place") {
+            let [x, y]: [f64; 2] = serde_json::from_value(place.clone()).map_err(|e| e.to_string())?;
+            let p = v.transform.inverse() * Point::new(x * v.dpr, y * v.dpr);
+            let set = |path: &str, n| Op::Set { id: target, path: path.parse().unwrap(), slot: Slot::Const(V::Number(n)) };
+            self.doc.apply_session(vec![set("transform2d.x", p.x-half), set("transform2d.y", p.y-half)])
+                .map_err(|e| e.to_string())?;
+            self.changed = true;
+        }
+        let centre = v.transform * Affine::new(self.doc.world_affine(target).0) * Point::new(half, half);
+        Ok(json!({"ok":true,"ready":true,"composition":page,"target":target,"centre":[centre.x/v.dpr,centre.y/v.dpr]}))
     }
 
     /// The Library's page, once something shows it, in the shell's colours.
@@ -208,7 +242,7 @@ impl Editor {
         let (page, p) = if flat { (d.parent, d.local * at) } else { (v.page, at) };
         match self.doc.place_standard(key, page, [p.x, p.y], iron_document::Actor::Human) {
             Ok(id) => self.select_one(Some(id)),
-            Err(reason) => emit(json!({"ty":"commandFailed","id":"place","reason":reason})),
+            Err(reason) => self.host.emit(json!({"ty":"commandFailed","id":"place","reason":reason})),
         }
     }
 
@@ -225,7 +259,7 @@ impl Editor {
     /// Say whether a pivot is being placed and whether controls show.
     pub(super) fn control_state(&mut self) {
         let placing = self.placing.as_ref().map_or("", |p| if p.relocate { "pivot" } else { "create" });
-        emit(json!({"ty":"controlState","placing":placing,"visible":!self.controls_hidden}));
+        self.host.emit(json!({"ty":"controlState","placing":placing,"visible":!self.controls_hidden}));
         self.changed = true;
     }
 
@@ -247,7 +281,7 @@ impl Editor {
                     self.select_one(Some(copy.and_then(|m| NodeId::expanded(m, id)).unwrap_or(id)));
                 }
             }
-            Err(reason) => emit(json!({"ty":"commandFailed","id":"place-pivot","reason":reason})),
+            Err(reason) => self.host.emit(json!({"ty":"commandFailed","id":"place-pivot","reason":reason})),
         }
         self.control_state();
     }
@@ -288,6 +322,12 @@ impl Editor {
         let recording = iron_document::timeline_view::autokey(&self.doc);
         let mut placing = self.placing.take();
         for v in &self.views {
+            if v.page.is_session() && v.contains(self.pointer)
+                && self.specs.get(&v.id).is_some_and(|(s, _)| s == standard::LATENCY)
+            {
+                let ring = kurbo::Circle::new(v.local(self.pointer), 34. * v.dpr);
+                out.push((v.id.clone(), vec![wiring::drawn(ring, 3. * v.dpr, [1., 0., 2./3., 1.], false)]));
+            }
             if v.page.is_session() || composition::dims(self.doc.tree(), v.page) != Some(Dims::Two) {
                 continue;
             }

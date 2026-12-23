@@ -137,6 +137,12 @@ impl Editor {
         Ok(self.captures.next)
     }
 
+    pub(super) fn cancel_captures(&mut self) {
+        while let Some(&ticket) = self.captures.list.keys().next() {
+            self.drop_capture(ticket);
+        }
+    }
+
     /// A replaced store owns different observers, so only release our own.
     fn drop_capture(&mut self, ticket: u64) {
         if let Some(c) = self.captures.list.remove(&ticket)
@@ -149,6 +155,9 @@ impl Editor {
     }
 
     pub(super) fn picture_poll(&mut self, ticket: u64, cancel: bool) -> Value {
+        // On native, mapping callbacks require a device poll even when
+        // nothing else needs to be drawn.
+        if let Some(gpu) = &self.gpu { gpu.poll(); }
         let Some(c) = self.captures.list.get_mut(&ticket) else {
             return json!({"ok":false,"error":"picture ticket expired"});
         };

@@ -11,10 +11,6 @@ import { mkdirSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { inflateSync } from "node:zlib";
 
-// URL=… overrides it, e.g. to run the smoke script with ?bevy=views. Keep
-// `debuglog` in an override's `bevy=` list (`?bevy=views,debuglog`): the
-// event lines the expected outputs include (`applied …`, `redraw (…)`,
-// `solve:`, drag locks) are DEBUG and off without it.
 // `demo=scene`: the small fixed scene the scripts' ids belong to
 // (tests/fixtures/scene.json), not the demo people see.
 const DEFAULT_URL = process.env.URL ?? "http://localhost:5173/Ironfell/?demo=scene";
@@ -367,7 +363,7 @@ async function run(line: string) {
           commands: t.commands,
           culled: t.culled,
           drawn: t.drawn,
-          // Raster tiles (engine-bevy/src/vector/raster.rs): bake time, and the counts
+          // Historical raster tiles: bake time, and the counts
           // without the per-view picture.
           bake: phase("bake"),
           raster: t.raster && (({ views, ...rest }: any) => rest)(t.raster),

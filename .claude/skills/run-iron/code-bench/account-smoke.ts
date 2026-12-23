@@ -35,9 +35,10 @@ try {
   await opened(first);
   await param(first, 'made on the first', 1);
   await first.eval('return await __iron.scopes.rename("Shared plan")');
-  await first.page.locator('[data-scope-menu]').click();
+  await first.page.locator('[data-share-menu]').click();
   await first.page.locator('[data-action="publish"]').click();
   await live(first);
+  await first.page.locator('[data-scope-sharing]', { hasText: 'Only you can open' }).waitFor({ timeout: 5000 });
   const id = await first.eval('return __iron.scope().current.id') as string;
   await first.page.keyboard.press('Escape');
 
@@ -56,6 +57,14 @@ try {
   await has(second, 'made on the first');
   assert.ok((await param(second, 'made on the second', 2)).returned?.ok);
   await has(first, 'made on the second');
+  // Each sees the other by name, and follows by clicking.
+  const avatar = second.page.locator('[data-presence-peer]');
+  await avatar.waitFor({ timeout: 8000 });
+  await second.page.waitForFunction(name => document.querySelector('[data-presence-peer]')?.getAttribute('aria-label') === 'Follow ' + name, ana, { timeout: 5000 });
+  await avatar.click();
+  await second.page.locator('[data-presence-peer][aria-pressed=true]').waitFor({ timeout: 3000 });
+  if (process.env.OUT) await second.page.screenshot({ path: process.env.OUT + '/together.png' });
+  await second.page.keyboard.press('Escape');
   await second.eval('return await __iron.scopes.rename("Better plan")');
   assert.equal((await send(first, 'GET', '/api/scopes')).body.find((s: any) => s.id === id).name, 'Better plan');
   console.log('ok one account, two devices');
@@ -77,7 +86,7 @@ try {
     const org = made.body.id as string;
     await first.page.goto(app('new=empty'));
     await opened(first);
-    await first.page.locator('[data-scope-menu]').click();
+    await first.page.locator('[data-share-menu]').click();
     await first.page.locator('.share-org').click();
     await first.page.getByRole('option', { name: 'Lab ' + run }).click();
     if (process.env.OUT) await first.page.screenshot({ path: process.env.OUT + '/share.png' });
@@ -112,6 +121,58 @@ try {
     await guest.page.waitForFunction(`window.__iron.scope().room === 'stopped'`, null, { timeout: 8000 });
     console.log('ok a role changes, and a member leaves');
   }
+  // A session ended elsewhere stops the document and says why. Signing in brings
+  // it back, with the edit made while offline.
+  await second.page.goto(app('scope=' + id));
+  await opened(second);
+  await live(second);
+  await second.page.context().setOffline(true);
+  // The push that carries the edit finds the connection gone.
+  await second.page.evaluate(() => {
+    const send = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (data) {
+      WebSocket.prototype.send = send;
+      this.close();
+      send.call(this, data);
+    };
+  });
+  assert.ok((await param(second, 'made while offline', 5)).returned?.ok);
+  await second.page.waitForFunction(`window.__iron.scope().room === 'offline'`, null, { timeout: 8000 });
+  for (const s of (await send(first, 'GET', '/api/me/sessions')).body.filter((s: any) => !s.current))
+    assert.equal((await send(first, 'DELETE', `/api/me/sessions/${s.id}`)).status, 204);
+  await second.page.context().setOffline(false);
+  await second.page.waitForFunction(`/signed out/.test(window.__iron.scope().notice)`, null, { timeout: 20_000 });
+  await second.page.locator('[data-scope-status]', { hasText: 'Signed out' }).click();
+  await second.page.locator('[data-action="status"]').waitFor();
+  if (process.env.OUT) await second.page.screenshot({ path: process.env.OUT + '/signed-out.png' });
+  await second.page.locator('[data-action="status"]').click();
+  await second.page.waitForURL(url => url.pathname === '/login/' && url.searchParams.get('next')!.includes(id));
+  await second.page.goto(library);
+  assert.equal((await send(second, 'POST', '/auth/login', { username: ana, password })).status, 200);
+  await second.page.goto(app('scope=' + id));
+  await opened(second);
+  await live(second);
+  assert.match(JSON.stringify((await send(second, 'GET', `/api/scopes/${id}/snapshot`)).body), /made while offline/);
+
+  // Signing out from an open document, then from the library.
+  await second.page.locator('[data-scope-menu]').click();
+  await second.page.locator('[data-action="export"]').waitFor();
+  if (process.env.OUT) await second.page.screenshot({ path: process.env.OUT + '/document-menu.png' });
+  await second.page.keyboard.press('Escape');
+  await second.page.locator(`[data-account="${ana}"]`).click();
+  await second.page.locator('[data-action="sign-out"]').waitFor();
+  if (process.env.OUT) await second.page.screenshot({ path: process.env.OUT + '/menu.png' });
+  await second.page.locator('[data-action="sign-out"]').click();
+  await second.page.locator('[data-scopes-page] [data-action="sign-in"]').waitFor({ timeout: 10_000 });
+  assert.equal((await send(second, 'GET', '/api/me')).status, 401);
+  await first.page.goto(library);
+  await first.page.locator(`[data-account="${ana}"]`).click();
+  if (process.env.OUT) await first.page.screenshot({ path: process.env.OUT + '/library-menu.png' });
+  await first.page.locator('[data-action="sign-out"]').click();
+  await first.page.locator('[data-action="sign-in"]').waitFor({ timeout: 10_000 });
+  assert.equal((await send(first, 'GET', '/api/me')).status, 401);
+  console.log('ok signing out');
+
   const panics = [first, second, guest].flatMap(h => h.errors).filter(e => /panicked|TypeError|validation/i.test(e));
   assert.deepEqual(panics, []);
   console.log('PASS accounts');

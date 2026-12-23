@@ -120,26 +120,24 @@ try {
   assert.ok(created.ok && created.returned?.alpha && created.returned?.beta && created.returned?.shared, JSON.stringify(created));
   const { alpha, beta, shared } = created.returned as { alpha: string; beta: string; shared: string };
 
-  await first.page.locator('[data-scope-menu]').click({ timeout: 5000 });
+  await first.page.locator('[data-share-menu]').click({ timeout: 5000 });
   const upload = first.page.waitForResponse(response => response.request().method() === 'PUT' && response.url().includes('/api/scopes/'), { timeout: 10000 });
   await first.page.locator('[data-action="publish"]').click({ timeout: 5000 });
   const room = await (await upload).json() as { id: string; version: number };
   assert.ok(room?.id && typeof room.version === 'number', JSON.stringify(room));
-  assert.equal(await first.page.locator('[data-share-id]').textContent({ timeout: 5000 }), room.id);
+  await first.page.locator('[data-action="copy-link"]').waitFor({ timeout: 5000 });
   await first.page.keyboard.press('Escape');
 
   const joinFirst = wires[0].hello;
-  await second.page.locator('[data-scope-menu]').click({ timeout: 5000 });
-  await second.page.locator('[data-join-id]').fill(room.id, { timeout: 5000 });
   const opened = second.page.waitForEvent('websocket', { timeout: 10000 });
   const hello = opened.then(socket => socket.waitForEvent('framereceived', { timeout: 10000 }));
-  await second.page.locator('[data-action="join"]').click({ timeout: 5000 });
+  await second.eval(`return await __iron.scopes.remote().join(${JSON.stringify(room.id)})`);
   const joinSecond = JSON.parse(String((await hello).payload));
   const secondReplica = syncParams((await opened).url(), room.id);
   assert.equal(secondReplica.after, 0);
   assert.equal(joinSecond.through, 0);
   assert.deepEqual(joinSecond.rejected, []);
-  await second.page.locator('[data-scope-menu] [data-room-state="live"]').waitFor({ timeout: 10000 });
+  await second.page.locator('[data-room-state="live"]').waitFor({ timeout: 10000 });
   assert.equal(joinFirst.head, room.version);
   assert.equal(joinSecond.head, room.version);
   assert.notEqual(joinFirst.client, joinSecond.client);

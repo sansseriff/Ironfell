@@ -1,10 +1,10 @@
 # One graph: a direct-wire core in Rust, and signals in JavaScript
 
-**Status:** third draft, after two council rounds, 23 December 2026. Nothing is built. Work keys `OG-0` to `OG-7`. It replaces the plans in
+**Status:** approved by the user on 23 December 2026, after two council rounds, and being built on `t3/one-graph`. Work keys `OG-0` to `OG-8`. It replaces the plans in
 [model signals](model-signals.md) and [incremental models](incremental-models.md); the measurements in both stand and are not repeated here.
 
 **The user's decisions:** rewrite the reactive core after FSharp.Data.Adaptive (Aardvark), Solid 2 and Jane Street's Incremental. Make signals the way JavaScript models are written. Speed "comparable to or
-faster than plain js/html" comes before keeping anything working. Breaking changes are welcome: no old API, file or shim is kept.
+faster than plain js/html" comes before keeping anything working. Breaking changes are welcome: no old API, file or shim is kept. A panel the user is not using is **completely frozen** while something moves (`OG-8`).
 
 ## 1. Do the two fit together?
 
@@ -106,6 +106,18 @@ A repeat over a formula's list has a cell for each field of each item that somet
 does, and the only place where Rust matches old with new. A repeat that draws a model gets its keys, order and values from the model, and keeps what it owns now: item scopes, `repeat.omit`, entering and leaving, limits, a cold record of key, name, `meta` and
 `drag`.
 
+### 2.8 Panels hold still
+
+**A panel the user is not using does no work while a value is moving, and catches up once when it stops.** This is the user's rule. It holds for panels made of HTML (Layers, Inspector, page settings, Tour) and for those the engine draws (the timeline).
+
+- *Moving* means values that no commit has kept: a drag before release, playback, a running simulation. A commit, an undo, a load or a quarter of a second of stillness ends it.
+- *Using* means the panel under the pointer that is down, or the one with the keyboard. Dragging a number in the Inspector keeps the Inspector live, and nothing else.
+- Pages are not panels. Two pages that show one value stay linked while it moves, as does a page's frame inside another. The timeline's playhead moves while it plays, and nothing else of the timeline does.
+- An agent's reads and `settled` waits are answered always. Nobody sees them, so they are not a panel's.
+- The engine keeps one set of what changed while held. It sends no event and answers no read for a held panel until the hold ends, so a held panel costs nothing on either thread, and nothing is lost.
+
+Most of today's cost here is HTML panels asking for values each frame, not the timeline: page settings, Layers and the Inspector, 1.4 ms of the doublet's frame with the events that prompt them. The scaling work (#56, #57) already cuts part of it.
+
 ## 3. The JavaScript half
 
 ### 3.1 What a model looks like
@@ -189,7 +201,7 @@ The doublet, ms per drawn frame. "After" is an estimate, and the parts are round
 | Requests, packing, unpacking | 3.4 | 0.3 | 0 |
 | Formulas, repeats, queries | 3.5 | 0.3 | 0 |
 | Drawing | 2.9 | 1.5–2 | 1.6 |
-| Panels and the editor | 1.4 | about 0.9 | 0 |
+| Panels and the editor | 1.4 | about 0.9, less with `OG-8` | 0 |
 | Claims, previews, layout, sleeping: not in the prototype | | 0–2 | |
 | **In all** | **13.7** | **5–7** | **3.3**, measured with the corrected optics |
 
@@ -212,9 +224,10 @@ the page's own code costs next to nothing on either side, and what is left is pa
 | `OG-4` | **The same on native,** with a path for bytes that can be waited on. First show that an answer can arrive while the app's main thread waits | The same tests there. Its latency is measured and reported | +250 |
 | `OG-5` | **Move everything.** 43 demo models, the library, plots. Delete `run() → scene`, the scene records and their templates, `query.value` for code, `answers.rs`, `columns.ts`, most of `query.rs` | None of the old path left. All six drags at least a third below today | −1,400 |
 | `OG-6` | **Drawing:** kept glyph triangles, circles and rounded rectangles as instances, reused buffers, the beam's layout | Doublet's drawing at most 2 ms, pixels equal | +400 |
+| `OG-8` | **Panels hold still** (§2.8) | In a drag on a page, with the Inspector, Layers, Tour, timeline and page settings open: no read, no event and no redraw for any of them, and after release each equals a freshly opened one. The panel in use follows every frame | +150 |
 | `OG-7` | Measure against the controls. Decide what is next | §5, before and after | 0 |
 
-`OG-1`, `OG-2` and `OG-6` do not depend on each other. `OG-3` needs the first two. All of it starts after the first PR of the document-size work, whose `stale_inputs` walks today's cells and must be rewritten with them. The line counts are guesses that say where to stop
+`OG-1`, `OG-2`, `OG-6` and `OG-8` do not depend on each other. `OG-3` needs the first two. The branch starts from the document-size work (#56 and #57), whose `stale_inputs` walks today's cells and must be rewritten with them. The line counts are guesses that say where to stop
 and ask: past one by 300, at +1,500 in all before `OG-5` has deleted, or at the first second copy of the truth.
 
 **Each step is worth having alone.** After `OG-1` every formula in Iron is faster, even if nothing else is built.

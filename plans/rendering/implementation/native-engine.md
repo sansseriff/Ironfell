@@ -129,6 +129,28 @@ both test:engine scripts and retained-agent.mjs passed. Latency view tests passe
 at 2× in Chrome, covering worker/main, solo/panels/full and both developer menu
 states. Both engine dependency checks and the native app tree passed.
 
+### Demo integration at 21b0e87e
+
+Apple M5, macOS 27.3. The shared editor passed 45 iron_engine dev-opt
+library tests including Metal drag and undo, the binary column test and
+eight sight tests. Both Chrome 159 fast wasm-bench WebGPU builds (shared
+editor and macOS host branches) passed six smoke assertions and ten
+demo interactions at 2×. The lens and solar previews changed before
+release and reverted on Escape. The ray hit followed the filled heatsink
+section. The browser worker still sends typed columns. The native webview
+still sends numeric arrays through its JSON mailbox.
+
+The packaged iron_engine dev-opt Metal host passed 23 workspace checks,
+six cursor checks and six surface checks. Keep the account-server check
+in the host change so the packaged app skips /api/me. Chrome and native
+both issued 44 reload requests. All 44 native replies were accepted
+(193/304 ms p50/p95 request to acknowledgment). Of 90 live requests,
+one was dropped and 88 of 89 acknowledgments were accepted (16/16 ms).
+Six dark demo pictures were identical. One heatsink pixel differed by
+one level. The web gallery test timed out once locating Interference and
+passed on retry without changes. Svelte reported zero errors and 11
+warnings. No new pointer latency trial.
+
 ### Input to screen capture
 
 Apple M5, macOS 27.3, internal 1710×1107 pt display at 2× and 60 Hz,
@@ -259,6 +281,19 @@ cargo tree --workspace --locked --target all -e normal,build --prefix none | gre
 cargo test --target aarch64-apple-darwin --profile dev-opt -p iron-render-bench --features qualification --bin qualify -- --include-ignored
 ```
 
+### Integration recheck after rebasing on 21b0e87e
+
+Apple M5, macOS 27.3, iron_engine dev-opt Metal. All 46 library tests,
+22 code_model-filtered document tests, 23 packaged workspace checks,
+six cursor and six surface checks passed. Chrome 159 WebGPU fast wasm-bench
+(19,654,673 bytes) passed the six smoke assertions and both test:engine
+scripts. Svelte reported zero errors and 11 warnings. Shipped dependency
+checks passed. Six dark demos matched exactly. One heatsink pixel differed
+by one level. Each host issued 44 requests and made eight full projections.
+All 44 native reload requests were acknowledged (209/282 ms p50/p95).
+Of 90 live requests, 89 had acknowledgments by capture end (16/17 ms).
+No new pointer latency run.
+
 ## TD-10.4 · Windows and Linux
 
 [Trial and commands](../../../src-native/trials/overlay/README.md), 23 December
@@ -304,16 +339,3 @@ adapter selection only.
 Next integrate native surfaces and input in the Tauri host, check fractional
 edges and live monitor transitions, then build installers in CI and run
 the packaged workspace on both systems. X11 remains unresolved.
-
-### Integration recheck after rebasing on 21b0e87e
-
-Apple M5, macOS 27.3, iron_engine dev-opt Metal. All 46 library tests,
-22 code_model-filtered document tests, 23 packaged workspace checks,
-six cursor and six surface checks passed. Chrome 159 WebGPU fast wasm-bench
-(19,654,673 bytes) passed the six smoke assertions and both test:engine
-scripts. Svelte reported zero errors and 11 warnings. Shipped dependency
-checks passed. Six dark demos matched exactly. One heatsink pixel differed
-by one level. Each host issued 44 requests and made eight full projections.
-All 44 native reload requests were acknowledged (209/282 ms p50/p95).
-Of 90 live requests, 89 had acknowledgments by capture end (16/17 ms).
-No new pointer latency run.

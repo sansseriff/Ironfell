@@ -272,7 +272,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | ⏱ `cargo build -p iron-native`, warm, after adding a native dependency (objc2-core-video) | ~2 min (2m 02s, 2026-10-27) |
 | native CPU pacing capture, with unlocked screen | ~25 s plus startup |
 | `zsh benchmarks/coax-drag/run.sh` ([fixture and dev-opt build](../../../benchmarks/coax-drag/README.md)) | ~70–90 s after build, keep the native window visible. Expect `IRON_NATIVE_TEST` with 15 passing checks, no errors and four condition summaries with plot samples. The runner stops after 180 s. |
-| ⏱ iron_engine `bun run native:build`, Apple M5 dev-opt | ~39–60 s after JS probe or native host edits, ~90 s after shared Rust, ~2m30 cold, 3m44 after removing Bevy and rebuilding shared dependencies |
+| ⏱ iron_engine `bun run native:build`, Apple M5 dev-opt | ~39–60 s after JS probe or native host edits, ~90 s after shared Rust, ~2m20 after the demo integration with a concurrent wasm build, ~2m30 cold, 3m44 after removing Bevy and rebuilding shared dependencies |
 | packaged iron_engine workspace self-test (23 checks, including Metal and reload) | ~15–23 s |
 | iron_engine demo test, Apple M5 dev-opt Metal + Chrome 159 fast WebGPU | ~13 s native + ~11 s web |
 | iron_engine adaptive latency sweep (solo, panels, full) | ~44 s total, unlocked display, moves the mouse |

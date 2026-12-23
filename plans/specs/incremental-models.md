@@ -14,6 +14,11 @@ the Tour closed. Two drags of 1.3 s each, pointer moving every 7 ms, no builds r
 sampling profiler (150 µs) put every sample of the engine's worker into one stage. ms per drawn
 frame. Treat differences under about 0.2 ms as noise.
 
+These are averages, not one frame followed from input to submit; `IM-0` adds that trace. On the beam,
+doublet, airflow and Ising pages every round of answers drew a frame. The filter drew on 54 of 76 rounds
+and solar on 29 of 77, so their figures include rounds that drew nothing. Per round they are lower: the filter
+6.2 working and 1.0 waiting, solar 3.3 and 1.0.
+
 | Stage | Beam load | Doublet rim | Filter cutoff | Grows with |
 |---|---:|---:|---:|---|
 | **Waiting** for the models | 1.1 | 3.1 | 1.4 | what the models compute, plus their packing |
@@ -22,7 +27,7 @@ frame. Treat differences under about 0.2 ms as noise.
 | Receiving: building values | 0.6 | 0.5 | 0.6 | **items described** |
 | Repeats | 0.3 | 0.4 | 0.3 | **items described**, squared (§2) |
 | Queries and clocks | 0.2 | 0.3 | 0.4 | values compared: described |
-| Evaluating bindings | 4.1 | 2.8 | 1.5 | items changed × **every field they have** |
+| Evaluating bindings, with waking them | 4.1 | 2.8 | 1.5 | items changed × **every field they have** |
 | Layout | 1.4 | 0 | 0 | every item in a model's box, if any changes |
 | Recording, triangles, 3D rows | 1.8 | 2.2 | 1.6 | shapes changed |
 | Composing and submitting | 0.6 | 0.8 | 0.5 | passes |
@@ -35,7 +40,7 @@ Normalising, keying and packing the answer took 0.8, 1.1 and 1.0. So for the bea
 most of the wait is not the model's arithmetic.
 
 **What was described, and what changed.** Every answer of the same drags, compared with the one
-before it, per frame:
+before it, per round of answers. Bindings are counted from the template, not observed:
 
 | | Items described | Items changed | Bindings woken | Bindings whose field changed | Answer | The scene's changes |
 |---|---:|---:|---:|---:|---:|---:|
@@ -47,7 +52,7 @@ before it, per frame:
 | Ising T | 98 | 11 | 260 | 18 (7%) | 80 kB | 42 kB |
 
 Binary geometry is not in these counts. The doublet also sends 186 kB of it per frame, and the
-airflow 390 kB, on every run whether or not it changed.
+airflow 390 kB, on every run. The capture does not show how much of it changed.
 
 **What is asked.** 21–89 kB goes to the models per frame. Their own inputs are 0.3–1 kB of that
 (Ising 4). The rest is the program's source, sent every time (11–24 kB), the theme's colours, once
@@ -89,90 +94,124 @@ second fault costs more.
 
 ## 3. The design
 
-**Nothing changes for a program.** It still returns `{ data, scene }` in full. There is one new
-fact shared by both sides: the **revision** of an answer.
+**Nothing changes for a program, for the file format, or for what a formula, a pick, an override or an agent
+reads.** The document's graph stays the only copy of the truth that anything reads. What changes is that
+an answer is applied to the last one, so that everything unchanged in it is *the same object*. Everything
+after that can then see what changed by looking, without being told.
 
 ### 3.1 The worker sends what changed
 
-The worker keeps the last few normalised answers of each model, by revision. A request names the
-revision the engine holds. The answer is the difference from that one:
+A request already has a sequence number. That number becomes the answer's **revision**. A request names
+the revision the engine holds, and the answer is the difference from it:
 
 ```
-request  { node, seq, holds: 41, inputs }
-answer   { node, seq, from: 41, to: 42,
-           scene: { removed: [ids], added: [records], changed: { id: { x, text } }, order?: [ids] },
-           outputs: { fc: … }, box?: [w, h] }  + number columns
+request  { node, seq: 57, holds: 41, inputs, used: { rays: 40 } }
+answer   { node, seq: 57, from: 41, used: { rays: 56 },
+           scene: { removed: [at], changed: [[at, { x, text }]], added: [records], order?: [at] },
+           outputs: { fc: … }, size? }  + number columns
 ```
 
-- **It cannot drift.** The engine applies an answer only if `from` is the revision it holds. If not, or
-  if the worker does not have it (it was restarted, the document was replaced, an answer was dropped), the next
-  answer is a full one, which is the same message with `from: 0`. There is no log to replay and
-  no order to keep: a difference is always between two whole answers.
-- **Items are compared by key, fields by value.** `order` is sent only if the keys' order changed.
-  Numeric arrays are compared as arrays and sent only if they differ.
-- **Unchanged items skip normalising.** An item whose raw fields equal last time's keeps its record.
-- **An identical answer is a few bytes** and wakes nothing. On the filter 48 of 76 plot answers were.
-- **The answer is written once and read once.** The worker writes the bytes, and Rust reads them.
-  The engine worker's JavaScript looks only at a fixed header (batch, node, sequence). Numbers in rasters
-  travel as columns, not as JSON.
+**When an answer is accepted.** All of these must hold, or it is dropped whole and the engine's revision
+stays where it was:
 
-### 3.2 The engine wakes the readers of the fields that changed
+1. It answers the model's **newest** request. This check exists today and stays. Two requests can both say
+   `holds: 41`. The base alone would let the older one in.
+2. Its `from` is the revision held, for this document, this worker and this model.
+3. It parses completely, and every position and column in it is in range.
 
-The item stays one leaf, so overrides, picks, undo and agents see what they see today. A change
-to a record leaf now carries **which fields** changed. A binding that reads a record only through
-named fields (`item.x`) is woken only if one of them is among them. Anything that reads the whole
-record is always woken. The fields a formula reads are found once, when it is installed.
+**What the worker keeps.** The answer the engine last named, and those made since. A request that names a newer
+one frees the older ones. A timeout of the 8 ms wait changes nothing: the request stays open.
 
-A binding that is only `item.x` is written directly, without the evaluator's queue. That fast path
-exists today for 3D poses alone (`Reactive::invalidate`). It becomes the general case, and the special one goes.
+**When the base is missing.** The engine counts worker generations. A new worker, or a new document,
+holds nothing, so the engine sends `holds: 0` and gets everything. If a base is missing for any other reason, the
+engine asks for the *finished* answer in full. It does not run the model again, because running a
+stepping model or an action twice would change its state.
 
-This helps every repeat over records, not only models.
+**What is compared.** Every item is normalised as now, into records and columns the worker owns, and those are
+compared: items by key, fields by value, columns by their numbers. A program that writes into an array
+it returned last time is therefore still seen correctly. Today's errors for missing, repeated and colliding keys stay.
+Equality is the store's: NaN equals NaN.
 
-### 3.3 A repeat over a model takes the difference
+**Actions and steps** always run. An action's writes stay a separate part of the answer, applied once, even
+when the picture that came with them has been overtaken. Undo works on the authored inputs, as now.
 
-`repeat.source` names the model and which of its lists to draw. It replaces the formula
-`get(#m.query.value, 'scene', list())`. The repeat touches the added, removed, moved and changed
-keys. Order, `repeat.omit` and keyed overrides work as now. Repeats over ordinary formulas keep
-comparing their list, in time proportional to it.
+**One format.** The worker writes the bytes once, and Rust reads them once. The engine worker's JavaScript looks
+only at a fixed header. Raster values travel as columns. The native host gets the same bytes: today its
+JSON mailbox turns a column into a list of numbers, in which a NaN becomes `null`.
 
-### 3.4 Outputs are separate, and data stays where it was made
+### 3.2 Unchanged things are the same object
 
-- `query.value` holds the model's outputs only, by name. The rule in §3.2 then gives named outputs for
-  free: a readout of `cutoff` sleeps while `curve` changes.
-- An output reaches the engine as text and is parsed when something first reads it. The doublet's
-  ray trace is 29 kB per frame that only other models read.
-- A link from one model to another names the output and its revision. The worker reads its own copy,
-  frozen so that one model cannot alter it for the next. A model whose inputs and linked
-  revisions are all unchanged does not run.
+The engine makes the next `query.value` from the last one. The scene is a new list that points to the old
+records, except for those that changed. In a changed record, unchanged fields and columns are the old ones.
+
+So a repeat finds what changed by comparing pointers. That should be about 10 ns for an unchanged item, against about 6 µs
+now at 3,200 items. That pass still visits every item. It is the one cost left that follows the number described, and at
+3,200 items it should be some 0.05 ms. Insertions, indices, limits, `repeat.omit`, entering and leaving, and keyed overrides go
+through the same code as now, for scenes from one model, from several, and for ordinary lists.
+
+The engine keeps the size the model sent beside the size it published, since it damps the second.
+
+### 3.3 The engine wakes only the readers of what changed
+
+A binding often reads a record through literal names only: `item.x`, or `get(get(#m.query.value, 'data'),
+'fc')`. For each leaf it reads that way, the binding keeps the paths, found when it is installed. When the
+leaf changes, the engine looks up those paths in the old and the new value. If all are equal, the binding is not run.
+
+- **Anything else is always woken:** a computed name, an alias (`let r = item`), a whole-record reader, a
+  native reader.
+- **Only a plain change of value takes this path.** Removing an override, a new template, a port or
+  context bound elsewhere, and recovering from an error use today's path.
+- A binding that is *only* a path is written directly. That exists today for 3D poses alone
+  (`Reactive::invalidate`). It becomes the general case, and the special one goes. Conversion, errors, order and
+  publishing stay as they are.
+
+This gives named outputs for nothing: a readout of `cutoff` sleeps while `curve` changes. It helps every
+repeat over records, not only models.
+
+### 3.4 Data stays where it was made
+
 - Source text and theme colours are sent once per worker, and again when they change.
-- If the worker is replaced, the engine asks again for whatever is unanswered, in full. The native
-  host already does this. The web loader's own copy of that logic goes (`retrySources`).
+- A link from one model to another names the output and the revision. The worker reads its own answer, and
+  gives the program a private copy, so that a program that sorts its input harms nobody. (Today plain data is
+  shared inside one round.)
+- **A dependent answer says which revisions it `used`.** If one of them is not what the engine holds, because
+  that answer was dropped or failed, the dependent model is asked again. This is today's rule (`reconcile_links`),
+  decided by number and not by comparing the data.
+- A new worker has no answers to link to. The engine sends the data in the request, from what it holds. Models
+  that had settled are not run again.
+- A model with no state whose inputs and revisions are all unchanged does not run.
 
 ### 3.5 Layout and drawing
 
-- The worker sends the scene's box when it changes. Layout reads that. It measures the shapes itself
-  only if a person has overridden one of the items.
+- Layout keeps each item's bounds and measures again only those that changed. The union stays the engine's, so an
+  omitted item, an edited template and a different font give the right box. (An earlier draft took the box from the
+  worker, which gets those three wrong.)
 - A changed raster redraws its own shape. It does not project the page.
 - Triangles for a glyph are kept per font, glyph and size range. Most shapes re-recorded on
   the filter are numbers in labels.
 
 ### 3.6 What existing models get
 
-Everything above except better decomposition, with no change to their programs. The demo file is
-regenerated for the new schema. Estimates from the stages in §1, to be replaced by measurement:
+Everything above, with no change to their programs or to saved documents. These are **scenario estimates**. The bytes that
+changed and the share of bindings that would run are measured. The savings on drawing, on comparing and
+on copying are guesses, and `IM-6` replaces them.
 
-| | Working now | Working, estimate | Waiting now | Waiting, estimate |
+| ms per drawn frame | Working now | Working, estimate | Waiting now | Waiting, estimate |
 |---|---:|---:|---:|---:|
-| Heatsink airflow | 8.6 | 4.5 | 2.6 | 2.1 |
-| Beam load | 11.7 | 4.9 | 1.1 | 0.6 |
-| Doublet rim | 10.7 | 4.8 | 3.1 | 2.4 |
-| Filter cutoff | 8.3 | 3.6 | 1.4 | 0.8 |
-| Solar | 8.8 | 4.1 | 2.7 | 1.8 |
-| Ising T | 7.6 | 2.9 | 1.4 | 0.7 |
+| Heatsink airflow | 8.6 | 4.5 | 2.6 | 2.5 |
+| Beam load | 11.7 | 5.4 | 1.1 | 1.0 |
+| Doublet rim | 10.7 | 5.3 | 3.1 | 2.9 |
+| Filter cutoff | 8.3 | 3.6 | 1.4 | 1.2 |
+| Solar | 8.8 | 4.2 | 2.7 | 2.4 |
+| Ising T | 7.6 | 3.0 | 1.4 | 1.1 |
 
 **This does not reach 1–2 ms on these pages.** An orbit with no models costs 1.3 ms, and a small
 model that moves one shape 1.4. That is the floor today. What stays above it here is real change
 (the beam moves 170 boxes), the panels' reads (0.4–0.8 ms, the other piece of work) and drawing.
+
+**The worker still reads the whole scene**, on its own thread: a program that returns a fresh picture must be
+read to learn what is new. That is 0.4–0.8 ms of the waiting here. The engine's work follows the change. The worker's follows
+the description.
 
 ## 4. What agents are steered to do
 
@@ -187,7 +226,8 @@ values that really change.
   physics. The demos already do this.
 
 **A cost report,** so that this is seen and not remembered. `iron.verify()` already ends a turn. It will
-also open the page in the detached engine, move each slider and drag ten steps, and add:
+also open each page, 2D or 3D (today it looks at 2D pages only), in the detached engine, move each slider
+and drag ten fixed steps, and add:
 
 ```
 cost of a drag, per step
@@ -198,23 +238,27 @@ cost of a drag, per step
 ```
 
 A warning appears for: more than 100 items changing per step, a program over 2 ms, more than
-100 kB of changed columns, a model that ran and changed nothing on most steps, or a page over its budget.
+1 MB of changed columns (the beam as one mesh is about 0.15), a model that ran and changed nothing on most steps, or a page over its budget.
 Counts are exact. Times are labelled as this machine's.
 
 ## 5. Budgets as checks
 
-**Counters, which are exact** and fail on any machine. They live in `frame_stats` and in Rust tests:
-`items_described`, `items_changed`, `fields_changed`, `bindings_run`, `ask_bytes`, `answer_bytes`,
-`page_projections`.
+**Counters, which are exact** and fail on any machine. They live in `frame_stats` and in Rust tests. Some follow
+the change: `items_changed`, `fields_changed`, `bindings_run`, `records_copied`, `items_measured`, `ask_bytes`,
+`answer_bytes`, `page_projections`. Others count the passes that are allowed to be linear, so that none
+hides: `items_normalised` and `column_bytes_compared` in the worker, `slots_compared` in the engine.
 
-1. **The slope test.** 1 of N squares moves, for N = 50 and 3,200. Everything except
-   `items_described` must be equal. This is the test that would have caught the problem.
-2. **The proportion test.** On each demo drag, `bindings_run` for scene items is at most the number of
-   bindings whose field changed.
-3. **The size test.** Each demo asks for at most 6 kB a frame. An answer is at most twice the size of its changes.
-4. **The truth test.** After every step of a random sequence (values, keys added, removed and
-   reordered, overrides, undo, a worker restart, dropped answers) the store and the pixels equal those
-   of a fresh document that got full answers.
+1. **The slope test.** 1 of N squares moves, for N = 50 and 3,200. Every counter of the first kind must be
+   equal. `slots_compared` may be at most 2 N. This is the test that would have caught the problem. Because a
+   counter sees only the passes somebody counted, a time goes with it: the engine's work at 3,200 is at
+   most 1 ms more than at 50 (today 38 ms more).
+2. **The proportion test.** On each demo drag, the bindings that run for scene items are only those that read a
+   changed field.
+3. **The size test.** Each demo asks for at most 6 kB a frame. An answer is at most 1 kB plus twice its changes. A
+   first answer and a reorder are counted apart.
+4. **The truth test.** A random history (values, keys added, removed and reordered, overrides, undo, actions, steps, a
+   worker restart, late and dropped answers) is replayed twice: with differences, and with full answers and every
+   reader woken. The store and the pixels must be equal after every step.
 
 **Times, on this Mac,** run alone. *Frame* is working plus waiting, since both block the engine's thread.
 
@@ -223,17 +267,18 @@ Counts are exact. Times are labelled as this machine's.
 | Holds 60 Hz (16.7 ms) | 8 ms | 11 ms |
 | Holds 120 Hz (8.3 ms) | 4 ms | 6 ms |
 
-The rest of each interval is for the browser and the GPU. Every demo should pass the 60 Hz row after `IM-3`.
-By the estimates above, Ising and the filter come near the 120 Hz row and the other four do not: each would
-frame at 5.5–7.2 ms. They need less model time or less real change.
+The rest of each interval is for the browser and the GPU. The check reports both percentiles, and the time
+from input to present, at both rates. By the estimates above, the doublet lands at 8.2 ms, on the wrong side of the
+60 Hz line, because its own program takes 2 ms. The other five hold 60 Hz. **None is under the 120 Hz line:** Ising
+comes to 4.1, the filter to 4.8, the rest to 6.4 or more. They need less model time or less real change.
 
 ## 6. A review of the merged work
 
 Asked for plainly: which of it is by construction, and which was a patch.
 
 **Structural, and stays.** Pages patch the shapes that changed and draw only changed boxes. 3D scenes keep
-their rows and share them between cameras (`TD-2`). Shadows are redrawn only when a caster moves (`TD-6b`). Geometry
-keeps separate GPU streams. A chain of models answers in one trip, in the frame that asked.
+their rows and share them between cameras (`TD-2`). Shadows are redrawn only when a caster or the light moves (`TD-6b`). Geometry
+keeps separate GPU streams. A chain of models answers in one trip, in the frame that asked if it is done within 8 ms.
 Orbiting at 1.3 ms is the evidence.
 
 **Local fixes, to replace.**
@@ -242,8 +287,8 @@ Orbiting at 1.3 ms is the evidence.
 |---|---|---|
 | Matching linked inputs after the fact (`reconcile_links`, #38) | Hides that the engine and the worker hold the same data without knowing it | Links by revision (§3.4) |
 | Binary columns beside the JSON (#40) | Made geometry cheap to read, but still sends all of it on every run, by a side channel (`PointPackets`) | One answer that holds only changed columns (§3.1) |
-| A fast path for 3D poses (`TD-1`) | Avoided the cost of nine axes for one facet | Field changes for every record (§3.2) |
-| Reusing an equal series by its position (#40) | Misses after a reorder | Comparison by key in the worker |
+| A fast path for 3D poses (`TD-1`) | Avoided the cost of nine axes for one facet | Literal paths for every record (§3.3) |
+| Reusing an equal series by its position (#40) | Misses after a reorder | Comparison by key in the worker, and shared records (§3.2) |
 
 **What we missed.** The performance work was judged by frames drawn per second. At 60 it looked
 finished while using most of the frame. The 3D plan set exact limits for GPU work and none
@@ -256,17 +301,18 @@ Each step lands alone, deletes what it replaces, and is measured with the same d
 
 | Step | What | Done when | Net lines |
 |---|---|---|---:|
-| `IM-0` | Counters, the slope, proportion and truth tests, the drag profile as a checked-in script | They run, and record today's failures | +350 |
-| `IM-1` | Ask only for what the worker lacks. Repeats in linear time. A raster redraws itself | At most 6 kB asked per frame on all six drags. 3,200 items, 1 changed: repeats under 6 ms (from 21). Ising: no page projections | +150 |
-| `IM-2` | Field changes and direct bindings (§3.2) | The proportion test passes. 800 items, 200 changed: evaluation under 1.5 ms (from 5.3) | +200 |
-| `IM-3` | Answers as differences, repeats by source, outputs by name (§3.1, 3.3, 3.4). Schema bump | The slope, size and truth tests pass. Every demo holds the 60 Hz row | +500 |
-| `IM-4` | The scene's box from the worker, glyph triangles kept | Beam: no layout run in the drag. Filter: triangles under 0.4 ms (from 1.0) | +200 |
-| `IM-5` | The cost report in `iron.verify()`, the prompt, the beam as one mesh | A page built with 200 moving boxes gets the warning. The beam's drag changes fewer than 40 items | +300 |
+| `IM-0` | Counters, the four tests, a trace of single frames from input to present, the drag profile as a checked-in script | They run, and record today's failures | +400 |
+| `IM-1` | Ask only for what the worker lacks, links by revision (§3.4). Repeats without the quadratic search. A raster redraws itself | At most 6 kB asked per frame on all six drags. Ising: no page projections. 3,200 items, 1 changed: repeats under 6 ms (from 21; `IM-3` removes the rest) | +250 |
+| `IM-2` | Literal paths and direct bindings (§3.3) | The proportion test passes. 800 items, 200 changed: evaluation under 1.5 ms (from 5.3) | +200 |
+| `IM-3a` | Differences and shared records on the web (§3.1, 3.2), tried on the filter first | The slope, size and truth tests pass on the web | +300 |
+| `IM-3b` | The same bytes on the native host. `PointPackets` and the old answer path go | The truth test passes there, columns bit for bit | +100 |
+| `IM-4` | Kept item bounds, kept glyph triangles | Beam: at most 40 items measured per frame (from 124). Filter: triangles under 0.5 ms (from 1.0). Five demos hold the 60 Hz row, and the doublet's number is reported | +200 |
+| `IM-5` | The cost report in `iron.verify()`, the prompt, the beam as one mesh | A page built with 200 moving boxes gets the warning, with the same counts each time. The beam's drag changes fewer than 40 items | +300 |
 | `IM-6` | Measure again, decide what 120 Hz still needs | §1's tables, before and after | 0 |
 
-About +1,700 lines, of which 350 are tests and 300 the report. `IM-3` is the largest and riskiest step.
-It adds about 1,000 lines and must remove about 500. `IM-1` and `IM-2` do not depend on it and help every
-page by themselves. If `IM-3` passes +700, stop and ask.
+About +1,750 lines, of which 400 are tests and 300 the report. `IM-3` is the largest and riskiest step.
+It adds about 750 lines and must remove about 350. `IM-1` and `IM-2` do not depend on it and help every
+page by themselves. If `IM-3` as a whole passes +600, stop and ask.
 
 ## 8. Considered, and not proposed
 
@@ -281,3 +327,17 @@ page by themselves. If `IM-3` passes +700, stop and ask.
   nothing in a drag, only when the page opens. Measure that first.
 - **Several model workers at once.** Useful where independent models are slow. None of the demos' chains
   would gain much.
+- **A repeat that names its model** (`repeat.source`), with the difference passed to it directly. An earlier draft had
+  it. It would save the last 0.05 ms, and cost a change to the file format and a second way to make items.
+- **Outputs kept as text until something reads them.** The doublet's rays are 30 kB per frame that only another model reads,
+  perhaps 0.4 ms. Decide in `IM-6`, by measurement.
+- **Skipping the normalising of items that look unchanged.** A program can alter an array in place, and an item
+  can change with its group or the theme.
+
+## 9. Review
+
+GPT Sol 6.2 reviewed the first draft (`ef217284`) at high effort against the code and the captured data. Its verdict was
+*sound after fixes*. It found that a matching base was not enough to accept an answer, that a dependent answer must
+name what it used, that three shortcuts were unsafe (skipping normalising, the worker's box, following aliases), and that
+the filter's and solar's numbers were per round and not per frame. All are changed above. The shared
+records of §3.2 came out of answering it, and replace the riskiest part of the draft.

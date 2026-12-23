@@ -28,7 +28,7 @@ budget. During a fast drag a reader may therefore show that model's answer of a 
 **One question at a time for each model.** It is not asked again until it answers, and the next run takes the latest inputs. No answer is overtaken, so no answer's changes can be lost behind another's.
 - Each message carries a **run number**, and each cell a **generation**, so an answer from before a delete, an undo, a new source or a new worker is recognised and dropped.
 - An answer names the runs of the models it was built on. If one of those was dropped or failed, **it is dropped too**, and so on down the chain.
-- After a drop the model is wired afresh from the present inputs, and its `ui.state` goes back to what it was at its last accepted answer (each answer carries it, if the model has any).
+- After a drop the model is wired afresh from the present inputs, and its `ui.state` goes back to what it was at its last accepted answer (JavaScript keeps a copy until the next is accepted. Only a dead worker loses it).
 - **An action's `set` is a person's edit, not part of the picture.** It has its own number and its own receipt, is applied once, and survives a picture that was dropped. It is refused only if the document changed under it, and the person is told.
 
 **Late links: how layout and a model feed each other.** 33 demo models give a size, and nine read the size they were given. The size a model *reads* is a link of its own kind: it has no height, "ready" does not look through it, and after layout it makes the model due again if the
@@ -41,9 +41,6 @@ size moved by 2 px or more, at most twice for each outside change. The size sent
                                │ signals │ ─▶ [out rms] ─▶ (formula) ─▶ [label · text] ─▶ drawn
                                └─────────┘        └──────────▶ ┌ model B ┐ ─▶ …
 ```
-
-**Layout and a model can feed each other**: 33 demo models give a size, and nine read the size they were given. That loop is allowed by name, as now: changes under 2 px are ignored, and it goes round at most twice for each outside change. Any other
-loop is an error that names its cells.
 
 What this replaces: `link_batch`, `reconcile_links`, `ask_again`, newest-only dropping, a record per item, and about 14 copying formulas for each shape.
 

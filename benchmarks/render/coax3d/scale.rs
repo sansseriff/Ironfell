@@ -141,7 +141,6 @@ impl Test {
                 pass: None,
                 mode: 0,
                 frame: Frame {
-                    scalars: vec![],
                     camera,
                     clear: wgpu::Color::BLACK,
                     draws: vec![],
@@ -318,7 +317,8 @@ impl Test {
                         lines: false,
                     }
                     .into(),
-                    object: [1.; 40],
+                    object: [1.; 28],
+                    picture: None,
                     double_sided: false,
                 });
             }
@@ -389,7 +389,7 @@ impl Test {
                 let m = Mat4::from_quat(rotation).to_cols_array();
                 for draw in g.frame.draws.iter_mut().take(active) {
                     draw.object[..16].copy_from_slice(&m);
-                    draw.object[16..32].copy_from_slice(&m)
+                    draw.object[16..20].copy_from_slice(&[0.,0.,0.,1.]);
                 }
                 let output = match g.surface.get_current_texture() {
                     wgpu::CurrentSurfaceTexture::Success(f)

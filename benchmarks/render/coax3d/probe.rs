@@ -151,8 +151,8 @@ pub fn command(args: &[Value]) -> String {
         let counts = p.synthetic.as_ref().unwrap_or(&p.frames).first().map(|f| {
             json!({
                 "objects": f.draws.len(), "lines": f.draws.iter().filter(|d| d.geometry.lines).count(),
-                "unlit": f.draws.iter().filter(|d| d.object[38]>0.).count(),
-                "blended": f.draws.iter().filter(|d| d.object[35]<1.).count(),
+                "unlit": f.draws.iter().filter(|d| d.object[26]>0.).count(),
+                "blended": f.draws.iter().filter(|d| d.object[23]<1.).count(),
                 "indices": f.draws.iter().map(|d| d.geometry.indices.len()).sum::<usize>(),
             })
         });
@@ -219,7 +219,6 @@ fn capture(
         .to_f32_array()
         .map(f64::from);
     let mut frame = Frame {
-        scalars: vec![],
         camera,
         clear: wgpu::Color { r, g, b, a },
         draws: vec![],
@@ -250,17 +249,17 @@ fn capture(
         }
         let m = materials.get(material.id()).unwrap();
         assert!(m.base_color_texture.is_none());
-        let mut object = [0.; 40];
+        let mut object = [0.; 28];
         let model = t.to_matrix();
         object[..16].copy_from_slice(&model.to_cols_array());
-        object[16..32].copy_from_slice(&model.inverse().transpose().to_cols_array());
-        object[32..36].copy_from_slice(&m.base_color.to_linear().to_f32_array());
-        object[36..].copy_from_slice(&[m.perceptual_roughness, m.metallic, f32::from(m.unlit), m.reflectance]);
-        ids.push((object[35] < 1., entity));
+        object[20..24].copy_from_slice(&m.base_color.to_linear().to_f32_array());
+        object[24..].copy_from_slice(&[m.perceptual_roughness, m.metallic, f32::from(m.unlit), m.reflectance]);
+        ids.push((object[23] < 1., entity));
         frame.draws.push(Draw {
             geometry: geo,
             object,
             double_sided: m.cull_mode.is_none(),
+            picture: None,
         });
     }
     cache.retain(|id, _| meshes.contains(*id));
@@ -268,7 +267,7 @@ fn capture(
         ids.sort_by_key(|x| x.0);
         lifecycle::detach(world, ids);
     }
-    frame.draws.sort_by_key(|d| d.object[35] < 1.);
+    frame.draws.sort_by_key(|d| d.object[23] < 1.);
     assert!(!frame.draws.is_empty());
     (frame, image, size)
 }
@@ -297,7 +296,7 @@ fn javascript(g: &Gpu, canvas: &web_sys::OffscreenCanvas, frames: &[Frame]) -> j
         .map(|draw| {
             assert!(!draw.geometry.lines);
             json!({"vertices":draw.geometry.vertices,"indices":draw.geometry.indices,
-               "doubleSided":draw.double_sided,"alpha":draw.object[35]<1.})
+               "doubleSided":draw.double_sided,"alpha":draw.object[23]<1.})
         })
         .collect();
     let objects: Vec<_> = frames
@@ -312,7 +311,7 @@ fn javascript(g: &Gpu, canvas: &web_sys::OffscreenCanvas, frames: &[Frame]) -> j
                 .map(|(d, initial)| {
                     assert!(Rc::ptr_eq(&d.geometry, &initial.geometry));
                     assert_eq!(d.double_sided, initial.double_sided);
-                    assert_eq!(d.object[35] < 1., initial.object[35] < 1.);
+                    assert_eq!(d.object[23] < 1., initial.object[23] < 1.);
                     d.object.as_slice()
                 })
                 .collect::<Vec<_>>()

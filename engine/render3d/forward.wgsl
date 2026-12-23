@@ -1,25 +1,22 @@
-struct Instance {
-    model: mat4x4f,
-    normal: mat4x4f,
-    color: vec4f,
-    finish: vec4f,
-}
+struct Pose { x: vec4f, y: vec4f, z: vec4f }
+struct Material { plane: vec4f, color: vec4f, finish: vec4f }
 struct Camera {
     clip: mat4x4f,
     eye: vec4f,
 }
 @group(0) @binding(0) var<uniform> camera: Camera;
-@group(0) @binding(1) var<storage,read> objects: array<Instance>;
-@group(0) @binding(2) var<storage,read> scalars: array<f32>;
+@group(2) @binding(0) var<storage,read> poses: array<Pose>;
+@group(2) @binding(1) var<storage,read> materials: array<Material>;
 @group(1) @binding(0) var picture: texture_2d<f32>;
 @group(1) @binding(1) var smooth_edge: sampler;
 // An image plane: unlit, with its texture place in the vertex normal.
-fn pictured(obj: Instance) -> bool { return obj.finish.z > 1.1 && obj.finish.z < 1.5; }
+fn pictured(obj: Material) -> bool { return obj.finish.z > 1.1 && obj.finish.z < 1.5; }
 struct Vertex {
     @builtin(position) clip: vec4f,
     @location(0) world: vec3f,
     @location(1) normal: vec3f,
     @location(3) tint: vec4f,
+    @location(4) section: f32,
     @location(2) @interpolate(flat) id: u32,
 }
 @vertex fn vs(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) tint: vec4f, @builtin(instance_index) id: u32) -> Vertex {
@@ -30,10 +27,17 @@ struct Vertex {
     return transform_vertex(p, n, tint, vertex / 561u);
 }
 fn transform_vertex(p: vec3f, n: vec3f, tint: vec4f, id: u32) -> Vertex {
-    let obj = objects[id];
-    let world = obj.model * vec4f(p,1);
-    let normal = select((obj.normal * vec4f(n,0)).xyz, n, pictured(obj));
-    return Vertex(camera.clip * world, world.xyz, normal, tint, id);
+    let m = poses[id];
+    let obj = materials[id];
+    let local = vec4f(p, 1);
+    let world = vec4f(dot(m.x,local), dot(m.y,local), dot(m.z,local), 1);
+    // Rows of the cofactor matrix. Divide by the signed determinant
+    // before interpolating normals (including mirrored, uneven scales).
+    let a = cross(m.y.xyz, m.z.xyz);
+    let b = cross(m.z.xyz, m.x.xyz);
+    let c = cross(m.x.xyz, m.y.xyz);
+    let normal = vec3f(dot(a,n), dot(b,n), dot(c,n)) / dot(m.x.xyz,a);
+    return Vertex(camera.clip * world, world.xyz, select(normal,n,pictured(obj)), tint, dot(obj.plane,local), id);
 }
 // Degenerate faces or opposite view/light vectors
 // must not inject NaNs into the accumulated colour.
@@ -43,9 +47,8 @@ fn direction(v: vec3f) -> vec3f {
 @fragment fn fs(v: Vertex, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     // Outside any branch, where the sampler can tell how fast it moves.
     let texel = textureSample(picture, smooth_edge, v.normal.xy);
-    let obj = objects[v.id];
-    // Last column is unused by normal directions. (0,0,0,1) keeps the whole surface.
-    if dot(obj.normal[3], vec4f(v.world, 1)) < 0. { discard; }
+    let obj = materials[v.id];
+    if v.section < 0. { discard; }
     if pictured(obj) {
         // Shared with 2D pages: display values times alpha. This target is linear.
         let c = texel.rgb / max(texel.a, 1e-4);
@@ -53,10 +56,6 @@ fn direction(v: vec3f) -> vec3f {
         return vec4f(linear, texel.a * obj.color.a);
     }
     let base = obj.color.rgb * v.tint.rgb;
-    if obj.finish.z > 1.5 {
-        let s = scalars[v.id];
-        return vec4f(s, 1.-abs(2.*s-1.), 1.-s, obj.color.a * v.tint.a);
-    }
     if obj.finish.z > 0.5 { return obj.color * v.tint; }
     let n = direction(select(-v.normal,v.normal,front));
     let eye = direction(camera.eye.xyz - v.world);

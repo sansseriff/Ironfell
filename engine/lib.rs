@@ -35,6 +35,7 @@ mod gizmo;
 mod solids;
 mod stage;
 mod sight;
+#[cfg(feature = "coax-probe")]
 use forward::{Draw, Forward, Frame};
 use iron_document::{Interest, NodeId, Store, query};
 use serde_json::{Value, json};
@@ -58,8 +59,8 @@ fn draw_from_doc(doc: &Store, id: NodeId) -> Option<Draw> {
             .unwrap_or(default);
         (v.clamp(0., 1.) * 1000.).round() as f32 / 1000.
     };
-    let mut object = [0.; 40];
-    object[36..].copy_from_slice(&[
+    let mut object = [0.; 28];
+    object[24..].copy_from_slice(&[
         if unlit {
             0.5
         } else {
@@ -126,8 +127,8 @@ fn pipeline(
 #[cfg(feature = "coax-probe")]
 // The coax pulse is a matte cylinder.
 fn pulse() -> Draw {
-    let mut object = [0.; 40];
-    object[36..].copy_from_slice(&[0.6, 0., 0., 0.5]);
+    let mut object = [0.; 28];
+    object[24..].copy_from_slice(&[0.6, 0., 0., 0.5]);
     Draw {
         object,
         double_sided: false,
@@ -198,6 +199,9 @@ struct Work {
     asks: u64,
     recordings: u64,
     object_rows: u64,
+    pose_rows: u64,
+    material_rows: u64,
+    geometry_bytes: u64,
     projections: u64,
     placements: u64,
     pan_replays: u64,

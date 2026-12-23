@@ -70,15 +70,14 @@ pub fn patch(id: NodeId, values: impl FnOnce() -> (Mat4, [f32; 4])) -> bool {
         let draw = &mut scene.as_mut().unwrap().draws[i];
         let obj = &mut draw.object;
         obj[..16].copy_from_slice(&model.to_cols_array());
-        obj[16..32].copy_from_slice(&model.inverse().transpose().to_cols_array());
         let mut rgba = Color::srgba(c[0], c[1], c[2], c[3])
             .to_linear()
             .to_f32_array();
         if draw.double_sided && c[3] >= 1. {
             rgba[3] = 0.28;
         }
-        assert_eq!(obj[35] < 1., rgba[3] < 1.);
-        obj[32..36].copy_from_slice(&rgba);
+        assert_eq!(obj[23] < 1., rgba[3] < 1.);
+        obj[20..24].copy_from_slice(&rgba);
         count("patched", 1);
     });
     true

@@ -19,6 +19,7 @@
 
   const doc = controllerManager.docClient;
   const active = getContext<() => boolean>("iron-view-active") ?? (() => true);
+  const panelOf = getContext<() => string>("iron-panel");
   let fileInput: HTMLInputElement | undefined = $state();
 
   async function onFile(event: Event) {
@@ -47,7 +48,7 @@
     void doc.generation;
     const query_json = JSON.stringify({ scope: null, depth: doc.depth, fidelity: doc.fidelity });
     if (!active()) return;
-    return doc.subscribe<string>({ op: 'view', query_json }, view => { doc.view = view; }, error => { doc.error = String(error); });
+    return doc.subscribe<string>({ op: 'view', query_json }, view => { doc.view = view; }, error => { doc.error = String(error); }, panelOf?.());
   });
   const scopeItems = $derived([
     { value: "selection", label: "selection" },

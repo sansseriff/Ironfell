@@ -78,8 +78,18 @@ try {
   const start = await scrub("begin", 0, 20);
   assert(start.ok, start.error);
   assert((await scrub("move", start.token, 31)).ok);
-  await check({ 1: "31" }, [y]);
+  // Nobody is using the narrative, so it holds still, and nothing came of it.
+  await check({ 1: "20" }, []);
   assert((await scrub("cancel", start.token, 0)).ok);
+  await check({ 1: "20" }, []);
+  // In use, it follows.
+  await page.locator('[data-view="marks"] p').first().click({ position: { x: 5, y: 8 } });
+  await page.waitForTimeout(250);
+  await page.evaluate(() => void reads.splice(0));
+  const again = await scrub("begin", 0, 20);
+  assert((await scrub("move", again.token, 31)).ok);
+  await check({ 1: "31" }, [y]);
+  assert((await scrub("cancel", again.token, 0)).ok);
   await check({ 1: "20" }, [y]);
   await edit(`<set id="${a}" h="61"/>`);
   await check({}, []);

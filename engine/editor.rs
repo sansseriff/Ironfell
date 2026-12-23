@@ -127,6 +127,11 @@ pub struct Editor {
     pub(super) marks: narrative::Marks,
     interests: std::collections::HashSet<NodeId>,
     all: bool,
+    live: request::Live,
+    live_nodes: std::collections::HashSet<NodeId>,
+    /// What the panels that hold still have not heard of yet.
+    unsent: Unsent,
+    motion: Option<&'static str>,
     counts: BTreeMap<String, u64>,
     ticks: u64,
     continuous: bool,
@@ -137,6 +142,31 @@ pub struct Editor {
 
     timeline: Option<(NodeId, iron_document::timeline_view::Plan)>,
     keymaps: BTreeMap<String, String>,
+}
+/// What changed since the held panels were last told.
+#[derive(Default)]
+struct Unsent {
+    nodes: std::collections::BTreeSet<NodeId>,
+    structure: bool,
+    compositions: bool,
+    narratives: bool,
+    entities: bool,
+    session: bool,
+    /// The marks were not compared, so the next look compares them all.
+    marks: bool,
+}
+impl Unsent {
+    fn add(&mut self, now: Unsent, nodes: impl Iterator<Item = NodeId>) {
+        self.nodes.extend(nodes);
+        self.structure |= now.structure;
+        self.compositions |= now.compositions;
+        self.narratives |= now.narratives;
+        self.entities |= now.entities;
+        self.session |= now.session;
+    }
+    fn any(&self) -> bool {
+        !self.nodes.is_empty() || self.structure || self.compositions || self.narratives || self.entities || self.session
+    }
 }
 // Serialize only on a diagnostic read. No frame wake or shared memory required.
 #[derive(serde::Serialize)]
@@ -392,6 +422,10 @@ impl Editor {
             marks: Default::default(),
             interests: Default::default(),
             all: false,
+            live: Default::default(),
+            live_nodes: Default::default(),
+            unsent: Default::default(),
+            motion: None,
             counts: BTreeMap::new(),
             ticks: 0,
             continuous: false,
@@ -418,6 +452,10 @@ impl Editor {
         self.interests.clear();
         self.marks = Default::default();
         self.all = false;
+        self.live = Default::default();
+        self.live_nodes.clear();
+        self.unsent = Default::default();
+        self.motion = None;
         self.modifiers = 0;
         self.panning = false;
         self.pressed = None;
@@ -857,9 +895,29 @@ impl Editor {
             let requests = self.doc.ask_queries(now).0;
             queries(&self.host, &mut self.doc, requests, &mut self.work);
         }
-        self.marks.catch_up(&mut self.doc);
+        let version = self.doc.authored().version().0;
+        let session = self.doc.session_version();
+        let authored = version != self.version;
+        let reset = self.reset;
+        let motion = if self.gesture.is_some() || self.doc.gesture_in_progress() {
+            Some("drag")
+        } else {
+            self.continuous.then_some("play")
+        };
+        // A commit reaches every panel, whatever goes on moving.
+        let moving = motion.is_some() && !authored && !reset;
+        let read_marks = !moving || self.live.expressions;
+        if read_marks {
+            self.marks.catch_up(&mut self.doc);
+        }
         let delta = self.doc.take_changes();
-        let expressions = self.marks.changed(&self.doc, &delta);
+        let expressions = if read_marks {
+            let missed = std::mem::take(&mut self.unsent.marks);
+            self.marks.changed(&self.doc, (!missed).then_some(&delta))
+        } else {
+            self.unsent.marks = true;
+            vec![]
+        };
         // Fonts and loads change boxes without changing a node.
         if self.reset || self.refresh {
             self.boxes.clear();
@@ -867,10 +925,6 @@ impl Editor {
             self.boxes.changed(&self.doc, &delta.geometry);
         }
         self.work.graph_ms += now_ms() - settled;
-        let version = self.doc.authored().version().0;
-        let session = self.doc.session_version();
-        let authored = version != self.version;
-        let reset = self.reset;
         let structure = reset || panels::scene_structure(&self.doc, &delta);
         let (compositions, narratives, entities) = document::lists_changed(self.doc.tree(), &delta);
         let default_changed = compositions && self.default_page.take().is_some();
@@ -1090,7 +1144,9 @@ impl Editor {
         if authored && !reset {
             self.host.emit(json!({"ty":"documentChanged","version":version}));
         }
-        if reset || self.announced != self.selection {
+        // A marquee's selection is not one yet.
+        let sweeping = matches!(self.gesture, Some((_, Gesture::Marquee(_) | Gesture::PointMarquee(..))));
+        if reset || (self.announced != self.selection && !sweeping) {
             self.announced = self.selection.clone();
             self.host.emit(json!({"ty":"selection","list":self.selection}));
         }
@@ -1099,19 +1155,39 @@ impl Editor {
         if reset || authored || nodes.iter().any(|n| !n.is_session()) {
             self.revision += 1;
         }
-        if authored
-            || reset
-            || structure
-            || session != self.session
-            || compositions || narratives || entities
-            || !expressions.is_empty()
-            || nodes.iter().any(|n| self.all || self.interests.contains(n))
-        {
+        if motion != self.motion {
+            self.motion = motion;
+            self.host.emit(json!({"ty":"motion","motion":motion}));
+        }
+        let say = |nodes: &[NodeId], expressions: &[String], s: &Unsent, moving: bool| {
             self.host.emit(
                 json!({"ty":"stateChanged","version":version,"sessionVersion":session,"resolvedVersion":self.revision,"nodes":nodes,"expressions":expressions,
-            "authored":authored,"structure":structure,"compositions":compositions,"narratives":narratives,"entities":entities,"reset":reset,
+            "authored":authored,"structure":s.structure,"compositions":s.compositions,"narratives":s.narratives,"entities":s.entities,"reset":reset,"moving":moving,
             "canUndo":self.doc.history().can_undo(),"canRedo":self.doc.history().can_redo()}),
             );
+        };
+        let now = Unsent {
+            structure,
+            compositions,
+            narratives,
+            entities,
+            session: session != self.session,
+            ..Default::default()
+        };
+        // Only a commit concerns nodes nobody asked to follow.
+        let heard = nodes.iter().copied().filter(|n| authored || self.all || self.interests.contains(n));
+        self.unsent.add(now, heard);
+        if !moving {
+            let all = std::mem::take(&mut self.unsent);
+            if authored || reset || all.any() || !expressions.is_empty() {
+                say(&Vec::from_iter(all.nodes.iter().copied()), &expressions, &all, false);
+            }
+        } else if self.live.all || self.live.expressions || !self.live_nodes.is_empty() {
+            let live: Vec<_> = nodes.iter().copied().filter(|n| self.live.all || self.live_nodes.contains(n)).collect();
+            if structure || !live.is_empty() || !expressions.is_empty() {
+                let now = Unsent { structure, ..Default::default() };
+                say(&live, &expressions, &now, true);
+            }
         }
         let active = self.trace.as_ref().and_then(|_| self.gesture_label());
         if let Some(trace) = &mut self.trace {
@@ -2601,7 +2677,9 @@ impl Editor {
                         self.specs.remove(&id);
                         self.changed = true;
                     }
-                    SetUiInterest { all, nodes, expressions, .. } => {
+                    SetUiInterest { all, nodes, expressions, live, .. } => {
+                        self.live_nodes = live.nodes.iter().filter_map(|n| n.parse().ok()).collect();
+                        self.live = live;
                         self.marks.subscribe(expressions);
                         self.all = all;
                         self.interests = nodes.into_iter().filter_map(|n| n.parse().ok()).collect();

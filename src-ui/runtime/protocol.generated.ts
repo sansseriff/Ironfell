@@ -242,7 +242,7 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
 }
 
 export type EngineRequest =
-  | { ty: 'setUiInterest'; all: boolean; compositions: boolean; expressions: (string)[]; nodes: (string)[] }
+  | { ty: 'setUiInterest'; all: boolean; compositions: boolean; expressions: (string)[]; nodes: (string)[]; live: { all: boolean; expressions: boolean; nodes: string[] } }
   | { ty: 'resize'; dpr: number }
   | { ty: 'setPanelViewport'; id: string; kind: string; composition: string; x: number; y: number; w: number; h: number }
   | { ty: 'despawnPanel'; id: string }
@@ -284,7 +284,8 @@ export type EngineEvent =
   | { ty: 'imageNeeded'; hash: string }
   | { ty: 'presence'; frame: string }
   | { ty: 'peers'; clients: (number)[]; following: number | null }
-  | { ty: 'stateChanged'; version: number; sessionVersion: number; resolvedVersion: number; expressions: (string)[]; nodes: (string)[]; authored: boolean; structure: boolean; compositions: boolean; narratives: boolean; entities: boolean; reset: boolean; canUndo: boolean; canRedo: boolean }
+  | { ty: 'motion'; motion: string | null }
+  | { ty: 'stateChanged'; version: number; sessionVersion: number; resolvedVersion: number; expressions: (string)[]; nodes: (string)[]; authored: boolean; structure: boolean; compositions: boolean; narratives: boolean; entities: boolean; reset: boolean; moving: boolean; canUndo: boolean; canRedo: boolean }
   | { ty: 'cursor'; cursor: string }
   | { ty: 'tool'; tool: string }
   | { ty: 'convertQuestion'; question: unknown }

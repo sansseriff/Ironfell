@@ -72,13 +72,13 @@ impl Marks {
         store.pull_reads(&leaves);
     }
 
-    pub fn changed(&mut self, store: &Store, delta: &iron_document::Changes) -> Vec<String> {
+    /// `delta: None` compares every read: some deltas went by unseen.
+    pub fn changed(&mut self, store: &Store, delta: Option<&iron_document::Changes>) -> Vec<String> {
         let mut changed = vec![];
         let touched = |l: &Leaf| {
-            delta.values.contains(l)
-                || delta.slots.contains(l)
-                || delta.marks.contains(l)
-                || delta.structural()
+            delta.is_none_or(|d| {
+                d.values.contains(l) || d.slots.contains(l) || d.marks.contains(l) || d.structural()
+            })
         };
         for (key, reads) in &mut self.0 {
             if reads

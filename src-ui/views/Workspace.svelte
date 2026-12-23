@@ -113,6 +113,21 @@
     document.addEventListener("pointerup", release, true);
     document.addEventListener("pointercancel", release, true);
   }
+  /** The view the user works in. The canvas lies under them all, so a press on
+   *  it goes by place; a menu or a picker outside any view belongs to the last. */
+  function usePanel(e: Event) {
+    const doc = controllerManager.docClient;
+    const target = e.target as Element;
+    const view = target.closest?.<HTMLElement>("[data-view]");
+    if (view) doc.usePanel(view.dataset.view);
+    else if (e instanceof PointerEvent && target.id === "engine-canvas") {
+      const under = [...document.querySelectorAll<HTMLElement>("[data-view]")].find((v) => {
+        const r = v.getBoundingClientRect();
+        return e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom;
+      });
+      doc.usePanel(under?.dataset.view);
+    }
+  }
   let clipObservers: { disconnect(): void }[] = [];
 
   onMount(() => {
@@ -121,6 +136,8 @@
     api.onDidActivePanelChange(scheduleClip);
     el.addEventListener("scroll", scheduleClip, true);
     el.addEventListener("pointerdown", guardSashDrag, true);
+    window.addEventListener("pointerdown", usePanel, true);
+    window.addEventListener("focusin", usePanel, true);
     const resize = new ResizeObserver(scheduleClip);
     resize.observe(el);
     // Only tab strips' own changes, and header rows arriving (a view mounts
@@ -145,6 +162,8 @@
   onDestroy(() => {
     clipObservers.forEach((o) => o.disconnect());
     cancelAnimationFrame(clipFrame);
+    window.removeEventListener("pointerdown", usePanel, true);
+    window.removeEventListener("focusin", usePanel, true);
     document.removeEventListener("pointerup", stop, true);
     document.removeEventListener("pointercancel", stop, true);
     destroyWorkspace();

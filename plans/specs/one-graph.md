@@ -114,9 +114,19 @@ does, and the only place where Rust matches old with new. A repeat that draws a 
 - *Using* means the panel under the pointer that is down, or the one with the keyboard. Dragging a number in the Inspector keeps the Inspector live, and nothing else.
 - Pages are not panels. Two pages that show one value stay linked while it moves, as does a page's frame inside another. The timeline's playhead moves while it plays, and nothing else of the timeline does.
 - An agent's reads and `settled` waits are answered always. Nobody sees them, so they are not a panel's.
-- The engine keeps one set of what changed while held. It sends no event and answers no read for a held panel until the hold ends, so a held panel costs nothing on either thread, and nothing is lost.
+- The engine keeps one set of what changed while held (`Unsent`, `engine/editor.rs`). It sends no event for a held panel until the hold ends, and the panel asks nothing, so it costs nothing on either thread, and nothing is lost.
 
 Most of today's cost here is HTML panels asking for values each frame, not the timeline: page settings, Layers and the Inspector, 1.4 ms of the doublet's frame with the events that prompt them. The scaling work (#56, #57) already cuts part of it.
+
+**Built (`OG-8`, 23 December).** In all six drags of the demo no panel reads and no `stateChanged` is sent. Engine worker, working time per drawn frame, ms, M5, Chrome 159 at 2×, profiled; "before" is `ccc39148`, so it includes #56 and #57's share:
+
+| | airflow | beam | doublet | filter | solar | Ising |
+|---|---:|---:|---:|---:|---:|---:|
+| Before | 8.6 | 11.7 | 10.7 | 8.3 | 8.8 | 7.6 |
+| After | 7.6 | 11.1 | 10.1 | 7.2 | 7.1 | 6.9 |
+| of which panels and their events | 0.80 → 0.01 | 0.41 → 0.01 | 0.72 → 0.16 | 0.76 → 0 | 0.84 → 0 | 0.65 → 0.20 |
+
+The doublet's corrected optics (`OG-0`) also cut its wait for the models from 3.1 to 2.3. The check is `.claude/skills/run-iron/held-panels.mjs`.
 
 ## 3. The JavaScript half
 

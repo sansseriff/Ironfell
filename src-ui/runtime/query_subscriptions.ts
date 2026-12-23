@@ -1,10 +1,13 @@
-import type { DocumentCommand } from './protocol.generated';
+import type { DocumentCommand, EngineRequest } from './protocol.generated';
 export interface StateChange {
   version: number; sessionVersion: number; resolvedVersion: number;
   expressions: string[]; nodes: string[]; authored: boolean; structure: boolean; compositions: boolean; narratives: boolean; entities: boolean; reset: boolean;
+  /** Something is moving: only the live reads are told. The rest hear at the end (engine/editor.rs, `Unsent`). */
+  moving: boolean;
   canUndo: boolean; canRedo: boolean;
 }
-type Listener = { value: (value: any) => void; error?: (error: unknown) => void };
+type Listener = { value: (value: any) => void; error?: (error: unknown) => void; panel?: string };
+export type Interest = Omit<Extract<EngineRequest, { ty: 'setUiInterest' }>, 'ty'>;
 type Query = {
   command: DocumentCommand; listeners: Set<Listener>; dependencies: Set<string>;
   serialized?: string; value?: unknown; generation: number; dirty: boolean; inFlight: boolean;
@@ -19,19 +22,19 @@ export class QuerySubscriptions {
   private interest = '';
   /** The watched set may have changed since it was last sent. */
   private stale = false;
-  private contentVersion: number | undefined;
   private reads = new Map<string, number>();
-  private settleTimer: ReturnType<typeof setTimeout> | undefined;
-  constructor(private request: (command: DocumentCommand) => Promise<string>, private observe: (interest: { all: boolean; compositions: boolean; expressions: string[]; nodes: string[] }) => void = () => {}) {}
+  /** The panel the user is working in: its reads follow a drag or playback. */
+  private inUse: string | undefined;
+  constructor(private request: (command: DocumentCommand) => Promise<string>, private observe: (interest: Interest) => void = () => {}) {}
   start() { this.active = true; this.interest = ''; this.stale = true; this.schedule(); }
-  subscribe<T>(command: DocumentCommand, value: (result: T) => void, error?: (error: unknown) => void): () => void {
+  subscribe<T>(command: DocumentCommand, value: (result: T) => void, error?: (error: unknown) => void, panel?: string): () => void {
     const key = JSON.stringify(command);
     let query = this.queries.get(key);
     if (!query) {
       query = { command, listeners: new Set(), dependencies: dependencies(command), generation: 0, dirty: true, inFlight: false };
       this.queries.set(key, query);
     }
-    const listener = { value, error };
+    const listener = { value, error, panel };
     query.listeners.add(listener);
     if (query.serialized !== undefined) value(query.value as T);
     this.stale = true;
@@ -43,6 +46,18 @@ export class QuerySubscriptions {
         captured.generation++; this.queries.delete(key); this.stale = true; this.schedule();
       }
     };
+  }
+  use(panel: string | undefined) {
+    if (panel === this.inUse) return;
+    this.inUse = panel; this.stale = true;
+    // It may have been held for a while.
+    for (const query of this.queries.values()) if (panel && this.live(query)) { query.dirty = true; query.generation++; }
+    this.schedule();
+  }
+  /** Agents' waits are always answered: nobody looks at them. */
+  private live(query: Query) {
+    if (query.command.op === 'settled' || query.command.op === 'settled_page') return true;
+    return this.inUse !== undefined && [...query.listeners].some(l => l.panel === this.inUse);
   }
   /** An apply reply can precede the frame with its touched nodes. Retire
    * readiness answers immediately, leaving UI invalidation to the frame. */
@@ -57,35 +72,19 @@ export class QuerySubscriptions {
     this.schedule();
   }
   invalidate(change: StateChange) {
-    // The whole document's markup (the Document view) is ~70 KB that Blink
-    // re-lays out in full, ~4 ms a frame on a large window. It follows
-    // commits (authored version, undo, redo, load) at once; live values alone
-    // (playback, a drag before release, a simulation) refresh it once they
-    // have been quiet for SETTLE_MS (plans/rendering/worker-frame-hold.md §6f).
-    const committed = change.reset || change.structure || change.version !== this.contentVersion;
-    const live = !committed && change.authored;
-    this.contentVersion = change.version;
-    if (live && [...this.queries.values()].some(q => wholeDocument(q.command))) {
-      clearTimeout(this.settleTimer);
-      this.settleTimer = setTimeout(() => {
-        this.settleTimer = undefined;
-        for (const query of this.queries.values()) if (wholeDocument(query.command)) { query.dirty = true; query.generation++; }
-        this.schedule();
-      }, SETTLE_MS);
-    }
     for (const query of this.queries.values()) {
+      if (change.moving && !this.live(query)) continue;
       const op = query.command.op;
       const relevant = change.reset || (() => {
         switch (query.command.op) {
           case 'narrative_value': return change.expressions.includes(query.command.expression);
-          case 'narrative_read': return committed && (!query.dependencies.size || change.nodes.some(id => query.dependencies.has(id)));
+          case 'narrative_read': return change.authored && (!query.dependencies.size || change.nodes.some(id => query.dependencies.has(id)));
           case 'narrative_list': return change.narratives;
           case 'entities': return change.entities;
           case 'compositions':
           case 'composition_info': return change.compositions;
-          case 'workspace_strip': return committed;
-          default: return wholeDocument(query.command) ? committed :
-            change.structure || !query.dependencies.size || change.nodes.some(node => query.dependencies.has(node));
+          case 'workspace_strip': return change.authored;
+          default: return wholeDocument(query.command) ? change.authored || change.structure : change.structure || !query.dependencies.size || change.nodes.some(node => query.dependencies.has(node));
         }
       })();
       // A new subscriber must not synchronously consume the previous
@@ -104,8 +103,6 @@ export class QuerySubscriptions {
   stats() { return { active: this.queries.size, reads: Object.fromEntries(this.reads) }; }
   dispose() {
     this.active = false; this.epoch++;
-    clearTimeout(this.settleTimer); this.settleTimer = undefined;
-    this.contentVersion = undefined;
     for (const query of this.queries.values()) query.generation++;
     this.queries.clear();
   }
@@ -117,18 +114,23 @@ export class QuerySubscriptions {
     let all = false, compositions = false;
     const nodes = new Set<string>();
     const expressions: string[] = [];
+    const live: Interest['live'] = { all: false, expressions: false, nodes: [] };
+    const liveNodes = new Set<string>();
     for (const query of this.queries.values()) {
+      const follows = this.live(query);
       if (query.command.op === 'narrative_value') {
         expressions.push(query.command.expression);
+        live.expressions ||= follows;
         continue;
       }
       if (query.command.op === 'narrative_read') continue;
       if (query.command.op === 'compositions' || query.command.op === 'composition_info') compositions = true;
       else if (listQuery(query.command)) continue;
-      else if (!query.dependencies.size) all = true;
-      for (const node of query.dependencies) nodes.add(node);
+      else if (!query.dependencies.size) { all = true; live.all ||= follows; }
+      for (const node of query.dependencies) { nodes.add(node); if (follows) liveNodes.add(node); }
     }
-    const interest = { all, compositions, expressions: expressions.sort(), nodes: [...nodes].sort() };
+    live.nodes = [...liveNodes].sort();
+    const interest = { all, compositions, expressions: expressions.sort(), nodes: [...nodes].sort(), live };
     const serialized = JSON.stringify(interest);
     if (serialized !== this.interest) { this.interest = serialized; this.observe(interest); }
   }
@@ -180,9 +182,6 @@ export class QuerySubscriptions {
     }
   }
 }
-/** How long live-only changes must pause before the whole document's markup refreshes. */
-export const SETTLE_MS = 250;
-
 function references(text: string): Set<string> {
   return new Set(text.match(/#[A-Za-z0-9_]+(?:\/[A-Za-z0-9_~-]+)*/g) ?? []);
 }

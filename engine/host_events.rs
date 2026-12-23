@@ -13,9 +13,15 @@ pub enum EngineEvent {
     ImageNeeded { hash: String },
     Presence { frame: String },
     Peers { clients: Vec<u32>, following: Option<u32> },
-    /// UI read invalidation, coalesced at the end of a frame.
+    /// What is moving values that no commit has kept, if anything: `drag` or
+    /// `play` (a playhead, a glide or a simulation). Panels not in use hold
+    /// still until it is null again.
+    Motion { motion: Option<String> },
+    /// UI read invalidation, coalesced at the end of a frame. While `moving`
+    /// it is for the live reads alone; the rest hears of everything held at
+    /// the next commit, or when the motion ends.
     #[serde(rename_all = "camelCase")]
-    StateChanged { version: u32, session_version: u64, resolved_version: u64, expressions: Vec<String>, nodes: Vec<String>, authored: bool, structure: bool, compositions: bool, narratives: bool, entities: bool, reset: bool, can_undo: bool, can_redo: bool },
+    StateChanged { version: u32, session_version: u64, resolved_version: u64, expressions: Vec<String>, nodes: Vec<String>, authored: bool, structure: bool, compositions: bool, narratives: bool, entities: bool, reset: bool, moving: bool, can_undo: bool, can_redo: bool },
     Cursor { cursor: String },
     Tool { tool: String },
     ConvertQuestion { question: serde_json::Value },

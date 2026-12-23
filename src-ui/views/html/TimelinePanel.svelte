@@ -98,11 +98,11 @@
   // follow a canvas scroll; a few times a second otherwise.
   let frame = 0;
   const loop = () => {
-    if (over) void read();
+    if (over && !doc.holdsStill(panel)) void read();
     frame = requestAnimationFrame(loop);
   };
   frame = requestAnimationFrame(loop);
-  const timer = setInterval(() => !over && read(), 250);
+  const timer = setInterval(() => !over && !doc.holdsStill(panel) && read(), 250);
   read();
   window.addEventListener("pointermove", onMove, true);
   onDestroy(() => {

@@ -180,18 +180,25 @@ their drags.
 
 ## 5. What to expect
 
-The doublet, ms per drawn frame. The first line is measured, the rest are estimates.
+The doublet, ms per drawn frame. "After" is an estimate, and the parts are rounded.
 
-| After | Total | What falls |
-|---|---:|---|
-| Now | 13.7 | |
-| The core (`OG-1`) | 11–12 | formulas, repeats and queries from 3.5 to about 1–1.5 |
-| Models as signals, optics corrected | 8–8.5 | 9.5 of requests, packing, programs and formulas become the 3.8–4.0 measured in §4, and something for what the prototype lacks |
-| Drawing (`OG-6`) | 6.5–7.5 | from 2.9 to 1.5–2 |
-| Panels (the document-size work) | 6–7 | their reads are 0.7 |
+| | Now | After | A plain page |
+|---|---:|---:|---:|
+| The model's own code | 1.7 | 1.7 | 1.7 |
+| Rays traced for nothing | 0.9 | 0 | 0 |
+| Requests, packing, unpacking | 3.4 | 0.3 | 0 |
+| Formulas, repeats, queries | 3.5 | 0.3 | 0 |
+| Drawing | 2.9 | 1.5–2 | 1.6 |
+| Panels and the editor | 1.4 | about 0.9 | 0 |
+| Claims, previews, layout, sleeping: not in the prototype | | 0–2 | |
+| **In all** | **13.7** | **5–7** | **3.3**, measured with the corrected optics |
 
-A plain page takes about 3.4 with the same optics. **So on a page where everything moves, Iron ends 2.5 to 3.5 ms behind,** at about half of today's cost. Whether that holds 120 Hz (8.3) depends on the
-95th percentile and on presenting, which `OG-0` measures. It is not level, and this plan does not claim it will be. **On a large page where little moves**
+**So on a page where everything moves, Iron ends 1.5 to 3.5 ms behind,** at about half of today's cost or less. What is left is the panels and the editor (0.9), the crossing and the graph (0.6), a little drawing, and what is not known.
+
+**Times at frame pace are not amounts of work.** The doublet's corrected programs take 0.8 ms back to back, 1.4 once a frame after 4 ms of other work, and 3 to 4 once a frame from rest. It is the same on a page's main thread and in a worker, so a worker is not slower, as an earlier note supposed. A slower clock and cold caches
+both fit; the cause is not confirmed. Two results follow. A bench that does little else each frame (§4's 4.0 and 3.9) reads high, and council's forecast of 6 to 7, built on it, is the cautious end. And halving the work does not halve the time. `OG-0` must record work (counters, and time back to back) beside time at frame pace.
+
+On a large page where little moves,
 the page's own code costs next to nothing on either side, and what is left is painting. Chrome takes 3.3 to move one of 3,200 SVG shapes. Iron redraws only what moved, so it can be ahead, but that has not been measured. `OG-0` measures it.
 
 ## 6. Building it

@@ -116,10 +116,27 @@ fn target(d: &Device) -> TextureView {
     .create_view(&Default::default())
 }
 fn scene(d: &Device, q: &Queue, list: Recorded) -> mesh::Scene {
+    cut_scene(d, q, list, None, false)
+}
+/// The same, if `cut` in segments, where nothing is open. What follows command `moving`
+/// is in a group of its own.
+fn cut_scene(d: &Device, q: &Queue, list: Recorded, moving: Option<usize>, cut: bool) -> mesh::Scene {
     let (mut scene, mut geometry) = (mesh::Scene::default(), mesh::Geometry::default());
     let list = Arc::new(list);
-    let mut i = 0;
+    let (mut i, mut items) = (0, 0);
+    if moving.is_some() {
+        scene.carry([Affine::IDENTITY].into_iter());
+    }
     while i < list.cmds().len() {
+        if let Some(from) = moving {
+            if cut && scene.closed() {
+                items += mesh::SEGMENT_ITEMS;
+                scene.cut(items, false);
+            }
+            if i > 0 {
+                scene.frame(if i < from { mesh::PAGE } else { mesh::GROUPS });
+            }
+        }
         use display_list::DrawCmd;
         match &list.cmds()[i] {
             DrawCmd::PopLayer => scene.pop(),
@@ -301,6 +318,79 @@ fn a_box_drawn_again_is_what_drawing_it_all_gives() {
             let off = got.chunks(4).zip(whole.chunks(4)).enumerate().filter(|(_, (a, b))| a != b);
             let off: Vec<_> = off.map(|(i, (a, b))| (i % SIZE[0] as usize, i / SIZE[0] as usize, a.to_vec(), b.to_vec())).collect();
             assert!(off.is_empty(), "{fine}: {} pixels, {:?}", off.len(), &off[..off.len().min(6)]);
+        }
+    }
+}
+
+/// Cells far past the view on every side, some faded, blurred or clipped.
+/// Native wgpu does not pass a clip's depth on to a bundle, which a page without
+/// layers is drawn from (Chrome does), so what is not to be one has a layer far
+/// away.
+fn wide(layers: bool, whole: bool) -> (Recorded, usize) {
+    let all = Rect::new(-2000., -2000., 3000., 3000.);
+    let star = shapes().swap_remove(2).1;
+    let Ink::Fill(star) = star else { unreachable!() };
+    let mut half = 0;
+    let list = Recorded::record(|b| {
+        b.fill(Affine::IDENTITY, Color::WHITE, Rect::new(0., 0., SIZE[0] as f64, SIZE[1] as f64));
+        for i in 0..400 {
+            let (x, y) = ((i % 25) as f64 * 53.3 - 420., (i / 25) as f64 * 61.7 - 350.);
+            let m = Affine::translate((x, y)) * Affine::scale(0.6);
+            let ink = Color::from_rgba8((i * 37 % 255) as u8, (i * 91 % 255) as u8, 90, 255);
+            match i % 9 {
+                2 if layers => b.opacity(0.5, all, |b| b.fill(m, ink, star.clone())),
+                5 if layers => b.blurred(Affine::IDENTITY, 4., |b| b.fill(m, ink, star.clone())),
+                7 => b.clipped(m, Circle::new((20., 20.), 18.).to_path(0.1), |b| b.fill(m, ink, star.clone())),
+                _ => b.fill(m, ink, star.clone()),
+            }
+            if whole && i == 399 {
+                b.opacity(0.5, all, |b| b.fill(Affine::translate((-1900., 0.)), ink, star.clone()));
+            }
+            if i == 200 {
+                half = b.out.len();
+            }
+        }
+    });
+    (list, half)
+}
+
+#[test]
+fn what_is_out_of_view_is_passed_over_and_changes_nothing() {
+    let Some(g) = gpu() else { return };
+    let Gpu(d, q) = &g;
+    for layers in [false, true] {
+        let mut pictures = vec![];
+        for cut in [false, true] {
+            let (list, half) = wide(layers, !cut);
+            let mut scene = cut_scene(d, q, list, Some(half), cut);
+            scene.retain(d, q, Affine::IDENTITY);
+            let mut renderer = mesh::Renderer::new(d);
+            let mut draw = |scene: &mut mesh::Scene, boxes: Option<&[[u32; 4]]>, view: &TextureView| {
+                let mut enc = d.create_command_encoder(&Default::default());
+                match boxes {
+                    Some(b) => renderer.render_parts(scene, d, q, &mut enc, view, &Default::default(), b, 3),
+                    None => renderer.render(scene, d, q, &mut enc, view, &Default::default()),
+                }
+                (read(d, q, enc, view), std::mem::take(&mut renderer.passed))
+            };
+            let view = target(d);
+            for (at, group) in [((0., 0.), (0., 0.)), ((-310., 120.), (0., 0.)), ((300., -250.), (64., -80.))] {
+                scene.carry([Affine::translate(group)].into_iter());
+                assert!(scene.place(q, Affine::translate(at), false).is_some());
+                for boxes in [None, Some(&[[20, 30, 90, 60], [200, 150, 40, 40]][..])] {
+                    let (picture, passed) = draw(&mut scene, boxes, &view);
+                    assert_eq!(passed > 0, cut, "{passed} passed over");
+                    pictures.push(picture);
+                }
+            }
+        }
+        let (whole, cut) = pictures.split_at(6);
+        for (i, (a, b)) in whole.iter().zip(cut).enumerate() {
+            assert_ne!(a, &whole[(i + 2) % 6]);
+            let by = |(a, b): (&[u8], &[u8])| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+            let off: Vec<_> = a.chunks(4).zip(b.chunks(4)).map(by).enumerate().filter(|v| v.1 > 0).collect();
+            let at = |&(i, by): &(usize, u8)| (i % SIZE[0] as usize, i / SIZE[0] as usize, by);
+            assert!(off.is_empty(), "layers {layers}, picture {i}: {} pixels, {:?}", off.len(), off.iter().step_by(1 + off.len() / 12).map(at).collect::<Vec<_>>());
         }
     }
 }

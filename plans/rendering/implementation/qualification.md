@@ -601,4 +601,30 @@ not a run of the old build. The 94 ms was not traced. A tile of the finer pictur
 off by one of its 36 samples, because drawing from another corner rounds differently; one pixel
 in some cases was. `engine/tests/edges.rs` compares a box byte for byte.
 
+A frame that draws nothing at all reads 2 ms on the coat of arms and 10 ms on the Koppen map
+here, so the small figures above are mostly the wait for a frame and not the box.
+
+### Shapes out of the area drawn
+
+22 December 2026, `iron_engine`. A page's shapes are kept in runs of about 256. Each run now
+knows where it draws, a box for each moving group in it, and is passed over when that is out of
+the box, strip or view being drawn. `frame_stats` counts them as `passed`.
+
+Processor time to compose one edit of a 40 px box, less a frame that draws nothing, 2x:
+
+| | Before | After |
+|---|---:|---:|
+| Coat of arms | 0.29 ms | 0.04 ms |
+| Koppen map, 117,000 nodes | 1.7 ms | 0.2 ms |
+
+A page without layers is replayed whole from a recording, which cannot skip. When the view shows
+under half of it, it is now drawn run by run instead. `engine/tests/edges.rs` compares both with
+drawing everything, byte for byte, with layers, clips, blurs and a moved group.
+
+- A run that passes over a wide area, such as long coastlines, is still drawn for any box in it.
+- Zooming the coat of arms in 12 steps still took 160 ms of processor time a frame on average.
+  That is step 2 of the plan.
+- Native `wgpu` 30 does not pass a clip's depth to a recording, so clips on a page without layers
+  are wrong there. Chrome draws them right. It must be solved before a native host uses this.
+
 What comes next is in [caching for massive documents](caching.md).

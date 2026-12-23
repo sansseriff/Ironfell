@@ -495,6 +495,8 @@ pub(super) struct Scene {
     placements: Vec<Placements>,
     // The same for the boxes drawn on their own (`render_parts`).
     parts: Vec<Placements>,
+    // And for a whole draw without the bundle, which has `placements`.
+    loose: Vec<Placements>,
 }
 // Keep the rapidly changing data together. A pan changes the translations
 // at the front, leaving linear transforms, paint coordinates and stops intact.
@@ -647,6 +649,58 @@ struct Segment {
     items: std::ops::Range<usize>,
     ops: usize,
     batches: usize,
+    cover: Cover,
+}
+/// Where a segment draws, so one out of the area being drawn is passed over.
+#[derive(Default)]
+struct Cover {
+    /// What each frame in it holds, where its ops were built.
+    boxes: Vec<(u32, Rect)>,
+    /// How many corners of triangles it draws.
+    corners: u64,
+    /// It has layers, whose effects may spread.
+    layers: bool,
+    /// Something in it changes pixels it does not cover.
+    all: bool,
+    /// The frame its end is in, which the next segment may go on in.
+    last: u32,
+}
+impl Cover {
+    fn of(ops: &[Op], mut frame: u32) -> Self {
+        let mut out = Self::default();
+        let mut depth = 0;
+        for op in ops {
+            match op {
+                Op::Frame(f) => frame = *f,
+                Op::Begin(e) => {
+                    out.layers = true;
+                    out.all |= depth == 0 && matches!(e, Effect::Blend(b) if b.compose != peniko::Compose::SrcOver);
+                    depth += 1;
+                }
+                Op::End => depth -= 1,
+                Op::Draw(d) if !matches!(d.mode, Mode::Enter | Mode::Leave) => {
+                    let count = if let Paint::Points(_, n, ..) = d.paint { n } else { 1 };
+                    out.corners += d.mesh.as_ref().map_or(6, |m| m.range.len() as u64) * count as u64;
+                    let r = extent(d);
+                    out.all |= !r.is_finite();
+                    match out.boxes.iter_mut().find(|b| b.0 == frame) {
+                        Some((_, b)) => *b = b.union(r),
+                        None => out.boxes.push((frame, r)),
+                    }
+                }
+                Op::Draw(_) | Op::Local(..) => {}
+            }
+        }
+        out.last = frame;
+        out
+    }
+    fn meets(&self, frames: &[Affine], area: Rect) -> bool {
+        self.all
+            || self
+                .boxes
+                .iter()
+                .any(|(f, r)| frames[*f as usize].transform_rect_bbox(*r).inflate(1., 1.).overlaps(area))
+    }
 }
 /// Enough items per segment that a page keeps few draws, few enough that an
 /// edit replays little.
@@ -901,17 +955,23 @@ impl Scene {
     pub(super) fn reach(&self) -> f64 {
         let frames = self.frames();
         let (mut frame, mut open, mut most) = (PAGE, vec![0.], 0f64);
-        for op in &self.ops {
-            match op {
-                Op::Frame(f) => frame = *f,
-                Op::Begin(e) => {
-                    let (pad, by) = outset(e.shifted(frames[frame as usize]));
-                    open.push(open.last().unwrap() + pad + by.hypot());
-                    most = most.max(*open.last().unwrap());
+        let mut start = 0;
+        for s in &self.segments {
+            let ops = &self.ops[start..start + s.ops];
+            start += s.ops;
+            for op in if s.cover.layers { ops } else { &[] } {
+                match op {
+                    Op::Frame(f) => frame = *f,
+                    Op::Begin(e) => {
+                        let (pad, by) = outset(e.shifted(frames[frame as usize]));
+                        open.push(open.last().unwrap() + pad + by.hypot());
+                        most = most.max(*open.last().unwrap());
+                    }
+                    Op::End => drop(open.pop()),
+                    _ => {}
                 }
-                Op::End => drop(open.pop()),
-                _ => {}
             }
+            frame = s.cover.last;
         }
         most
     }
@@ -934,6 +994,17 @@ impl Scene {
             q.write_buffer(&pan.frames, 0, bytemuck::cast_slice(&words));
         }
     }
+    /// Whether a view this large shows most of what is kept, so that replaying
+    /// it all costs less than picking out what is seen.
+    fn mostly_seen(&self, [w, h]: [u32; 2]) -> bool {
+        let (frames, view) = (self.frames(), Rect::new(0., 0., w as f64, h as f64));
+        let (mut seen, mut all) = (0, 0);
+        for s in &self.segments {
+            all += s.cover.corners;
+            seen += if s.cover.meets(&frames, view) { s.cover.corners } else { 0 };
+        }
+        seen * 2 >= all
+    }
     pub fn has_bundle(&self) -> bool {
         self.pan.as_ref().is_some_and(|p| p.bundle.is_some())
     }
@@ -946,6 +1017,7 @@ impl Scene {
                 items: first..end,
                 ops: self.ops.len(),
                 batches: 0,
+                cover: Cover::default(),
             });
         }
     }
@@ -958,11 +1030,13 @@ impl Scene {
                 items: 0..0,
                 ops: ops.len(),
                 batches: 0,
+                cover: Cover::default(),
             });
         }
         let mut ops = ops.into_iter();
         let mut start = 0;
         let mut uploads = 0;
+        let mut frame = PAGE;
         for segment in &mut self.segments {
             let end = std::mem::replace(&mut segment.ops, 0);
             let run = ops.by_ref().take(end - start).collect();
@@ -970,6 +1044,8 @@ impl Scene {
             let (packed, batches, bytes) = pack_run(d, run, translation, &old, &mut lookup);
             segment.ops = packed.len();
             segment.batches = batches.len();
+            segment.cover = Cover::of(&packed, frame);
+            frame = segment.cover.last;
             self.ops.extend(packed);
             self.batches.extend(batches);
             uploads += bytes;
@@ -1020,6 +1096,7 @@ impl Scene {
             items,
             ops: 0,
             batches: 0,
+            cover: Cover::default(),
         });
         self.replace(d, self.segments.len() - 1, fresh)
     }
@@ -1029,6 +1106,7 @@ impl Scene {
         let before = &self.segments[..index];
         let first = before.iter().map(|s| s.ops).sum::<usize>();
         let batch = before.iter().map(|s| s.batches).sum::<usize>();
+        let frame = before.last().map_or(PAGE, |s| s.cover.last);
         let segment = &mut self.segments[index];
         let old: Vec<_> = self
             .batches
@@ -1050,6 +1128,7 @@ impl Scene {
         }
         segment.ops = ops.len();
         segment.batches = batches.len();
+        segment.cover = Cover::of(&ops, frame);
         self.ops.splice(range, ops);
         self.batches.splice(batch..batch, batches);
         bytes
@@ -1588,6 +1667,8 @@ pub(super) struct Renderer {
     /// Draw this tile of the target alone, so a large page takes several frames.
     /// Layers are drawn with the first and held for the others.
     pub only: Option<u32>,
+    /// Segments passed over because they were out of the area drawn.
+    pub passed: u64,
     /// The box of the target being drawn, when it is not all of it.
     part: Option<Part>,
     gather: HashMap<u32, RenderPipeline>,
@@ -1790,6 +1871,7 @@ impl Renderer {
         Self {
             fine: 1,
             only: None,
+            passed: 0,
             part: None,
             gather: HashMap::new(),
             point_pipelines: [None, None, None, None],
@@ -1825,7 +1907,9 @@ impl Renderer {
         dst: &TextureView,
         textures: &TextureBindings,
     ) {
-        if scene.has_bundle() {
+        let size = dst.texture().size();
+        let seen = scene.pan.is_none() || scene.mostly_seen([size.width, size.height]);
+        if seen && scene.has_bundle() {
             self.pass(
                 d,
                 q,
@@ -1842,12 +1926,13 @@ impl Renderer {
         if only.is_none_or(|i| i == 0) {
             scene.held.clear();
         }
-        let mut placements = std::mem::take(&mut scene.placements);
+        // The bundle keeps `placements` as it was recorded.
+        let own = |s: &mut Scene, v| std::mem::replace(if seen { &mut s.placements } else { &mut s.loose }, v);
+        let mut placements = own(scene, vec![]);
         let mut used = 0;
-        self.compose(scene, d, q, encoder, dst, textures, &mut placements, &mut used);
+        self.compose(scene, d, q, encoder, dst, textures, &mut placements, &mut used, seen);
         placements.truncate(used);
-        scene.placements = placements;
-        let size = dst.texture().size();
+        own(scene, placements);
         if only.is_none_or(|i| i + 1 == tiles(d, [size.width, size.height], self.fine)) {
             scene.held.clear();
         }
@@ -1872,7 +1957,7 @@ impl Renderer {
         let mut used = 0;
         for part in boxes {
             self.part = Some(*part);
-            self.compose(scene, d, q, encoder, dst, textures, &mut placements, &mut used);
+            self.compose(scene, d, q, encoder, dst, textures, &mut placements, &mut used, false);
         }
         placements.truncate(used);
         scene.parts = placements;
@@ -1889,6 +1974,7 @@ impl Renderer {
         textures: &TextureBindings,
         placements: &mut Vec<Placements>,
         used: &mut usize,
+        bundle: bool,
     ) {
         let size = dst.texture().size();
         let (part, only) = (self.part.take(), self.only.take());
@@ -1902,7 +1988,7 @@ impl Renderer {
         let mut layers = vec![];
         let mut draws = vec![];
         // A fresh bundle records its placements unmoved; its frames move them.
-        let bundled = scene.pan.is_some() && part.is_none();
+        let bundled = scene.pan.is_some() && bundle;
         let frames = scene.frames();
         let mut frame = PAGE;
         let mut inside = Vec::new();
@@ -1928,7 +2014,26 @@ impl Renderer {
         let mut outermost = 0;
         let mut live = false;
         let mut ops = scene.ops.iter().enumerate().peekable();
-        while let Some((at, op)) = ops.next() {
+        let mut segments = scene.segments.iter();
+        let mut next = 0;
+        while let Some(&(start, _)) = ops.peek() {
+            if start == next
+                && let Some(s) = segments.next()
+            {
+                next += s.ops;
+                // The first is the background. A bundle holds everything.
+                if s.ops > 0 && start > 0 && !bundled && !s.cover.meets(&frames, area) {
+                    ops.nth(s.ops - 1);
+                    frame = s.cover.last;
+                    background = false;
+                    self.passed += 1;
+                    continue;
+                }
+                if s.ops == 0 {
+                    continue;
+                }
+            }
+            let (at, op) = ops.next().unwrap();
             match op {
                 Op::Local(..) => unreachable!("pack page before rendering"),
                 Op::Frame(f) => {

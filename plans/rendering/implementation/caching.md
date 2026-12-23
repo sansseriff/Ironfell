@@ -1,6 +1,6 @@
 # Caching for massive documents
 
-**Status:** step 0 built 22 December 2026 in `iron_engine`. The rest is a plan.
+**Status:** steps 0 and 1 built 22 December 2026 in `iron_engine`. The rest is a plan.
 **Replaces** the engine half of [`render-cache.md`](../../specs/render-cache.md), which was
 written for Vello. Its decisions hold: zooms are drawn stretched, then sharp, and the renderer
 decides what to cache without a switch per group.
@@ -17,7 +17,7 @@ At 2× on this Mac, 1600×1000 (`qualification.md`, "Changed boxes"):
 |---|---|
 | Köppen map, import to settled | 33 s: 6.5 s in the import call, 22.6 s drawing the list, 0.4 s projecting |
 | Köppen map, a frame that draws most of the view | 170 ms on the GPU |
-| Köppen map, a frame that draws a 40 px box or a pan's strips | 11 ms, 6 ms |
+| Köppen map, a frame that draws a 40 px box or a pan's strips | 11 ms, 6 ms, of which up to 10 is the wait for any frame |
 
 Processor time to make triangles limits loading. Graphics time limits whole draws, which a
 zoom still needs. Memory is not yet a limit, and nothing bounds it: every shape of an open
@@ -45,10 +45,9 @@ pixels, and a tile at any scale asks `touches`. A cache must never have its own 
 a pan moves that picture and draws the strips it uncovers. This is a page tile cache with one
 tile, the size of the view.
 
-**1. Bounds on segments.** Give each segment the box its shapes cover, and skip segments out of
-the area being drawn. Today every shape is looked at, one by one, for every box. Tiles would
-multiply that. A tree of boxes over segments follows if one flat list is too slow.
-*Done when* a box in an empty corner of the Köppen map costs under 1 ms.
+**1. Bounds on segments. Built.** Each segment knows the box its shapes cover, and is skipped
+when that is out of the area being drawn. A box on the Köppen map costs 0.2 ms of processor time,
+from 1.7. A tree of boxes over segments follows if one flat list is ever too slow.
 
 **2. Page tiles.** 256 px squares, in page units, at scales a factor of two apart, drawn with
 the same `render_parts`.
@@ -85,7 +84,7 @@ out of view. What is on screen is never dropped. If it alone is over, draw it at
 loaded, and content by the box in view. This needs the room and storage work first, and undo
 and queries must still see the whole document. Not designed here.
 
-Steps 1 and 4 do not depend on tiles and are worth having alone. Do 1, 4, 2, 3 in that order
+Steps 1 and 4 do not depend on tiles and are worth having alone. Do 4, 2, 3 in that order
 unless a measurement says otherwise.
 
 ## Making triangles on other processors

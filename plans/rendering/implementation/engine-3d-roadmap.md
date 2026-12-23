@@ -2,7 +2,8 @@
 
 22 December 2026 · `TD-1`…`TD-12`, for iron_engine on WebGPU. **The user approved
 `TD-6a`, `TD-1` and `TD-2` on 23 December. `TD-6a` is built and reviewed on `t3/engine-3d-build`.
-`TD-1` is built and reviewed on `t3/engine-3d-placement`.
+`TD-1` is on `t3/engine-3d-placement`. The follow-up for coupled axes is approved.
+`TD-2` on `t3/engine-3d-scene` passed review with the coax result below still undecided.
 The web and macOS hosts now share iron_engine (TD-10). The other steps wait for the user.** Read [3D components](../../specs/component-3d.md) for
 what is being built and the [source study](../research/engine-3d.md) for why. Written so
 another agent can build it without the conversation behind it.
@@ -103,13 +104,13 @@ including the wait. Both passed the +5% gate. The gate uses the median of the
 
 **Correctness.** All seven [component tests](../../../core/iron_document/tests/component3d.rs)
 passed, including rejection of schema 28 and dragging an input through a rotated
-parent. The [placement check](../../../.claude/skills/run-iron/retained-placement.mjs)
+parent. The [placement check](../../../.claude/skills/run-iron/retained-parts3d.mjs)
 opens two panels on the [fixture](../../../tests/fixtures/parts3d.json). Panels
 belong to the workspace. At 1× and 2× both panels changed and matched fresh scenes
 pixel for pixel after each edit. Each edit still processed 2,564 object rows and
 drew 5,128 instances. Moving a rack, recolouring one part, changing one named
 kernel shape and turning the rack wrote 40,960, 320, 3,168 and 40,960 bytes
-respectively. TD-2 must share rows across cameras and narrow those updates.
+respectively. These are the starting counts for TD-2.
 The fast smoke, editor interactions, 3D editing, planes, lighting, edges, boxes
 and demos passed. Before TD-10 the Bun suite failed the same 17 preview tests as the
 baseline (357 passed, 9 skipped). Review reproduced an arrow cancelling its own input through a second axis.
@@ -141,17 +142,152 @@ Replace `World`'s rebuild with a retained scene, in its own file, `engine/scene3
 A page with no 3D view allocates nothing, as now. **Deletes** `World::build` as an update
 path, `Revision`, the per-camera object pages and the scalar test buffer.
 
-**Check** (`retained-parts3d.mjs`, on the fixture, two panels):
+**TD-2 measurements · 23 December 2026.** iron_engine fast Wasm, Chrome
+159.0.8154.113 headless WebGPU, Apple M5 on macOS 27.3. The
+[two-panel check](../../../.claude/skills/run-iron/retained-parts3d.mjs) ran
+first on `a4f922da` at 1×. The columns below show the allowed work and
+actual `frame_stats.work` deltas across both panels. The old counters
+measured object rows visited and total bytes written. The new columns
+count uploaded rows and geometry bytes separately.
 
-| Edit | Rebuilds | Pose rows | Material rows | Geometry bytes |
+| Edit | Before · rebuilds / object rows / bytes | Allowed · rebuilds / poses / materials / geometry B | Measured at 1× and 2× | Total bytes |
 |---|---:|---:|---:|---:|
-| Move one 128-part instance | 0 | 128 | 0 | 0 |
-| Recolour one part | 0 | 0 | 1 | 0 |
-| Change one kernel shape | 0 | 0 | 0 | that shape only |
-| Insert, delete, undo one part | 0 | 1 | 1 | 0 |
-| Orbit one panel | 0 | 0 | 0 | 0 |
+| Move or rotate one 128-part instance | 1 / 2,564 / 40,960 | 0 / 128 / 0 / 0 | 0 / 128 / 0 / 0 | 6,144 |
+| Recolour one part | 1 / 2,564 / 320 | 0 / 0 / 1 / 0 | 0 / 0 / 1 / 0 | 48 |
+| Change one kernel shape | 1 / 2,564 / 3,168 | 0 / 0 / 0 / changed shape | 0 / 0 / 0 / 3,168 | 3,168 |
+| Insert or undo deletion | 1 / 2,566 / 410,560 | 0 / 1 / 1 / 0 | 0 / 1 / 1 / 0 | 96 |
+| Delete | 1 / 2,564 / 410,240 | 0 / 1 / 1 / 0 | 0 / 0 / 0 / 0 | 0 |
+| Reorder | 1 / 2,568 / 410,880 | — | 0 / 0 / 0 / 0 | 0 |
+| Move a section | 1 / 2,566 / 320 | — | 0 / 0 / 1 / 0 | 48 |
+| Add a cap | 1 / 2,568 / 410,692 | — | 0 / 1 / 1 / 132 | 228 |
+| Unmatched surface or clip | 1 / 2,566–2,568 / 0 | — | 0 / 0 / 0 / 0 | 0 |
+| Wake after edits | 0 / 1,284 / 205,520 | — | 0 / 0 / 0 / 0 | 80 |
+| Orbit one panel | unmeasured | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 | 380 |
 
-A camera asleep through edits wakes correct. Coax CPU per frame does not regress.
+Every visible panel matched a fresh scene pixel for pixel after each edit
+(49 s at 1× and 57 s at 2×). This includes reparenting, a mirrored cube
+matching its original, switching themes, sleeping through two edits and
+opening a second panel after edits. For out-of-order revisions in either
+direction the reference loads the last complete pair. The matching revision
+adds or drops the cap. A capped solid owns two slots under one node id.
+Moving it writes two poses, recolouring it writes two materials. The local
+plane now travels with the material. The shader computes normals from the
+pose. Mirrored objects select a pipeline with flipped winding. Only camera data changes on orbit.
+
+The old `World::build`, `Revision`, per-camera object pages and scalar test
+buffer are gone. Editor and benchmark draws use the same uploader.
+`panels.rs` shrank by 401 lines. Net −9 against +300 at review, −7 after the Bevy probes were removed.
+
+**CPU per draw.** The [guarded test](../../../.claude/skills/run-iron/placement-input.mjs)
+compares `a4f922da` and TD-2 on the same iron_engine setup at 1680 × 1000
+and 2×. It divides Chrome renderer process CPU time (including worker threads)
+by panel draws. GPU and browser process time are excluded. After warmup,
+alternate 12 pairs per drag and repeat a whole pair only on overlap with a Rust
+build, native app or another test Chrome. A baseline sample beyond ±6% of
+its own median invalidates that measurement. The median paired change must
+be at most +5% on each of heatsink, beam and coax. Repeat an invalid drag
+in full and keep its first valid set.
+
+The first pass took 4 min 34 s. Each repeat took 91–92 s. No pairs
+overlapped other test processes. Each row is a separate set of 12 pairs.
+
+| Drag and attempt | Before ms | TD-2 ms | Paired change | Max baseline deviation | Result |
+|---|---:|---:|---:|---:|---|
+| Heatsink 1 | 27.5420 | 27.4226 | −1.81% | 6.54% | Invalid |
+| Heatsink 2 | 27.7018 | 27.7024 | −1.24% | 7.80% | Invalid |
+| Heatsink 3 | 27.8285 | 27.4611 | −1.88% | 5.49% | Pass |
+| Beam 1 | 30.5583 | 29.5988 | −3.76% | 5.26% | Pass |
+| Coax 1 | 5.5712 | 5.7165 | +3.00% | 6.96% | Invalid |
+| Coax 2 | 5.4209 | 5.6951 | +6.16% | 10.32% | Invalid |
+| Coax 3 | 5.2814 | 5.3145 | +0.79% | 7.16% | Invalid |
+
+On the passing heatsink set the two builds drew 48–49 frames per drag
+with 308 requests and 960–980 instances. Object rows fell from 880 to 616.
+On beam both drew 44 frames per drag with 264 requests and 8,319–8,496
+instances. Object rows fell from 7,788 to 7,480.
+
+**Coax work.** In the third set the old build drew 153–161 frames per drag
+and TD-2 drew 154–161. Both recorded 47 updates per drag. Per draw both
+had 42 instances, four object patches, one camera render, one composition,
+one present and zero rebuilds. Four pulse cylinders move and scale as
+their power falls. TD-2 wrote four poses, an average of about 0.32
+material rows and no geometry per draw. Median bytes fell from 640 to
+207.35. Median spatial time rose from 0.0857 to 0.1230 ms per draw.
+The scene retains draw order across frames and changes it on structural
+edits. Both versions walk visible slots and sort transparent draws for
+the camera. The split layout adds one bind group selection per pass
+and a separate write when pulse opacity changes. A separate instrumented
+worker run on the same builds counted 153 panel draws per build after
+warmup. WebGPU calls per 3D pass went from 23.40 to 23.19 indexed
+draws, two to three bind group selections and 1.00 to 1.28 storage writes.
+Both made 5.57 total render passes per 3D pass including 2D work. There
+is no evidence of extra scene rebuilds or extra draws. The timings do
+not isolate the cost of the extra binding and occasional material write.
+
+**Instruction check.** After three invalid coax sets, the reviewer set a
+second measure before any instruction samples. Use the same iron_engine
+setup and 12-pair process guard. A Chrome trace marker identifies each
+tab's renderer before warmup. Read macOS instructions and cycles at both
+ends in that process. Require all baseline instruction counts per draw
+within ±3% of the median and median paired growth at most +5%.
+The run took 4 min 34 s with no pairs discarded. All three baselines
+missed the limit. Values below are medians per draw, before → TD-2.
+CPU here covers the identified tab's renderer. The earlier CPU runs
+summed all renderer processes in the test browser.
+
+| Drag | Million instructions | Paired change | Max baseline deviation | CPU ms | Million cycles |
+|---|---:|---:|---:|---:|---:|
+| Heatsink | 365.707 → 365.562 | +0.66% | 7.33% | 26.029 → 26.238 | 93.836 → 94.961 |
+| Beam | 383.575 → 382.265 | −0.98% | 14.63% | 28.188 → 27.350 | 100.446 → 99.732 |
+| Coax | 30.156 → 30.481 | +0.48% | 3.68% | 3.605 → 3.482 | 10.169 → 9.928 |
+
+**Coax was undecided by the preset rule, accepted by the reviewer.**
+The CPU passes on heatsink and beam stand. The first two coax sets
+showed +3.00% and +6.16%. The last showed +0.79%. In the instruction
+run the paired change was +0.48%, with a baseline deviation of 3.68%
+against 3%. CPU time and cycles both fell in that run. The reviewer
+accepted TD-2 because the call counts also showed no extra passes,
+draws or rebuilds, just one more bind group selection and about 0.3 more
+small storage writes per draw. The reviewer chose ±3% as an estimate
+and judged it too tight for this workload with varying frame counts.
+The limit stayed fixed. No instruction set was repeated or pooled.
+
+The reviewer also ran seven seeds of random edits on this iron_engine
+WebGPU build at 1×. All 125 comparisons matched a fresh scene with
+one initial build per run. The [seeded test](../../../.claude/skills/run-iron/retained-random3d.mjs)
+now skips tombstoned nodes and checks every edit. On the same iron_engine
+Chrome 159 WebGPU setup on Apple M5, seed 1 at 1× (69 s) and seed 11 at
+2× (76 s) passed all 60 comparisons each with one initial build and no
+refused edits. Early test captures sometimes caught refinement after
+undo or redo. Both tabs now use the two-panel check's capture sequence
+before comparing pixels.
+
+**Other checks.** On that machine iron_engine and iron_document passed 975
+Rust tests with 12 ignored. All six targeted Metal tests passed separately.
+Fast Wasm, the Wasm coax probe, Vite and Svelte checks passed (11 warnings).
+On the same iron_engine Chrome setup all six smoke assertions and editor
+interactions passed. 3D editing, planes, lighting, edges, boxes and demos
+passed at both densities. A separate WebGPU triangle readback on that browser
+verified the JS replay (0, 48, 96 bytes) and its five queue controls
+(0, 96, 96, 0, 0 bytes). Before TD-10, Bun failed the same 17 preview tests as
+the baseline, with 357 passed and nine skipped.
+
+**Native integration · 23 December 2026.** With master `9f244365` on Apple M5,
+macOS 27.3, iron_engine dev-opt Metal and Chrome 159.0.8154.113 fast WebGPU
+passed the packaged light-theme comparison. Six of the seven 1440 × 900
+pictures matched exactly, including all four 3D pages. The low-pass filter
+differed at 14 pixels by at most one channel level. Both hosts made 44
+model requests and eight projections during reload. The native host accepted
+all 44 replies. The comparison took 13 s in the app and 10 s in Chrome.
+
+On that same setup 997 document and engine Rust tests passed with 12 ignored.
+All six targeted Metal checks and 12 native app tests passed. Fast Wasm,
+the standalone coax probe build, the dependency check, agent build, native UI,
+packaging and Svelte checks passed (11 Svelte warnings). Bun passed 375
+with nine skipped and no failures. Web smoke passed all six assertions.
+Chrome at 2× passed demos, editor, interactions, 3D editing, boxes, parts,
+planes, agent, lighting, both-panel comparisons and all 60 random edits
+with seed 1. These checks did not repeat the CPU timing trials.
 
 ## TD-3 · Selecting and dragging parts
 
@@ -186,6 +322,13 @@ hidden in normals (`PICTURED`), and the coax demo's mesh-colouring kernel.
 * An agent that has not seen the design builds a similar part from the SDK example.
 
 ## TD-5 · Sharing, instancing and culling
+
+Two performance limits carried over from TD-2 leave the pixels correct.
+
+* `Copies` lives for one update. A copy inserted later cannot share geometry
+  through that table with the copies already on the page.
+* Reusing freed slots can split adjacent instances into several draw calls
+  until their slot order matches draw order again.
 
 * **Sharing by content**: the document-wide weak table of component-3d §5, and kernels
   remembered by source and inputs.
@@ -259,8 +402,9 @@ metalness stays zero and glass retains its own finish.
   passed smoke and the 2× lighting check. All six Metal checks passed.
   Rust passed 987 tests with 12 ignored. Bun passed 375 with nine skipped.
   Fast Wasm, the dependency check and the UI check passed (11 warnings).
-* Net −2 Rust, TypeScript and WGSL lines excluding tests. Next after review,
-  measure the `TD-1` graph cost on the heatsink and beam against the 5% gate.
+* Net −2 Rust, TypeScript and WGSL lines excluding tests at review, +5
+  against master after the Bevy probes were removed. The TD-1 section
+  records the heatsink and beam measurements.
 
 **`TD-6b`, after `TD-2`.** The `light` node, up to eight per page, each with a pose, so a
 light in a component moves with it. A page with none keeps the default lights, whose key

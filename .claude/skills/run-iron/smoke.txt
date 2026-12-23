@@ -15,7 +15,7 @@ assert __smokeWait(async () => JSON.stringify(await __smokePoints()) === JSON.st
 key Meta+Shift+z
 assert __smokeWait(async () => JSON.stringify(await __smokePoints()) === JSON.stringify(__smokeMoved))
 assert (async () => { const before = await __iron.save(); const r = await __iron.edit('<edit><set id="#zz" x="1"/></edit>'); return !r.ok && !!r.failure && await __iron.save() === before; })()
-assert (async () => { const before = await __iron.save(); await __iron.load(before); const pose = JSON.parse(await __iron.save()).facets.transform3d["#Q"]; return pose.y === 1.5 && pose.ry === 0 && pose.sy === 1 && await __smokeWait(async () => await __iron.save() === before); })()
+assert (async () => { const before = await __iron.save(); await __iron.load(before); const pose = JSON.parse(await __iron.save()).facets.transform3d["#Q"]; const {work} = await __iron.command({op:"frame_stats"}); return [work.pose_rows, work.material_rows, work.geometry_bytes].every(Number.isFinite) && pose.y === 1.5 && pose.ry === 0 && pose.sy === 1 && await __smokeWait(async () => await __iron.save() === before); })()
 shot smoke
 errors
 quit

@@ -32,12 +32,11 @@ pub fn sequence(name: &str) -> Vec<Frame> {
             if !field {
                 camera[12] = 0.06 * t.sin();
             }
-            let mut scalars = Vec::new();
             let draws = (0..768)
                 .map(|i| {
                     let x = (i % 32) as f32 - 15.5;
                     let y = (i / 32) as f32 - 11.5;
-                    let mut object = [0.; 40];
+                    let mut object = [0.; 28];
                     let height = (0.3 * x + 0.2 * y).cos();
                     object[0] = 0.023;
                     object[5] = 0.031;
@@ -46,19 +45,19 @@ pub fn sequence(name: &str) -> Vec<Frame> {
                     object[13] = y * 0.079;
                     object[14] = 0.5 + 0.2 * height;
                     object[15] = 1.;
-                    for j in [16, 21, 26, 31] {
+                    for j in [19] {
                         object[j] = 1.;
                     }
-                    object[32..36].copy_from_slice(&[0.35 + 0.2 * height, 0.6, 0.85, 1.]);
+                    object[20..24].copy_from_slice(&[0.35 + 0.2 * height, 0.6, 0.85, 1.]);
                     if field {
-                        // Cell-centered scalar. Transfer function evaluated by the shader.
-                        scalars.push(0.5 + 0.5 * (0.3 * x + 0.2 * y + t).cos());
-                        object[38] = 2.;
+                        let v = 0.5 + 0.5 * (0.3 * x + 0.2 * y + t).cos();
+                        object[20..23].copy_from_slice(&[v, 1.-(2.*v-1.).abs(), 1.-v]);
+                        object[26] = 1.;
                     } else {
                         if i % 96 == 0 {
                             object[13] += 0.025 * t.cos();
                         }
-                        object[38] = 1.;
+                        object[26] = 1.;
                     }
                     Draw {
                         geometry: geometry.clone(),
@@ -69,7 +68,6 @@ pub fn sequence(name: &str) -> Vec<Frame> {
                 })
                 .collect();
             Frame {
-                scalars,
                 camera,
                 clear: wgpu::Color::BLACK,
                 draws,

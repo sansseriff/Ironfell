@@ -15,16 +15,24 @@ export function makeRenderer(device, canvas, target, output, surround, rect, con
     size:[target.width,target.height], format:"depth32float", usage:GPUTextureUsage.RENDER_ATTACHMENT,
   }).createView();
   const cameraBuffer = buffer(new Float32Array(camera),GPUBufferUsage.UNIFORM);
-  const uniforms = frames.map(objects => objects.map(obj => new Float32Array(obj)));
-  const objects = buffer(new Float32Array(frames[0].flat()),GPUBufferUsage.STORAGE);
+  const uniforms = frames.map(draws => [
+    draws.map(m => new Float32Array([0,4,8,12,1,5,9,13,2,6,10,14].map(i=>m[i]))),
+    draws.map(m => new Float32Array(m.slice(16))),
+  ]);
+  const packed = uniforms[0].map(stream=>new Float32Array(stream.flatMap(item=>Array.from(item))));
+  const streams = packed.map(data=>buffer(data,GPUBufferUsage.STORAGE));
   const module = device.createShaderModule({code:forward});
-  const layout = device.createBindGroupLayout({entries:["uniform","read-only-storage"].map((type,binding) =>
-    ({binding, visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT, buffer:{type}}))});
-  const pipelineLayout = device.createPipelineLayout({bindGroupLayouts:[layout]});
+  const visibility = GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT;
+  const layout = (...entries)=>device.createBindGroupLayout({entries:entries.map((entry,binding)=>({binding,visibility,...entry}))});
+  const storage = {buffer:{type:"read-only-storage"}};
+  const layouts = [layout({buffer:{type:"uniform"}}),layout({texture:{}},{sampler:{}}),layout(storage,storage)];
+  const pipelineLayout = device.createPipelineLayout({bindGroupLayouts:layouts});
   function group(layout, ...resources) {
     return device.createBindGroup({layout,entries:resources.map((resource,binding)=>({binding,resource}))});
   }
-  const scene = group(layout,{buffer:cameraBuffer},{buffer:objects});
+  const blank = device.createTexture({size:[1,1],format:"rgba8unorm",usage:GPUTextureUsage.TEXTURE_BINDING});
+  const scene = [group(layouts[0],{buffer:cameraBuffer}),group(layouts[1],blank.createView(),device.createSampler()),
+    group(layouts[2],...streams.map(buffer=>({buffer})))];
   const pipelines = new Map();
   const draws = meshes.map(({vertices,indices,doubleSided,alpha}) => {
     const key = Number(doubleSided)+2*Number(alpha);
@@ -57,22 +65,19 @@ export function makeRenderer(device, canvas, target, output, surround, rect, con
   return index => {
     const current = uniforms[index];
     let bytes = 0;
-    for (let i=0;i<current.length;i++) {
-      const item = current[i];
-      for (let j=0;j<item.length;j++) {
-        if (item[j] === previous[i][j]) continue;
-        queue.writeBuffer(objects,i*160,item);
-        bytes+=160;
-        break;
+    current.forEach((stream,j)=>stream.forEach((item,i)=>{
+      if (item.some((v,k)=>v!==previous[j][i][k])) {
+        queue.writeBuffer(streams[j],i*item.byteLength,item);
+        bytes+=item.byteLength;
       }
-    }
+    }));
     previous = current;
     const enc = device.createCommandEncoder();
     const attachment = (view,clearValue=[0,0,0,0]) => ({view,clearValue,loadOp:"clear",storeOp:"store"});
     let pass = enc.beginRenderPass({colorAttachments:[attachment(view,clear)],depthStencilAttachment:{
       view:depth,depthLoadOp:"clear",depthClearValue:0,depthStoreOp:"discard"}});
     pass.setViewport(0,0,...size,0,1);
-    pass.setBindGroup(0,scene);
+    scene.forEach((bind,i)=>pass.setBindGroup(i,bind));
     for (let i=0;i<draws.length;i++) {
       const d = draws[i];
       pass.setPipeline(d.pipeline);

@@ -1,6 +1,6 @@
 # Components in 3D
 
-**23 December 2026.** Placement (TD-1) is built for iron_engine and awaits review. Replaces the proposal of 2026-11-06. The build order and checks are the
+**23 December 2026.** Placement (TD-1) and the retained scene (TD-2) are built for iron_engine. Replaces the proposal of 2026-11-06. The build order and checks are the
 [3D engine roadmap](../rendering/implementation/engine-3d-roadmap.md) (`TD-1`…`TD-12`);
 the reasons behind the renderer are in the [source study](../rendering/research/engine-3d.md).
 Geometry transport, sections and shape helpers belong to
@@ -30,7 +30,9 @@ The [document tests](../../core/iron_document/tests/component3d.rs) repeat the
 | A part's position bound to an input | An axis drag writes the input even under a turned parent |
 | A mesh placed in a slot | Inherits the slot frame, including after detach and undo |
 
-The engine still rebuilds the scene when moving a parent. TD-2 addresses this.
+In [TD-2](../rendering/implementation/engine-3d-roadmap.md#td-2--a-scene-that-keeps-its-parts),
+moving a parent updates the world poses below it until a pose is unchanged.
+Every camera on the page reads the same pose and material rows.
 The existing restriction on detaching definitions with nested entities remains.
 
 ## 3. Placement
@@ -58,9 +60,9 @@ keep `pos`, `rot` and `scale` triples. The repeat template binds individual nume
 and a 3D `free` picture. Placing it in a page picks the one that fits, so no one has to
 invent a `3d` notation. If there is none, the error names what the definition has.
 
-**A 3D `use` takes the full transform,** including uneven and negative scale. Meshes
-already do, and a mirrored part is a normal thing to want. The engine must draw a
-mirrored part with flipped winding, which it does not today.
+**A 3D `use` takes the full transform,** including uneven and negative scale. A negative
+world determinant flips the draw winding. The vertex shader derives normals from
+the signed cofactor of the linear transform, including under uneven scale.
 
 **Making a component from 3D parts** works as in 2D: the parts move into a new 3D
 template and a main takes their place. The main stands at the mean of the parts'
@@ -68,7 +70,14 @@ origins, where the move handles already stand, so nothing moves on screen.
 
 ## 4. Shape, material and motion
 
-Each is a separate facet, so the change report already tells them apart.
+[The retained scene](../../engine/scene3d.rs) keeps a slot for each surface and
+a separate slot for its optional cap under the same node id. Draw order can
+change without moving those slots. A deleted slot becomes available next frame.
+Each pose and each material takes 48 bytes. A local section plane belongs to the
+surface material, so moving a cut leaves the pose and body geometry alone.
+
+TD-2 routes changes by facet and by field within `mesh`. The separate
+`material` facet and colour maps below are planned for TD-4.
 
 | Concern | Facet | A change costs |
 |---|---|---|

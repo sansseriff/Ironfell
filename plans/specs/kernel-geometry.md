@@ -135,13 +135,13 @@ the triangulation and interior samples. This keeps a continuous field
 independent of surface tessellation. Keep cap triangles inside the body
 on the plane. The renderer keeps the whole body's bounds for framing.
 
-iron_engine transforms plane coefficients by the inverse transpose and
-uses the fourth column of the normal transform (unused by directions)
-for the world half-space. The cap is a two-sided draw with the same
+Since TD-2 iron_engine stores the local half-space in the surface material
+row and computes signed distance from the local vertex position. Moving
+the cut writes one 48-byte row shared across cameras. The cap is a two-sided draw with the same
 owner, pose and material, its own vertex colors and no discard. Hits test
 the same plane in local space and keep searching beyond removed faces.
-Cap triangle numbers follow the surface's triangles. A native WebGPU
-pixel check moved a half-space across a triangle using 160 B per update.
+Cap triangle numbers follow the surface's triangles. The earlier native WebGPU
+pixel check used 160 B per update before TD-2.
 A transformed pick test reached the rear triangle without a cap and hit
 the cap under the parent ID when supplied.
 

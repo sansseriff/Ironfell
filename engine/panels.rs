@@ -1,6 +1,9 @@
 //! One transparent canvas. Each panel retains its own placements and each
-//! camera its own forward buffers so all can be submitted together.
+//! camera its own view of the page's shared 3D scene.
 use super::*;
+#[path = "scene3d.rs"]
+mod scene3d;
+use scene3d::Scene as Scene3d;
 use display_list::{DrawCmd, Recorded};
 use crate::solids::{Model, Shape};
 use crate::damage::{self, Damage};
@@ -67,7 +70,7 @@ pub struct Panels {
     renderer: mesh::Renderer,
     geometry: mesh::Geometry,
     panels: HashMap<String, Panel>,
-    worlds: HashMap<NodeId, World>,
+    worlds: HashMap<NodeId, Scene3d>,
     pages: HashMap<NodeId, Page>,
     /// What stands in 3D pages, by its embed.
     planes: Planes,
@@ -91,22 +94,6 @@ struct Planes {
 struct Lens {
     eye: Mat4,
     projection: Mat4,
-}
-
-/// The box a page's own camera frames, on its way to another.
-#[derive(Clone, Copy)]
-struct Framing {
-    from: (Vec3, Vec3),
-    to: (Vec3, Vec3),
-    start: f64,
-}
-impl Framing {
-    const TIME: f64 = 200.;
-    fn at(&self, now: f64) -> (Vec3, Vec3) {
-        let t = ((now - self.start) / Self::TIME).clamp(0., 1.) as f32;
-        let t = t * t * (3. - 2. * t);
-        (self.from.0.lerp(self.to.0, t), self.from.1.lerp(self.to.1, t))
-    }
 }
 
 #[derive(Default)]
@@ -983,8 +970,8 @@ impl Page {
 }
 
 struct Camera {
-    stamp: (NodeId, forward::CameraData, u32),
-    renderer: Forward,
+    stamp: (NodeId, forward::CameraData, u32, Rc<()>),
+    renderer: forward::CameraPass,
     target: TextureView,
     image: TextureView,
 }
@@ -1098,47 +1085,9 @@ impl Panels {
         work: &mut Work,
     ) {
         self.planes.regions = regions;
-        let reset = refresh || scene_structure(doc, delta);
         let started = now_ms();
-        // World membership comes from hierarchy, poses and mesh leaves.
-        // Selection and animation links can drive those leaves but are not
-        // themselves 3D geometry. Removed subtrees report their former parents.
-        let scoped = reset
-            && !refresh
-            && !delta.geometry.everything()
-            && delta.loaded.is_empty()
-            && delta.unloaded.is_empty()
-            && (!delta.structural() || !delta.structure.is_empty());
-        let changed_pages = (scoped && !self.worlds.is_empty()).then(|| {
-            delta
-                .structure
-                .iter()
-                .chain(&delta.geometry.shaped)
-                .flatten()
-                .copied()
-                .chain(
-                    delta
-                        .removed
-                        .iter()
-                        .chain(&delta.moved)
-                        .filter_map(|(_, parent)| *parent),
-                )
-                .chain(
-                    delta
-                        .created
-                        .iter()
-                        .chain(delta.moved.iter().map(|(id, _)| id))
-                        .copied(),
-                )
-                .filter_map(|id| composition::composition_of(doc.tree(), id))
-                .collect::<HashSet<_>>()
-        });
         for (&id, world) in &mut self.worlds {
-            let rebuild = reset
-                && changed_pages
-                    .as_ref()
-                    .is_none_or(|pages| pages.contains(&id));
-            world.update(doc, id, delta, rebuild, &self.planes.regions, work);
+            world.update(doc, id, delta, refresh, &self.planes.regions, work);
         }
         self.clock = started;
         self.worlds.values_mut().for_each(|w| w.reframe(started, hold));
@@ -1166,8 +1115,8 @@ impl Panels {
     }
 
     /// What a ray meets first on a 3D page, and where.
-    pub fn cast(&self, doc: &Store, page: NodeId, ray: &stage::Ray) -> Option<(NodeId, glam::DVec3)> {
-        self.worlds.get(&page)?.cast(doc, ray)
+    pub fn cast(&self, page: NodeId, ray: &stage::Ray) -> Option<(NodeId, glam::DVec3)> {
+        self.worlds.get(&page)?.cast(ray)
     }
 
     /// The middle and half the size of a solid, in its own space.
@@ -1773,7 +1722,7 @@ impl Panels {
                 if stacked || !gpu.planes.pictures.contains_key(embed) {
                     let picture = stack(&self.d, gpu.enc, &self.stack, &panel, size);
                     gpu.planes.pictures.insert(*embed, Rc::new(picture));
-                    for w in gpu.worlds.values_mut().filter(|w| w.slots.contains_key(embed)) {
+                    for w in gpu.worlds.values_mut().filter(|w| w.surface(*embed).is_some()) {
                         w.dirty = true;
                     }
                 }
@@ -2004,7 +1953,7 @@ struct Painter<'a> {
     renderer: &'a mut mesh::Renderer,
     geometry: &'a mut mesh::Geometry,
     doc: &'a Store,
-    worlds: &'a mut HashMap<NodeId, World>,
+    worlds: &'a mut HashMap<NodeId, Scene3d>,
     planes: &'a mut Planes,
     clock: f64,
     spare: &'a mut Option<TextureView>,
@@ -2137,20 +2086,19 @@ impl Painter<'_> {
     /// Give a 3D page's image planes the pictures that are here.
     fn hang(&mut self, page: NodeId) {
         let Some(world) = self.worlds.get_mut(&page) else { return };
-        let mut stood = vec![];
+
         for (&id, picture) in &self.planes.pictures {
-            if let Some(&i) = world.slots.get(&id)
+            if let Some(i) = world.surface(id)
                 && let Some(p) = &mut world.frame.draws[i].picture
                 && p.view.as_ref().is_none_or(|old| !Rc::ptr_eq(old, picture))
             {
                 p.view = Some(picture.clone());
                 p.see_through = true;
-                stood.push(i);
+                world.invalidate();
             }
         }
-        world.revision.advance(stood);
+
         if world.waiting.is_empty() {
-            world.held.clear();
             return;
         }
         let waiting = std::mem::take(&mut world.waiting);
@@ -2158,18 +2106,16 @@ impl Painter<'_> {
         let found: Vec<_> = waiting.iter().map(|(_, hash)| self.photo(hash, &mut missing)).collect();
         let world = self.worlds.get_mut(&page).unwrap();
         world.missing = missing;
-        let mut hung = vec![];
+
         for ((i, hash), found) in waiting.into_iter().zip(found) {
             if let Some((view, see_through)) = found {
                 world.frame.draws[i].picture = Some(forward::Picture { view: Some(view), see_through });
-                hung.push(i);
+                world.invalidate();
             } else {
                 world.waiting.push((i, hash));
             }
         }
-        world.revision.advance(hung);
-        // The pictures of a page made again are held until here.
-        world.held.clear();
+
     }
 
     fn upload(&mut self, w: u32, h: u32, mut pixels: Vec<u8>, prior: Option<Raster>) -> Raster {
@@ -2841,14 +2787,13 @@ impl Painter<'_> {
         let doc = self.doc;
         let started = now_ms();
         let world = self.worlds.entry(page).or_insert_with(|| {
-            self.work.rebuilds += 1;
-            World::build(doc, page, HashMap::new(), &self.planes.regions)
+            Scene3d::new(doc, page, &self.planes.regions, self.work)
         });
         world.used = true;
         self.hang(page);
         let world = self.worlds.get_mut(&page).unwrap();
         let framed = world.framed(self.clock);
-        let revision = &world.revision;
+        let image = world.image.clone();
         let buffers = &mut world.buffers;
         let frame = &mut world.frame;
         let camera_start = now_ms();
@@ -2856,9 +2801,9 @@ impl Painter<'_> {
         frame.camera[..16].copy_from_slice(&(projection * world.inverse()).to_cols_array());
         frame.camera[16..19].copy_from_slice(&world.w_axis.truncate().to_array());
         self.work.camera_ms += now_ms() - camera_start;
-        let stamp = (page, frame.camera, self.fine);
+        let stamp = (page, frame.camera, self.fine, image);
         if let Some(c) = cameras.get(i)
-            && c.renderer.has_revision(revision)
+            && Rc::ptr_eq(&c.stamp.3, &stamp.3)
             && (c.stamp.0, c.stamp.1) == (stamp.0, stamp.1)
             // One drawn finely serves either way.
             && c.stamp.2 >= stamp.2
@@ -2897,8 +2842,8 @@ impl Painter<'_> {
                 camera.image = image;
             } else {
                 cameras.push(Camera {
-                    stamp,
-                    renderer: Forward::new(self.d, &tex, 4),
+                    stamp: stamp.clone(),
+                    renderer: forward::CameraPass::new(self.d, &tex, 4),
                     target,
                     image,
                 });
@@ -2907,18 +2852,21 @@ impl Painter<'_> {
         let camera = &mut cameras[i];
         camera.stamp = stamp;
         camera.renderer.fine = self.fine;
-        self.work.bytes += camera.renderer.record_shared(
+        self.work.bytes += camera.renderer.record(
             self.d,
             self.q,
             self.enc,
             &camera.target,
             size,
             frame,
-            Some(buffers),
-            Some(revision),
+            buffers,
         ) as u64;
-        self.work.object_rows += camera.renderer.object_rows as u64;
-        self.work.instances_3d += frame.draws.len() as u64;
+        let u = &camera.renderer.upload;
+        self.work.object_rows += u.rows as u64;
+        self.work.pose_rows += u.pose_rows as u64;
+        self.work.material_rows += u.material_rows as u64;
+        self.work.geometry_bytes += u.geometry_bytes as u64;
+        self.work.instances_3d += buffers.order.len() as u64;
         self.work.cameras += 1;
         self.work.spatial_ms += now_ms() - started;
         camera.image.clone()
@@ -2957,355 +2905,6 @@ fn linear(v: f32) -> f32 {
         v / 12.92
     } else {
         ((v + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-// The order and mesh handles belong to the page. Each camera only owns its
-// output and its own last uploaded uniforms. Apply the Store delta once.
-struct World {
-    frame: Frame,
-    models: HashMap<NodeId, Model>,
-    slots: HashMap<NodeId, usize>,
-    prototypes: HashSet<NodeId>,
-    buffers: forward::Buffers,
-    revision: forward::Revision,
-    bounds: Vec<(Vec3, Vec3)>,
-    extent: Option<(Vec3, Vec3)>,
-    dirty: bool,
-    used: bool,
-    /// Image planes without their picture, by draw, and its hash.
-    waiting: Vec<(usize, String)>,
-    /// Images asked for that have not come.
-    missing: HashSet<String>,
-    arrived: bool,
-    /// What the page showed before it was made again.
-    held: Vec<Rc<TextureView>>,
-    framing: Option<Framing>,
-    /// The size of each 2D page standing here.
-    sheets: BTreeMap<NodeId, [u64; 2]>,
-}
-fn sheets(doc: &Store, page: NodeId, regions: &HashMap<NodeId, Rect>) -> BTreeMap<NodeId, [u64; 2]> {
-    let here = regions.iter().filter(|r| composition::composition_of(doc.tree(), *r.0) == Some(page));
-    here.map(|(&id, r)| (id, [r.width().to_bits(), r.height().to_bits()])).collect()
-}
-/// A 2D page standing here, `region` of it.
-fn sheet(region: Rect, old: Option<Model>) -> Result<Model, String> {
-    let data = DocValue::List([region.width(), region.height()].map(DocValue::Number).into());
-    if let Some(old) = old.filter(|old| old.asset == "sheet" && old.data.as_ref() == Some(&data)) {
-        return Ok(old);
-    }
-    let shape = Shape::new(crate::solids::sheet(region.width(), region.height()))?;
-    Ok(Model { asset: "sheet".into(), data: Some(data), photo: None, shape })
-}
-fn object(doc: &Store, id: NodeId, model: &Model) -> Option<(Vec3, Vec3, Draw)> {
-    let ty = doc.tree().live(id)?.ty.name();
-    let world = pose(doc, id);
-    let normal = world.inverse().transpose();
-    if !normal.is_finite() {
-        return None;
-    }
-    let center = world.transform_point3(model.shape.center());
-    let half = world.x_axis.truncate().abs() * model.shape.half().x
-        + world.y_axis.truncate().abs() * model.shape.half().y
-        + world.z_axis.truncate().abs() * model.shape.half().z;
-
-    let mut object = [0.; 40];
-    object[..16].copy_from_slice(&world.to_cols_array());
-    object[16..32].copy_from_slice(&normal.to_cols_array());
-    // A direction has w=0. The unused last column carries the world half-space.
-    let plane = model.shape.plane.map_or(glam::Vec4::W, |p| normal * p);
-    object[28..32].copy_from_slice(&plane.to_array());
-    let [r, g, b, a] = get(doc, id, "fill.color")
-        .and_then(|v| v.as_color())
-        .unwrap_or(if ty == "line3" {
-            [0.2, 0.2, 0.2, 1.]
-        } else {
-            [1.; 4]
-        });
-    let look = get(doc, id, "mesh.look");
-    let look = look.as_ref().and_then(DocValue::as_str);
-    let glass = look == Some("glass");
-    // A picture keeps its own colors.
-    let pictured = model.photo.is_some() || model.asset == "sheet";
-    let a = if pictured { 1. } else if glass && a >= 1. { 0.28 } else { a };
-    object[32..36].copy_from_slice(&[
-        linear(r),
-        linear(g),
-        linear(b),
-        a * number(doc, id, "fill.opacity", 1.).clamp(0., 1.),
-    ]);
-    object[36] = number(doc, id, "mesh.roughness", if glass { 0.06 } else { 0.6 }).clamp(0., 1.);
-    object[37] = number(doc, id, "mesh.metallic", 0.).clamp(0., 1.);
-    object[38] = if pictured {
-        forward::PICTURED
-    } else {
-        (ty == "line3" || look == Some("unlit")) as u8 as f32
-    };
-    object[39] = if glass { 0.9 } else { 0.5 };
-    Some((
-        center - half,
-        center + half,
-        Draw {
-            geometry: model.shape.geometry.clone(),
-            object,
-            double_sided: glass || pictured,
-            picture: pictured.then(Default::default),
-        },
-    ))
-}
-impl World {
-    fn build(
-        doc: &Store,
-        page: NodeId,
-        mut previous: HashMap<NodeId, Model>,
-        regions: &HashMap<NodeId, Rect>,
-    ) -> Self {
-        let tree = doc.tree();
-        let [r, g, b, _] = background(doc, page);
-        let mut frame = Frame {
-            camera: Default::default(),
-            scalars: vec![],
-            draws: vec![],
-            clear: Color {
-                r: linear(r) as f64,
-                g: linear(g) as f64,
-                b: linear(b) as f64,
-                a: 1.,
-            },
-        };
-
-        // A primitive has no per-object geometry. Share its allocation
-        // across occurrences and reuse the prior handle across reorders.
-        let mut primitives = HashMap::new();
-        for model in previous.values().filter(|m| m.data.is_none()) {
-            primitives
-                .entry(model.asset.clone())
-                .or_insert_with(|| model.shape.clone());
-        }
-        let mut models = HashMap::new();
-        let mut prototypes = HashSet::new();
-        let mut copies = crate::solids::Copies::default();
-        let mut entries = Vec::new();
-        for id in tree.descendants(page).into_iter().rev() {
-            let Some(node) = tree.live(id) else { continue };
-            let ty = node.ty.name();
-            let region = regions.get(&id).filter(|_| ty == "embed");
-            if !matches!(ty, "mesh" | "line3") && region.is_none() {
-                continue;
-            }
-            let mut child = id;
-            let mut prototype = false;
-            while let Some(p) = tree.parent_of(child) {
-                if p == page {
-                    break;
-                }
-                if iron_document::expand::is_item_owner(tree, p) && child.item_of(p).is_none() {
-                    prototype = true;
-                    break;
-                }
-                child = p;
-            }
-            if prototype {
-                prototypes.insert(id);
-                continue;
-            }
-
-            let old = previous.remove(&id);
-            let read = match region {
-                Some(r) => sheet(*r, old),
-                None => Model::read(doc, id, ty, old, &mut primitives, &mut copies),
-            };
-            let Ok(model) = read
-                .inspect_err(|e| log::debug!("{id} is not drawn: {e}"))
-            else {
-                continue;
-            };
-            if let Some((lo, hi, draw)) = object(doc, id, &model) {
-                let cap = model.shape.cap.as_ref().map(|cap| {
-                    let mut object = draw.object;
-                    object[28..32].copy_from_slice(&glam::Vec4::W.to_array());
-                    Draw { geometry: cap.geometry.clone(), object, double_sided: true, picture: None }
-                });
-                entries.push((id, lo, hi, draw));
-                if let Some(cap) = cap { entries.push((id, lo, hi, cap)); }
-            }
-            models.insert(id, model);
-        }
-        entries.sort_by_key(|e| e.3.object[35] < 1.);
-        let mut slots = HashMap::new();
-        let mut waiting = Vec::new();
-        let mut bounds = Vec::new();
-        for (id, lo, hi, draw) in entries {
-            if let Some(hash) = &models[&id].photo {
-                waiting.push((frame.draws.len(), hash.clone()));
-            }
-            slots.entry(id).or_insert(frame.draws.len());
-            bounds.push((lo, hi));
-            frame.draws.push(draw);
-        }
-        Self {
-            frame,
-            models,
-            slots,
-            prototypes,
-            buffers: Default::default(),
-            revision: Default::default(),
-            bounds,
-            extent: None,
-            dirty: true,
-            used: true,
-            waiting,
-            missing: Default::default(),
-            arrived: false,
-            held: vec![],
-            framing: None,
-            sheets: sheets(doc, page, regions),
-        }
-    }
-
-    /// The box round everything on the page.
-    fn whole(&mut self) -> (Vec3, Vec3) {
-        *self.extent.get_or_insert_with(|| {
-            let none = (Vec3::INFINITY, Vec3::NEG_INFINITY);
-            let all = self.bounds.iter().fold(none, |(a, b), (l, h)| (a.min(*l), b.max(*h)));
-            if all.0.is_finite() { all } else { (-Vec3::ONE, Vec3::ONE) }
-        })
-    }
-
-    /// What the page's own camera frames now.
-    fn framed(&mut self, now: f64) -> (Vec3, Vec3) {
-        let whole = self.whole();
-        self.framing.get_or_insert(Framing { from: whole, to: whole, start: f64::NEG_INFINITY }).at(now)
-    }
-
-    /// Turn to what is on the page when it has outgrown the framing. Not while
-    /// someone holds something, or the view would run from the pointer.
-    fn reframe(&mut self, now: f64, hold: bool) {
-        let (Some(f), whole) = (self.framing, self.whole()) else { return };
-        let ball = |(lo, hi): (Vec3, Vec3)| ((lo + hi) * 0.5, ((hi - lo) * 0.5).length().max(0.25));
-        let ((c0, r0), (c, r)) = (ball(f.to), ball(whole));
-        let slack = 0.05 * r0;
-        if !hold && ((r - r0).abs() > slack || c.distance(c0) > slack) {
-            self.framing = Some(Framing { from: f.at(now), to: whole, start: now });
-            self.arrived = true;
-        } else if now - f.start < Framing::TIME + 50. {
-            self.dirty = true;
-            self.arrived = true;
-        }
-    }
-
-    /// The nearest solid along a ray, and where.
-    fn cast(&self, doc: &Store, ray: &stage::Ray) -> Option<(NodeId, glam::DVec3)> {
-        let mut best: Option<(NodeId, f64)> = None;
-        for (&id, &i) in &self.slots {
-            let far = best.map_or(f64::INFINITY, |b| b.1);
-            let (lo, hi) = self.bounds[i];
-            // A flat solid's box has no depth to enter without some.
-            let slack = glam::DVec3::splat(1e-6);
-            if ray.enters(lo.as_dvec3() - slack, hi.as_dvec3() + slack, far).is_none() {
-                continue;
-            }
-            let hit = self.models.get(&id)?.shape.hit(&stage::pose(doc, id), ray);
-            if let Some(h) = hit.filter(|h| h.distance < far) {
-                best = Some((id, h.distance));
-            }
-        }
-        best.map(|(id, d)| (id, ray.at(d)))
-    }
-
-    fn update(
-        &mut self,
-        doc: &Store,
-        page: NodeId,
-        delta: &iron_document::Changes,
-        reset: bool,
-        regions: &HashMap<NodeId, Rect>,
-        work: &mut Work,
-    ) {
-        use iron_document::FacetKind as F;
-        self.used = false;
-        self.dirty = std::mem::take(&mut self.arrived);
-        // Or a 2D page standing here came, went or changed size.
-        let mut rebuild = reset || self.sheets != sheets(doc, page, regions);
-        let mut changed = BTreeSet::new();
-        for l in delta.values.iter().chain(&delta.marks).chain(&delta.slots) {
-            if !matches!(
-                l.path.facet,
-                F::Transform3d | F::Mesh | F::Line3 | F::Fill | F::Camera | F::Composition
-            ) {
-                continue;
-            }
-            // Repeat prototypes also receive changed values. Only their
-            // generated occurrences belong to this page's draw collection.
-            if self.prototypes.contains(&l.node) {
-                continue;
-            }
-            if let Some(&i) = self.slots.get(&l.node) {
-                if matches!(l.path.facet, F::Mesh | F::Line3)
-                    || self.models[&l.node].shape.cap.is_some()
-                    || (l.path.facet == F::Transform3d && !doc.tree().children(l.node).is_empty())
-                {
-                    rebuild = true;
-                    break;
-                }
-                changed.insert((l.node, i));
-            } else if composition::composition_of(doc.tree(), l.node) == Some(page)
-                || l.node == page
-            {
-                // A parent pose, a formerly singular transform, or new membership.
-                if doc
-                    .tree()
-                    .live(l.node)
-                    .is_some_and(|n| n.ty.name() == "camera")
-                {
-                    self.dirty = true;
-                } else {
-                    rebuild = true;
-                    break;
-                }
-            }
-        }
-        let mut slots = Vec::new();
-        if !rebuild {
-            for (id, i) in changed {
-                let Some((lo, hi, mut draw)) = object(doc, id, &self.models[&id]) else {
-                    rebuild = true;
-                    break;
-                };
-                let old = &mut self.frame.draws[i];
-                if (draw.object[35] < 1.) != (old.object[35] < 1.) {
-                    rebuild = true;
-                    break;
-                }
-                draw.picture = old.picture.clone();
-                if draw.object != old.object || draw.double_sided != old.double_sided {
-                    *old = draw;
-                    if self.bounds[i] != (lo, hi) {
-                        self.extent = None;
-                        self.bounds[i] = (lo, hi);
-                    }
-                    self.dirty = true;
-                    slots.push(i);
-                    work.patches += 1;
-                }
-            }
-        }
-        if rebuild {
-            let buffers = std::mem::take(&mut self.buffers);
-            let missing = std::mem::take(&mut self.missing);
-            let pictures = self.frame.draws.iter_mut().filter_map(|d| d.picture.take()?.view);
-            let held = pictures.chain(std::mem::take(&mut self.held)).collect();
-            let framing = self.framing;
-            *self = Self::build(doc, page, std::mem::take(&mut self.models), regions);
-            self.framing = framing;
-            self.buffers = buffers;
-            self.missing = missing;
-            self.held = held;
-            self.used = false;
-            work.rebuilds += 1;
-        } else {
-            self.revision.advance(slots);
-        }
     }
 }
 

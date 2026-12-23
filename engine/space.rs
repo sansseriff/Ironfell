@@ -276,7 +276,7 @@ impl Editor {
             if select && !doc.writes_frozen() {
                 space.hot = Gizmo::on(doc, &stage, &ids, self.dpr).and_then(|g| g.hit(at));
             }
-            space.under = gpu.cast(doc, stage.page, &stage.ray(at));
+            space.under = gpu.cast(stage.page, &stage.ray(at));
             let plane = space.under.filter(|u| space.hot.is_none() && open(u.0, &space.way));
             let next = plane.and_then(|(id, _)| {
                 let j = self.views.iter().position(|v| v.plane == Some(id))?;

@@ -7,16 +7,15 @@ export async function hook(page){
     const a=body.indexOf("let previous = uniforms"),b=body.indexOf("const enc = device.createCommandEncoder()",a);
     if(a<0||b<a)throw Error("Replay module changed");
     body=body.slice(0,a)+`
-      const packed=new Float32Array(frames[0].flat());
       globalThis.writeTrial="none";
       return index=>{
         if(index!==0) throw Error("Expected frozen frame");
         let bytes=0;
         const mode=globalThis.writeTrial;
         if(mode==="single"){
-          queue.writeBuffer(objects,0,packed);bytes=packed.byteLength;
+          packed.forEach((data,j)=>{queue.writeBuffer(streams[j],0,data);bytes+=data.byteLength});
         }else if(mode==="separate"){
-          uniforms[0].forEach((item,i)=>{queue.writeBuffer(objects,i*160,item);bytes+=item.byteLength});
+          uniforms[0].forEach((stream,j)=>stream.forEach((item,i)=>{queue.writeBuffer(streams[j],i*item.byteLength,item);bytes+=item.byteLength}));
         }else if(mode==="submit"){
           queue.submit([device.createCommandEncoder().finish()]);
         }

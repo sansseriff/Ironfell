@@ -4,6 +4,7 @@ mod gather;
 use gather::Gather;
 use std::rc::Rc;
 use wgpu::*;
+#[derive(Default)]
 pub struct Geometry {
     pub vertices: Vec<[f32; 10]>,
     pub indices: Vec<u32>,
@@ -11,7 +12,8 @@ pub struct Geometry {
 }
 pub struct Draw {
     pub geometry: Rc<Geometry>,
-    pub object: [f32; 40],
+    /// Model matrix, local clip plane, RGBA and finish.
+    pub object: [f32; 28],
     pub double_sided: bool,
     pub picture: Option<Picture>,
 }
@@ -22,9 +24,16 @@ pub struct Picture {
     pub view: Option<Rc<TextureView>>,
     pub see_through: bool,
 }
-/// `object[38]` of an image plane (forward.wgsl).
+/// `object[26]` of an image plane (forward.wgsl).
 pub const PICTURED: f32 = 1.25;
 impl Draw {
+    fn pose(&self) -> [f32; 12] {
+        std::array::from_fn(|i| self.object[4 * (i % 4) + i / 4])
+    }
+    fn mirrored(&self) -> bool {
+        let m = &self.object;
+        m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5]) < 0.
+    }
     fn view(&self) -> *const TextureView {
         let view = self.picture.as_ref().and_then(|p| p.view.as_ref());
         view.map_or(std::ptr::null(), Rc::as_ptr)
@@ -34,13 +43,12 @@ impl Draw {
     }
     /// Whether it blends with what is behind it, as far as the draw can tell.
     fn blends(&self) -> bool {
-        self.object[35] < 1. || self.picture.as_ref().is_some_and(|p| p.see_through)
+        self.object[23] < 1. || self.picture.as_ref().is_some_and(|p| p.see_through)
     }
 }
 /// Clip transform and padded eye position, matching Camera in forward.wgsl.
 pub type CameraData = [f32; 20];
 pub struct Frame {
-    pub scalars: Vec<f32>,
     pub camera: CameraData,
     pub clear: Color,
     pub draws: Vec<Draw>,
@@ -52,47 +60,40 @@ struct Slot {
     streams: [Buffer; 3],
     indices: Buffer,
 }
-// A world owns the lookup. Cameras hold strong references to exactly
-// the slots they draw. Weak entries cannot keep deleted meshes resident.
+// The page owns rows and geometry. A camera owns only the view uniforms,
+// attachments and pipelines. Order is independent of stable slot numbers.
 #[derive(Default)]
-pub struct Buffers(std::collections::HashMap<*const Geometry, std::rc::Weak<Slot>>);
-// Only the latest delta is needed. A reader that slept through two changes
-// reconciles directly with the current frame. New worlds start with a fresh token.
-#[derive(Default)]
-pub struct Revision {
-    current: Rc<()>,
-    previous: Option<Rc<()>>,
-    slots: Vec<usize>,
+pub struct Buffers {
+    pub order: Vec<usize>,
+    pub dirty: Vec<usize>,
+    pages: Vec<Page>,
+    slots: Vec<Option<Rc<Slot>>>,
+    cache: std::collections::HashMap<*const Geometry, std::rc::Weak<Slot>>,
 }
-impl Revision {
-    pub fn advance(&mut self, mut slots: Vec<usize>) {
-        if slots.is_empty() {
-            return;
-        }
-        slots.sort_unstable();
-        self.previous = Some(std::mem::take(&mut self.current));
-        self.slots = slots;
+const PAGE_LEN: usize = 2048;
+impl Buffers {
+    pub fn trim(&mut self, n: usize) {
+        self.slots.truncate(n);
+        self.pages.truncate(n.div_ceil(PAGE_LEN));
     }
-    fn since(&self, seen: &Rc<()>) -> Option<&[usize]> {
-        if Rc::ptr_eq(&self.current, seen) {
-            Some(&[])
-        } else if self
-            .previous
-            .as_ref()
-            .is_some_and(|old| Rc::ptr_eq(old, seen))
-        {
-            Some(&self.slots)
-        } else {
-            None
+    pub fn release(&mut self, i: usize) {
+        if let Some(slot) = self.slots.get_mut(i) {
+            *slot = None;
         }
     }
 }
-pub struct Forward {
-    seen: Option<Rc<()>>,
-    pub object_rows: usize,
+#[derive(Default)]
+pub struct Upload {
+    pub pose_rows: usize,
+    pub material_rows: usize,
+    pub geometry_bytes: usize,
+    pub rows: usize,
+}
+pub struct CameraPass {
+    pub upload: Upload,
+    camera_bind: BindGroup,
     pipes: Vec<RenderPipeline>,
     layout: BindGroupLayout,
-    pages: Vec<Page>,
     page_len: usize,
     camera: crate::retained_buffer::Words,
     camera_data: Vec<f32>,
@@ -106,10 +107,7 @@ pub struct Forward {
 
     depth: TextureView,
     msaa: Option<TextureView>,
-    slots: Vec<Rc<Slot>>,
 
-    /// The draws that blend, in document order.
-    blended: Vec<usize>,
     picture_layout: BindGroupLayout,
     sampler: Sampler,
     /// Bound by every draw that shows no picture.
@@ -130,79 +128,24 @@ fn buffer(d: &Device, size: u64, usage: BufferUsages) -> Buffer {
         mapped_at_creation: false,
     })
 }
-// A page is independently bound. Instance IDs are local to it, so a batch
-// can cross a device storage-binding limit without truncating the scene.
+// Fixed chunks keep all existing bindings valid when a new slot is added.
 struct Page {
-    objects: Buffer,
-    field: Buffer,
     bind: BindGroup,
-    last: Vec<[f32; 40]>,
-    scalars: Vec<f32>,
+    streams: [Buffer; 2],
+    last: Vec<[[f32; 12]; 2]>,
 }
-
 impl Page {
-    fn new(d: &Device, layout: &BindGroupLayout, camera: &Buffer, count: usize) -> Self {
-        let objects = buffer(d, count as u64 * 160, BufferUsages::STORAGE);
-        let field = buffer(d, count as u64 * 4, BufferUsages::STORAGE);
+    fn new(d: &Device, layout: &BindGroupLayout, count: usize) -> Self {
+        let streams = std::array::from_fn(|_| buffer(d, count as u64 * 48, BufferUsages::STORAGE));
         let bind = d.create_bind_group(&BindGroupDescriptor {
-            label: Some("forward instances"),
+            label: Some("scene rows"),
             layout,
-            entries: &[(0, camera), (1, &objects), (2, &field)].map(|(binding, b)| {
-                BindGroupEntry {
-                    binding,
-                    resource: b.as_entire_binding(),
-                }
-            }),
+            entries: &[0, 1].map(|binding| BindGroupEntry { binding, resource: streams[binding as usize].as_entire_binding() }),
         });
-        Self {
-            objects,
-            field,
-            bind,
-            last: vec![],
-            scalars: vec![],
-        }
+        Self { streams, bind, last: vec![[[0.; 12]; 2]; count] }
     }
 }
-
-// Keep the live prefix only. New allocations start with an empty shadow,
-// and a removed suffix must be written again even if its values recur.
-fn upload<T: bytemuck::Pod + PartialEq>(
-    q: &Queue,
-    buffer: &Buffer,
-    last: &mut Vec<T>,
-    count: usize,
-    at: impl Fn(usize) -> T,
-    coalesce: bool,
-) -> (usize, usize) {
-    last.truncate(count);
-    let (mut bytes, mut writes) = (0, 0);
-    let mut i = 0;
-    while i < count {
-        if last.get(i) == Some(&at(i)) {
-            i += 1;
-            continue;
-        }
-        let start = i;
-        loop {
-            if i == last.len() {
-                last.push(at(i));
-            } else {
-                last[i] = at(i);
-            }
-            i += 1;
-            if !coalesce || i == count || last.get(i) == Some(&at(i)) {
-                break;
-            }
-        }
-        let data = bytemuck::cast_slice(&last[start..i]);
-        q.write_buffer(buffer, (start * size_of::<T>()) as u64, data);
-        writes += 1;
-        bytes += data.len();
-    }
-    (bytes, writes)
-}
-
-impl Forward {
+impl CameraPass {
     pub fn new(d: &Device, target: &Texture, samples: u32) -> Self {
         Self::with_vertex(d, target, samples, "vs")
     }
@@ -210,22 +153,24 @@ impl Forward {
         let shader = d.create_shader_module(include_wgsl!("forward.wgsl"));
         let mut camera = crate::retained_buffer::Words::default();
         camera.allocate(d, BufferUsages::UNIFORM, CameraData::default().len(), "Camera");
+        let binding = |binding, ty| BindGroupLayoutEntry {
+            binding,
+            visibility: ShaderStages::VERTEX_FRAGMENT,
+            ty: BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None },
+            count: None,
+        };
+        let uniforms = d.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[binding(0, BufferBindingType::Uniform)],
+        });
+        let camera_bind = d.create_bind_group(&BindGroupDescriptor {
+            label: None,
+            layout: &uniforms,
+            entries: &[BindGroupEntry { binding: 0, resource: camera.buffer().as_entire_binding() }],
+        });
         let bind_layout = d.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: None,
-            entries: &[0, 1, 2].map(|binding| BindGroupLayoutEntry {
-                binding,
-                visibility: ShaderStages::VERTEX_FRAGMENT,
-                ty: BindingType::Buffer {
-                    ty: if binding == 0 {
-                        BufferBindingType::Uniform
-                    } else {
-                        BufferBindingType::Storage { read_only: true }
-                    },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }),
+            entries: &[0, 1].map(|i| binding(i, BufferBindingType::Storage { read_only: true })),
         });
         let picture_layout = d.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("image plane"),
@@ -266,10 +211,10 @@ impl Forward {
         let blank = bind_picture(d, &picture_layout, &sampler, &blank.create_view(&Default::default()));
         let layout = d.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: None,
-            bind_group_layouts: &[Some(&bind_layout), Some(&picture_layout)],
+            bind_group_layouts: &[Some(&uniforms), Some(&picture_layout), Some(&bind_layout)],
             immediate_size: 0,
         });
-        let pipes = (0..8)
+        let pipes = (0..16)
             .map(|i| {
                 d.create_render_pipeline(&RenderPipelineDescriptor {
                     label: Some("coax forward"),
@@ -279,17 +224,26 @@ impl Forward {
                         entry_point: Some(entry),
                         compilation_options: Default::default(),
                         buffers: &[
-                            Some(VertexBufferLayout { array_stride: 12, step_mode: VertexStepMode::Vertex, attributes: &vertex_attr_array![0=>Float32x3] }),
-                            Some(VertexBufferLayout { array_stride: 12, step_mode: VertexStepMode::Vertex, attributes: &vertex_attr_array![1=>Float32x3] }),
-                            Some(VertexBufferLayout { array_stride: 16, step_mode: VertexStepMode::Vertex, attributes: &vertex_attr_array![2=>Float32x4] }),
+                            Some(VertexBufferLayout {
+                                array_stride: 12,
+                                step_mode: VertexStepMode::Vertex,
+                                attributes: &vertex_attr_array![0=>Float32x3],
+                            }),
+                            Some(VertexBufferLayout {
+                                array_stride: 12,
+                                step_mode: VertexStepMode::Vertex,
+                                attributes: &vertex_attr_array![1=>Float32x3],
+                            }),
+                            Some(VertexBufferLayout {
+                                array_stride: 16,
+                                step_mode: VertexStepMode::Vertex,
+                                attributes: &vertex_attr_array![2=>Float32x4],
+                            }),
                         ],
                     },
                     primitive: PrimitiveState {
-                        topology: if i & 1 != 0 {
-                            PrimitiveTopology::LineList
-                        } else {
-                            PrimitiveTopology::TriangleList
-                        },
+                        topology: if i & 1 != 0 { PrimitiveTopology::LineList } else { PrimitiveTopology::TriangleList },
+                        front_face: if i & 8 == 0 { FrontFace::Ccw } else { FrontFace::Cw },
                         cull_mode: (i & 2 == 0).then_some(Face::Back),
                         ..Default::default()
                     },
@@ -300,10 +254,7 @@ impl Forward {
                         stencil: Default::default(),
                         bias: Default::default(),
                     }),
-                    multisample: MultisampleState {
-                        count: samples,
-                        ..Default::default()
-                    },
+                    multisample: MultisampleState { count: samples, ..Default::default() },
                     fragment: Some(FragmentState {
                         module: &shader,
                         entry_point: Some("fs"),
@@ -322,18 +273,13 @@ impl Forward {
         Self {
             pipes,
             layout: bind_layout,
-            pages: Vec::new(),
-            page_len: (d
-                .limits()
-                .max_storage_buffer_binding_size
-                .min(d.limits().max_buffer_size)
-                / 160) as usize,
+            page_len: PAGE_LEN,
+            camera_bind,
+            upload: Default::default(),
             camera,
             depth: attachment(d, target, samples, TextureFormat::Depth32Float),
             msaa: (samples > 1).then(|| attachment(d, target, samples, target.format())),
-            slots: vec![],
 
-            blended: vec![],
             picture_layout,
             sampler,
             blank,
@@ -343,8 +289,6 @@ impl Forward {
             writes: 0,
             fine: 1,
             gather: None,
-            seen: None,
-            object_rows: 0,
             camera_data: Vec::new(),
 
             cache_opaque: false,
@@ -370,68 +314,22 @@ impl Forward {
         target: &TextureView,
         size: [u32; 2],
         frame: &Frame,
-    ) -> usize {
-        self.record_shared(d, q, enc, target, size, frame, None, None)
-    }
-    /// A new world has a fresh token even when it occupies the same camera slot.
-    pub fn has_revision(&self, revision: &Revision) -> bool {
-        self.seen
-            .as_ref()
-            .is_some_and(|seen| Rc::ptr_eq(seen, &revision.current))
-    }
-
-    pub fn record_shared(
-        &mut self,
-        d: &Device,
-        q: &Queue,
-        enc: &mut CommandEncoder,
-        target: &TextureView,
-        size: [u32; 2],
-        frame: &Frame,
-        buffers: Option<&mut Buffers>,
-        revision: Option<&Revision>,
+        buffers: &mut Buffers,
     ) -> usize {
         self.camera_data.clear();
         self.camera_data.extend_from_slice(&frame.camera);
         let mut bytes = self.camera.write(q, &mut self.camera_data);
-        let count = frame.draws.len();
-        self.pages.truncate(count.div_ceil(self.page_len));
-        for (i, draws) in frame.draws.chunks(self.page_len).enumerate() {
-            let n = draws.len();
-            let capacity = n.next_power_of_two().min(self.page_len);
-            if i == self.pages.len() {
-                self.pages
-                    .push(Page::new(d, &self.layout, self.camera.buffer(), capacity));
-            } else if self.pages[i].objects.size() < n as u64 * 160
-                || self.pages[i].objects.size() > n as u64 * 160 * 4
-            {
-                self.pages[i] = Page::new(d, &self.layout, self.camera.buffer(), capacity);
-            }
-            let page = &mut self.pages[i];
-            if frame.scalars.is_empty() {
-                page.scalars.clear();
-            } else {
-                assert_eq!(frame.scalars.len(), count);
-                bytes += upload(
-                    q,
-                    &page.field,
-                    &mut page.scalars,
-                    n,
-                    |j| frame.scalars[i * self.page_len + j],
-                    true,
-                )
-                .0;
-            }
+        let count = buffers.order.len();
+        if self.packed && count != self.page_len {
+            // The packed probe indexes one table by vertex number.
+            self.page_len = count.max(1);
+            buffers.pages.clear();
+            buffers.slots.clear();
         }
-        let opaque = if self.cache_opaque {
-            frame
-                .draws
-                .iter()
-                .take_while(|draw| !draw.blends())
-                .count()
-        } else {
-            0
-        };
+        let len = self.page_len;
+        self.writes = 0;
+        self.upload = Upload::default();
+        let opaque = if self.cache_opaque { frame.draws.iter().take_while(|draw| !draw.blends()).count() } else { 0 };
         let eligible = self.cache_opaque
             && !self.packed
             && self.msaa.is_none()
@@ -440,105 +338,64 @@ impl Forward {
             && frame.draws[opaque..].iter().all(Draw::blends);
         let reuse = eligible
             && bytes == 0
-            && self
-                .opaque_key
-                .as_ref()
-                .is_some_and(|(viewport, clear, sides)| {
-                    size == *viewport
-                        && *clear == frame.clear
-                        && sides.len() == opaque
-                        && frame.draws[..opaque].iter().enumerate().all(|(i, draw)| {
-                            (draw.double_sided, draw.view()) == sides[i]
-                                && self.pages[i / self.page_len].last.get(i % self.page_len)
-                                    == Some(&draw.object)
-                                && Rc::ptr_eq(&self.slots[i].data, &draw.geometry)
-                        })
-                });
-        self.writes = 0;
-        // A matching token also guarantees stable order, geometry and page lengths.
-        let changed = revision.and_then(|rev| rev.since(self.seen.as_ref()?));
-        self.seen = revision.map(|rev| rev.current.clone());
-        self.object_rows = changed.map_or(count, <[usize]>::len);
-        if let Some(mut slots) = changed {
-            while let Some((&start, rest)) = slots.split_first() {
-                let page = &mut self.pages[start / self.page_len];
-                let offset = start % self.page_len;
-                slots = rest;
-                let mut n = 1;
-                while self.coalesce
-                    && offset + n < page.last.len()
-                    && slots.first() == Some(&(start + n))
-                {
-                    n += 1;
-                    slots = &slots[1..];
-                }
-                let rows = &mut page.last[offset..offset + n];
-                for (row, draw) in rows.iter_mut().zip(&frame.draws[start..]) {
-                    *row = draw.object;
-                }
-                let data = bytemuck::cast_slice(rows);
-                q.write_buffer(
-                    &page.objects,
-                    (offset * size_of::<[f32; 40]>()) as u64,
-                    data,
-                );
-                bytes += data.len();
-                self.writes += 1;
+            && self.opaque_key.as_ref().is_some_and(|(viewport, clear, sides)| {
+                size == *viewport
+                    && *clear == frame.clear
+                    && sides.len() == opaque
+                    && frame.draws[..opaque].iter().enumerate().all(|(i, draw)| {
+                        (draw.double_sided, draw.view()) == sides[i]
+                            && buffers
+                                .slots
+                                .get(i)
+                                .and_then(Option::as_ref)
+                                .is_some_and(|s| Rc::ptr_eq(&s.data, &draw.geometry))
+                            && buffers.pages[i / len].last[i % len] == [draw.pose(), draw.object[16..].try_into().unwrap()]
+                    })
+            });
+        buffers.dirty.sort_unstable();
+        buffers.dirty.dedup();
+        self.upload.rows = buffers.dirty.len();
+        let mut changed = [Vec::new(), Vec::new()];
+        let mut retired = Vec::new();
+        for i in buffers.dirty.drain(..) {
+            let draw = &frame.draws[i];
+            while buffers.pages.len() <= i / len {
+                buffers.pages.push(Page::new(d, &self.layout, len));
             }
-        } else {
-            for (page, draws) in self.pages.iter_mut().zip(frame.draws.chunks(self.page_len)) {
-                let (written, calls) = upload(
-                    q,
-                    &page.objects,
-                    &mut page.last,
-                    draws.len(),
-                    |i| draws[i].object,
-                    self.coalesce,
-                );
-                bytes += written;
-                self.writes += calls;
+            if buffers.slots.len() <= i {
+                buffers.slots.resize(i + 1, None);
             }
-        }
-        // Keep displaced slots alive until the whole reorder is resolved.
-        // Another camera can still hold an older revision of the same mesh.
-        let meshes = &frame.draws[..if self.packed { count.min(1) } else { count }];
-        let first = if changed.is_some() {
-            meshes.len()
-        } else {
-            self.slots
-                .iter()
-                .zip(meshes)
-                .take_while(|(s, draw)| Rc::ptr_eq(&s.data, &draw.geometry))
-                .count()
-        };
-        if first < meshes.len() || first < self.slots.len() {
-            let mut local = Buffers::default();
-            let cache = buffers.unwrap_or(&mut local);
-            for slot in &self.slots {
-                cache.0.insert(Rc::as_ptr(&slot.data), Rc::downgrade(slot));
-            }
-            let retired = self.slots.split_off(first);
-            for (i, draw) in meshes[first..].iter().enumerate() {
-                let geo = &draw.geometry;
-                let key = Rc::as_ptr(geo);
-                if let Some(slot) = cache.0.get(&key).and_then(|s| s.upgrade()) {
-                    self.slots.push(slot);
-                    continue;
+            let last = &mut buffers.pages[i / len].last[i % len];
+            let prior = &mut buffers.slots[i];
+            for (j, row) in [draw.pose(), draw.object[16..].try_into().unwrap()].into_iter().enumerate() {
+                if prior.is_none() || last[j] != row {
+                    last[j] = row;
+                    changed[j].push(i);
                 }
-                // Each stream is immutable. Another camera can still draw
-                // the previous colors while this one adopts a new field.
-                let old = retired.get(i);
+            }
+            if self.packed && i > 0 {
+                buffers.slots[i] = buffers.slots[0].clone();
+                continue;
+            }
+            let geo = &draw.geometry;
+            if prior.as_ref().is_some_and(|s| Rc::ptr_eq(&s.data, geo)) {
+                continue;
+            }
+            let key = Rc::as_ptr(geo);
+            let slot = buffers.cache.entry(key).or_default();
+            let next = slot.upgrade().unwrap_or_else(|| {
+                let old = prior.as_ref();
                 let mut upload = |data: &[u8], usage| {
                     let b = buffer(d, data.len() as u64, usage);
                     q.write_buffer(&b, 0, data);
-                    bytes += data.len();
+                    self.upload.geometry_bytes += data.len();
                     b
                 };
                 let streams = std::array::from_fn(|j| {
                     let range = [0..3, 3..6, 6..10][j].clone();
                     if let Some(prev) = old
                         && prev.data.vertices.len() == geo.vertices.len()
-                        && prev.data.vertices.iter().zip(&geo.vertices).all(|(a,b)| a[range.clone()] == b[range.clone()])
+                        && prev.data.vertices.iter().zip(&geo.vertices).all(|(a, b)| a[range.clone()] == b[range.clone()])
                     {
                         return prev.streams[j].clone();
                     }
@@ -552,41 +409,48 @@ impl Forward {
                     Some(prev) if prev.data.indices == geo.indices => prev.indices.clone(),
                     _ => upload(bytemuck::cast_slice(&geo.indices), BufferUsages::INDEX),
                 };
-                let slot = Rc::new(Slot {
-                    data: geo.clone(),
-                    tinted_alpha: geo.vertices.iter().any(|v| v[9] < 1.),
-                    streams,
-                    indices,
-                });
-                cache.0.insert(key, Rc::downgrade(&slot));
-                self.slots.push(slot);
-            }
-            drop(retired);
-            cache.0.retain(|_, slot| slot.strong_count() > 0);
-            if cache.0.capacity() > 4 * cache.0.len().max(16) {
-                cache.0.shrink_to_fit();
-            }
-            if self.slots.capacity() > 4 * self.slots.len().max(16) {
-                self.slots.shrink_to_fit();
+                let slot_data =
+                    Rc::new(Slot { data: geo.clone(), tinted_alpha: geo.vertices.iter().any(|v| v[9] < 1.), streams, indices });
+                *slot = Rc::downgrade(&slot_data);
+                slot_data
+            });
+            retired.push(prior.replace(next));
+        }
+        drop(retired);
+        if buffers.cache.len() > 2 * count.max(16) {
+            buffers.cache.retain(|_, s| s.strong_count() > 0);
+        }
+        bytes += self.upload.geometry_bytes;
+        [self.upload.pose_rows, self.upload.material_rows] = changed.each_ref().map(Vec::len);
+        let mut data = Vec::new();
+        for (j, indices) in changed.iter().enumerate() {
+            let mut rest = indices.as_slice();
+            while let Some(&start) = rest.first() {
+                let page = &buffers.pages[start / len];
+                data.clear();
+                for &i in rest {
+                    if i / len != start / len || i != start + data.len() {
+                        break;
+                    }
+                    data.push(page.last[i % len][j]);
+                    if !self.coalesce {
+                        break;
+                    }
+                }
+                q.write_buffer(&page.streams[j], (start % len * 48) as u64, bytemuck::cast_slice(&data));
+                self.writes += 1;
+                bytes += data.len() * 48;
+                rest = &rest[data.len()..];
             }
         }
-        if !self.packed && changed.is_none_or(|slots| !slots.is_empty()) {
-            let blends = |&i: &usize| frame.draws[i].blends() || self.slots[i].tinted_alpha;
-            self.blended = (0..count).filter(blends).collect();
-            let mut old = std::mem::take(&mut self.pictures);
-            for view in frame.draws.iter().filter_map(|d| d.picture.as_ref()?.view.as_ref()) {
-                let key = Rc::as_ptr(view);
-                self.pictures.entry(key).or_insert_with(|| {
-                    old.remove(&key).unwrap_or_else(|| {
-                        (view.clone(), bind_picture(d, &self.picture_layout, &self.sampler, view))
-                    })
-                });
-            }
+        let mut old = std::mem::take(&mut self.pictures);
+        for view in buffers.order.iter().filter_map(|&i| frame.draws[i].picture.as_ref()?.view.as_ref()) {
+            let key = Rc::as_ptr(view);
+            self.pictures.entry(key).or_insert_with(|| {
+                old.remove(&key).unwrap_or_else(|| (view.clone(), bind_picture(d, &self.picture_layout, &self.sampler, view)))
+            });
         }
-        let eligible = eligible
-            && self.slots[..opaque.min(self.slots.len())]
-                .iter()
-                .all(|s| !s.tinted_alpha);
+        let eligible = eligible && buffers.slots[..opaque].iter().all(|s| !s.as_ref().unwrap().tinted_alpha);
         if eligible {
             if !reuse {
                 self.builds += 1;
@@ -604,24 +468,9 @@ impl Forward {
                     })
                     .create_view(&Default::default())
                 });
-                self.pass(
-                    enc,
-                    self.background.as_ref().unwrap(),
-                    size,
-                    frame,
-                    0..opaque,
-                    false,
-                    true,
-                    None,
-                );
-                self.opaque_key = Some((
-                    size,
-                    frame.clear,
-                    frame.draws[..opaque]
-                        .iter()
-                        .map(|x| (x.double_sided, x.view()))
-                        .collect(),
-                ));
+                self.pass(enc, self.background.as_ref().unwrap(), size, frame, buffers, 0..opaque, false, true, None);
+                self.opaque_key =
+                    Some((size, frame.clear, frame.draws[..opaque].iter().map(|x| (x.double_sided, x.view())).collect()));
             } else {
                 self.hits += 1;
             }
@@ -633,16 +482,7 @@ impl Forward {
                 target.texture().size(),
             );
             if opaque < frame.draws.len() {
-                self.pass(
-                    enc,
-                    target,
-                    size,
-                    frame,
-                    opaque..frame.draws.len(),
-                    true,
-                    true,
-                    None,
-                );
+                self.pass(enc, target, size, frame, buffers, opaque..frame.draws.len(), true, true, None);
             }
         } else {
             self.background = None;
@@ -651,7 +491,7 @@ impl Forward {
             let whole = [whole.width, whole.height];
             let n = Gather::most(d, whole, self.fine);
             if n == 1 {
-                self.pass(enc, target, size, frame, 0..frame.draws.len(), false, false, None);
+                self.pass(enc, target, size, frame, buffers, 0..count, false, false, None);
                 return bytes;
             }
             let format = target.texture().format();
@@ -669,7 +509,7 @@ impl Forward {
                 (std::mem::replace(&mut self.depth, depth), std::mem::replace(&mut self.msaa, msaa))
             });
             for i in 0..tiles.count() {
-                self.pass(enc, &tiles.tile, size, frame, 0..frame.draws.len(), false, false, Some((&tiles, i)));
+                self.pass(enc, &tiles.tile, size, frame, buffers, 0..count, false, false, Some((&tiles, i)));
                 tiles.put(d, enc, &self.gather.as_ref().unwrap().1, target, tiles.part(i), i == 0);
             }
             if let Some(kept) = kept {
@@ -685,6 +525,7 @@ impl Forward {
         target: &TextureView,
         size: [u32; 2],
         frame: &Frame,
+        buffers: &Buffers,
         range: std::ops::Range<usize>,
         restore: bool,
         preserve: bool,
@@ -696,27 +537,15 @@ impl Forward {
                 resolve_target: self.msaa.as_ref().map(|_| target),
                 depth_slice: None,
                 ops: Operations {
-                    load: if restore {
-                        LoadOp::Load
-                    } else {
-                        LoadOp::Clear(frame.clear)
-                    },
+                    load: if restore { LoadOp::Load } else { LoadOp::Clear(frame.clear) },
                     store: StoreOp::Store,
                 },
             })],
             depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
                 view: &self.depth,
                 depth_ops: Some(Operations {
-                    load: if restore {
-                        LoadOp::Load
-                    } else {
-                        LoadOp::Clear(0.)
-                    },
-                    store: if preserve {
-                        StoreOp::Store
-                    } else {
-                        StoreOp::Discard
-                    },
+                    load: if restore { LoadOp::Load } else { LoadOp::Clear(0.) },
+                    store: if preserve { StoreOp::Store } else { StoreOp::Discard },
                 }),
                 stencil_ops: None,
             }),
@@ -726,13 +555,14 @@ impl Forward {
             Some((tiles, i)) => tiles.look(&mut pass, tiles.part(i)),
             None => pass.set_viewport(0., 0., size[0] as f32, size[1] as f32, 0., 1.),
         }
+        pass.set_bind_group(0, &self.camera_bind, &[]);
         let mut bound = None;
         let mut shown = None;
         let mut run = |start: usize, end: usize, blend: bool| {
-            let (slot, draw) = (&self.slots[start], &frame.draws[start]);
+            let (slot, draw) = (buffers.slots[start].as_ref().unwrap(), &frame.draws[start]);
             let page = start / self.page_len;
             if bound != Some(page) {
-                pass.set_bind_group(0, &self.pages[page].bind, &[]);
+                pass.set_bind_group(2, &buffers.pages[page].bind, &[]);
                 bound = Some(page);
             }
             let view = draw.view();
@@ -743,7 +573,8 @@ impl Forward {
             }
             let k = usize::from(slot.data.lines)
                 + 2 * usize::from(draw.double_sided)
-                + 4 * usize::from(blend);
+                + 4 * usize::from(blend)
+                + 8 * usize::from(draw.mirrored());
             pass.set_pipeline(&self.pipes[k]);
             for (j, stream) in slot.streams.iter().enumerate() {
                 pass.set_vertex_buffer(j as u32, stream.slice(..));
@@ -757,7 +588,7 @@ impl Forward {
         };
         if self.packed {
             if !range.is_empty() {
-                let blend = frame.draws[0].blends() || self.slots[0].tinted_alpha;
+                let blend = frame.draws[0].blends() || buffers.slots[0].as_ref().unwrap().tinted_alpha;
                 run(range.start, range.start + 1, blend);
             }
             return;
@@ -768,36 +599,39 @@ impl Forward {
             i / self.page_len == j / self.page_len
                 && Rc::ptr_eq(&a.geometry, &b.geometry)
                 && a.double_sided == b.double_sided
+                && a.mirrored() == b.mirrored()
                 && a.view() == b.view()
                 && !b.waits()
         };
-        // Every depth writer first, between the draws that blend.
-        let blended = {
-            let at = |n| self.blended.partition_point(|&i| i < n);
-            &self.blended[at(range.start)..at(range.end)]
-        };
-        let mut i = range.start;
-        for stop in blended.iter().copied().chain([range.end]) {
-            while i < stop {
-                let mut end = i + 1;
-                while end < stop && alike(i, end) {
-                    end += 1;
-                }
-                if !frame.draws[i].waits() {
-                    run(i, end, false);
-                }
-                i = end;
+        // Opaque runs in document order. A stable depth sort keeps that
+        // order at equal depths, even when a recycled slot comes first.
+        let mut blended = Vec::new();
+        let mut batch = None;
+        for &i in &buffers.order[range] {
+            let draw = &frame.draws[i];
+            if draw.waits() {
+                continue;
             }
-            i = stop + 1;
+            if draw.blends() || buffers.slots[i].as_ref().unwrap().tinted_alpha {
+                let (c, o) = (&frame.camera, &draw.object);
+                blended.push((c[3] * o[12] + c[7] * o[13] + c[11] * o[14] + c[15], i));
+            } else {
+                match batch {
+                    Some((start, end)) if end == i && alike(start, i) => batch = Some((start, i + 1)),
+                    _ => {
+                        if let Some((start, end)) = batch {
+                            run(start, end, false);
+                        }
+                        batch = Some((i, i + 1));
+                    }
+                }
+            }
         }
-        // Then the rest, the farthest first. Equals keep document order.
-        let far = |i: usize| {
-            let (c, o) = (&frame.camera, &frame.draws[i].object);
-            c[3] * o[12] + c[7] * o[13] + c[11] * o[14] + c[15]
-        };
-        let mut order: Vec<_> = blended.iter().map(|&i| (far(i), i)).collect();
-        order.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let mut rest = &order[..];
+        if let Some((start, end)) = batch {
+            run(start, end, false);
+        }
+        blended.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut rest = blended.as_slice();
         while let Some((&(_, start), more)) = rest.split_first() {
             rest = more;
             let mut end = start + 1;
@@ -805,10 +639,49 @@ impl Forward {
                 end += 1;
                 rest = &rest[1..];
             }
-            if !frame.draws[start].waits() {
-                run(start, end, true);
-            }
+            run(start, end, true);
         }
+    }
+}
+
+// Standalone probes supply a complete frame each time. They use the same
+// page storage and upload code as the editor.
+#[allow(dead_code)]
+pub struct Forward(CameraPass, Buffers);
+impl std::ops::Deref for Forward {
+    type Target = CameraPass;
+    fn deref(&self) -> &CameraPass {
+        &self.0
+    }
+}
+impl std::ops::DerefMut for Forward {
+    fn deref_mut(&mut self) -> &mut CameraPass {
+        &mut self.0
+    }
+}
+#[allow(dead_code)]
+impl Forward {
+    pub fn new(d: &Device, target: &Texture, samples: u32) -> Self {
+        Self::with_vertex(d, target, samples, "vs")
+    }
+    pub fn with_vertex(d: &Device, target: &Texture, samples: u32, entry: &str) -> Self {
+        Self(CameraPass::with_vertex(d, target, samples, entry), Buffers::default())
+    }
+    pub fn record(
+        &mut self,
+        d: &Device,
+        q: &Queue,
+        enc: &mut CommandEncoder,
+        target: &TextureView,
+        size: [u32; 2],
+        frame: &Frame,
+    ) -> usize {
+        let n = frame.draws.len();
+        self.1.slots.truncate(n);
+        self.1.pages.truncate(n.div_ceil(self.0.page_len));
+        self.1.order = (0..n).collect();
+        self.1.dirty.extend(0..n);
+        self.0.record(d, q, enc, target, size, frame, &mut self.1)
     }
 }
 
@@ -842,26 +715,11 @@ fn attachment(d: &Device, target: &Texture, samples: u32, format: TextureFormat)
 pub(crate) fn check_forward_pages(
     device: &Device, queue: &Queue, view: &TextureView, size: [u32; 2], pixels: impl Fn() -> Vec<u8>,
 ) {
-    let mut p = Forward::new(device, view.texture(), 1);
-    // Exercise the device limit without allocating hundreds of megabytes.
-    p.page_len = 1025;
-    let mut buffers = Buffers::default();
-    let mut record = |p: &mut Forward, frame: &Frame, revision: Option<&Revision>| {
-        let mut enc = device.create_command_encoder(&Default::default());
-        let bytes = p.record_shared(
-            device,
-            queue,
-            &mut enc,
-            view,
-            size,
-            frame,
-            Some(&mut buffers),
-            revision,
-        );
-        queue.submit([enc.finish()]);
-        bytes
-    };
-    let mut run = |p: &mut Forward, frame: &Frame| record(p, frame, None);
+    let mut page = Buffers::default();
+    let mut a = CameraPass::new(device, view.texture(), 1);
+    let mut b = CameraPass::new(device, view.texture(), 1);
+    a.page_len = 2;
+    b.page_len = 2;
     let triangle = |alpha| {
         Rc::new(Geometry {
             vertices: vec![
@@ -874,111 +732,54 @@ pub(crate) fn check_forward_pages(
         })
     };
     let geo = triangle(1.);
-    let mut frame = Frame {
-        camera: Default::default(),
-        clear: Color::BLACK,
-        scalars: vec![0.],
-        draws: vec![],
-    };
-    let mut object = [0.; 40];
+    let mut frame = Frame { camera: Default::default(), clear: Color::BLACK, draws: vec![] };
+    let mut object = [0.; 28];
     for i in [0, 5, 10, 15] {
         frame.camera[i] = 1.;
         object[i] = 1.;
     }
-    object[12] = 2.;
-    object[35] = 1.;
-    object[38] = 2.;
-    let make = || Draw {
-        geometry: geo.clone(),
-        object,
-        double_sided: false,
-        picture: None,
+    object[20..24].copy_from_slice(&[1., 0., 0., 1.]);
+    object[26] = 1.;
+    frame.draws.extend((0..3).map(|_| Draw { geometry: geo.clone(), object, double_sided: false, picture: None }));
+    frame.draws[0].object[12] = 2.;
+    frame.draws[1].object[12] = 2.;
+    page.order = vec![0, 1, 2];
+    let render = |p: &mut CameraPass, page: &mut Buffers, f: &Frame, dirty: &[usize]| {
+        page.dirty.extend(dirty);
+        let mut enc = device.create_command_encoder(&Default::default());
+        let bytes = p.record(device, queue, &mut enc, view, size, f, page);
+        queue.submit([enc.finish()]);
+        bytes
     };
-    frame.draws.push(make());
-    assert_eq!(run(&mut p, &frame), 80 + 164 + 132);
-    frame.draws.extend((1..1026).map(|_| make()));
-    frame.scalars.resize(1026, 0.);
-    frame.draws[1025].object[12] = 0.;
-    frame.scalars[1025] = 1.;
-    assert_eq!(run(&mut p, &frame), 1026 * 164);
     let center = || {
         let i = ((size[1] / 2 * size[0] + size[0] / 2) * 4) as usize;
         pixels()[i..i + 3].to_vec()
     };
+    assert_eq!(render(&mut a, &mut page, &frame, &[0, 1, 2]), 80 + 3 * 96 + 132);
     assert_eq!(center(), [255, 0, 0]);
-    assert_eq!(run(&mut p, &frame), 0);
-    frame.draws[1025].object[28..32].copy_from_slice(&[1., 0., 0., -0.1]);
-    assert_eq!(run(&mut p, &frame), 160, "moving the plane only updates its object");
+    assert_eq!(render(&mut b, &mut page, &frame, &[]), 80);
+    assert_eq!(b.upload.rows, 0);
+    frame.draws[2].object[0] = -1.;
+    assert_eq!(render(&mut a, &mut page, &frame, &[2]), 48);
+    assert_eq!(center(), [255, 0, 0], "a mirror flips winding");
+    frame.draws[2].object[16..20].copy_from_slice(&[1., 0., 0., -0.1]);
+    assert_eq!(render(&mut a, &mut page, &frame, &[2]), 48);
     assert_eq!(center(), [0, 0, 0]);
-    frame.draws[1025].object[31] = 0.1;
-    assert_eq!(run(&mut p, &frame), 160);
-    assert_eq!(center(), [255, 0, 0]);
-    frame.scalars[0] = 1.;
-    frame.scalars[1024] = 1.;
-    assert_eq!(run(&mut p, &frame), 8);
-    frame.draws[1].geometry = triangle(0.5);
-    frame.draws[1].object[12] = 0.;
-    frame.draws[1].object[14] = 0.5;
-    assert_eq!(run(&mut p, &frame), 3 * 16 + 160, "only RGBA and pose");
-    let pixel = center();
-    assert!(pixel[0].abs_diff(128) <= 1 && pixel[2].abs_diff(128) <= 1);
-    frame.draws.swap(1, 2);
-    assert_eq!(run(&mut p, &frame), 320);
-    assert_eq!(center(), pixel);
-    // A second camera shares both meshes, but owns its uploads. Keep its
-    // revision alive while the first camera removes the translucent mesh.
-    let mut sibling = Forward::new(device, view.texture(), 1);
-    assert_eq!(run(&mut sibling, &frame), 80 + 1026 * 164);
-    assert_eq!(center(), pixel);
-    let old = Rc::downgrade(&sibling.slots[2]);
-    let small = Frame {
-        draws: vec![make()],
-        scalars: vec![1.],
-        camera: frame.camera,
-        clear: frame.clear,
-    };
-    assert_eq!(run(&mut p, &small), 164);
-    assert_eq!(p.pages.len(), 1);
-    assert_eq!(old.strong_count(), 1);
-    sibling.resize(device, view.texture());
-    assert_eq!(run(&mut sibling, &frame), 0);
-    assert_eq!(center(), pixel);
-    // Two independent readers. Both see the initial state, only one consumes
-    // the next two changes. Cross the storage page boundary in one delta.
-    let mut rev = Revision::default();
-    record(&mut p, &frame, Some(&rev));
-    record(&mut sibling, &frame, Some(&rev));
-    assert!(p.has_revision(&rev) && sibling.has_revision(&rev));
-    assert!(!p.has_revision(&Revision::default()));
-    frame.camera[12] = 0.01;
-    assert_eq!(record(&mut p, &frame, Some(&rev)), 4);
-    assert_eq!(p.object_rows, 0);
-    frame.camera[12] = 0.;
-    for i in 1023..1026 {
-        frame.draws[i].object[32] = 0.3;
+    for draw in &mut frame.draws {
+        draw.object[19] = 1.;
+        draw.object[21] = 1.;
     }
-    rev.advance(vec![1025, 1023, 1024]);
-    assert_eq!(record(&mut p, &frame, Some(&rev)), 4 + 480);
-    assert_eq!((p.object_rows, p.writes), (3, 2));
-    assert!(p.has_revision(&rev) && !sibling.has_revision(&rev));
-    frame.draws[1025].object[12] = 2.;
-    rev.advance(vec![1025]);
-    assert_eq!(record(&mut p, &frame, Some(&rev)), 160);
-    let warm = center();
-    record(&mut sibling, &frame, Some(&rev));
-    assert_eq!(sibling.object_rows, 1026);
-    assert_eq!(center(), warm);
-    assert!(sibling.has_revision(&rev));
-    record(&mut sibling, &frame, Some(&Revision::default()));
-    assert!(!sibling.has_revision(&rev));
-    assert_eq!(sibling.object_rows, 1026);
-    assert_eq!(center(), warm);
-    record(&mut p, &small, None);
-    drop(sibling);
+    assert_eq!(render(&mut a, &mut page, &frame, &[2, 0, 1]), 3 * 48);
+    assert_eq!(a.writes, 2);
+    assert_eq!(render(&mut b, &mut page, &frame, &[]), 0);
+    assert_eq!(center(), [255, 255, 0]);
+    frame.draws[2].geometry = triangle(0.5);
+    assert_eq!(render(&mut a, &mut page, &frame, &[2]), 3 * 16);
+    assert!(center()[0].abs_diff(128) <= 1);
+    let old = Rc::downgrade(page.slots[2].as_ref().unwrap());
+    page.release(2);
+    page.order.pop();
     assert_eq!(old.strong_count(), 0);
-
-    frame.draws.clear();
-    frame.scalars.clear();
-    assert_eq!(record(&mut p, &frame, None), 0);
-    assert!(p.pages.is_empty() && p.slots.is_empty() && buffers.0.is_empty());
+    assert_eq!(render(&mut b, &mut page, &frame, &[]), 0);
+    assert_eq!(center(), [0, 0, 0]);
 }

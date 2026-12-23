@@ -76,7 +76,6 @@ impl Viewer {
             camera: Default::default(),
             clear: Color::WHITE,
             draws: vec![],
-            scalars: vec![],
         };
         let instance = Instance::default();
         let dims = (canvas.width(), canvas.height());
@@ -275,16 +274,15 @@ impl Viewer {
                 let pose = self.doc.world_affine3(id).to_cols().map(|v| v as f32);
                 let model = glam::Mat4::from(glam::Affine3A::from_cols_array(&pose));
                 draw.object[..16].copy_from_slice(&model.to_cols_array());
-                draw.object[16..32].copy_from_slice(&model.inverse().transpose().to_cols_array());
                 for i in 0..3 {
                     let v = c[i];
-                    draw.object[32 + i] = if v <= 0.04045 {
+                    draw.object[20 + i] = if v <= 0.04045 {
                         v / 12.92
                     } else {
                         ((v + 0.055) / 1.055).powf(2.4)
                     };
                 }
-                draw.object[35] = c[3];
+                draw.object[23] = c[3];
                 self.stats[5] += 1.;
             }
         }

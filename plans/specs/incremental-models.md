@@ -369,8 +369,13 @@ Iron's: placeholder lens shapes and dots, plain shading, no shadows, no panels, 
 yardstick, not an equal.
 
 **What it teaches.** None of these pages is clever. Svelte compares every attribute of every shape on every step, and that is
-still cheap, because its program, its data and its picture share one memory and a comparison costs almost nothing. Iron pays for
-a border between two threads, and about 1.7 µs for each formula it runs. So a second rule stands beside the first:
+still cheap, because its program, its data and its picture share one memory and a comparison costs almost nothing. Iron pays
+about 1.7 µs for each formula it runs, and about 3.9 ms on the doublet for getting requests and answers between its threads.
+
+**The threads are not what is slow.** Copying 300 kB takes 0.005 ms here, and posting it to a worker and back 0.1. The 3.9 ms
+is translation: 1.4 to write the request as text, 0.6 to normalise the scene, 0.5 to pack it, 0.9 for the JSON on the engine's side
+and 0.5 to build Rust values. An answer is written as text three times and read three times. So the model's own thread can stay,
+and nearly all of this can go. So a second rule stands beside the first:
 **a value the program has already computed should not need a formula to reach the screen.** `IM-2`'s direct write is that rule for bindings
 that only pass a value on. `IM-0` keeps this page as a control, and `IM-6` reports against it. If evaluation and repeats together
 still cost more than 0.7 ms on the doublet after `IM-3`, the next step is to make nodes only for the items a person has touched.

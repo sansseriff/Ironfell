@@ -351,7 +351,31 @@ right if they change what a repeat reads or how items become cells.
 - **Skipping the normalising of items that look unchanged.** A program can alter an array in place, and an item
   can change with its group or the theme.
 
-## 9. Review
+## 9. The same page without Iron
+
+The doublet's captured frames were replayed in a plain page on the same Mac and Chrome: the same 169 flat shapes and
+labels in SVG or canvas, two deforming lenses and 57 lines in WebGL, everything uploaded on every step. Main thread
+time per step, two runs of 156 steps:
+
+| | ms |
+|---|---:|
+| SVG, setting every attribute | 2.2 |
+| SVG, setting those that differ | 1.7–2.2 |
+| Svelte 5, one keyed `each` | 1.8–1.9 |
+| Canvas, redrawing everything | 2.2–2.5 |
+
+With the 2.0 ms the six programs take, about **4 ms, against 13.7 in Iron now and 8.2 by the estimate.** The page is simpler than
+Iron's: placeholder lens shapes and dots, plain shading, no shadows, no panels, and nothing can be selected, undone or overridden. It is a
+yardstick, not an equal.
+
+**What it teaches.** None of these pages is clever. Svelte compares every attribute of every shape on every step, and that is
+still cheap, because its program, its data and its picture share one memory and a comparison costs almost nothing. Iron pays for
+a border between two threads, and about 1.7 µs for each formula it runs. So a second rule stands beside the first:
+**a value the program has already computed should not need a formula to reach the screen.** `IM-2`'s direct write is that rule for bindings
+that only pass a value on. `IM-0` keeps this page as a control, and `IM-6` reports against it. If evaluation and repeats together
+still cost more than 0.7 ms on the doublet after `IM-3`, the next step is to make nodes only for the items a person has touched.
+
+## 10. Review
 
 GPT Sol 6.2 reviewed the first draft (`ef217284`) at high effort against the code and the captured data. Its verdict was
 *sound after fixes*. It found that a matching base was not enough to accept an answer, that a dependent answer must

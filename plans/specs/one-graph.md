@@ -1,6 +1,6 @@
 # One graph: a direct-wire core in Rust, and signals in JavaScript
 
-**Status:** a plan for council, 23 December 2026. Nothing is built. Work keys `OG-0` to `OG-6`. It replaces the plans in
+**Status:** second draft, after one council round, 23 December 2026. Nothing is built. Work keys `OG-0` to `OG-7`. It replaces the plans in
 [model signals](model-signals.md) and [incremental models](incremental-models.md); the measurements in both stand and are not repeated here.
 
 **The user's decisions:** rewrite the reactive core after FSharp.Data.Adaptive (Aardvark), Solid 2 and Jane Street's Incremental. Make signals the way JavaScript models are written. Speed "comparable to or
@@ -12,13 +12,19 @@ Yes, because they are the same thing on both sides of a thread. Each half is a g
 
 > **A model is a cell in the Rust graph.** It reads cells (its inputs) and writes cells (its shapes' leaves and its outputs). It has a height like any other. It happens to run on another thread.
 
-Three things follow, and each removes a mechanism that exists today:
+**The settling loop.** Models are run between passes of the graph, not inside one, because a model can add shapes, layout and the solvers settle after a pass, and both can feed a model:
 
-- **Order comes from the heights.** When the pass reaches a model, everything it reads is settled, and everything that reads it waits. So `A → formula → B` beside `A → B` cannot mix an old value with a new one.
-  (Today: `link_batch`, `reconcile_links`, `ask_again`, a second pass.)
-- **One question at a time for each model.** A model that is running is not asked again until it answers. New inputs wait, and the next run takes the latest. So no answer is ever overtaken, and none can be lost behind
-  another. (Today: newest-only dropping, revisions, and the difference protocol of the earlier plans.)
-- **A finished value is written once, to the cell that is drawn.** (Today: a record per item, and about 14 formulas that copy out of it.)
+1. Settle everything that is not a model: formulas, layout, solvers, repeats.
+2. Send the models that are **ready**: due, and with nothing they read, directly or through others, still to run. A chain of models joined only in JavaScript goes in one message and runs there in order.
+3. Wait, apply their writes, and go back to 1. Stop when nothing is due, or the frame's budget is spent.
+
+Heights give the order, and "ready" is asked through every ancestor, not only the nearest. So `A → formula → B` beside `A → B` cannot mix an old value with a new one inside a frame.
+
+**A model slower than the frame.** What reads it keeps its last value and does not run. Panels, picking and drawing see that same settled state. When it answers, its readers run once, with the latest of everything else, and the model is asked again
+if its inputs have moved on. During a fast drag a reader may therefore show A's answer for a moment ago beside today's slider. It catches up when the drag pauses. The other choice, waiting for a matching set, would leave it frozen for the whole drag.
+
+**One question at a time for each model.** It is not asked again until it answers, and the next run takes the latest inputs. No answer is overtaken, so no answer's changes can be lost behind another's, and no differences between revisions are needed.
+Each message still carries a **run number**, and each cell number a **generation**, so that an answer from before a delete, an undo, a new source or a new worker is recognised and dropped. After a drop the model sends its whole present state, without running again.
 
 **Rust orders the models. JavaScript orders what is inside a model.**
 
@@ -26,16 +32,20 @@ Three things follow, and each removes a mechanism that exists today:
  slider ─▶ [D] ─▶ (formula) ─▶ ┌ model A ┐ ─▶ [ray 3 · path] ─▶ drawn
                                │ signals │ ─▶ [out rms] ─▶ (formula) ─▶ [label · text] ─▶ drawn
                                └─────────┘        └──────────▶ ┌ model B ┐ ─▶ …
- height 0          1                2                 3             4
 ```
+
+**Layout and a model can feed each other**: 33 demo models give a size, and nine read the size they were given. That loop is allowed by name, as now: changes under 2 px are ignored, and it goes round at most twice for each outside change. Any other
+loop is an error that names its cells.
+
+What this replaces: `link_batch`, `reconcile_links`, `ask_again`, newest-only dropping, a record per item, and about 14 copying formulas for each shape.
 
 ## 2. The Rust core
 
 ### 2.1 Cells and links
 
-All cells are in one array. A cell has: its value now, whether it failed, its height, its inputs, its readers, and flags (queued, asleep, stale, tracked). Links are cell numbers, and each end knows its place in the other's
-list, so a link is added or removed in constant time. **Names are for the edges of the system:** a map from (node, path) to cell number is used to create, save, pick, inspect and delete, and never in a pass. A leaf that nothing reads or
-drives has no cell. It is read from the document.
+All cells are in one array. A cell has: its value now, whether it failed and why, its height, its generation, its inputs, its readers, and flags (queued, asleep, changed, maybe, tracked). Links are cell numbers, and each end knows its place in the other's
+list, so a link is added or removed in constant time. **Names are for the edges of the system:** a map from (node, path) to cell number is used to create, save, pick, inspect and delete, and never on a link that has not changed. (`deref` finds a cell by name when its target
+moves.) A leaf that nothing reads or drives has no cell. It is read from the document.
 
 A formula's compiled program refers to its inputs by position in its own list, so evaluating does no lookups at all.
 
@@ -43,39 +53,45 @@ A formula's compiled program refers to its inputs by position in its own list, s
 |---|---|
 | **Source** | never: a slider's value, a clock, a theme colour, a font revision, a structural fact (`structure::Key`) as a counter |
 | **Formula** | its program |
-| **Rule** | layout, a network, a cluster, a repeat: today's `Native`s, with the same trait. It finds its reads while running and writes several cells |
-| **Model** | on the other thread (§3) |
+| **Rule** | layout, a network, a cluster, a repeat: today's `Native`s. It finds its reads while running and writes several cells. The trait changes to cell handles, for reads and for results |
+| **Model** | between passes, on the other thread (§1, §3) |
 
 ### 2.2 A pass
 
 1. A change to a source queues its readers in a bucket for their height.
 2. Buckets run from low to high. A cell whose new value equals its old one wakes nobody.
-3. At a height with models due, they are all sent together, and the pass goes on with what does not depend on them. Then it waits, up to the frame's budget, and continues above.
-4. Every cell that changed is added to one list. The page patcher, the panels, the queries and the geometry revisions each read that list from where they left off. (Today four sets: `changes`, `touched`, `woken`, `marked`.)
+3. A budget of runs stops a pass that does not settle, as now.
+4. Every cell that changed is added to one list. The page patcher, the panels, the queries and the geometry revisions each read that list from where they left off. (Today four sets: `changes`, `touched`, `woken`, `marked`.) An entry says what moved: the value, the
+error or its reason, a mark, or a glide's target. An equal value with a new error still wakes its readers.
 
 What could change is never collected beforehand, and nothing is sorted.
 
 ### 2.3 Order when links change
 
-Adding a link from a reader to an input that is not lower raises the reader, and then only those above it that are no longer higher. Removing a link leaves heights as they are: too high is safe. A rule or tracked formula that reads something not yet
-settled raises itself and goes back in the queue, as in Aardvark and Solid. If raising comes back to where it started there is a cycle: the link is refused, the cell fails with the cycle's names, and it is tried again
-when a link among those cells goes. When a cell reads the same things as last time its links are left alone, as alien-signals does.
+When a cell's links change, its height is worked out again from its inputs, **up or down**, and then its readers' heights, lowest first. (Raising only, as the first draft had it, lets heights climb for ever when two cells keep changing places.) A queued
+cell moves to its new bucket. A rule or tracked formula that finds an input not yet settled raises itself and goes back in the queue, as in Aardvark and Solid. Links that have not changed are left alone, as in alien-signals.
+If the walk comes back to where it started there is a cycle: the link is refused, the cell fails with the cycle's names, and it is tried again when the structure changes.
+
+This was the untested part, and is tested now: 80 random graphs with links changed between passes and found during them, 2.4 million values compared with working everything out afresh, 25,000 cells put back in the queue, none wrong.
 
 ### 2.4 Several claims on one leaf
 
-A leaf can have an authored constant, a producer's value (clip, layout, model…), a person's override, a formula, a live solve and a drag's preview. The cell keeps **the winning value in place**, and a small side
-record only if there is more than one claim. The order, lowest first: authored or template constant, producers by rank with models lowest, **a person's override**, formula, live solve, drag preview. A claim beneath is kept up to date, so
-taking away the top one shows the right value at once. This is the rule in `read_with`, `offer` and `waiting`, plus overrides, in one place.
+The cell keeps **the winning value in place**, and a small side record only if there is more than one claim. The order does not change from today: authored constant or stored solve pose, producers by rank, formula, live solve, drag preview. Overrides in
+components are resolved when a copy is made, as now. **One rule is new: on a leaf a model writes, a person's override wins.** A claim beneath is kept up to date, so taking away the top one shows the right value at once.
+
+A rule that reads **beneath its own claim** (layout reads the size an author gave, under the size it set) has a link of its own kind, woken by the lower value even if the winning one is equal. A leaf that glides has two cells, what is shown and where it is
+going, because some readers want the second.
 
 ### 2.5 Sleeping pages
 
-A cell no visible page or question needs is asleep. A change marks it stale and does not run it. The mark passes on to readers that are asleep and stops at any already marked, so each is marked once however long a drag goes on. Waking runs what is stale,
-in order. This replaces the epoch stamps and `unneeded`.
+A cell no visible page or question needs is asleep. It is marked and not run. There are **two marks**, as in Solid: *changed* for a direct reader, *maybe* for those beyond. Each cell is marked once, however long a drag goes on. On waking, a *maybe* cell first
+asks its inputs, and runs only if one really changed. A sleeping cell that gains a link to a marked one is marked too. Demand stays with owners, as now.
 
 ### 2.6 What it must keep
 
-Errors by cell with the last good value kept, "depends on …" messages, tracked reads (`deref`), history rules, glides, previews, the frame tracer, `Clone`, and answers to reads at any time. Only `graph.rs` and `lib.rs` touch the graph's
-insides today (214 functions, 43 fields), so the outside can stay still while the inside changes.
+Errors by cell with the last good value kept, "depends on …" messages, `KeepLast` (a solver that did not converge keeps its claims and harms no reader), rules that start from their last answer, side results, previews and solves with separate
+lives, temporary pulls, the frame tracer, and reads at any time. A copy of the graph (`scratch`, for planning an edit) never runs a model. Only `graph.rs` and `lib.rs` touch the graph's
+insides today (214 functions, 43 fields). `Store`'s surface stays. `Reactive`, `Native`, `Cx` and the evaluator's reads change together.
 
 ### 2.7 Repeats
 
@@ -106,31 +122,34 @@ defineModel(({ rx, D, field }, ui) => {                       // runs once
 
 | | |
 |---|---|
-| `D()` | an input, a theme colour or a size, as a signal |
+| `D()`, `ui.size()` | an input, or the box layout gave it, as a signal |
 | `ui.derived(f)` | a value worked out from others, kept until one changes |
 | `ui.state(v)` | the model's own signal, written by actions and by `ui.tick(dt => …)` |
-| a property given as a function | live. Given as a value, constant |
-| `ui.each`, `ui.when`, `ui.selected` | lists matched by key, optional parts, "one of many" without waking the rest |
+| a property given as a function | live. Given as a value, constant. A callback, such as a plot's `format`, is listed as one and never live |
+| `ui.each`, `ui.when` | lists matched by key, optional parts |
 | `ui.buffer(array)` | numbers changed in place and marked changed: meshes, grids, point clouds |
-| `ui.plot`, `ui.lathe`, components | take functions for any property, and return live parts |
+| `ui.plot`, `ui.lathe`, components | take functions for any property, and return live parts. `plot.X` and `plot.Y` follow the plot's range |
 
-- **The signals are a library:** alien-signals 3.2.1 (MIT, 47 kB unpacked), not our own. Ours had three faults in one day. The doublet's six programs on it gave 18,274 of 18,274 shapes as today.
+- **The signals are a library:** alien-signals 3.2.1 (MIT, 47 kB unpacked), not our own. Ours had three faults in one day. The doublet's six programs on it gave 18,274 of 18,274 shapes as today. **It is wrapped, not used bare:** a function that throws in it can stop
+  itself and others from ever running again. Ours keeps a failure as a value and throws it where it is read, and no effect lets one escape. Tested: the failing readers recover, and the rest never notice.
 - **Each item is one effect.** It runs its live properties, normalises that item, and writes the leaves that differ from its last write. A model writes no bounds; the engine works those out.
 - **Between models** an output is a signal in JavaScript, let through when Rust says the reader may run. It crosses to Rust only if a cell there reads it.
 
 ### 3.2 Mistakes that would be silent
 
-Setup-once has known traps. Each must be loud: an input used without `()` throws. A signal read during setup throws, unless in `ui.untrack`. A key given as a function throws. **And `iron.verify()` drags every input, then compares the live picture
-with one wired afresh.** Any property that froze, or an array changed in place without a mark, shows up as "`rms.content` stayed at 12.1; it should be 13.4: the function reads `D` outside". This one check catches the whole family.
+Setup-once has known traps. Each must be loud: an input used without `()` throws. A signal read during setup throws, unless in `ui.untrack`. A key given as a function throws. (`if (D)` cannot be caught this way.) **And `iron.verify()` drags every input, then compares the live picture, outputs and drags
+with a model wired afresh** from the same inputs, clock and `ui.state`. Any property that froze, or an array changed in place without a mark, shows up as "`rms.content` stayed at 12.1; it should be 13.4: the function reads `D` outside". This one check catches the whole family. A model that uses
+unseeded randomness is reported as one that cannot be checked.
 
 ### 3.3 The crossing
 
-One batch each way, as bytes, in shared memory. To JavaScript: `{ run: [model…], set: [input cell, value…] }`. Back: for each model, `[cell number, kind, length, bytes]…`, with `create`, `remove` and `order` first. Leaves are named once, when an item is made.
-Numbers and columns are raw, text is UTF-8. The native host carries the same bytes.
+One batch each way, as bytes, in shared memory. To JavaScript: `{ run: [model, run number…], set: [input, value…], act: [action…] }`. **Actions and clock steps are a queue: in order, each once, never merged,** since a brush needs every point. Back: for each model, `[cell number, kind, length, bytes]…`, with `create`, `remove` and `order` first. Leaves are named once, when an item is made.
+Numbers and columns are raw, text is UTF-8. The native host carries the same bytes. Today it never waits for a model
+(`collect` returns nothing), so its picture is a frame late. It needs a path for bytes that can be waited on, and its speed is not known.
 
 - **A model's part is applied whole or not at all.** If its program throws, its writes are dropped, its cell fails with the reason, and the last good picture stays. The items that had not been sent are sent with the next success.
 - **A new worker** (a crash, or a run over 250 ms) wires every model again from the present inputs. The model that hung is set aside with an error. `ui.state` starts again, as state does now.
-- **A model slower than the frame's budget** is left running. What reads it keeps its old value. The frame that receives the answer goes on from there.
+- **The tracer and agents** can ask a model for its signals by name: what ran, how often, how long.
 
 ## 4. What has been measured
 
@@ -142,9 +161,12 @@ M5, headless Chrome 159, frame pace unless said, ms. Scripts in `.agents/bench/m
 | A chain of 100 | 0.46 | **0.05** | 0.04 |
 | Add and remove a shape of 13 formulas, among 168,000 cells | not measured | 0.09 | |
 | The doublet's real batch, 132 writes, 68 kB: pack / copy, decode, store and run formulas | about 6.9 for the same work | **0.15 / 0.16** | |
-| 3,200 shapes, 1 moving: the program's side | 3.2 (building and comparing) | 0.005, hot loop | 5.1 in all, a Svelte page with a keyed `each` over fresh rows |
+| 3,200 shapes, 1 moving: the program's side | 3.2 (building and comparing) | 0.005, hot loop | 0.2, Svelte with fine-grained state (3.5 over fresh rows) |
+| the same, the whole page | not measured | not measured | 3.3 with fine-grained state, 5.1 over fresh rows |
+| The doublet's programs and the graph, input to settled: on their own thread / on the engine's | | **4.0 / 3.9**, and 3.8 / 3.5 with the optics corrected | |
 
-The Rust throwaway uses Iron's own values and formula evaluator, in WebAssembly. 12,000 random changes to random graphs equalled a fresh calculation. **It has none of §2.4 to §2.7.** Those will cost something, and `OG-1` finds out what.
+The Rust throwaway uses Iron's own values and formula evaluator, in WebAssembly. **It has none of §2.4 to §2.7.** Those will cost something, and `OG-1` finds out what. Iron's 2.5 goes through
+`Store::preview` and its settling, and the prototype's 0.46 does not.
 
 ## 5. What to expect
 
@@ -154,64 +176,52 @@ The doublet, ms per drawn frame. The first line is measured, the rest are estima
 |---|---:|---|
 | Now | 13.7 | |
 | The core (`OG-1`) | 11–12 | formulas, repeats and queries from 3.5 to about 1–1.5 |
-| Models as signals (`OG-2` to `OG-4`), optics corrected | 6.5–7.5 | requests, packing and unpacking from 3.4 to about 0.4; copying formulas to none; programs from 2.6 to about 2 |
-| Drawing (`OG-5`) | 5–6.5 | from 2.9 to 1.5–2 |
-| Panels (the document-size work) | 4.5–6 | their reads are 0.7 |
+| Models as signals, optics corrected | 7–8 | requests, packing and unpacking from 3.4 to about 0.4; copying formulas to none; programs from 2.6 to 2–3 |
+| Drawing (`OG-6`) | 5.5–7 | from 2.9 to 1.5–2 |
+| Panels (the document-size work) | 5–6.5 | their reads are 0.7 |
 
-A plain page takes about 3.4 with the same optics. **So on a page where everything moves, Iron ends 1 to 2.5 ms behind.** On a page where little moves it should end **ahead**, and further ahead the larger the page, because an ordinary web page checks everything it
-drew and this checks nothing. `OG-0` holds both comparisons, so that the claim is tested and not hoped for.
-
-**What is left after that** is the second thread. The same programs took 3.4 there and 2.6 on one thread, at frame pace. Running trusted, quick models on the engine's own thread would save that, and give up the guard against a program that hangs. `OG-6` decides, on numbers.
+A plain page takes about 3.4 with the same optics. **So on a page where everything moves, Iron ends 1.5 to 3 ms behind,** at less than half of today's cost, and inside a 120 Hz frame (8.3). It is not level, and this plan does not claim it will be. **On a large page where little moves**
+the page's own code costs next to nothing on either side, and what is left is painting. Chrome takes 3.3 to move one of 3,200 SVG shapes. Iron redraws only what moved, so it can be ahead, but that has not been measured. `OG-0` measures it.
 
 ## 6. Building it
 
 | Step | What | Done when | Net lines |
 |---|---|---|---:|
-| `OG-0` | Exact counters (cells run, links followed, names looked up, bytes crossed), a trace of single frames from input to present, two plain pages as controls: the doublet, and 3,200 shapes with 1 moving. The doublet's optics corrected | They run on today's engine and record its failures | +450 |
-| `OG-1` | **The core** (§2.1 to 2.6), inside `Reactive`, with today's outside. Old and new run side by side in the differential harness; then the old is deleted | 1,000 formulas on one value: under 1 ms. **No name looked up in a pass.** A shape added among 3,000 or 30,000: the same cost. Every test, 10,000 random scripts and the smoke agree. No demo slower | −700 |
-| `OG-2` | **The model cell and the batch** (§1, §3.3), with repeats (§2.7), overrides, outputs, sleeping, web and native. Enough of the JavaScript half to run the doublet and the filter, on a branch. Schema bump | Doublet at most 8 ms with its old drawing. The random history test passes: slow and hung models, throws, restarts, overrides, omissions, undo, hide and show, `A → formula → B` beside `A → B` | +700 |
-| `OG-3` | **The API, tried by agents.** The rest of §3.1 and all of §3.2, the prompt, three worked examples. 30 unfamiliar tasks by fresh agents, against `run()` today | Right at the first try as often as `run()`, and nothing wrong that `iron.verify()` did not say. If not, change the API and the prompt and try again | +500 |
-| `OG-4` | **Move everything.** 43 demo models, the library, plots. Delete `run() → scene`, the scene records and their templates, `query.value` for code, `answers.rs`, `columns.ts`, most of `query.rs` | None of the old path left. All six drags at least a third below today | −1,200 |
-| `OG-5` | **Drawing:** kept glyph triangles, circles and rounded rectangles as instances, reused buffers, the beam's layout | Doublet's drawing at most 2 ms, pixels equal | +400 |
-| `OG-6` | Measure against both controls. Decide on the engine's thread, and what 120 Hz needs | §5, before and after | 0 |
+| `OG-0` | Exact counters, a trace of single frames from input to present, and plain pages as controls with the same optics: the doublet, and 3,200 shapes with 1 moving in fine-grained Svelte and in WebGL. The doublet's optics corrected | They run on today's engine and record its failures | +450 |
+| `OG-1` | **The core** (§2.1 to 2.6). Two whole stores, old and new, on the same scripts in the differential harness. Today's graph tests first, then links that change, layout loops, sleeping. Then the old is deleted | 1,000 formulas on one value, by `Store::preview`: at most 1 ms. No name looked up on a link that did not change. A shape added among 3,000 or 30,000: the same cost. Every test, 10,000 random scripts and the smoke agree. No demo slower | −500 |
+| `OG-2` | **The API, tried by agents,** in the JavaScript prototype, with no change to Iron. All of §3.1 and 3.2, the prompt, three worked examples. The models with state, steps, plots and rasters converted (`#6I`, `#5b`, `#96`). 30 unfamiliar tasks by fresh agents, against `run()` today | Right at the first try as often as `run()`, and nothing wrong that the check did not say. If not, change the API and try again | +400, outside the engine |
+| `OG-3` | **The model cell on the web** (§1, §3.3), with repeats (§2.7), overrides, outputs, actions, sleeping, recovery. The doublet, filter, heatsink and Ising run on it, on a branch. Schema bump | Doublet at most 8.5 ms with its old drawing. The random history test passes: slow, hung and failing models, a node deleted or undone while its answer travels, hide and show, overrides, omissions, `A → formula → B` beside `A → B`, and the size loop | +1,100 |
+| `OG-4` | **The same on native,** with a path for bytes that can be waited on | The same tests there. Its latency is measured and reported | +250 |
+| `OG-5` | **Move everything.** 43 demo models, the library, plots. Delete `run() → scene`, the scene records and their templates, `query.value` for code, `answers.rs`, `columns.ts`, most of `query.rs` | None of the old path left. All six drags at least a third below today | −1,400 |
+| `OG-6` | **Drawing:** kept glyph triangles, circles and rounded rectangles as instances, reused buffers, the beam's layout | Doublet's drawing at most 2 ms, pixels equal | +400 |
+| `OG-7` | Measure against the controls. Decide what is next | §5, before and after | 0 |
 
-`OG-1` and the JavaScript half of `OG-3` can be built at the same time, and `OG-5` at any time. `OG-2` needs `OG-1`. All of it starts after the first PR of the document-size work, whose `stale_inputs` walks today's cells and must be rewritten with them.
-The line counts are where to stop and ask: past one by 300, or at the first second copy of the truth.
+`OG-1`, `OG-2` and `OG-6` do not depend on each other. `OG-3` needs the first two. All of it starts after the first PR of the document-size work, whose `stale_inputs` walks today's cells and must be rewritten with them. The line counts are guesses that say where to stop
+and ask: past one by 300, or at the first second copy of the truth.
 
-**The order is chosen so that each step is worth having alone.** After `OG-1` every formula in Iron is faster, even if nothing else is built.
+**Each step is worth having alone.** After `OG-1` every formula in Iron is faster, even if nothing else is built.
 
 ## 7. What would stop it
 
-- **`OG-1`,** if with previews, sleeping, rules and claims in place 1,000 formulas take more than 1.5 ms. Then find out why before going on.
-- **`OG-2`,** if the doublet stays above 9 ms.
-- **`OG-3`,** if after two rounds of changes agents still get signals wrong clearly more often than `run()`. Then ask the user: the engine's side stands whatever the program's side looks like.
+Between "done" and "stop" the answer is the same everywhere: find out why, and ask.
 
-## 8. The open question: one graph in the literal sense
+- **`OG-1`,** if 1,000 formulas take more than 1.5 ms with everything in place.
+- **`OG-2`,** if after two rounds of changes agents still get signals wrong clearly more often than `run()`. The engine's side stands whatever the program's side looks like.
+- **`OG-3`,** if the doublet stays above 9.5 ms.
 
-The user asks why JavaScript needs a signals library at all. It could be a thin wrapper: `ui.derived(f)` makes a cell in the Rust graph whose program is the function `f`, and `D()` reads a Rust cell and records the link. One graph, one
-algorithm, every signal visible to the tracer and to agents, no batch, and no library.
+## 8. Why JavaScript has signals of its own
 
-**The functions still have to run in JavaScript, so what matters is what a crossing costs.** Measured in Chrome:
+The user asks why the JavaScript side is not a thin wrapper on the Rust graph: `ui.derived(f)` makes a Rust cell whose program is `f`, and `D()` reads a Rust cell. **A function written in JavaScript can only run in JavaScript,** so Rust would call across for each one.
 
 | | |
 |---|---:|
-| Rust calls a JavaScript function, same thread | 7 ns |
-| JavaScript calls Rust, same thread | 2 ns |
-| A round trip between two threads, waiting on shared memory | 5,000 ns |
+| Rust calls a JavaScript function on the same thread | 7 ns |
+| A round trip between two threads | 5,000 ns |
 
-The doublet runs 268 functions a step. On one thread their crossings cost some hundredths of a millisecond. On two they would cost about 1.3 ms and more for each read. **So the choice is not about signals. It is about the thread.**
+On one thread that is cheap. On two, the doublet's 268 functions would cost 1.3 ms and more. So it needs the models on the engine's thread, and then a program that never ends stops the engine, and native, where the engine is not in a browser, needs a JavaScript engine of its own.
 
-| | A. A model is a cell, on its own thread (§1–3) | B. Each function is a cell, on the engine's thread |
-|---|---|---|
-| Speed | packing and waiting, about 0.4 ms, and the programs run slower there (3.4 against 2.6) | neither |
-| A program that never ends | its worker is replaced after 250 ms, and nothing else notices | the engine stops. Someone outside must notice, start it again, and restore the document |
-| What a program can reach | its own worker | the engine's memory and the document, unless shut off |
-| Slow programs | the picture stays live around them | every one holds the frame |
-| macOS, where the engine is native and JavaScript is in the web view | the same bytes to another process | needs a JavaScript engine inside the app (the system's own, with permission to compile) |
-| Values such as a ray trace | stay in JavaScript | stay in JavaScript, with a cell in Rust that only knows they changed |
-
-A middle way: the program looks the same in both, so **the thread can be decided later or for each model** (new code on its own thread until it has proved quick, then on the engine's). That is the reason to fix the API first. The plan is A, with B
-as what `OG-6` decides. Council is asked whether that is the right way round.
+**And there is little to gain.** Council suggested the best form of it: a model is still one cell with signals inside, called on the engine's thread, with the same bytes. Both were built and timed on the doublet: **4.0 ms from input to settled on its own thread, 3.9 on the engine's.** The gap
+all of us expected, about 1 ms, came from comparing a worker with a page's main thread, and not from crossing. So the models keep their own thread and its protection, and the choice stays out of the API, should it ever change.
 
 ## 9. Considered
 
@@ -219,3 +229,8 @@ as what `OG-6` decides. Council is asked whether that is the right way round.
 - **Marking and then asking, in Rust too,** as Svelte and Leptos do. It needs no heights, and it walks everything downstream on each change, including what an equal value would have spared. Rules that write many cells, and models that answer later, need an order anyway.
 - **A JavaScript engine compiled into Iron.** 40 to 150 times slower than the browser's without its compiler.
 - **A real web page as a component.** Still worth its own design, for work that needs no picking or overrides inside.
+
+## 10. Council
+
+GPT Astra 6.3 and Claude Opus 5.6, high effort. Round 1 (`8ce841e7`): both *go with changes*, 6/10. Both found that a height gives order but not readiness, that messages need a run number and a generation, that layout and a model can feed each other, that sleeping needs two marks, that heights must come down as
+well as go up, that a failure in the signals library spreads, and that the large-page comparison was unfair. Both would build models on their own thread. All are answered above.

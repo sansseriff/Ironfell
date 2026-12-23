@@ -8,6 +8,8 @@ This document decides what remains, in what order, and what counts as success.
 
 ## Checkpoint and next action
 
+22 December 2026 · [Live demo drags](../specs/demo.md#5-live-model-drags) in iron_engine. The doublet now redraws before release. Linked consumers skip the repeated request when the graph publishes the same data. [Binary geometry](../specs/kernel-geometry.md#binary-columns-in-iron_engine) cut iron_engine collection to 2.7 ms and isolated vertex color uploads. The [GPU section](../specs/kernel-geometry.md#sections-in-iron_engine) now keeps the heatsink body. The [shape helpers](../specs/kernel-geometry.md#shape-helpers-in-iron_engine) isolate the coax jacket and heatsink fields. [Fixed plot panels](../specs/plot.md#fixed-panels-and-annotated-plots) now share axes and marks across the seven demos. The [seven-page audit](../specs/demo-library.md) recommends testing a draggable readout on the existing slider. Next check snapping, Escape and undo on Ising and compare cutoff draws with identical pointer samples.
+
 Rendering checkpoint, 21 December 2026. [A–C web evidence](../rendering/implementation/production-roadmap.md).
 Use engine/ for web work. The normal editor now sleeps and patches four
 objects per warm Coax draw. [Core residency and effective cycle rates](../../benchmarks/render/coax3d/retained-rates.md)
@@ -343,8 +345,8 @@ restores the original project.
 **Designed 22 December 2026.** [3D components](../specs/component-3d.md)
 and the [3D engine roadmap](../rendering/implementation/engine-3d-roadmap.md) (`TD-1`–`TD-12`)
 cover this check (`TD-4`) and the rendering work below it. The user dropped
-WebGL2 for 3D, chose a simple three.js look and started the native app (`TD-10`). Next: the
-user's go-ahead on the order, then `TD-6a` and `TD-1`.
+WebGL2 for 3D, chose a simple three.js look and started the native app (`TD-10`). On
+23 December the user approved `TD-6a`, `TD-1` and `TD-2`, in that order.
 
 🔴 Build on [3D components](../specs/component-3d.md) and the M2 trace.
 Iron already supports named outputs. [Placement](../../src/iron_document/src/compose.rs)

@@ -14,6 +14,8 @@
  * input named in `resetOn` changes.
  */
 import { normaliseScene, tokensOf, ui, type Tokens } from '../model/scene';
+import { StrokeInputs } from './stroke_inputs';
+import { linkedData, packAnswer } from './columns';
 import { write } from './answer_buffer';
 
 type Job = { node: string; source: string; input: unknown; links: { field: string; node: string; path: string[] }[]; action?: { name: string; args: unknown; preview: boolean } };
@@ -90,6 +92,7 @@ function uiOf(input: unknown): { tokens: Tokens; size: { width: number; height: 
 /** Per node: the last answer of a stateless model, keyed by source and
  *  input; the state of a stateful one, and what resets it. */
 const memo = new Map<string, { key: string; payload: unknown; bytes: number }>();
+const strokes = new StrokeInputs();
 const states = new Map<string, { source: string; reset: string; state: unknown }>();
 
 function freshState(model: Model): unknown {
@@ -122,14 +125,16 @@ function runJob(job: Job, inputs: Record<string, unknown>, info?: Info): { ok: b
   // An action (bitter-lesson BL-5) changes the model's state, and may set
   // inputs (`set`), which the engine writes as one undo step; then the model
   // runs again, so what it draws follows.
-  let writes: unknown;
+  let writes: object | undefined;
   if (job.action) {
     const act = model.actions && Object.hasOwn(model.actions, job.action.name) && model.actions[job.action.name];
     if (typeof act !== 'function') throw new Error(`the model has no action ${JSON.stringify(job.action.name)}; it has ${Object.keys(model.actions ?? {}).join(', ') || 'none'} (defineModel({ actions: { ${job.action.name}(args, inputs, state) { … } }, run }))`);
     const r = act(job.action.args, inputs, state) as { set?: unknown } | undefined;
-    if (!job.action.preview && r && typeof r === 'object' && r.set && typeof r.set === 'object') writes = JSON.parse(JSON.stringify(r.set));
+    writes = strokes.apply(job, job.action, r?.set);
     memo.delete(job.node);
   }
+  const preview = strokes.current(job);
+  if (preview || writes) inputs = { ...inputs, ...(preview ?? writes) };
   const extra = job.action ? { action: job.action.name, ...(writes ? { writes } : {}) } : {};
   if (!stateful) {
     states.delete(job.node);
@@ -143,7 +148,7 @@ function runJob(job: Job, inputs: Record<string, unknown>, info?: Info): { ok: b
   const result = model.run(inputs, Object.assign(Object.create(ui), { size: own.size }), state) as { data?: unknown; scene?: unknown; size?: unknown } | undefined;
   const ran = info ? performance.now() : 0;
   const data = result && typeof result === 'object' && ('data' in result || 'scene' in result || 'size' in result) ? (result.data ?? {}) : (result ?? {});
-  const { scene, rasters, lines, warnings, pointXY } = normaliseScene(result && typeof result === 'object' && 'scene' in result ? result.scene : [], Object.keys(inputs), model.actions ?? {}, own.tokens);
+  const { scene, rasters, lines, warnings, pointXY, columns } = normaliseScene(result && typeof result === 'object' && 'scene' in result ? result.scene : [], Object.keys(inputs), model.actions ?? {}, own.tokens);
   const rawSize = result && typeof result === 'object' ? result.size : undefined;
   const size = Array.isArray(rawSize) && rawSize.length >= 2 && Number.isFinite(rawSize[0]) && Number.isFinite(rawSize[1]) && rawSize[0] > 0 && rawSize[1] > 0
     ? { w: Number(rawSize[0]), h: Number(rawSize[1]) }
@@ -152,12 +157,9 @@ function runJob(job: Job, inputs: Record<string, unknown>, info?: Info): { ok: b
       : undefined;
   // Through JSON: what Rust reads, and an early error for what is not data.
   const normalised = performance.now();
-  const text = JSON.stringify({ data, scene, rasters, lines, ...(size ? { size } : {}), ms: normalised - started, warnings });
-  const payload = JSON.parse(text);
-  if (pointXY?.length) payload.pointXY = pointXY;
-  const bytes = text.length + (pointXY?.byteLength ?? 0);
+  const { payload, bytes } = packAnswer({ data, scene, rasters, lines, ...(size ? { size } : {}), ms: normalised - started, warnings }, pointXY, __IRON_ENGINE__ === 'retained', columns);
   if (info) { info.runMs = ran - started; info.normaliseMs = normalised - ran; info.bytes = bytes; }
-  if (stateful) memo.delete(job.node);
+  if (stateful || job.action || preview) memo.delete(job.node);
   else memo.set(job.node, { key: job.source + '\u0000' + key, payload, bytes });
   return { ok: true, payload: { ...payload, ...extra } };
 }
@@ -167,13 +169,6 @@ function hash(s: string): string {
   let h = 0x811c9dc5;
   for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
   return (h >>> 0).toString(16) + ':' + s.length;
-}
-
-/** The value at `path` in an upstream model's data. */
-function at(data: unknown, path: string[]): unknown {
-  let v = data;
-  for (const k of path) v = v && typeof v === 'object' ? (v as Record<string, unknown>)[k] : undefined;
-  return v;
 }
 
 /** Where answers go first, when the engine can wait for them (`BL-11` step 3). */
@@ -194,12 +189,12 @@ self.onmessage = (e: MessageEvent<Batch | { shared: SharedArrayBuffer }>) => {
     try {
       const inputs = inputsOf(job.input);
       const linked: string[] | undefined = trace ? [] : undefined;
-      for (const l of job.links) if (fresh.has(l.node)) { inputs[l.field] = at(fresh.get(l.node), l.path); linked?.push(l.field); }
+      for (const l of job.links) if (fresh.has(l.node)) { inputs[l.field] = linkedData(fresh.get(l.node), l.path); linked?.push(l.field); }
       const t0 = trace ? performance.now() : 0;
       const info: Info | undefined = trace ? { memo: false, stateful: false, runMs: 0, normaliseMs: 0, bytes: 0, inputBytes: 0, inputHash: '' } : undefined;
       const r = runJob(job, inputs, info);
       if (info) send({ batch, trace: { t: performance.timeOrigin + performance.now(), node: job.node, ...info, totalMs: performance.now() - t0, linked } });
-      fresh.set(job.node, (r.payload as { data: unknown }).data);
+      fresh.set(job.node, r.payload);
       result = { node: job.node, ...r };
     } catch (error) {
       const message = error instanceof Error ? `${error.name}: ${error.message}${error.stack ? `\n${error.stack.split('\n').slice(1, 3).join('\n')}` : ''}` : String(error);

@@ -332,8 +332,7 @@ try {
     await offline.goto(URL, "window.__iron?.code");
     await offline.page.waitForFunction('!!window.__documentOpened && !!window.__iron.scope().current');
     const before = await offline.eval('return __iron.scope().current.id');
-    await offline.page.locator('[data-scope-menu]').click();
-    await offline.page.locator('input[accept=".json,application/json"]').setInputFiles(path);
+    await offline.page.locator('input[accept=".iron,.json,application/json"]').setInputFiles(path);
     await offline.page.waitForFunction('window.__iron.scope().current.id !== ' + JSON.stringify(before), null, { timeout: 8000 });
     await verifyCopy(offline);
     await switchImage(offline);

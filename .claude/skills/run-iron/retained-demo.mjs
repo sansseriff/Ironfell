@@ -60,12 +60,43 @@ try {
       await page.mouse.up();
       await page.waitForTimeout(400);
     };
+    if (param === "R1" || param === "peak solar kW") {
+      const rim = param === "R1";
+      const model = named("code_model", rim ? "ray trace" : "planner page", id);
+      const read = () => run(`return (await iron.get('${model}')).data.${rim ? "rms" : "peak"}`);
+      const before = await read(), input = named("let", param, id), original = await value(input);
+      assert.ok(Number.isFinite(before));
+      await page.mouse.move(...at(from));
+      await page.mouse.down();
+      await page.mouse.move(...at(to), { steps: 6 });
+      await page.waitForTimeout(350);
+      assert.notEqual(await read(), before, name + " changed before release");
+      assert.equal(await value(input), original, "preview does not write the parameter");
+      await page.keyboard.press("Escape");
+      await page.mouse.up();
+      await page.waitForTimeout(350);
+      assert.equal(await read(), before, name + " cancelled the preview");
+      assert.equal(await value(input), original);
+    }
     const spin = ORBITS[name];
     for (const [, key, a, z] of [...MORE.filter((m) => m[0] === name), [name, param, from, to]]) {
       const let_ = named("let", key, id), before = await value(let_);
       await drag(a, z);
       const after = await value(let_);
       assert.notEqual(after, before, `${name}: the drag changes ${key}`);
+      if (name === "heatsink") {
+        const world = named("composition", "heatsink 3D");
+        const hits = await run(`return await iron.raycast('${world}', [-5,0.2,0], [1,0,0])`);
+        assert.equal(hits.length, 2, "the ghost and solid are present");
+        const cut = await value(named("let","cut",id));
+        assert.ok(Math.abs(hits[1].point[0]-cut*0.1) < 1e-5, "the filled face follows the section");
+      }
+      if (name === "cryogenic coax") {
+        const world = named("composition", "coax 3D");
+        const meshes = await run(`return (await iron.scene3d('${world}')).map(m => m.id)`);
+        for (const jacket of ["jacket", "open"])
+          assert.ok(meshes.includes(named("mesh", jacket)), "coax jacket present: " + jacket);
+      }
       console.log(name, key, before, "->", after);
       await page.keyboard.press("Meta+z");
       await page.waitForTimeout(400);
@@ -73,6 +104,20 @@ try {
     }
     if (spin) {
       const facets = async () => JSON.parse(await page.evaluate(() => __iron.save())).facets;
+      if (name === "heatsink") {
+        const before = await facets();
+        await drag([590, 590], [660, 568]);
+        const after = await facets();
+        assert.deepEqual(after.transform3d, before.transform3d, "the body stays with the ghost");
+        assert.notDeepEqual(after.orbit, before.orbit, "dragging the body turns the view");
+        await page.keyboard.press("Meta+z");
+        await page.waitForTimeout(400);
+        // The first orbit adds a facet. Undo restores the original camera there.
+        const frame = Object.keys(after.orbit).find(k => after.orbit[k].yaw !== before.orbit?.[k]?.yaw);
+        assert.ok(frame);
+        assert.deepEqual((await facets()).orbit[frame], before.orbit?.[frame] ??
+          { yaw: 0, pitch: Math.fround(0.5743), zoom: 1 }, "one undo restores the view");
+      }
       const was = await facets();
       await drag(spin, [spin[0] + 100, spin[1] - 25]);
       const now = await facets();

@@ -18,7 +18,6 @@
   import RenderInspector from "./html/RenderInspector.svelte";
   import MissingComposition from "./html/MissingComposition.svelte";
   import FpsCounter from "./html/FpsCounter.svelte";
-  import PresenceLayer from "./html/PresenceLayer.svelte";
   import { controllerManager } from "../controller-manager.svelte";
   import { NOTATIONS, type ViewSpec } from "./views";
   import { setInspecting, setShowFps } from "./workspace";
@@ -101,9 +100,6 @@
       <div class="html-part">
         <Html {spec} panel={id} />
       </div>
-    {/if}
-    {#if spec.notation === "composition" && visible && doc.scope.room && spec.source !== "timeline" && spec.source !== "library"}
-      <PresenceLayer />
     {/if}
     {#if !def.canvas && !def.html}
       <p class="unknown">No notation “{spec.notation}”.</p>

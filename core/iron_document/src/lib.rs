@@ -2942,6 +2942,24 @@ impl StoreCore {
         std::mem::take(&mut self.action_requests)
     }
 
+    /// A host that runs linked jobs together can show the whole stroke
+    /// preview in one frame. Keep every action in order (paint needs every
+    /// point), but only extend the latest still-current preview.
+    pub fn take_action_batch(&mut self) -> Vec<query::Request> {
+        let actions = self.take_action_requests();
+        if actions.iter().any(|r| r.action.as_ref().is_some_and(|a| a.preview) && self.queries.pending_seq(r.node) == Some(r.seq)) {
+            self.chain_code_models(actions)
+        } else {
+            actions
+        }
+    }
+
+    /// Call just before dispatch on hosts that substitute upstream data
+    /// within a batch. Other hosts still need the follow-up requests.
+    pub fn link_batch(&mut self, requests: &[query::Request]) {
+        self.queries.link_batch(requests);
+    }
+
     /// What an action set (`{input: value}`), written to the leaves those
     /// inputs read (a param, a slider's level, overrides), through their
     /// handles, as one transaction: one undo step (bitter-lesson `BL-5`).

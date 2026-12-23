@@ -343,7 +343,7 @@ type SceneItem =
       geometry?: MeshGeometry;
       clip?: { plane: [number, number, number, number]; cap?: MeshGeometry };  // local ax+by+cz+d >= 0. Supply a section mesh for a filled cut.
       rot?: [number, number, number]; scale?: [number, number, number]; color?: string; opacity?: number; glass?: boolean; unlit?: boolean;
-      roughness?: number; metallic?: number } & Interactive  // 0..1 each (default matte 0.7 / glass 0.06, metallic 0); not with unlit
+      roughness?: number; metallic?: number } & Interactive  // 0..1 each (default matte 0.6 / glass 0.06, metallic 0); not with unlit
       // glass: smooth and see-through (a lens, a prism); color tints it;
       // unit primitives (box 1×1×1, cylinder axis y, diameter 1, height 1) scaled by scale; rot in radians; y up
   | { kind: 'polyline3'; key: string; points: [number, number, number][]; color?: string; opacity?: number };

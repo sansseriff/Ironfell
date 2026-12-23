@@ -37,9 +37,11 @@ impl Draw {
         self.object[35] < 1. || self.picture.as_ref().is_some_and(|p| p.see_through)
     }
 }
+/// Clip transform and padded eye position, matching Camera in forward.wgsl.
+pub type CameraData = [f32; 20];
 pub struct Frame {
     pub scalars: Vec<f32>,
-    pub camera: [f32; 28],
+    pub camera: CameraData,
     pub clear: Color,
     pub draws: Vec<Draw>,
 }
@@ -207,7 +209,7 @@ impl Forward {
     pub fn with_vertex(d: &Device, target: &Texture, samples: u32, entry: &str) -> Self {
         let shader = d.create_shader_module(include_wgsl!("forward.wgsl"));
         let mut camera = crate::retained_buffer::Words::default();
-        camera.allocate(d, BufferUsages::UNIFORM, 28, "Camera");
+        camera.allocate(d, BufferUsages::UNIFORM, CameraData::default().len(), "Camera");
         let bind_layout = d.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: None,
             entries: &[0, 1, 2].map(|binding| BindGroupLayoutEntry {
@@ -873,7 +875,7 @@ pub(crate) fn check_forward_pages(
     };
     let geo = triangle(1.);
     let mut frame = Frame {
-        camera: [0.; 28],
+        camera: Default::default(),
         clear: Color::BLACK,
         scalars: vec![0.],
         draws: vec![],
@@ -893,7 +895,7 @@ pub(crate) fn check_forward_pages(
         picture: None,
     };
     frame.draws.push(make());
-    assert_eq!(run(&mut p, &frame), 112 + 164 + 132);
+    assert_eq!(run(&mut p, &frame), 80 + 164 + 132);
     frame.draws.extend((1..1026).map(|_| make()));
     frame.scalars.resize(1026, 0.);
     frame.draws[1025].object[12] = 0.;
@@ -926,7 +928,7 @@ pub(crate) fn check_forward_pages(
     // A second camera shares both meshes, but owns its uploads. Keep its
     // revision alive while the first camera removes the translucent mesh.
     let mut sibling = Forward::new(device, view.texture(), 1);
-    assert_eq!(run(&mut sibling, &frame), 112 + 1026 * 164);
+    assert_eq!(run(&mut sibling, &frame), 80 + 1026 * 164);
     assert_eq!(center(), pixel);
     let old = Rc::downgrade(&sibling.slots[2]);
     let small = Frame {

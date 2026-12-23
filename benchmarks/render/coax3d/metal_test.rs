@@ -3,9 +3,58 @@ use std::rc::Rc;
 
 #[test]
 #[ignore = "requires a GPU"]
+fn forward_matte_in_page_space() {
+    // Linear target. The same face, view and key should agree far from the origin.
+    let g = futures_lite::future::block_on(Gpu::new());
+    let mut pass = Forward::new(&g.device, g.view.texture(), 1);
+    let mut camera = CameraData::default();
+    let mut object = [0.; 40];
+    for i in [0, 5, 10, 15] {
+        camera[i] = 1.;
+        object[i] = 1.;
+        object[i + 16] = 1.;
+    }
+    camera[18] = 5.;
+    object[32..].copy_from_slice(&[1., 1., 1., 1., 0.6, 0., 0., 0.5]);
+    let geometry = Rc::new(Geometry {
+        vertices: [(-0.5, -0.5), (0.5, -0.5), (0., 0.5)]
+            .map(|(x, y)| [x, y, 0., -0.36, 0.8, 0.48, 1., 1., 1., 1.])
+            .to_vec(),
+        indices: vec![0, 1, 2],
+        lines: false,
+    });
+    let mut frame = Frame {
+        camera,
+        clear: wgpu::Color::BLACK,
+        scalars: vec![],
+        draws: vec![Draw { geometry, object, double_sided: false, picture: None }],
+    };
+    let mut sample = |f: &Frame| {
+        let mut e = g.device.create_command_encoder(&Default::default());
+        pass.record(&g.device, &g.queue, &mut e, &g.view, [W, H], f);
+        g.queue.submit([e.finish()]);
+        let i = ((H / 2 * W + W / 2) * 4) as usize;
+        g.pixels()[i..i + 3].to_vec()
+    };
+    let white = sample(&frame);
+    assert!(white.iter().all(|c| (248..255).contains(c)), "{white:?}");
+    frame.draws[0].object[32..35].copy_from_slice(&[1., 0.5, 0.25]);
+    let tint = sample(&frame);
+    assert!(tint[0] == white[0] && tint[0] > tint[1] && tint[1] > tint[2]);
+    frame.camera[12] = -256.;
+    frame.camera[16] = 256.;
+    frame.draws[0].object[12] = 256.;
+    assert_eq!(sample(&frame), tint);
+    frame.draws[0].object[38] = 1.;
+    assert_eq!(sample(&frame), [255, 128, 64]);
+    println!("iron_engine linear RGB: white {white:?}, tint {tint:?}");
+}
+
+#[test]
+#[ignore = "requires a GPU"]
 fn forward_reuses_geometry_and_respects_depth() {
     let g = futures_lite::future::block_on(Gpu::new());
-    let mut camera = [0.; 28];
+    let mut camera = CameraData::default();
     let mut object = [0.; 40];
     for i in [0, 5, 10, 15] {
         camera[i] = 1.;
@@ -51,7 +100,7 @@ fn forward_reuses_geometry_and_respects_depth() {
             (bytes, pixels[center..center + 3].to_vec(), pixels)
         };
         let (bytes, color, pixels) = run(&frame);
-        assert_eq!(bytes, 112 + 2 * 160 + 3 * 40 + 3 * 4);
+        assert_eq!(bytes, 80 + 2 * 160 + 3 * 40 + 3 * 4);
         assert_eq!(color, [255, 0, 0]);
         let (bytes, _, again) = run(&frame);
         assert_eq!(bytes, 0);
@@ -85,7 +134,7 @@ fn forward_coalesces_only_adjacent_records() {
     });
     let mut frame = Frame {
         scalars: vec![],
-        camera: [0.; 28],
+        camera: Default::default(),
         clear: wgpu::Color::BLACK,
         draws: (0..6)
             .map(|_| Draw {
@@ -143,7 +192,7 @@ fn forward_restores_color_and_depth_and_invalidates() {
         }
     };
     for samples in [1, 4] {
-        let mut camera = [0.; 28];
+        let mut camera = CameraData::default();
         for i in [0, 5, 10, 15] {
             camera[i] = 1.;
         }

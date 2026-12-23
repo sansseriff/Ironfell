@@ -43,7 +43,7 @@ synthetic clock, which does not establish physical display cadence.
 
 [Demo qualification](../../../benchmarks/render/coax3d/retained-demo.md)
 from the root with BASE exported. Run each with Bun under .claude/skills/run-iron.
-Allow ~30 s for retained-gallery.mjs per theme (27 views, three motion pairs,
+Allow ~20 s for retained-gallery.mjs per theme (25 views, three motion pairs,
 zero errors), ~100 s for retained-vq.ts with VQ pointing at the private vq-1
 folder (32 rows), ~70 s for retained-passes.mjs with DISPLAY_XY and COUNTERS
 (16 rows, scaled LG only). retained-editor.mjs checks a JavaScript component with c.repeat, keyed reorder, empty/refill and cold pixels, plus two 1,026-cube
@@ -109,6 +109,8 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `bun .claude/skills/run-iron/retained-images.mjs` (BASE and DPR=1 or 2, macOS sips for HEIC) | ~15 s. Expect iron_engine crop and texture reuse, binary archive opened in clean scope, editable SVG import, PNG, JPEG, HEIC and hash-only reload passed. |
 | `bun .claude/skills/run-iron/retained-agent.mjs` (set BASE and DPR=1 or 2) | ~12 s. Expect iron_engine agent pictures, crops, 3D, dark theme and preview passed, then narrative, Layers, links, focus and SVG export passed. |
 | `bun .claude/skills/run-iron/retained-large.mjs` (set BASE and DPR=1 or 2) | ~20 s. Expect iron_engine PASS retained-large: a 3,000-shape page pans, zooms and drags without revisiting itself, with few passes and textures per frame, matches a full redraw pixel for pixel, and edits a flat page beside an image. |
+| `bun .claude/skills/run-iron/retained-light.mjs` (set BASE and DPR=1 or 2) | ~3 s per density on M5, iron_engine Chrome 159 WebGPU. Expect white 253, unlit [252,128,64], one row and 160 B per edit, and PASS after four comparisons with fresh panels. |
+| `cargo test -p iron-render-bench --target aarch64-apple-darwin forward -- --ignored --nocapture` | ~1 s warm, ~2 min cold on M5. Six iron_engine Metal tests including matte white at 250/255 linear and unchanged colour after translation. |
 | `bun .claude/skills/run-iron/retained-3d.mjs` (set BASE and DPR=1 or 2) | ~35 s. Expect PASS editing in 3D: the handles move, turn and scale, with undo and Esc; a frame on a 2D page is gone into, turned, zoomed and left; a 2D page stands in a 3D one, is drawn in panels, frames and agent pictures, and is edited there. |
 | `bun .claude/skills/run-iron/retained-edges.mjs` (set BASE and DPR=1 or 2) | ~8 s. Expect PASS edges: over 20 shades along 2D and 3D edges at rest and in agent pictures, the same for a small shape in motion, few for a large one, and no frames at rest. `cargo test -p iron_engine --target aarch64-apple-darwin --test edges` measures them against Vello on the GPU. |
 | `bun .claude/skills/run-iron/retained-boxes.mjs` (set BASE and DPR=1 or 2) | ~25 s. Expect PASS boxes: moves, blurs, clips, text, pans and embedded 3D views are drawn as boxes and match a full redraw to one sample, and still shapes are refined beside a moving one. |
@@ -1024,6 +1026,10 @@ to the bound shadow, undo/redo through the keyboard, atomic rejection of an inva
 edit, canonical save/reload, one screenshot and no page errors. Its six `assert`
 commands must print `assertion passed`; a false assertion exits nonzero. Observable
 results are polled with a five-second timeout instead of fixed post-command sleeps.
+
+For default 3D lighting, also run `retained-light.mjs` at both densities and
+`retained-demo.mjs` in both themes with `OUT` set. Compare heatsink, cantileverbeam,
+achromaticdoublet and cryogeniccoax before the first drag on each page.
 
 Run the relevant focused fixture alongside it when changing a feature (for example,
 `attachments.ts` for shared point controls, `timeline.txt` for timeline behavior).

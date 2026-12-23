@@ -40,7 +40,7 @@ opt-level = "z"
 lto = "fat"
 # `panic_immediate_abort` used to be a -Z build-std-features flag; newer nightlies
 # promoted it to a real panic strategy, so it is selected here instead. Still
-# requires -Z build-std (see build-wasm.sh) to rebuild core with it.
+# requires -Z build-std (see engine/build.sh small) to rebuild core with it.
 panic = "immediate-abort"
 codegen-units = 1
 incremental = false

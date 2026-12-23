@@ -698,7 +698,7 @@ facets! {
     /// Which mesh asset a `mesh` node shows, and how its surface looks:
     /// matte, glass (smooth, reflective, see-through; bitter-lesson BL-6) or
     /// unlit. `roughness` and `metallic` (0..1, clamped) tune a lit look's
-    /// surface; NaN keeps the look's own (matte 0.7, glass 0.06; metallic 0).
+    /// surface; NaN keeps the look's own (matte 0.6, glass 0.06; metallic 0).
     /// When `asset` is `"image"`, `image` is a typed reference to the
     /// content-addressed PNG (its lowercase SHA-256 hex digest), `image_width` and `image_height` hold its
     /// pixel dimensions, and `crop_left`/`crop_top`/`crop_right`/`crop_bottom`

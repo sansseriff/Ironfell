@@ -73,7 +73,7 @@ impl Viewer {
         });
         doc.set_motion(true);
         let frame = Frame {
-            camera: [0.; 28],
+            camera: Default::default(),
             clear: Color::WHITE,
             draws: vec![],
             scalars: vec![],

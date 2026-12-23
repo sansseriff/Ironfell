@@ -7,7 +7,6 @@ struct Instance {
 struct Camera {
     clip: mat4x4f,
     eye: vec4f,
-    lights: array<vec4f, 2>,
 }
 @group(0) @binding(0) var<uniform> camera: Camera;
 @group(0) @binding(1) var<storage,read> objects: array<Instance>;
@@ -36,7 +35,7 @@ fn transform_vertex(p: vec3f, n: vec3f, tint: vec4f, id: u32) -> Vertex {
     let normal = select((obj.normal * vec4f(n,0)).xyz, n, pictured(obj));
     return Vertex(camera.clip * world, world.xyz, normal, tint, id);
 }
-// Degenerate faces, a coincident light, or opposite view/light vectors
+// Degenerate faces or opposite view/light vectors
 // must not inject NaNs into the accumulated colour.
 fn direction(v: vec3f) -> vec3f {
     return v * inverseSqrt(max(dot(v, v), 1e-20));
@@ -65,23 +64,29 @@ fn direction(v: vec3f) -> vec3f {
     let rough = max(0.09,obj.finish.x);
     let a2 = rough * rough * rough * rough;
     let f0 = mix(vec3f(0.16 * obj.finish.w * obj.finish.w),base,metal);
-    var sum = base * 0.08;
+    // Page-space directions. Strengths include the Lambert 1/pi factor.
+    // Ground reflects a quarter of the sky. Facing the key receives 0.979
+    // diffuse white, with a little room left for the highlight.
+    let lights = array(vec4f(-0.36, 0.8, 0.48, 0.47), vec4f(normalize(vec3f(2,1,-2)), 0.15));
+    var diffuse = 0.55 * mix(0.25, 1., 0.5 + 0.5*n.y);
+    var specular = vec3f(0.);
+    let nv = max(dot(n,eye),0.001);
     for(var i=0u; i<2u; i++) {
-        let delta = camera.lights[i].xyz - v.world;
-        let d2 = max(dot(delta,delta),0.01);
-        let l = direction(delta);
+        let l = lights[i].xyz;
         let h = direction(l+eye);
         let nl = max(dot(n,l),0.);
-        let nv = max(dot(n,eye),0.001);
         let nh = max(dot(n,h),0.);
         let denom = nh*nh*(a2-1.)+1.;
-        let dist = a2 / (3.141593*denom*denom);
+        let dist = a2 / (denom*denom);
         let fresnel = f0 + (1.-f0)*pow(max(1.-dot(h,eye),0.),5.);
         let vis = 0.5 / max(nl*sqrt(nv*nv*(1.-a2)+a2)+nv*sqrt(nl*nl*(1.-a2)+a2),0.0001);
-        let fade = max(1.-d2*d2/1e8,0.);
-        sum += (base*(1.-metal)/3.141593 + dist*vis*fresnel)*nl*fade*fade*camera.lights[i].w/(12.56637*d2);
+        let weight = nl * lights[i].w;
+        diffuse += weight;
+        specular += dist * vis * fresnel * weight;
     }
-    // Approximate exposure and shoulder. The production camera uses a filmic LUT.
-    let exposed = sum / 710.;
-    return vec4f(exposed/(1.+exposed),obj.color.a * v.tint.a);
+    // A highlight replaces the diffuse colour. Limit its peak as a unit
+    // so a bright reflection on metal keeps its hue.
+    let peak = max(specular.r, max(specular.g, specular.b));
+    let lit = base * (1. - metal) * diffuse;
+    return vec4f(lit * (1. - min(peak, 1.)) + specular / max(1., peak), obj.color.a * v.tint.a);
 }

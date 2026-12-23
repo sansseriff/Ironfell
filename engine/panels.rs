@@ -983,7 +983,7 @@ impl Page {
 }
 
 struct Camera {
-    stamp: (NodeId, [f32; 28], u32),
+    stamp: (NodeId, forward::CameraData, u32),
     renderer: Forward,
     target: TextureView,
     image: TextureView,
@@ -2855,7 +2855,6 @@ impl Painter<'_> {
         let Lens { eye: world, projection } = lens(doc, framed, cam, embed, view, size);
         frame.camera[..16].copy_from_slice(&(projection * world.inverse()).to_cols_array());
         frame.camera[16..19].copy_from_slice(&world.w_axis.truncate().to_array());
-        frame.camera[20..].copy_from_slice(&[8., 9., 16., 7_000_000., -8., 9., -10., 2_000_000.]);
         self.work.camera_ms += now_ms() - camera_start;
         let stamp = (page, frame.camera, self.fine);
         if let Some(c) = cameras.get(i)
@@ -3035,7 +3034,7 @@ fn object(doc: &Store, id: NodeId, model: &Model) -> Option<(Vec3, Vec3, Draw)> 
         linear(b),
         a * number(doc, id, "fill.opacity", 1.).clamp(0., 1.),
     ]);
-    object[36] = number(doc, id, "mesh.roughness", if glass { 0.06 } else { 0.7 }).clamp(0., 1.);
+    object[36] = number(doc, id, "mesh.roughness", if glass { 0.06 } else { 0.6 }).clamp(0., 1.);
     object[37] = number(doc, id, "mesh.metallic", 0.).clamp(0., 1.);
     object[38] = if pictured {
         forward::PICTURED
@@ -3064,7 +3063,7 @@ impl World {
         let tree = doc.tree();
         let [r, g, b, _] = background(doc, page);
         let mut frame = Frame {
-            camera: [0.; 28],
+            camera: Default::default(),
             scalars: vec![],
             draws: vec![],
             clear: Color {

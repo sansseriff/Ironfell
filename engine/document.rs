@@ -7,9 +7,7 @@ use serde_json::{Value as Json, json};
 fn arg<T: serde::de::DeserializeOwned>(args: &[Json], i: usize) -> Result<T, String> {
     serde_json::from_value(args[i].clone()).map_err(|e| format!("argument {i}: {e}"))
 }
-fn timestamp() -> u64 {
-    js_sys::Date::now() as u64
-}
+use crate::host::timestamp;
 fn fail(e: impl ToString) -> String {
     json!({"ok":false, "error":e.to_string()}).to_string()
 }
@@ -38,7 +36,7 @@ fn dims(doc: Tree<'_>, c: NodeId) -> &'static str {
 }
 impl Editor {
     fn renew_instance(&mut self) {
-        self.instance = js_sys::Math::random().to_string();
+        self.instance = crate::host::instance();
         self.changed = true;
     }
     // A late query from the old store must never publish to a reused node id.

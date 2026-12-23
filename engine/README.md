@@ -1,4 +1,4 @@
-# Active Iron web engine
+# Iron editor and renderer
 
 Run `bun install` and `bun run dev` at the repository root. Open
 `http://localhost:5173/Ironfell/?demo=scene` in a WebGPU browser.
@@ -41,7 +41,7 @@ because it took 20-50 s and made the brotli size slightly larger.
 ## Follow a frame
 
 1. The shared Svelte shell starts the worker. Vite resolves the engine at
-   build time. Each canvas owns one Editor in [web_ffi.rs](web_ffi.rs).
+   build time. Each canvas owns one [Editor](editor.rs). The [browser bindings](web_ffi/mod.rs) and [native host](native.rs) share its commands, input and frame loop.
 2. [document.rs](document.rs) runs document commands and transactions against
    that editor's Store. The inspector, JS SDK, drag previews, clock and history
    see the same document. Model answers return through [the shared decoder](../core/answers.rs).
@@ -76,4 +76,4 @@ group opacity, raster cells, color text, gradients and camera composition.
 Forward cameras page object storage at device limits and instance adjacent
 compatible geometry. They still use fixed lights. `stage.rs` is the one camera that
 drawing, pointing and the 3D handles (`gizmo.rs`) share. `space.rs` works in 3D pages and draws
-the 2D pages that stand in them. Rooms, WebGL2 and native hosting are outside this milestone.
+the 2D pages that stand in them. See [native engine verification](../plans/rendering/implementation/native-engine.md) for the Metal tests and desktop host status.

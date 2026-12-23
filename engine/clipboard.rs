@@ -12,11 +12,11 @@ impl Editor {
         let text = match copy::fragment(&self.doc, &self.selection, &self.instance) {
             Ok(fragment) => fragment.to_text(),
             Err(reason) => {
-                emit(json!({"ty":"commandFailed","id":"copy","reason":reason}));
+                self.host.emit(json!({"ty":"commandFailed","id":"copy","reason":reason}));
                 String::new()
             }
         };
-        emit(json!({"ty":"clipboard","text":text}));
+        self.host.emit(json!({"ty":"clipboard","text":text}));
         (!text.is_empty()).then_some(text)
     }
 
@@ -50,9 +50,9 @@ impl Editor {
                 Ok(id) => {
                     self.switch_tool(Tool::Select);
                     self.select_one(Some(id));
-                    emit(json!({"ty":"scopeReady"}));
+                    self.host.emit(json!({"ty":"scopeReady"}));
                 }
-                Err(reason) => emit(json!({"ty":"commandFailed","id":"paste","reason":reason})),
+                Err(reason) => self.host.emit(json!({"ty":"commandFailed","id":"paste","reason":reason})),
             }
             return;
         }
@@ -79,7 +79,7 @@ impl Editor {
             return;
         };
         if let Err(reason) = result {
-            emit(json!({"ty":"commandFailed","id":"paste","reason":reason}));
+            self.host.emit(json!({"ty":"commandFailed","id":"paste","reason":reason}));
         }
     }
 

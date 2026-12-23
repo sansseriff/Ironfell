@@ -51,10 +51,15 @@ fn scene_relations(doc: &Store, delta: &iron_document::Changes) -> bool {
     })
 }
 
+enum Output {
+    Surface(Surface<'static>, SurfaceConfiguration),
+    #[cfg(test)]
+    Offscreen(Texture),
+}
+
 pub struct Panels {
-    canvas: web_sys::OffscreenCanvas,
-    surface: Surface<'static>,
-    config: SurfaceConfiguration,
+    host: Host,
+    output: Output,
     d: Device,
     q: Queue,
     present: RenderPipeline,
@@ -1222,34 +1227,46 @@ impl Panels {
         })
     }
 
-    pub async fn new(canvas: web_sys::OffscreenCanvas) -> Result<Self, JsValue> {
-        let instance = Instance::default();
-        let surface = instance
-            .create_surface(SurfaceTarget::OffscreenCanvas(canvas.clone()))
-            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    pub async fn new(
+        host: Host,
+        instance: Instance,
+        surface: Surface<'static>,
+        [width, height]: [u32; 2],
+    ) -> Result<Self, String> {
         let adapter = instance
             .request_adapter(&RequestAdapterOptions {
                 compatible_surface: Some(&surface),
                 ..Default::default()
             })
             .await
-            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+            .map_err(|e| e.to_string())?;
         let (d, q) = adapter
             .request_device(&DeviceDescriptor::default())
             .await
-            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+            .map_err(|e| e.to_string())?;
         let mut config = surface
-            .get_default_config(&adapter, canvas.width().max(1), canvas.height().max(1))
-            .ok_or_else(|| JsValue::from_str("No compatible WebGPU surface format"))?;
-        config.alpha_mode = CompositeAlphaMode::PreMultiplied;
+            .get_default_config(&adapter, width.max(1), height.max(1))
+            .ok_or_else(|| "No compatible surface format".to_owned())?;
+        let caps = surface.get_capabilities(&adapter);
+        // The compositor shader already writes display-encoded colour.
+        config.format = caps.formats.iter().copied().find(|f| !f.is_srgb())
+            .ok_or("No unorm surface format")?;
+        if caps.alpha_modes.contains(&CompositeAlphaMode::PreMultiplied) {
+            config.alpha_mode = CompositeAlphaMode::PreMultiplied;
+        }
         surface.configure(&d, &config);
-        Ok(Self {
-            present: pipeline(&d, PRESENT.into(), "fs", config.format, None),
+        let format = config.format;
+        Ok(Self::with_output(host, d, q, Output::Surface(surface, config), format))
+    }
+
+    fn with_output(host: Host, d: Device, q: Queue, output: Output, format: TextureFormat) -> Self {
+        Self {
+            present: pipeline(&d, PRESENT.into(), "fs", format, None),
             chrome: pipeline(
                 &d,
                 PRESENT.into(),
                 "fs",
-                config.format,
+                format,
                 Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
             ),
             renderer: mesh::Renderer::new(&d),
@@ -1262,12 +1279,11 @@ impl Panels {
             spare: None,
             stack: [None, Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING)]
                 .map(|blend| pipeline(&d, PRESENT.into(), "fs", TextureFormat::Rgba8Unorm, blend)),
-            canvas,
-            surface,
-            config,
+            host,
+            output,
             d,
             q,
-        })
+        }
     }
 
     /// The box around everything a page draws.
@@ -1325,14 +1341,15 @@ impl Panels {
         // What stands in the page is drawn for the picture alone, without the
         // handles a panel may have on it.
         let mut standing = vec![];
-        crate::web_ffi::space::standing(doc.tree(), view.page, &mut standing);
+        crate::editor::space::standing(doc.tree(), view.page, &mut standing);
         let mut planes = Planes::default();
         for &(embed, _) in &standing {
             let known = self.planes.regions.get(&embed).copied();
-            let region = known.unwrap_or_else(|| crate::web_ffi::space::region(doc, boxes, embed));
+            let region = known.unwrap_or_else(|| crate::editor::space::region(doc, boxes, embed));
             planes.regions.insert(embed, region);
         }
         let mut gpu = Painter {
+            host: &self.host,
             boxes,
             photos,
             d: &self.d,
@@ -1407,6 +1424,7 @@ impl Panels {
     }
     pub fn render(
         &mut self,
+        [w, h]: [u32; 2],
         photos: &mut photos::Bin,
         doc: &Store,
         views: &[super::View],
@@ -1422,7 +1440,6 @@ impl Panels {
         work: &mut Work,
         counts: &mut BTreeMap<String, u64>,
     ) -> bool {
-        let (w, h) = (self.canvas.width(), self.canvas.height());
         if w == 0 || h == 0 || views.is_empty() {
             self.panels.clear();
             self.worlds.clear();
@@ -1435,18 +1452,22 @@ impl Panels {
         if w == 0 || h == 0 {
             return false;
         }
-        let resized = (w, h) != (self.config.width, self.config.height);
-        if resized {
-            self.config.width = w;
-            self.config.height = h;
-            self.surface.configure(&self.d, &self.config);
-        }
+        let resized = match &mut self.output {
+            Output::Surface(surface, config) if (w, h) != (config.width, config.height) => {
+                config.width = w;
+                config.height = h;
+                surface.configure(&self.d, config);
+                true
+            }
+            _ => false,
+        };
         let mut enc = self.d.create_command_encoder(&Default::default());
         let mut outputs = Vec::new();
         let mut previous = std::mem::take(&mut self.panels);
         let mut pages = std::mem::take(&mut self.pages);
         let mut changed = views.is_empty() || refresh || previous.len() != views.len() || resized;
         let mut gpu = Painter {
+            host: &self.host,
             boxes,
             photos,
             d: &self.d,
@@ -1802,14 +1823,18 @@ impl Panels {
             }
             return true;
         }
-        let frame = match self.surface.get_current_texture() {
-            CurrentSurfaceTexture::Success(f) | CurrentSurfaceTexture::Suboptimal(f) => f,
-            _ => {
-                self.surface.configure(&self.d, &self.config);
-                return false;
-            }
+        let (dst, frame) = match &self.output {
+            Output::Surface(surface, config) => match surface.get_current_texture() {
+                CurrentSurfaceTexture::Success(f) | CurrentSurfaceTexture::Suboptimal(f) =>
+                    (f.texture.create_view(&Default::default()), Some(f)),
+                _ => {
+                    surface.configure(&self.d, config);
+                    return false;
+                }
+            },
+            #[cfg(test)]
+            Output::Offscreen(image) => (image.create_view(&Default::default()), None),
         };
-        let dst = frame.texture.create_view(&Default::default());
 
         {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
@@ -1833,7 +1858,7 @@ impl Panels {
             }
         }
         self.q.submit([enc.finish()]);
-        self.q.present(frame);
+        if let Some(frame) = frame { self.q.present(frame); }
         work.submit_ms += now_ms() - started;
         work.presents += 1;
         true
@@ -1962,6 +1987,7 @@ impl How {
 }
 
 struct Painter<'a> {
+    host: &'a Host,
     boxes: &'a boxes::Boxes,
     photos: &'a mut photos::Bin,
     d: &'a Device,
@@ -2085,7 +2111,7 @@ impl Painter<'_> {
     fn photo(&mut self, hash: &str, missing: &mut HashSet<String>) -> Option<(Rc<TextureView>, bool)> {
         let Some(photo) = self.photos.get_mut(hash) else {
             if missing.insert(hash.to_owned()) {
-                super::web_ffi::emit(json!({"ty":"imageNeeded","hash":hash}));
+                self.host.emit(json!({"ty":"imageNeeded","hash":hash}));
             }
             return None;
         };
@@ -3264,3 +3290,7 @@ impl World {
         }
     }
 }
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "metal_test.rs"]
+mod metal_test;

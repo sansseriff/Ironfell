@@ -114,13 +114,13 @@ impl Editor {
 
     /// Commit one step made by hand. False, having said why, when refused.
     pub(super) fn commit(&mut self, id: &str, mut input: TransactionInput) -> bool {
-        input.ts = js_sys::Date::now() as u64;
+        input.ts = crate::host::timestamp();
         self.changed = true;
         match self.doc.apply(input) {
             Ok(_) => true,
             Err(errors) => {
                 let reason: Vec<_> = errors.iter().map(ToString::to_string).collect();
-                emit(json!({"ty":"commandFailed","id":id,"reason":reason.join("; ")}));
+                self.host.emit(json!({"ty":"commandFailed","id":id,"reason":reason.join("; ")}));
                 false
             }
         }
@@ -141,7 +141,7 @@ impl Editor {
         // Typed words end first, so the command sees the text as written.
         self.finish_text(false);
         if let Err(reason) = self.available(id) {
-            emit(json!({"ty":"commandFailed","id":id,"reason":reason}));
+            self.host.emit(json!({"ty":"commandFailed","id":id,"reason":reason}));
             return;
         }
         if let Some(plan) = self.plan(id) {
@@ -170,10 +170,10 @@ impl Editor {
             "copy-svg" => {
                 let scope = iron_svg::Scope::Nodes(self.selection.clone());
                 let text = iron_svg::export(&self.doc, &scope).map(|out| out.svg).unwrap_or_else(|reason| {
-                    emit(json!({"ty":"commandFailed","id":id,"reason":reason}));
+                    self.host.emit(json!({"ty":"commandFailed","id":id,"reason":reason}));
                     String::new()
                 });
-                emit(json!({"ty":"clipboard","text":text}));
+                self.host.emit(json!({"ty":"clipboard","text":text}));
             }
             "select-all" => {
                 let Some(page) = self.active_view().map(|v| v.page) else {
@@ -195,7 +195,7 @@ impl Editor {
                 self.controls_hidden = !self.controls_hidden;
                 self.control_state();
             }
-            _ => emit(json!({"ty":"commandFailed","id":id,"reason":"Not available in this engine yet"})),
+            _ => self.host.emit(json!({"ty":"commandFailed","id":id,"reason":"Not available in this engine yet"})),
         }
     }
 
@@ -291,7 +291,7 @@ impl Editor {
                     "enabled":why.is_empty(),"reason":why,"clip":clip,"runs":runs}))
             })
             .collect();
-        emit(json!({"ty":"menu","panel":panel,"items":items}));
+        self.host.emit(json!({"ty":"menu","panel":panel,"items":items}));
     }
 
     /// Keys on the selection. False when this key means nothing here.
@@ -379,7 +379,7 @@ impl Editor {
                             self.select_one(first);
                         }
                     }
-                    Err(reason) => emit(json!({"ty":"commandFailed","id":"add row","reason":reason})),
+                    Err(reason) => self.host.emit(json!({"ty":"commandFailed","id":"add row","reason":reason})),
                 }
             }
             _ => {}
@@ -455,8 +455,8 @@ impl Editor {
         for (h, _) in &grabs {
             self.doc.end_drag(h);
         }
-        if let Some(Err(e)) = self.doc.commit_gesture(label, Actor::Human, js_sys::Date::now() as u64) {
-            emit(json!({"ty":"commandFailed","id":"nudge","reason":format!("{e:?}")}));
+        if let Some(Err(e)) = self.doc.commit_gesture(label, Actor::Human, crate::host::timestamp()) {
+            self.host.emit(json!({"ty":"commandFailed","id":"nudge","reason":format!("{e:?}")}));
         }
         self.changed = true;
     }

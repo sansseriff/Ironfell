@@ -1,11 +1,13 @@
-//! The reactive graph: bound slots, their dependencies, and their resolved
-//! values.
+//! The reactive graph: bound leaves, the engine's own computations, and
+//! what they read, as cells joined by direct links
+//! (plans/specs/one-graph.md §2).
 //!
-//! Evaluation is topologically ordered per pass with equality cutoff, so a
-//! diamond evaluates each node once and an unchanged intermediate stops
-//! propagation. Structure is rebuilt only when a transaction changed bindings
-//! or nodes; a plain value change walks only the needed reverse edges from the
-//! changed leaves, while epoch version stamps track staleness for resting cells.
+//! Every cell knows who reads it and what it reads, by number, so a change
+//! goes straight to its readers and nothing is looked up, sorted or
+//! collected beforehand. A cell stands higher than all it reads. A pass
+//! runs what is queued from the lowest height up, so a diamond evaluates
+//! each cell once, and a value that comes out the same wakes nobody. After
+//! FSharp.Data.Adaptive, Solid 2 and Jane Street's Incremental.
 //!
 //! The graph also holds the *gesture overlay*: values previewed during a
 //! drag, read in place of authored constants by every evaluation, and turned
@@ -13,22 +15,20 @@
 //! living in the store, so the manipulation loop never leaves the process
 //! (doc 02 invariant 8).
 //!
-//! Dependencies are static (`Expr::deps`), with one exception: a **tracked
-//! read**, `deref(node, 'facet.field')`, whose target is a value
-//! (plans/specs/reactivity.md §2). A binding that holds one records what it
-//! read each time it is evaluated; those leaves are its dependencies until
-//! the next evaluation, as Svelte's and Solid's are. A leaf it starts to
-//! read may be evaluated after it in the same pass, in which case it is
-//! evaluated again; a tracked read that reaches its own binding is an
-//! error on that leaf, since the applier cannot refuse it ahead of time.
+//! What a formula reads is what its text names (`Expr::deps`), with one
+//! exception: a **tracked read**, `deref(node, 'facet.field')`, whose target
+//! is a value (plans/specs/reactivity.md §2). A formula that holds one, and
+//! every rule of the engine, finds its reads by running, and they are its
+//! links until it runs again. Heights follow the links up and down. A read
+//! that would close a loop is never linked: it is an error on the cell that
+//! made it, tried again whenever any link goes.
 
-use crate::small_set::SmallSet;
-use crate::{NodeId, Tree};
 use crate::expr::{Expr, Leaf};
 use crate::facet::FacetKind;
+use crate::small_set::SmallSet;
 use crate::value::Slot;
 use crate::value::Value;
-use crate::work::{Counted, GRAPH_BASE_READERS, GRAPH_CLAIMS, GRAPH_DEPENDENTS, GRAPH_DERIVED, GRAPH_HELD, GRAPH_NATIVES, GRAPH_NODES, GRAPH_OWNED, GRAPH_RESOLVED, GRAPH_RUNTIME, GRAPH_UNNEEDED};
+use crate::{NodeId, Tree};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Who publishes a runtime signal. Three producers are built in; a host
@@ -197,34 +197,6 @@ pub(crate) enum Failure {
     KeepLast(String),
 }
 
-#[derive(Clone, Debug)]
-struct NativeCell {
-    rule: std::sync::Arc<dyn Native>,
-    /// What it read at its last run, through the layers.
-    reads: BTreeSet<Leaf>,
-    /// Leaves it owns and read beneath its own claim, at its last run.
-    base: BTreeSet<Leaf>,
-    /// Epoch at which this native was last confirmed current (`EN-8a`).
-    verified_at: u64,
-    /// Explicitly queued to run (newly created, primed, promoted, or unblocked).
-    must_run: bool,
-    /// Run whether or not anything observed needs it.
-    rooted: bool,
-    /// How many times it has run.
-    runs: u64,
-    /// Whether its last run failed with `Failure::Error`: its outputs carry
-    /// the error in `errors`.
-    errored: bool,
-    /// The `structure` it last checked all its reads for a cycle at.
-    checked: u64,
-    /// The inputs it read at its last run.
-    inputs: BTreeSet<InputKey>,
-    /// What it handed the store at its last run (`Cx::set_extra`).
-    extra: Option<Held>,
-    /// The structural and wiring keys it read at its last run, sorted.
-    keys: Vec<crate::structure::Key>,
-}
-
 /// Something a native consults that is not a leaf (handoff §4.10): the
 /// store sets it, and the natives that read it run again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -248,16 +220,25 @@ impl std::fmt::Debug for Held {
     }
 }
 
+/// What a rule read: the leaves that have cells, and those that have none
+/// yet.
+#[derive(Default)]
+struct Seen {
+    cells: Vec<u32>,
+    fresh: Vec<Leaf>,
+}
+
 /// What a native reads through: every read is recorded.
 pub(crate) struct Cx<'a> {
     doc: Tree<'a>,
     graph: &'a Reactive,
-    me: NativeKey,
-    reads: std::cell::RefCell<BTreeSet<Leaf>>,
-    base: std::cell::RefCell<BTreeSet<Leaf>>,
-    /// Cells nothing needed that a read reached.
-    reached: std::cell::RefCell<BTreeSet<CellId>>,
-    inputs: std::cell::RefCell<BTreeSet<InputKey>>,
+    me: u32,
+    producer: ProducerId,
+    /// Marks the leaves this run has read (`LeafCell::seen`).
+    run: u32,
+    reads: std::cell::RefCell<Seen>,
+    base: std::cell::RefCell<Seen>,
+    inputs: std::cell::RefCell<Vec<InputKey>>,
     /// Leaves to report changed with no change of value (`Reactive::mark`).
     marks: std::cell::RefCell<Vec<Leaf>>,
     /// What it hands the store beside its claims (a table's grid).
@@ -283,35 +264,51 @@ impl Cx<'_> {
         }
     }
 
+    fn record(&self, leaf: Leaf, at: Option<u32>, lane: Lane) {
+        let mut seen = if lane == Lane::Above { &self.reads } else { &self.base }.borrow_mut();
+        match at {
+            Some(l) => {
+                let s = &self.graph.leaf(l).seen[lane as usize];
+                if s.get() != self.run {
+                    s.set(self.run);
+                    seen.cells.push(l);
+                }
+            }
+            None => {
+                if seen.fresh.last() != Some(&leaf) {
+                    seen.fresh.push(leaf);
+                }
+            }
+        }
+    }
+
     /// A leaf as any reader sees it. One this native owns reads beneath
     /// its own claim: the authored constant, or the facet's default (as
     /// `layout::base` reads), recorded apart so that it is no cycle.
     pub fn read(&self, leaf: Leaf) -> Option<Value> {
         self.note_leaf(leaf);
-        if self.graph.owned.get(&leaf) == Some(&self.me) && !self.graph.nodes.contains_key(&leaf) {
-            // Beneath its own claim; where it holds none, the leaf reads
-            // as it would without this native (an overlay, a constant).
-            self.base.borrow_mut().insert(leaf);
-            let producer = self.graph.natives[&self.me].rule.producer();
-            if self.graph.runtime.get(&leaf).is_some_and(|s| s.producer == producer) {
-                return beneath(self.doc, leaf);
+        let at = self.graph.find(leaf);
+        if let Some(l) = at {
+            let x = self.graph.leaf(l);
+            if x.owner == self.me && x.formula.is_none() {
+                // Beneath its own claim; where it holds none, the leaf reads
+                // as it would without this native (an overlay, a constant).
+                self.record(leaf, at, Lane::Beneath);
+                return if x.by == Some(self.producer) { beneath(self.doc, leaf) } else { self.graph.shown(self.doc, l) };
             }
-            return read_with(&self.graph.gesture_preview, &self.graph.live_solve_preview, &self.graph.runtime, &self.graph.resolved, &self.graph.nodes, self.doc, leaf);
         }
-        self.reads.borrow_mut().insert(leaf);
-        if let Some(c) = self.graph.cell_of(leaf)
-            && self.graph.unneeded.contains(&c)
-        {
-            self.reached.borrow_mut().insert(c);
+        self.record(leaf, at, Lane::Above);
+        match at {
+            Some(l) => self.graph.known(self.doc, l),
+            None => stored(self.doc, leaf),
         }
-        read_with(&self.graph.gesture_preview, &self.graph.live_solve_preview, &self.graph.runtime, &self.graph.resolved, &self.graph.nodes, self.doc, leaf)
     }
 
     /// A leaf's authored constant, or its facet's default, beneath every
     /// claim and binding; tracked, so a change of it runs this again.
     pub fn constant(&self, leaf: Leaf) -> Option<Value> {
         self.note_leaf(leaf);
-        self.base.borrow_mut().insert(leaf);
+        self.record(leaf, self.graph.find(leaf), Lane::Beneath);
         beneath(self.doc, leaf)
     }
 
@@ -321,28 +318,32 @@ impl Cx<'_> {
         if self.keyed { self.doc.recording(&self.keys) } else { self.doc }
     }
 
+    /// Where a layout is taking `leaf`, if it is on its way.
+    fn target(&self, leaf: Leaf) -> Option<Value> {
+        let g = self.graph.glide.as_ref()?;
+        self.graph.driven_by(leaf, ProducerId::LAYOUT).then(|| g.targets.get(&leaf).cloned()).flatten()
+    }
+
     /// `leaf` as it settles (`Reactive::settled`), read and tracked.
     pub fn settled(&self, leaf: Leaf) -> Option<Value> {
         let v = self.read(leaf);
-        if let Some(g) = &self.graph.glide
-            && self.graph.runtime.get(&leaf).is_some_and(|s| s.producer == ProducerId::LAYOUT)
-            && let Some(t) = g.targets.get(&leaf)
-        {
-            return Some(t.clone());
-        }
-        v
+        self.target(leaf).or(v)
     }
 
     /// What this native last wrote on `leaf`, if it holds it: a warm start
     /// (engine.md §3.5), allowed only on natives that declare `history()`.
     pub fn previous(&self, leaf: Leaf) -> Option<Value> {
-        debug_assert!(self.graph.natives[&self.me].rule.history(), "{:?} called previous() without declaring history()", self.me);
-        self.graph.runtime.get(&leaf).filter(|s| s.producer == self.graph.natives[&self.me].rule.producer()).map(|s| s.value.clone())
+        let r = self.graph.rule(self.me);
+        debug_assert!(r.rule.history(), "{:?} called previous() without declaring history()", r.key);
+        self.graph.signal(leaf).filter(|s| s.producer == self.producer).map(|s| s.value)
     }
 
     /// An input's value, if the store set one; tracked.
     pub fn input<T: 'static>(&self, key: InputKey) -> Option<&T> {
-        self.inputs.borrow_mut().insert(key);
+        let mut inputs = self.inputs.borrow_mut();
+        if !inputs.contains(&key) {
+            inputs.push(key);
+        }
         self.graph.inputs.get(&key).and_then(|h| h.0.downcast_ref::<T>())
     }
 
@@ -353,7 +354,7 @@ impl Cx<'_> {
 
     /// What it handed the store at its last run.
     pub fn previous_extra<T: 'static>(&self) -> Option<&T> {
-        self.graph.natives[&self.me].extra.as_ref().and_then(|h| h.0.downcast_ref::<T>())
+        self.graph.rule(self.me).extra.as_ref().and_then(|h| h.0.downcast_ref::<T>())
     }
 
     /// Hand the store `extra` beside its claims.
@@ -374,20 +375,8 @@ impl Wiring for Cx<'_> {
     }
 
     fn transitive_deps(&self, leaf: Leaf) -> BTreeSet<Leaf> {
-        let mut out = BTreeSet::new();
-        let mut stack = vec![leaf];
-        let mut keys = self.keys.borrow_mut();
-        keys.push(crate::structure::Key::Wiring(leaf));
-        while let Some(l) = stack.pop() {
-            if let Some(n) = self.graph.nodes.get(&l) {
-                for &d in n.deps.iter().chain(&n.tracked) {
-                    if out.insert(d) {
-                        keys.push(crate::structure::Key::Wiring(d));
-                        stack.push(d);
-                    }
-                }
-            }
-        }
+        let out = self.graph.transitive_deps(leaf);
+        self.keys.borrow_mut().extend(out.iter().chain([&leaf]).map(|l| crate::structure::Key::Wiring(*l)));
         out
     }
 }
@@ -417,21 +406,14 @@ impl crate::reads::Reads for Cx<'_> {
         let v = self.read(leaf);
         // Another layout's placement as it targets, not as it is drawn
         // mid-glide: a layout reads where its neighbours are going.
-        if let Some(g) = &self.graph.glide
-            && self.graph.runtime.get(&leaf).is_some_and(|s| s.producer == ProducerId::LAYOUT)
-            && self.graph.owned.get(&leaf) != Some(&self.me)
-            && let Some(t) = g.targets.get(&leaf)
-        {
-            return Some(t.clone());
+        if self.graph.glide.is_some() && self.graph.find(leaf).is_none_or(|l| self.graph.leaf(l).owner != self.me) {
+            return self.target(leaf).or(v);
         }
         v
     }
     fn layout_base(&self, id: NodeId, path: crate::facet::LeafPath) -> Option<Value> {
         let leaf = Leaf { node: id, path };
-        match self.graph.runtime.get(&leaf) {
-            Some(s) if s.producer == ProducerId::LAYOUT => self.constant(leaf),
-            _ => self.read(leaf),
-        }
+        if self.graph.driven_by(leaf, ProducerId::LAYOUT) { self.constant(leaf) } else { self.read(leaf) }
     }
     fn layout_preview(&self) -> Option<&crate::layout::Preview> {
         self.input::<crate::layout::Preview>(InputKey::LayoutPreview)
@@ -509,23 +491,6 @@ impl Glide {
     }
 }
 
-/// The readers of a cell: of one leaf, or of each of a native's outputs (a
-/// reader of two outputs comes twice).
-enum Readers<'a> {
-    One(Option<crate::small_set::Iter<'a, CellId>>),
-    Many(Box<dyn Iterator<Item = CellId> + 'a>),
-}
-
-impl Iterator for Readers<'_> {
-    type Item = CellId;
-    fn next(&mut self) -> Option<CellId> {
-        match self {
-            Readers::One(it) => it.as_mut()?.next().copied().inspect(|_| crate::work::visit_map(crate::work::GRAPH_READERS, 1)),
-            Readers::Many(it) => it.next().inspect(|_| crate::work::visit_map(crate::work::GRAPH_READERS, 1)),
-        }
-    }
-}
-
 /// A leaf beneath every claim and binding: its authored constant, or its
 /// facet's default when the node lacks it.
 fn beneath(doc: Tree<'_>, leaf: Leaf) -> Option<Value> {
@@ -537,25 +502,6 @@ fn beneath(doc: Tree<'_>, leaf: Leaf) -> Option<Value> {
         Some(slot) => slot.constant().cloned(),
         None => leaf.path.facet.default_facet().get(leaf.path.field).and_then(|s| s.constant().cloned()),
     }
-}
-
-#[derive(Clone, Debug)]
-struct BoundNode {
-    /// Shared, so an evaluation borrows it for the price of a count.
-    expr: std::sync::Arc<Expr>,
-    /// Lazily compiled register bytecode (`plans/specs/formula-vm.md`).
-    compiled: crate::vm::EvalCache,
-    deps: SmallSet<Leaf>,
-    /// What each `@name` it reads resolved to when the graph was built.
-    ctx: BTreeMap<String, Leaf>,
-    /// Whether the expression holds a tracked read (`deref`).
-    tracks: bool,
-    /// What its tracked reads read at the last evaluation, beyond `deps`.
-    tracked: SmallSet<Leaf>,
-    /// Epoch at which this binding was last confirmed current (`EN-8a`).
-    verified_at: u64,
-    /// Explicitly queued to run (newly created, rechecked, or unblocked).
-    must_run: bool,
 }
 
 /// The failed bindings, by leaf, with why ([`Reactive::errors`]). Reads go
@@ -627,159 +573,6 @@ impl<'a> IntoIterator for &'a Errors {
 
 pub(crate) mod frame_trace;
 
-#[derive(Clone, Debug, Default)]
-pub struct Reactive {
-    pub(crate) frame_trace: Option<frame_trace::FrameTrace>,
-    nodes: Counted<BTreeMap<Leaf, BoundNode>, GRAPH_NODES>,
-    /// Any leaf -> the cells that read it.
-    dependents: Counted<BTreeMap<Leaf, SmallSet<CellId>>, GRAPH_DEPENDENTS>,
-    resolved: Counted<BTreeMap<Leaf, Value>, GRAPH_RESOLVED>,
-    /// Ephemeral previews owned strictly by an active user gesture (`EN-12`).
-    gesture_preview: BTreeMap<Leaf, Value>,
-    /// Ephemeral previews written by `resolve_clusters_live` (`EN-12`), kept
-    /// strictly separate from `gesture_preview` so live solves never masquerade
-    /// as a user gesture.
-    live_solve_preview: BTreeMap<Leaf, Value>,
-    /// The runtime layer (vision 10 §4): named signals published by
-    /// producers, read beneath bindings and above authored constants, never
-    /// serialised. Clips (`time.rs`) and the across/through network
-    /// (`Store::resolve_physics`) are two producers; a host system (a Bevy
-    /// simulation, a Model) is another. A leaf two producers ask for is
-    /// driven by the higher ranked (`rank`), whichever asked first; the
-    /// other's request waits (`waiting`) and is reported (`signal_errors`).
-    runtime: Counted<BTreeMap<Leaf, Signal>, GRAPH_RUNTIME>,
-    /// Requests on a leaf that a higher-ranked producer, or a binding,
-    /// holds: kept, so that the next is promoted the moment the holder lets
-    /// go (DS-10a: who drives a leaf doesn't depend on order).
-    waiting: BTreeMap<Leaf, BTreeMap<ProducerId, Value>>,
-    /// Which leaves each producer asks for, driving or waiting, for
-    /// whole-set republish.
-    held: Counted<BTreeMap<ProducerId, BTreeSet<Leaf>>, GRAPH_HELD>,
-    /// The leaves asked for by more than one producer, or bound and asked
-    /// for: a function of `runtime`, `waiting` and the bindings
-    /// (`conflict`).
-    signal_errors: BTreeMap<Leaf, String>,
-    changes: BTreeMap<Leaf, Value>,
-    /// Every leaf whose resolved value moved since `take_moved`. Unlike
-    /// `changes`, which the reconciler drains, this feeds the store's
-    /// geometry revisions (`geom::Revisions`), so the two consumers never
-    /// starve each other.
-    touched: BTreeSet<Leaf>,
-    /// Leaves a player waits on, and those of them changed since it last
-    /// looked (`watch`, `take_woken`).
-    watched: BTreeSet<Leaf>,
-    woken: BTreeSet<Leaf>,
-    watched_nodes: BTreeSet<NodeId>,
-    woken_nodes: BTreeSet<NodeId>,
-    /// Leaves reported as changed on request with no change of value
-    /// (`mark`): `Changes::marks`.
-    marked: BTreeSet<Leaf>,
-    /// Bindings that failed, by leaf, with why. A leaf in error keeps its
-    /// last good value for whoever draws it (`read`), but a binding that
-    /// reads it fails too, "depends on …, which failed" (reactivity.md
-    /// §4.1): nothing is computed from a failed input as if it were good.
-    /// A change to the set bumps its `revision`, so a host notices one
-    /// without walking it every frame.
-    pub errors: Errors,
-    /// Expressions evaluated since construction. Tests use it to check that
-    /// the schedule is glitch-free and the cutoff works.
-    pub evaluations: u64,
-    /// Monotonic epoch bumped on every external invalidation and evaluation
-    /// pass (`EN-8a`), used with per-leaf/input/key stamps and `verified_at`
-    /// to detect staleness on wake without a global `stale` set.
-    epoch: u64,
-    /// Epoch when a leaf's readable value or error last changed (kept only for
-    /// leaves referenced by `dependents`, `base_readers`, or `owned`).
-    leaf_changed_at: HashMap<Leaf, u64>,
-    /// Epoch when an `InputKey` was last updated.
-    input_changed_at: BTreeMap<InputKey, u64>,
-    /// Epoch when a `structure::Key` watched by `key_readers` was last touched.
-    key_changed_at: HashMap<crate::structure::Key, u64>,
-    /// The signals connections and anchors derive, maintained incrementally
-    /// by Stage 2 `DerivedBindingMakers` (EN-2c).
-    derived: Counted<BTreeMap<Leaf, std::sync::Arc<Expr>>, GRAPH_DERIVED>,
-    /// Theme token readers indexed by `@name`, woken only when `ThemeMaker`
-    /// reports that token name changed (EN-7).
-    token_readers_by: BTreeMap<String, BTreeSet<Leaf>>,
-    /// Recorded structural keys read while resolving a binding cell's `@name`
-    /// providers (`palette::provided`) and boundary type (`types::declared`),
-    /// with reverse index `cells_by_key` (EN-7; replaces `regraph`/`Rescope`).
-    cell_keys: std::collections::HashMap<Leaf, SmallSet<crate::structure::Key>>,
-    cells_by_key: std::collections::HashMap<crate::structure::Key, SmallSet<Leaf>>,
-    /// Bindings that failed on a tracked-read cycle or did not settle,
-    /// retried when an edge is removed (`self.edge_gone`).
-    blocked: BTreeSet<CellId>,
-    /// Resting cells (engine spec §4.1, `EN-8c`): the cells of owners no
-    /// demand reaches. When what they read changes they are not evaluated;
-    /// epoch stamps track staleness until they are needed again (`EN-8a`).
-    /// The store rests and wakes them a whole owner at a time (`rest`,
-    /// `wake_cells`); owner-level demand is closed over cross-owner reads, so a
-    /// needed cell never reads a resting one except through a tracked read
-    /// that wakes it (`need_what_reads_reach`). Empty while everything is
-    /// observed.
-    unneeded: Counted<BTreeSet<CellId>, GRAPH_UNNEEDED>,
-    /// Resting cells the store read from outside the graph (`read`, while
-    /// `recording`): the store pulls them (`need`), bringing them up to date
-    /// (§8.9). The host's reads are not recorded: what it draws of a hidden
-    /// composition may be stale.
-    escaped: Escaped,
-    /// While a pull runs: every cell it took out of `unneeded`, its tracked
-    /// reads' wakes included, to rest again after it (`pull`).
-    pulled: Option<BTreeSet<CellId>>,
-    /// Cells a tracked read or a new cell's read woke outside a pull, for
-    /// the store to rest or keep awake with their owner (`take_woke`).
-    woke: BTreeSet<CellId>,
-    /// Derived nodes a binding read that do not exist: a resting page's
-    /// repeat may not have made them yet (`take_missing`).
-    missing: BTreeSet<NodeId>,
-    /// The native cells, by key.
-    natives: Counted<BTreeMap<NativeKey, NativeCell>, GRAPH_NATIVES>,
-    /// The cluster natives whose last run found a constraint that does not
-    /// hold (`solve::Violated`, not empty): what `Store::cluster_problems`
-    /// visits, rather than every cluster (`EN-9`).
-    violated: BTreeSet<NativeKey>,
-    /// Each leaf a native may write, to its native: a read of it is a read
-    /// of that cell, for heights and priming.
-    owned: Counted<BTreeMap<Leaf, NativeKey>, GRAPH_OWNED>,
-    /// The leaves each native holds a claim on.
-    claims: Counted<BTreeMap<NativeKey, BTreeSet<Leaf>>, GRAPH_CLAIMS>,
-    /// Natives that read each leaf beneath their own claim.
-    base_readers: Counted<BTreeMap<Leaf, BTreeSet<NativeKey>>, GRAPH_BASE_READERS>,
-    /// Natives whose last run kept their claims and why (`Failure::KeepLast`).
-    pub native_problems: BTreeMap<NativeKey, String>,
-    /// Cells made since the last pass that the next one runs
-    /// (`set_natives` without `run`).
-    pending: BTreeSet<CellId>,
-    /// Whether an edge went outside a pass (a native dropped): the next
-    /// pass retries what is blocked on a cycle (R6).
-    edge_gone: bool,
-    /// Counts the times cells were made or remade: a binding made since a
-    /// native last ran may close a cycle through what it already read.
-    structure: u64,
-    /// Cells whose reactive dependency edges changed since `take_edge_changes`
-    /// (`EN-8b`, replacing `wired` and `reader_nodes`).
-    edge_changed_cells: BTreeSet<CellId>,
-    /// True after `rebuild` until `take_edge_changes` drains it.
-    edges_rebuilt: bool,
-    /// Query nodes whose output leaves gained or lost a reactive dependent
-    /// since `take_query_dep_changed` (`EN-8b`, replacing full `queries.prune`).
-    query_dep_changed: BTreeSet<NodeId>,
-    /// The inputs the store set (`set_input`).
-    inputs: BTreeMap<InputKey, Held>,
-    /// The natives that read each input.
-    input_readers: BTreeMap<InputKey, BTreeSet<NativeKey>>,
-    /// The natives that read each structural or wiring key at their last run
-    /// (engine.md §3.2).
-    key_readers: BTreeMap<crate::structure::Key, BTreeSet<NativeKey>>,
-    /// Repeat and cluster natives that ran since the store last took them.
-    ran: BTreeSet<NativeKey>,
-    /// Monotonic revision bumped whenever any `NativeKey::Component(_)` is
-    /// added, replaced, removed, or finishes running.
-    components_rev: u64,
-    /// Glides, while the host runs transitions (`None`: it does not).
-    pub(crate) glide: Option<Glide>,
-}
-
 /// The unneeded cells read from outside the graph since the store last
 /// took them, and how deep the store is in code whose reads it records.
 /// Behind a lock because `read` takes `&self` and the store is shared
@@ -803,25 +596,1779 @@ impl Clone for Escaped {
     }
 }
 
+/// No cell.
+const NONE: u32 = u32::MAX;
+
+/// A cell's reading of a leaf: the leaf's cell, and the reader's place in
+/// that leaf's list. `at` is `NONE` while the link would close a loop.
+#[derive(Clone, Copy, Debug)]
+struct In {
+    cell: u32,
+    at: u32,
+}
+
+/// The other end: who reads, and which of its inputs this is.
+#[derive(Clone, Copy, Debug)]
+struct Out {
+    cell: u32,
+    slot: u32,
+}
+
+/// Which of a cell's lists a link is in: what it reads as any reader does,
+/// or what a rule reads beneath its own claim, which orders nothing.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lane {
+    Above,
+    Beneath,
+}
+
+const QUEUED: u32 = 1;
+/// No demand reaches it (engine spec §4.1): marked when what it reads
+/// changes, not run.
+const ASLEEP: u32 = 1 << 1;
+/// Asleep, and something it reads directly has changed.
+const CHANGED: u32 = 1 << 2;
+/// Asleep, and something further up may have changed what it reads.
+const MAYBE: u32 = 1 << 3;
+/// Failed on a loop, and tried again when a link goes.
+const BLOCKED: u32 = 1 << 4;
+/// Put off once in this pass, until what waited had run.
+const LATER: u32 = 1 << 5;
+/// A rule that runs whether or not anything needs it.
+const ROOTED: u32 = 1 << 6;
+/// The leaf's owner asks for it, holding it or waiting.
+const CLAIMED: u32 = 1 << 7;
+/// The leaf is in `errors`.
+const FAILED: u32 = 1 << 8;
+/// The leaf is in a preview.
+const PREVIEWED: u32 = 1 << 9;
+/// The leaf is in `changed` already, or in `moved`.
+const IN_CHANGED: u32 = 1 << 10;
+const IN_MOVED: u32 = 1 << 11;
+
+/// Past this many runs in one pass a cell has not settled.
+const RUNS: u16 = 100;
+
+/// A number read and written while a rule runs with the graph borrowed.
+#[derive(Debug, Default)]
+struct Stamp(std::sync::atomic::AtomicU32);
+
+impl Stamp {
+    fn get(&self) -> u32 {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    fn set(&self, v: u32) {
+        self.0.store(v, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+impl Clone for Stamp {
+    fn clone(&self) -> Self {
+        Stamp(std::sync::atomic::AtomicU32::new(self.get()))
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Cell {
+    flags: u32,
+    /// More than the height of every cell it reads.
+    height: u32,
+    /// When it last ran, by `clock`.
+    ran: u32,
+    /// How often it ran in pass `pass`.
+    pass: u32,
+    runs: u16,
+    /// Marks a walk has been here (`reaches`).
+    walk: u32,
+    body: Body,
+}
+
+#[derive(Clone, Debug)]
+enum Body {
+    Free,
+    Leaf(Box<LeafCell>),
+    Rule(Box<RuleCell>),
+}
+
+/// A leaf something binds, drives, previews or reads.
+#[derive(Clone, Debug)]
+struct LeafCell {
+    leaf: Leaf,
+    /// The formula's last good value, or the claim that holds the leaf.
+    value: Option<Value>,
+    /// Whose claim `value` is.
+    by: Option<ProducerId>,
+    formula: Option<Box<Formula>>,
+    /// Requests a formula or a higher-ranked producer holds off, by producer.
+    waiting: Vec<(ProducerId, Value)>,
+    /// What the document stores, once read; forgotten when it is written.
+    stored: Option<Option<Value>>,
+    /// The rule that may write it.
+    owner: u32,
+    readers: Vec<Out>,
+    beneath: Vec<Out>,
+    /// How many formulas name it, though a loop may keep them from the lists.
+    named: u32,
+    /// When what a reader sees last changed, by `clock`.
+    moved: u32,
+    /// The run of a rule that last read it, above and beneath.
+    seen: [Stamp; 2],
+}
+
+#[derive(Clone, Debug)]
+struct Formula {
+    /// Shared, so an evaluation borrows it for the price of a count.
+    expr: std::sync::Arc<Expr>,
+    /// Lazily compiled register bytecode (`plans/specs/formula-vm.md`).
+    compiled: crate::vm::EvalCache,
+    /// What each `@name` it reads resolved to when it was made.
+    ctx: BTreeMap<String, Leaf>,
+    /// Whether it finds some of its reads by running (`deref`).
+    tracks: bool,
+    /// How many of `inputs` its text names; the rest are tracked.
+    fixed: usize,
+    inputs: Vec<In>,
+}
+
+#[derive(Clone, Debug)]
+struct RuleCell {
+    key: NativeKey,
+    rule: std::sync::Arc<dyn Native>,
+    /// Its outputs' cells, in their order.
+    outs: Vec<u32>,
+    reads: Vec<In>,
+    base: Vec<In>,
+    /// How many times it has run.
+    runs: u64,
+    /// Whether its last run failed with `Failure::Error`.
+    errored: bool,
+    inputs: Vec<InputKey>,
+    /// What it handed the store at its last run (`Cx::set_extra`).
+    extra: Option<Held>,
+    /// The structural and wiring keys it read at its last run, sorted.
+    keys: Vec<crate::structure::Key>,
+}
+
+impl Cell {
+    fn new(body: Body) -> Cell {
+        Cell { flags: 0, height: 0, ran: 0, pass: 0, runs: 0, walk: 0, body }
+    }
+    fn is(&self, flag: u32) -> bool {
+        self.flags & flag != 0
+    }
+}
+
+/// Node ids are counters: spread them, no more.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Spread(u64);
+
+impl std::hash::Hasher for Spread {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.write_u64(u64::from(*b));
+        }
+    }
+    fn write_u64(&mut self, v: u64) {
+        let x = (self.0.rotate_left(5) ^ v).wrapping_mul(0x517c_c1b7_2722_0a95);
+        self.0 = x ^ (x >> 32);
+    }
+}
+
+type ByNode = HashMap<NodeId, Vec<(crate::facet::LeafPath, u32)>, std::hash::BuildHasherDefault<Spread>>;
+
+#[derive(Clone, Debug, Default)]
+pub struct Reactive {
+    pub(crate) frame_trace: Option<frame_trace::FrameTrace>,
+    cells: Vec<Cell>,
+    free: Vec<u32>,
+    /// Names, for the edges of the system: a link never goes through here.
+    by_node: ByNode,
+    rules: BTreeMap<NativeKey, u32>,
+    /// The cells to run, by height. An entry whose cell is not queued, or
+    /// not at that height any more, is passed over.
+    buckets: Vec<Vec<u32>>,
+    queued: usize,
+    lowest: usize,
+    highest: usize,
+    /// Scratch for `relevel`.
+    fix: Vec<Vec<u32>>,
+    fixing: usize,
+    asleep: usize,
+    clock: u32,
+    pass: u32,
+    walk: u32,
+    /// Put off until the rest of the pass has run (`LATER`).
+    later: Vec<u32>,
+    blocked: Vec<u32>,
+    /// Whether a link went since the blocked cells were last tried.
+    edge_gone: bool,
+    /// Previews an active user gesture owns (`EN-12`).
+    gesture_preview: BTreeMap<Leaf, Value>,
+    /// Previews `resolve_clusters_live` writes (`EN-12`), kept apart so a live
+    /// solve never passes for a user's gesture.
+    live_solve_preview: BTreeMap<Leaf, Value>,
+    /// The leaves each producer asks for, driving or waiting.
+    held: BTreeMap<ProducerId, BTreeSet<Leaf>>,
+    /// The leaves asked for by more than one producer, or bound and asked for
+    /// (`conflict`).
+    signal_errors: BTreeMap<Leaf, String>,
+    /// Leaves whose resolved value moved since `take_changed`, and since
+    /// `take_moved`, which feeds the store's geometry revisions: two readers
+    /// that never starve each other.
+    changed: Vec<(Leaf, u32)>,
+    moved: Vec<(Leaf, u32)>,
+    /// Leaves a player waits on, and those of them changed since it last
+    /// looked (`watch_leaf`, `take_woken`).
+    watched: std::collections::HashSet<Leaf>,
+    woken: BTreeSet<Leaf>,
+    watched_nodes: BTreeSet<NodeId>,
+    woken_nodes: BTreeSet<NodeId>,
+    /// Leaves reported as changed on request with no change of value
+    /// (`mark`): `Changes::marks`.
+    marked: BTreeSet<Leaf>,
+    /// Bindings that failed, by leaf, with why. A leaf in error keeps its
+    /// last good value for whoever draws it (`read`), but a binding that
+    /// reads it fails too, "depends on …, which failed" (reactivity.md
+    /// §4.1): nothing is computed from a failed input as if it were good.
+    pub errors: Errors,
+    /// Expressions evaluated since construction. Tests use it to check that
+    /// the schedule is glitch-free and the cutoff works.
+    pub evaluations: u64,
+    /// The signals connections and anchors derive, maintained incrementally
+    /// by Stage 2 `DerivedBindingMakers` (EN-2c).
+    derived: BTreeMap<Leaf, std::sync::Arc<Expr>>,
+    /// Theme token readers indexed by `@name`, woken only when `ThemeMaker`
+    /// reports that token name changed (EN-7).
+    token_readers_by: BTreeMap<String, BTreeSet<Leaf>>,
+    /// The structural keys read while resolving a binding's `@name` providers
+    /// (`palette::provided`) and boundary type (`types::declared`), and back
+    /// (EN-7).
+    cell_keys: HashMap<Leaf, SmallSet<crate::structure::Key>>,
+    cells_by_key: HashMap<crate::structure::Key, SmallSet<Leaf>>,
+    /// Resting cells the store read from outside the graph (`read`, while
+    /// `recording`): the store pulls them (`need`). The host's reads are not
+    /// recorded: what it draws of a hidden composition may be stale.
+    escaped: Escaped,
+    /// While a pull runs: every cell it woke, to rest again after it.
+    pulled: Option<Vec<u32>>,
+    /// Cells a read woke outside a pull, for the store to rest or keep awake
+    /// with their owner (`take_woke`).
+    woke: Vec<u32>,
+    /// Derived nodes a binding read that do not exist: a resting page's
+    /// repeat may not have made them yet (`take_missing`).
+    missing: BTreeSet<NodeId>,
+    /// The cluster natives whose last run found a constraint that does not
+    /// hold (`solve::Violated`, not empty): what `Store::cluster_problems`
+    /// visits, rather than every cluster (`EN-9`).
+    violated: BTreeSet<NativeKey>,
+    /// Natives whose last run kept their claims and why (`Failure::KeepLast`).
+    pub native_problems: BTreeMap<NativeKey, String>,
+    /// Cells whose links changed since `take_edge_changes`, for demand.
+    edge_changed: BTreeSet<CellId>,
+    /// True after `rebuild` until `take_edge_changes` drains it.
+    edges_rebuilt: bool,
+    /// Query nodes whose output leaves gained or lost a reader since
+    /// `take_query_dep_changed` (`EN-8b`).
+    query_dep_changed: BTreeSet<NodeId>,
+    /// The inputs the store set (`set_input`), and who reads each.
+    inputs: BTreeMap<InputKey, Held>,
+    input_readers: BTreeMap<InputKey, BTreeSet<NativeKey>>,
+    /// The natives that read each structural or wiring key at their last run
+    /// (engine.md §3.2).
+    key_readers: BTreeMap<crate::structure::Key, BTreeSet<NativeKey>>,
+    /// Repeat and cluster natives that ran since the store last took them.
+    ran: BTreeSet<NativeKey>,
+    /// Bumped whenever a `NativeKey::Component(_)` is made, dropped or run.
+    components_rev: u64,
+    /// Glides, while the host runs transitions (`None`: it does not).
+    pub(crate) glide: Option<Glide>,
+}
+
+/// What the document stores for a leaf nothing binds, drives or previews.
+fn stored(doc: Tree<'_>, leaf: Leaf) -> Option<Value> {
+    // A node that went has no stored value: a tombstone's facets are kept
+    // for undo, and a copy removed outright has none (handoff §4.6).
+    doc.live(leaf.node)?;
+    let base = doc.leaf(leaf.node, leaf.path)?;
+    match doc.solve_leaf(leaf) {
+        Some(s) => s.constant().cloned(),
+        None => base.constant().cloned(),
+    }
+}
+
+/// The binding `leaf` should have.
+fn wanted(derived: &BTreeMap<Leaf, std::sync::Arc<Expr>>, doc: Tree<'_>, leaf: Leaf) -> Option<std::sync::Arc<Expr>> {
+    derived.get(&leaf).cloned().or_else(|| doc.is_live(leaf.node).then(|| doc.leaf(leaf.node, leaf.path).and_then(Slot::shared_expr).cloned()).flatten())
+}
+
+// Cells, links and heights.
+impl Reactive {
+    fn find(&self, leaf: Leaf) -> Option<u32> {
+        self.by_node.get(&leaf.node)?.iter().find(|(p, _)| *p == leaf.path).map(|(_, i)| *i)
+    }
+
+    /// The cell of `leaf`, made if it has none.
+    fn cell(&mut self, leaf: Leaf) -> u32 {
+        if let Some(i) = self.find(leaf) {
+            return i;
+        }
+        let i = self.add(Body::Leaf(Box::new(LeafCell {
+            leaf,
+            value: None,
+            by: None,
+            formula: None,
+            waiting: Vec::new(),
+            stored: None,
+            owner: NONE,
+            readers: Vec::new(),
+            beneath: Vec::new(),
+            named: 0,
+            moved: 0,
+            seen: Default::default(),
+        })));
+        self.by_node.entry(leaf.node).or_default().push((leaf.path, i));
+        i
+    }
+
+    fn add(&mut self, body: Body) -> u32 {
+        match self.free.pop() {
+            Some(i) => {
+                self.cells[i as usize] = Cell::new(body);
+                i
+            }
+            None => {
+                self.cells.push(Cell::new(body));
+                self.cells.len() as u32 - 1
+            }
+        }
+    }
+
+    fn leaf(&self, i: u32) -> &LeafCell {
+        match &self.cells[i as usize].body {
+            Body::Leaf(l) => l,
+            _ => unreachable!("cell {i} is not a leaf"),
+        }
+    }
+
+    fn leaf_mut(&mut self, i: u32) -> &mut LeafCell {
+        match &mut self.cells[i as usize].body {
+            Body::Leaf(l) => l,
+            _ => unreachable!("cell {i} is not a leaf"),
+        }
+    }
+
+    fn rule(&self, i: u32) -> &RuleCell {
+        match &self.cells[i as usize].body {
+            Body::Rule(r) => r,
+            _ => unreachable!("cell {i} is not a rule"),
+        }
+    }
+
+    fn rule_mut(&mut self, i: u32) -> &mut RuleCell {
+        match &mut self.cells[i as usize].body {
+            Body::Rule(r) => r,
+            _ => unreachable!("cell {i} is not a rule"),
+        }
+    }
+
+    fn is(&self, i: u32, flag: u32) -> bool {
+        self.cells[i as usize].flags & flag != 0
+    }
+
+    fn flag(&mut self, i: u32, flag: u32, on: bool) {
+        let f = &mut self.cells[i as usize].flags;
+        if on { *f |= flag } else { *f &= !flag }
+    }
+
+    fn height(&self, i: u32) -> u32 {
+        self.cells[i as usize].height
+    }
+
+    /// The number of a cell the rest of the crate names.
+    fn number(&self, c: CellId) -> Option<u32> {
+        match c {
+            CellId::Leaf(l) => self.find(l).filter(|i| self.leaf(*i).formula.is_some()),
+            CellId::Native(k) => self.rules.get(&k).copied(),
+        }
+    }
+
+    fn name(&self, i: u32) -> CellId {
+        match &self.cells[i as usize].body {
+            Body::Leaf(l) => CellId::Leaf(l.leaf),
+            Body::Rule(r) => CellId::Native(r.key),
+            Body::Free => unreachable!("cell {i} is free"),
+        }
+    }
+
+    /// Every cell that runs: the formulas, then the rules, in no order.
+    fn runners(&self) -> impl Iterator<Item = u32> + '_ {
+        self.cells.iter().enumerate().filter(|(_, c)| matches!(&c.body, Body::Leaf(l) if l.formula.is_some()) || matches!(c.body, Body::Rule(_))).map(|(i, _)| {
+            crate::work::visit_map(crate::work::GRAPH_NODES, 1);
+            i as u32
+        })
+    }
+
+    /// Who computes leaf cell `l`: its formula, or the rule that claims it. A
+    /// rule writes a leaf only while it claims it: one it may write but does
+    /// not (a fixed width a layout does not publish) reads as what is
+    /// beneath, and is no link to it.
+    fn runner(&self, l: u32) -> u32 {
+        let c = &self.cells[l as usize];
+        match &c.body {
+            Body::Leaf(x) if x.formula.is_some() => l,
+            Body::Leaf(x) if c.is(CLAIMED) => x.owner,
+            _ => NONE,
+        }
+    }
+
+    fn inputs(&self, c: u32) -> &[In] {
+        match &self.cells[c as usize].body {
+            Body::Leaf(l) => l.formula.as_ref().map_or(&[], |f| &f.inputs),
+            Body::Rule(r) => &r.reads,
+            Body::Free => &[],
+        }
+    }
+
+    fn lane(&mut self, c: u32, lane: Lane) -> &mut Vec<In> {
+        match (&mut self.cells[c as usize].body, lane) {
+            (Body::Leaf(l), _) => &mut l.formula.as_mut().expect("a formula reads").inputs,
+            (Body::Rule(r), Lane::Above) => &mut r.reads,
+            (Body::Rule(r), Lane::Beneath) => &mut r.base,
+            (Body::Free, _) => unreachable!("cell {c} is free"),
+        }
+    }
+
+    fn readers(&mut self, l: u32, lane: Lane) -> &mut Vec<Out> {
+        let l = self.leaf_mut(l);
+        match lane {
+            Lane::Above => &mut l.readers,
+            Lane::Beneath => &mut l.beneath,
+        }
+    }
+
+    /// Have `c` read `l`. The heights are the caller's to put right.
+    fn link(&mut self, c: u32, l: u32, lane: Lane) {
+        let slot = self.lane(c, lane).len() as u32;
+        self.lane(c, lane).push(In { cell: l, at: NONE });
+        self.attach(c, slot, lane);
+    }
+
+    /// Put input `slot` of `c` in its leaf's list.
+    fn attach(&mut self, c: u32, slot: u32, lane: Lane) {
+        let l = self.lane(c, lane)[slot as usize].cell;
+        let readers = self.readers(l, lane);
+        let at = readers.len() as u32;
+        readers.push(Out { cell: c, slot });
+        self.lane(c, lane)[slot as usize].at = at;
+        if lane == Lane::Above {
+            self.note_link(l, c);
+        }
+    }
+
+    /// Take input `slot` of `c` out of its leaf's list, keeping its place.
+    fn detach(&mut self, c: u32, slot: u32, lane: Lane) -> u32 {
+        let In { cell: l, at } = self.lane(c, lane)[slot as usize];
+        if at != NONE {
+            self.lane(c, lane)[slot as usize].at = NONE;
+            let readers = self.readers(l, lane);
+            readers.swap_remove(at as usize);
+            if let Some(&o) = readers.get(at as usize) {
+                self.lane(o.cell, lane)[o.slot as usize].at = at;
+            }
+            if lane == Lane::Above {
+                self.note_link(l, c);
+            }
+        }
+        l
+    }
+
+    /// Have `c` no longer read its input `slot`; the last takes its place.
+    fn unlink(&mut self, c: u32, slot: u32, lane: Lane) {
+        let l = self.detach(c, slot, lane);
+        let list = self.lane(c, lane);
+        list.swap_remove(slot as usize);
+        if let Some(&m) = list.get(slot as usize)
+            && m.at != NONE
+        {
+            self.readers(m.cell, lane)[m.at as usize].slot = slot;
+        }
+        self.release(l);
+    }
+
+    fn note_link(&mut self, l: u32, c: u32) {
+        self.edge_changed.insert(self.name(c));
+        let leaf = self.leaf(l).leaf;
+        if leaf.path.facet == FacetKind::Query {
+            self.query_dep_changed.insert(leaf.node);
+        }
+    }
+
+    /// Drop leaf cell `l` if nothing is left that needs it.
+    fn release(&mut self, l: u32) {
+        let c = &self.cells[l as usize];
+        let Body::Leaf(x) = &c.body else { return };
+        if x.formula.is_some() || x.by.is_some() || !x.waiting.is_empty() || x.owner != NONE || x.named > 0 || !x.readers.is_empty() || !x.beneath.is_empty() || c.is(PREVIEWED | FAILED) {
+            return;
+        }
+        let leaf = x.leaf;
+        if let Some(on) = self.by_node.get_mut(&leaf.node) {
+            on.retain(|(_, i)| *i != l);
+            if on.is_empty() {
+                self.by_node.remove(&leaf.node);
+            }
+        }
+        self.cells[l as usize] = Cell::new(Body::Free);
+        self.free.push(l);
+    }
+
+    /// One more than the highest cell `c` reads.
+    fn wants(&self, c: u32) -> u32 {
+        self.inputs(c).iter().filter(|i| i.at != NONE).map(|i| self.runner(i.cell)).filter(|r| *r != NONE && *r != c).map(|r| self.height(r) + 1).max().unwrap_or(0)
+    }
+
+    /// The cells that read what `c` computes, one entry for each reading.
+    fn downstream(&self, c: u32, out: &mut Vec<u32>) {
+        let mut take = |l: &LeafCell| out.extend(l.readers.iter().map(|o| o.cell).filter(|r| *r != c));
+        match &self.cells[c as usize].body {
+            Body::Leaf(l) => take(l),
+            Body::Rule(r) => {
+                for &o in &r.outs {
+                    if self.runner(o) == c {
+                        take(self.leaf(o));
+                    }
+                }
+            }
+            Body::Free => {}
+        }
+    }
+
+    /// Put `c` where its inputs have it, up or down, and then what reads it,
+    /// lowest first.
+    fn relevel(&mut self, c: u32) {
+        if self.wants(c) == self.height(c) {
+            return;
+        }
+        let mut lo = self.height(c) as usize;
+        self.fix_at(lo, c);
+        let mut down = Vec::new();
+        while self.fixing > 0 {
+            let Some(x) = self.fix[lo].pop() else {
+                lo += 1;
+                continue;
+            };
+            self.fixing -= 1;
+            let want = self.wants(x);
+            if self.height(x) == want {
+                continue;
+            }
+            self.cells[x as usize].height = want;
+            if self.is(x, QUEUED) {
+                self.bucket(x);
+            }
+            down.clear();
+            self.downstream(x, &mut down);
+            for &r in &down {
+                let at = self.height(r).max(want + 1) as usize;
+                self.fix_at(at, r);
+                lo = lo.min(at);
+            }
+        }
+    }
+
+    fn fix_at(&mut self, h: usize, c: u32) {
+        if self.fix.len() <= h {
+            self.fix.resize_with(h + 1, Vec::new);
+        }
+        self.fix[h].push(c);
+        self.fixing += 1;
+    }
+
+    /// Whether `to` reads what `from` computes, directly or through others.
+    /// Only cells no higher than `to` can lie between.
+    fn reaches(&mut self, from: u32, to: u32) -> bool {
+        let top = self.height(to);
+        self.walk += 1;
+        let walk = self.walk;
+        let mut stack = vec![from];
+        while let Some(c) = stack.pop() {
+            if c == to {
+                return true;
+            }
+            let x = &mut self.cells[c as usize];
+            if x.walk == walk || x.height > top {
+                continue;
+            }
+            x.walk = walk;
+            self.downstream(c, &mut stack);
+        }
+        false
+    }
+
+    /// Whether having `c` read `l` would have it read itself.
+    fn closes(&mut self, c: u32, l: u32) -> bool {
+        let r = self.runner(l);
+        if r == NONE {
+            return false;
+        }
+        if r == c {
+            return matches!(self.cells[c as usize].body, Body::Leaf(_));
+        }
+        self.height(r) >= self.height(c) && self.reaches(c, r)
+    }
+
+    /// Cut a link found by running on the way from `from` to `to`, and have
+    /// its reader run again, to find the loop itself. False if the way is all
+    /// links the document fixes.
+    fn cut(&mut self, from: u32, to: u32) -> bool {
+        let mut came: HashMap<u32, (u32, u32)> = HashMap::new();
+        let mut stack = vec![from];
+        while let Some(c) = stack.pop() {
+            if c == to {
+                break;
+            }
+            let outs: Vec<Out> = match &self.cells[c as usize].body {
+                Body::Leaf(l) => l.readers.clone(),
+                Body::Rule(r) => r.outs.iter().filter(|o| self.runner(**o) == c).flat_map(|o| self.leaf(*o).readers.iter().copied()).collect(),
+                Body::Free => Vec::new(),
+            };
+            for o in outs {
+                if o.cell != from && o.cell != c && !came.contains_key(&o.cell) {
+                    came.insert(o.cell, (c, o.slot));
+                    stack.push(o.cell);
+                }
+            }
+        }
+        let mut c = to;
+        while let Some(&(up, slot)) = came.get(&c) {
+            let found = match &self.cells[c as usize].body {
+                Body::Leaf(l) => l.formula.as_ref().is_some_and(|f| slot as usize >= f.fixed),
+                _ => true,
+            };
+            if found {
+                self.unlink(c, slot, Lane::Above);
+                self.note_edge_gone();
+                self.relevel(c);
+                self.poke(c);
+                return true;
+            }
+            c = up;
+        }
+        false
+    }
+
+    /// Have `c` read its fixed input `slot`, cutting links found by running
+    /// if they would make it a loop. False if it is a loop regardless.
+    fn attach_fixed(&mut self, c: u32, slot: u32) -> bool {
+        let l = self.inputs(c)[slot as usize].cell;
+        while self.closes(c, l) {
+            let r = self.runner(l);
+            if r == c || !self.cut(c, r) {
+                return false;
+            }
+        }
+        self.attach(c, slot, Lane::Above);
+        self.relevel(c);
+        true
+    }
+
+    /// Someone else computes leaf cell `l` now: put its readers above them.
+    fn rewired(&mut self, l: u32) {
+        let r = self.runner(l);
+        let readers = self.leaf(l).readers.clone();
+        for o in readers {
+            // An earlier one may have cut this.
+            if self.leaf(l).readers.iter().all(|x| x.cell != o.cell) || o.cell == r {
+                continue;
+            }
+            while r != NONE && self.height(r) >= self.height(o.cell) && self.reaches(o.cell, r) {
+                if !self.cut(o.cell, r) {
+                    let slot = self.inputs(o.cell).iter().position(|i| i.cell == l).expect("reads it") as u32;
+                    self.detach(o.cell, slot, Lane::Above);
+                    self.poke(o.cell);
+                    break;
+                }
+            }
+            self.relevel(o.cell);
+        }
+    }
+
+    /// Give every cell its height at once, for a graph just built, cutting
+    /// what makes a loop.
+    fn level_all(&mut self) {
+        let mut left: HashMap<u32, u32> = HashMap::new();
+        let mut ready: Vec<u32> = Vec::new();
+        let ups = |g: &Self, c: u32| g.inputs(c).iter().filter(|i| i.at != NONE).map(|i| g.runner(i.cell)).filter(|r| *r != NONE && *r != c).count() as u32;
+        let all: Vec<u32> = self.runners().collect();
+        for &c in &all {
+            match ups(self, c) {
+                0 => ready.push(c),
+                n => {
+                    left.insert(c, n);
+                }
+            }
+        }
+        let mut down = Vec::new();
+        loop {
+            while let Some(c) = ready.pop() {
+                self.cells[c as usize].height = self.wants(c);
+                down.clear();
+                self.downstream(c, &mut down);
+                for r in &down {
+                    if let Some(n) = left.get_mut(r) {
+                        *n -= 1;
+                        if *n == 0 {
+                            left.remove(r);
+                            ready.push(*r);
+                        }
+                    }
+                }
+            }
+            // What is left is on a loop or behind one. A link found by running
+            // goes first, then the document's.
+            let mut on: Vec<(bool, CellId, u32)> = left.keys().map(|c| (matches!(self.cells[*c as usize].body, Body::Leaf(_)), self.name(*c), *c)).collect();
+            on.sort_unstable();
+            let Some(&(_, _, c)) = on.first() else { break };
+            let slot = self.inputs(c).iter().position(|i| i.at != NONE && left.contains_key(&self.runner(i.cell))).expect("something holds it") as u32;
+            let fixed = matches!(&self.cells[c as usize].body, Body::Leaf(l) if (slot as usize) < l.formula.as_ref().map_or(0, |f| f.fixed));
+            if fixed {
+                self.detach(c, slot, Lane::Above);
+            } else {
+                self.unlink(c, slot, Lane::Above);
+            }
+            match ups(self, c) {
+                0 => {
+                    left.remove(&c);
+                    ready.push(c);
+                }
+                n => {
+                    left.insert(c, n);
+                }
+            }
+        }
+    }
+}
+
+// The queue, sleep and the pass.
+impl Reactive {
+    fn bucket(&mut self, c: u32) {
+        let h = self.height(c) as usize;
+        if self.buckets.len() <= h {
+            self.buckets.resize_with(h + 1, Vec::new);
+        }
+        self.buckets[h].push(c);
+        self.lowest = self.lowest.min(h);
+        self.highest = self.highest.max(h);
+    }
+
+    fn queue(&mut self, c: u32) {
+        if !self.is(c, QUEUED) {
+            self.flag(c, QUEUED, true);
+            self.queued += 1;
+            self.bucket(c);
+        }
+    }
+
+    fn unqueue(&mut self, c: u32) {
+        if self.is(c, QUEUED) {
+            self.flag(c, QUEUED, false);
+            self.queued -= 1;
+        }
+    }
+
+    /// Something `c` reads changed: run it in the next pass, or if it sleeps
+    /// note that it must run when it wakes.
+    fn poke(&mut self, c: u32) {
+        let f = self.cells[c as usize].flags;
+        if f & ASLEEP == 0 {
+            self.queue(c);
+        } else if f & CHANGED == 0 {
+            self.flag(c, CHANGED, true);
+            if f & MAYBE == 0 {
+                self.spread(c);
+            }
+        }
+    }
+
+    /// Mark the sleeping cells beyond `c`. Each is marked once, however long
+    /// a drag goes on.
+    fn spread(&mut self, c: u32) {
+        let mut stack = Vec::new();
+        self.downstream(c, &mut stack);
+        while let Some(r) = stack.pop() {
+            if self.is(r, ASLEEP) && !self.is(r, CHANGED | MAYBE) {
+                self.flag(r, MAYBE, true);
+                self.downstream(r, &mut stack);
+            }
+        }
+    }
+
+    /// What leaf cell `l` reads as has changed: poke its readers.
+    fn touch(&mut self, l: u32, but: u32) {
+        self.clock += 1;
+        let clock = self.clock;
+        self.leaf_mut(l).moved = clock;
+        let n = self.leaf(l).readers.len();
+        crate::work::visit_map(crate::work::GRAPH_READERS, n);
+        for i in 0..n {
+            let r = self.leaf(l).readers[i].cell;
+            if r != but {
+                self.poke(r);
+            }
+        }
+    }
+
+    /// Record that a link went: every blocked cell is tried again.
+    fn note_edge_gone(&mut self) {
+        self.edge_gone = true;
+        for c in self.blocked.clone() {
+            if self.is(c, ASLEEP) {
+                self.poke(c);
+            }
+        }
+    }
+
+    fn block(&mut self, c: u32) {
+        if !self.is(c, BLOCKED) {
+            self.flag(c, BLOCKED, true);
+            self.blocked.push(c);
+        }
+    }
+
+    fn unblock(&mut self, c: u32) {
+        if self.is(c, BLOCKED) {
+            self.flag(c, BLOCKED, false);
+            self.blocked.retain(|b| *b != c);
+        }
+    }
+
+    fn sleep(&mut self, c: u32) {
+        if self.is(c, ASLEEP | ROOTED) {
+            return;
+        }
+        self.flag(c, ASLEEP, true);
+        self.asleep += 1;
+        if self.is(c, QUEUED) {
+            self.unqueue(c);
+            self.poke(c);
+        } else if self.behind_above(c) {
+            self.flag(c, MAYBE, true);
+            self.spread(c);
+        }
+    }
+
+    /// Whether something `c` reads sleeps and may be out of date.
+    fn behind_above(&self, c: u32) -> bool {
+        self.asleep > 0 && self.inputs(c).iter().filter(|i| i.at != NONE).map(|i| self.runner(i.cell)).any(|r| r != NONE && r != c && self.is(r, ASLEEP) && self.is(r, CHANGED | MAYBE))
+    }
+
+    /// End `c`'s sleep. Whether something beyond it may have changed it.
+    fn rouse(&mut self, c: u32) -> bool {
+        let f = self.cells[c as usize].flags;
+        debug_assert!(f & ASLEEP != 0);
+        self.flag(c, ASLEEP | CHANGED | MAYBE, false);
+        self.asleep -= 1;
+        if f & CHANGED != 0 {
+            self.queue(c);
+        }
+        f & MAYBE != 0
+    }
+
+    /// Wake `from` and every sleeping cell they read, directly or through
+    /// others. Whether any must run.
+    fn rouse_with(&mut self, from: impl IntoIterator<Item = u32>) -> bool {
+        let before = self.queued;
+        let mut stack: Vec<u32> = from.into_iter().collect();
+        while let Some(c) = stack.pop() {
+            if !self.is(c, ASLEEP) {
+                continue;
+            }
+            self.rouse(c);
+            self.pulled.as_mut().unwrap_or(&mut self.woke).push(c);
+            stack.extend(self.inputs(c).iter().filter(|i| i.at != NONE).map(|i| self.runner(i.cell)).filter(|r| *r != NONE));
+        }
+        self.queued > before
+    }
+
+    /// Wake what `c` reads that sleeps: whether any of it must run first.
+    fn rouse_inputs(&mut self, c: u32) -> bool {
+        if self.asleep == 0 {
+            return false;
+        }
+        let asleep: Vec<u32> = self.inputs(c).iter().map(|i| self.runner(i.cell)).filter(|r| *r != NONE && self.is(*r, ASLEEP)).collect();
+        !asleep.is_empty() && self.rouse_with(asleep)
+    }
+
+    fn next(&mut self) -> Option<u32> {
+        while self.queued > 0 && self.lowest < self.buckets.len() {
+            let h = self.lowest;
+            let Some(c) = self.buckets[h].pop() else {
+                self.lowest += 1;
+                continue;
+            };
+            if self.is(c, QUEUED) && self.height(c) as usize == h {
+                self.unqueue(c);
+                return Some(c);
+            }
+        }
+        for b in self.buckets.iter_mut().take(self.highest + 1).skip(self.lowest) {
+            b.clear();
+        }
+        self.lowest = usize::MAX;
+        self.highest = 0;
+        None
+    }
+
+    /// Whether a cell lower than `c` waits: what `c` read may yet change.
+    fn waits_below(&self, c: u32) -> bool {
+        let top = (self.height(c) as usize).min(self.buckets.len());
+        (self.lowest..top).any(|h| self.buckets[h].iter().any(|&x| self.is(x, QUEUED) && self.height(x) as usize == h))
+    }
+
+    /// Run what is queued, lowest first. A cell runs only if something it
+    /// reads changed, and what reads it only if its own value or error did.
+    fn run(&mut self, doc: Tree<'_>) {
+        if self.queued == 0 && !(self.edge_gone && !self.blocked.is_empty()) {
+            self.edge_gone = false;
+            return;
+        }
+        self.pass += 1;
+        let mut put_off: Vec<u32> = Vec::new();
+        // How many were blocked before the last retry: retries go on while
+        // one frees something.
+        let mut last: Option<usize> = None;
+        loop {
+            while let Some(c) = self.next() {
+                let pass = self.pass;
+                let x = &mut self.cells[c as usize];
+                if x.pass != pass {
+                    x.pass = pass;
+                    x.runs = 0;
+                }
+                x.runs += 1;
+                let settled = x.runs <= RUNS;
+                match &x.body {
+                    Body::Leaf(l) if l.formula.is_some() => self.run_formula(doc, c, settled),
+                    Body::Rule(_) => self.run_rule(doc, c, settled),
+                    _ => {}
+                }
+            }
+            if !self.later.is_empty() {
+                for c in std::mem::take(&mut self.later) {
+                    put_off.push(c);
+                    if !matches!(self.cells[c as usize].body, Body::Free) {
+                        self.poke(c);
+                    }
+                }
+                continue;
+            }
+            if self.edge_gone && !self.blocked.is_empty() && last.is_none_or(|n| self.blocked.len() < n) {
+                self.edge_gone = false;
+                last = Some(self.blocked.len());
+                for c in self.blocked.clone() {
+                    self.poke(c);
+                }
+                if self.queued > 0 {
+                    continue;
+                }
+            }
+            break;
+        }
+        self.edge_gone = false;
+        for c in put_off {
+            self.flag(c, LATER, false);
+        }
+    }
+
+    /// What seems to read itself through `leaves` may only do so by links a
+    /// sleeping cell has not had the chance to drop: wake it.
+    fn rouse_loop(&mut self, leaves: &[u32]) {
+        let up: Vec<u32> = leaves.iter().map(|l| self.runner(*l)).filter(|r| *r != NONE).collect();
+        self.rouse_with(up);
+    }
+
+    /// Put `c` off until the rest of the pass has run, once: a loop it found
+    /// may run through a link a waiting cell drops.
+    fn put_off(&mut self, c: u32) -> bool {
+        if self.queued == 0 || self.is(c, LATER) {
+            return false;
+        }
+        self.flag(c, LATER, true);
+        self.later.push(c);
+        true
+    }
+
+    /// Leaf cell `l` as a reader sees it.
+    fn shown(&self, doc: Tree<'_>, l: u32) -> Option<Value> {
+        let c = &self.cells[l as usize];
+        let x = self.leaf(l);
+        if c.is(PREVIEWED)
+            && let Some(v) = self.gesture_preview.get(&x.leaf).or_else(|| self.live_solve_preview.get(&x.leaf))
+        {
+            return Some(v.clone());
+        }
+        if x.formula.is_some() || x.by.is_some() {
+            return x.value.clone();
+        }
+        stored(doc, x.leaf)
+    }
+
+    /// As `shown`, with what the document stores remembered (`remember`).
+    fn known(&self, doc: Tree<'_>, l: u32) -> Option<Value> {
+        let x = self.leaf(l);
+        match &x.stored {
+            Some(v) if x.formula.is_none() && x.by.is_none() && !self.is(l, PREVIEWED) => v.clone(),
+            _ => self.shown(doc, l),
+        }
+    }
+
+    /// Read what `c` reads of the document into its cells.
+    fn remember(&mut self, doc: Tree<'_>, c: u32) {
+        for i in 0..self.inputs(c).len() {
+            let l = self.inputs(c)[i].cell;
+            let x = self.leaf_mut(l);
+            if x.formula.is_none() && x.by.is_none() {
+                debug_assert!(x.stored.as_ref().is_none_or(|v| *v == stored(doc, x.leaf)), "{} was written and nobody said so", x.leaf);
+                if x.stored.is_none() {
+                    x.stored = Some(stored(doc, x.leaf));
+                }
+            }
+        }
+    }
+
+    fn run_formula(&mut self, doc: Tree<'_>, c: u32, settled: bool) {
+        let leaf = self.leaf(c).leaf;
+        if !settled {
+            self.finish_formula(c, Err("did not settle: tracked reads keep changing each other".into()));
+            self.block(c);
+            return;
+        }
+        if self.rouse_inputs(c) {
+            self.queue(c);
+            return;
+        }
+        // Inputs left out for a loop: it may be gone.
+        let mut looped = None;
+        for slot in 0..self.leaf(c).formula.as_ref().expect("a formula").fixed {
+            if self.inputs(c)[slot].at == NONE && !self.attach_fixed(c, slot as u32) {
+                looped = Some(self.leaf(self.inputs(c)[slot].cell).leaf);
+                break;
+            }
+        }
+        if let Some(own) = looped {
+            if !self.put_off(c) {
+                self.finish_formula(c, Err(format!("reads {own}, which depends on this leaf: a cycle")));
+                self.block(c);
+            }
+            return;
+        }
+        if self.waits_below(c) {
+            self.queue(c);
+            return;
+        }
+        self.remember(doc, c);
+        self.evaluations += 1;
+        let tracing = self.tracing();
+        let (result, reads, missing) = self.evaluate(doc, c, tracing);
+        if tracing {
+            self.trace_run(doc, c, &reads);
+        }
+        self.missing.extend(missing);
+        let mut result = result;
+        if self.leaf(c).formula.as_ref().is_some_and(|f| f.tracks) {
+            // What it found by reading becomes what it depends on, beyond
+            // what its text names.
+            let f = self.leaf(c).formula.as_ref().expect("a formula");
+            let fixed: Vec<u32> = f.inputs[..f.fixed].iter().map(|i| i.cell).collect();
+            let old: Vec<u32> = f.inputs[f.fixed..].iter().map(|i| i.cell).collect();
+            let mut now: Vec<u32> = Vec::new();
+            for l in reads {
+                let l = self.cell(l);
+                if !fixed.contains(&l) && !now.contains(&l) {
+                    now.push(l);
+                }
+            }
+            if now.len() != old.len() || now.iter().any(|l| !old.contains(l)) {
+                let looped: Vec<u32> = now.iter().copied().filter(|l| *l == c || (!old.contains(l) && self.closes(c, *l))).collect();
+                let own = looped.iter().map(|l| self.leaf(*l).leaf).min();
+                if let Some(own) = own {
+                    self.rouse_loop(&looped);
+                    for l in now {
+                        self.release(l);
+                    }
+                    if self.put_off(c) {
+                        return;
+                    }
+                    result = Err(format!("reads {own} through deref, which depends on this leaf: a cycle"));
+                    self.block(c);
+                } else {
+                    for slot in (fixed.len()..fixed.len() + old.len()).rev() {
+                        if !now.contains(&self.inputs(c)[slot].cell) {
+                            self.unlink(c, slot as u32, Lane::Above);
+                            self.note_edge_gone();
+                        }
+                    }
+                    for l in now {
+                        if !old.contains(&l) {
+                            self.link(c, l, Lane::Above);
+                        }
+                    }
+                    self.prime_key(crate::structure::Key::Wiring(leaf));
+                    self.relevel(c);
+                    // A newly read cell may sleep, or wait in this pass: read
+                    // it again once it has run.
+                    if self.rouse_inputs(c) || self.waits_below(c) {
+                        self.queue(c);
+                        return;
+                    }
+                }
+            }
+        }
+        let changed = self.finish_formula(c, result);
+        if tracing {
+            self.trace_result(if changed { "changed" } else { "equal" }, self.is(c, FAILED));
+        }
+    }
+
+    /// Run `c`'s formula: its value or why not, what it read if that is asked
+    /// for, and the derived nodes it read that do not exist.
+    fn evaluate(&self, doc: Tree<'_>, c: u32, tracing: bool) -> (Result<Value, String>, Vec<Leaf>, Vec<NodeId>) {
+        let x = self.leaf(c);
+        let (leaf, f) = (x.leaf, x.formula.as_ref().expect("a formula"));
+        let reads: std::cell::RefCell<Vec<Leaf>> = Default::default();
+        let missing: std::cell::RefCell<Vec<NodeId>> = Default::default();
+        // The first failed input this binding read, if any.
+        let upstream: std::cell::Cell<Option<Leaf>> = std::cell::Cell::new(None);
+        let read = |l: Leaf| {
+            if f.tracks || tracing {
+                reads.borrow_mut().push(l);
+            }
+            let near = if f.inputs.len() <= 4 { f.inputs.iter().map(|i| i.cell).find(|i| self.leaf(*i).leaf == l) } else { None };
+            let at = near.or_else(|| self.find(l));
+            let v = match at {
+                Some(i) => {
+                    if self.is(i, FAILED) && !self.is(i, PREVIEWED) {
+                        if upstream.get().is_none() {
+                            upstream.set(Some(l));
+                        }
+                        return None;
+                    }
+                    self.known(doc, i)
+                }
+                None => stored(doc, l),
+            };
+            if v.is_none() && self.asleep > 0 && l.node.is_expanded() && !doc.is_live(l.node) {
+                missing.borrow_mut().push(l.node);
+            }
+            v
+        };
+        let out = f
+            .compiled
+            .eval(&f.expr, &read, Some(&f.ctx))
+            .and_then(|v| as_leaf_kind(leaf, v, x.value.as_ref()))
+            .and_then(|v| {
+                if leaf.path.is_structural() {
+                    Err(crate::expr::EvalError::Type(format!("{} decides structure and is read as its set value; a formula here is not used yet", leaf.path)))
+                } else {
+                    Ok(v)
+                }
+            })
+            .and_then(|v| match crate::types::declared(doc, leaf) {
+                // A boundary leaf with a declared type checks what it
+                // computes or receives (types-and-units.md §3.3, §3.5).
+                Some((ty, owner)) => ty
+                    .check(&v, &|name| crate::facet::LeafPath::new(crate::facet::FacetKind::Args, name).ok().and_then(|path| read(Leaf { node: owner, path })))
+                    .map_err(|e| crate::expr::EvalError::Type(format!("{}: {e}", boundary_name(doc, leaf)))),
+                None => Ok(v),
+            });
+        let out = match (out, upstream.get()) {
+            (Err(_), Some(failed)) => {
+                // Name the input at the root of the failure.
+                let why = self.errors.get(&failed).map(String::as_str).unwrap_or("");
+                let root = why.strip_prefix("depends on ").unwrap_or("");
+                Err(if root.is_empty() { format!("depends on {failed}, which failed: {why}") } else { format!("depends on {root}") })
+            }
+            (Err(e), None) => Err(e.to_string()),
+            (Ok(v), _) => Ok(v),
+        };
+        (out, reads.into_inner(), missing.into_inner())
+    }
+
+    /// Keep what `c`'s formula gave. Its readers run again when its value
+    /// changes, and when it starts or stops failing or fails for another
+    /// reason. Whether they do.
+    fn finish_formula(&mut self, c: u32, result: Result<Value, String>) -> bool {
+        self.clock += 1;
+        self.cells[c as usize].ran = self.clock;
+        let leaf = self.leaf(c).leaf;
+        let changed = match result {
+            Ok(v) => {
+                self.unblock(c);
+                let recovered = self.clear_error(c);
+                if self.leaf(c).value.as_ref() != Some(&v) {
+                    self.leaf_mut(c).value = Some(v);
+                    self.note(leaf, c);
+                    true
+                } else {
+                    recovered
+                }
+            }
+            Err(e) => self.set_error(c, e),
+        };
+        if changed {
+            self.touch(c, NONE);
+        }
+        changed
+    }
+
+    /// Whether the message is new.
+    fn set_error(&mut self, l: u32, why: String) -> bool {
+        self.flag(l, FAILED, true);
+        let leaf = self.leaf(l).leaf;
+        self.errors.insert(leaf, why.clone()).as_ref() != Some(&why)
+    }
+
+    fn clear_error(&mut self, l: u32) -> bool {
+        if !self.is(l, FAILED) {
+            return false;
+        }
+        self.flag(l, FAILED, false);
+        let leaf = self.leaf(l).leaf;
+        self.errors.remove(&leaf).is_some()
+    }
+
+    /// The cells a run recorded, each once, those that had none made.
+    fn gather(&mut self, seen: Seen, lane: Lane, run: u32) -> Vec<u32> {
+        let Seen { mut cells, fresh } = seen;
+        for l in fresh {
+            let i = self.cell(l);
+            let s = &self.leaf(i).seen[lane as usize];
+            if s.get() != run {
+                s.set(run);
+                cells.push(i);
+            }
+        }
+        cells
+    }
+
+    /// Whether `now` is, in order, what `c` read before.
+    fn as_before(&mut self, c: u32, lane: Lane, now: &[u32]) -> bool {
+        let old = self.lane(c, lane);
+        old.len() == now.len() && old.iter().zip(now).all(|(a, b)| a.cell == *b)
+    }
+
+    /// Have rule `c` read `now` too. The places of what it no longer reads,
+    /// last first, for `unlink` once every list has what is new.
+    fn relink(&mut self, c: u32, lane: Lane, now: &[u32], run: u32) -> Vec<u32> {
+        // `run` marks what it read; `run + 1`, of those, what it read before.
+        let mut gone = Vec::new();
+        for slot in (0..self.lane(c, lane).len()).rev() {
+            let l = self.lane(c, lane)[slot].cell;
+            let s = &self.leaf(l).seen[lane as usize];
+            if s.get() == run { s.set(run + 1) } else { gone.push(slot as u32) }
+        }
+        for &l in now {
+            if self.leaf(l).seen[lane as usize].get() == run {
+                self.link(c, l, lane);
+            }
+        }
+        gone
+    }
+
+    /// Run a rule: what it read becomes its links, its result its claims
+    /// (handoff §4.10). It is queued again instead when what it read was out
+    /// of date or still waits in this pass: its result would be provisional.
+    fn run_rule(&mut self, doc: Tree<'_>, c: u32, settled: bool) {
+        let k = self.rule(c).key;
+        if !settled {
+            self.native_problems.insert(k, "did not settle: tracked reads keep changing each other".into());
+            self.block(c);
+            return;
+        }
+        if self.rouse_inputs(c) {
+            self.queue(c);
+            return;
+        }
+        let rule = self.rule(c).rule.clone();
+        // `evaluations` counts expressions; a rule counts its own runs.
+        self.rule_mut(c).runs += 1;
+        if matches!(k, NativeKey::Repeat(_) | NativeKey::Cluster(_)) {
+            self.ran.insert(k);
+        }
+        if matches!(k, NativeKey::Component(_)) {
+            self.components_rev += 1;
+        }
+        self.walk += 2;
+        let run = self.walk;
+        let (result, reads, base, inputs, marks, extra, mut keys) = {
+            let mut cx = Cx {
+                doc,
+                graph: &*self,
+                me: c,
+                producer: rule.producer(),
+                run,
+                reads: Default::default(),
+                base: Default::default(),
+                inputs: Default::default(),
+                marks: Default::default(),
+                extra: Default::default(),
+                keyed: rule.keyed(),
+                keys: Default::default(),
+            };
+            let result = rule.compute(&mut cx);
+            (result, cx.reads.into_inner(), cx.base.into_inner(), cx.inputs.into_inner(), cx.marks.into_inner(), cx.extra.into_inner(), cx.keys.into_inner())
+        };
+        let mut reads = self.gather(reads, Lane::Above, run);
+        let base = self.gather(base, Lane::Beneath, run);
+        let tracing = self.tracing();
+        if tracing {
+            let read: Vec<Leaf> = reads.iter().chain(&base).map(|l| self.leaf(*l).leaf).collect();
+            self.trace_run(doc, c, &read);
+        }
+        let mut result = result;
+        let mut looped = false;
+        if !self.as_before(c, Lane::Above, &reads) {
+            // A read that would close a loop is checked before any link is
+            // made (spec §6.3), and only a new one can.
+            let old: std::collections::HashSet<u32> = self.inputs(c).iter().map(|i| i.cell).collect();
+            let closing: Vec<u32> = reads.iter().copied().filter(|l| !old.contains(l)).collect::<Vec<_>>().into_iter().filter(|l| self.closes(c, *l)).collect();
+            // `closes` walks with the stamps the reads are marked with.
+            if let Some(own) = closing.iter().map(|l| self.leaf(*l).leaf).min() {
+                self.rouse_loop(&closing);
+                if self.put_off(c) {
+                    for l in reads.into_iter().chain(base) {
+                        self.release(l);
+                    }
+                    return;
+                }
+                result = Err(Failure::Error(format!("reads {own}, which depends on this: a cycle")));
+                self.block(c);
+                looped = true;
+                reads.retain(|l| !closing.contains(l));
+                for l in closing {
+                    self.leaf(l).seen[0].set(0);
+                    self.release(l);
+                }
+            }
+        }
+        let above = if self.as_before(c, Lane::Above, &reads) { Vec::new() } else { self.relink(c, Lane::Above, &reads, run) };
+        let beneath = if self.as_before(c, Lane::Beneath, &base) { Vec::new() } else { self.relink(c, Lane::Beneath, &base, run) };
+        if !above.is_empty() {
+            self.note_edge_gone();
+        }
+        for slot in above {
+            self.unlink(c, slot, Lane::Above);
+        }
+        for slot in beneath {
+            self.unlink(c, slot, Lane::Beneath);
+        }
+        self.relevel(c);
+        if self.rule(c).inputs != inputs {
+            let old = std::mem::take(&mut self.rule_mut(c).inputs);
+            for i in old {
+                if let Some(ns) = self.input_readers.get_mut(&i) {
+                    ns.remove(&k);
+                }
+            }
+            for i in &inputs {
+                self.input_readers.entry(*i).or_default().insert(k);
+            }
+            self.rule_mut(c).inputs = inputs;
+        }
+        // What it read of structure and wiring, kept only when it differs from
+        // its last run's (an exact comparison, engine.md §3.2).
+        keys.sort_unstable();
+        keys.dedup();
+        if self.rule(c).keys != keys {
+            // Only the difference: a child added to a long stack changes a
+            // few of its keys, not all of them (both lists are sorted).
+            let old = std::mem::take(&mut self.rule_mut(c).keys);
+            let (mut i, mut j) = (0, 0);
+            let mut gone = Vec::new();
+            while i < old.len() || j < keys.len() {
+                match (old.get(i), keys.get(j)) {
+                    (Some(a), Some(b)) if a == b => {
+                        i += 1;
+                        j += 1;
+                    }
+                    (Some(a), b) if b.is_none_or(|b| a < b) => {
+                        gone.push(*a);
+                        i += 1;
+                    }
+                    (_, Some(b)) => {
+                        self.key_readers.entry(*b).or_default().insert(k);
+                        j += 1;
+                    }
+                    (_, None) => unreachable!("one list has more"),
+                }
+            }
+            self.unkey(k, &gone);
+            self.rule_mut(c).keys = keys;
+        }
+        if !looped && (self.rouse_inputs(c) || self.waits_below(c)) {
+            self.queue(c);
+            return;
+        }
+        // Its result: claims, or a failure.
+        let outs = self.rule(c).outs.clone();
+        let mut changed: Vec<u32> = Vec::new();
+        let failed = matches!(result, Err(Failure::Error(_)));
+        if std::mem::replace(&mut self.rule_mut(c).errored, failed) && !failed {
+            // Out of error: its outputs no longer carry it.
+            for &o in &outs {
+                if self.leaf(o).formula.is_none() && self.clear_error(o) {
+                    changed.push(o);
+                }
+            }
+        }
+        match result {
+            Ok(values) => {
+                self.unblock(c);
+                self.native_problems.remove(&k);
+                changed.extend(self.claim(doc, c, values));
+                if extra.as_ref().is_some_and(|h| h.0.downcast_ref::<crate::solve::Violated>().is_some_and(|v| !v.0.is_empty())) {
+                    self.violated.insert(k);
+                } else {
+                    self.violated.remove(&k);
+                }
+                self.rule_mut(c).extra = extra;
+                for l in marks {
+                    self.mark(l);
+                }
+            }
+            Err(Failure::Error(e)) => {
+                self.native_problems.remove(&k);
+                for &o in &outs {
+                    if self.leaf(o).formula.is_none() && self.set_error(o, e.clone()) {
+                        changed.push(o);
+                    }
+                }
+            }
+            Err(Failure::KeepLast(e)) => {
+                self.unblock(c);
+                self.native_problems.insert(k, e);
+            }
+        }
+        if tracing {
+            let outcome = if !changed.is_empty() { "outputs changed" } else if outs.is_empty() { "no outputs" } else { "outputs equal" };
+            self.trace_result(outcome, failed || self.native_problems.contains_key(&k));
+        }
+        self.clock += 1;
+        self.cells[c as usize].ran = self.clock;
+        changed.sort_unstable();
+        changed.dedup();
+        for o in changed {
+            self.touch(o, c);
+        }
+    }
+
+    /// Replace what rule `c` claims with `values`, with `publish`'s rules (the
+    /// higher rank holds it, a bound leaf is refused, a leaf left out is
+    /// released). The leaves whose readable value moved.
+    fn claim(&mut self, doc: Tree<'_>, c: u32, values: BTreeMap<Leaf, Value>) -> Vec<u32> {
+        let producer = self.rule(c).rule.producer();
+        let (values, settled_changed) = if producer == ProducerId::LAYOUT { self.glided(c, values) } else { (values, Vec::new()) };
+        let mut changed: Vec<u32> = Vec::new();
+        let mut rewired: Vec<u32> = Vec::new();
+        let outs = self.rule(c).outs.clone();
+        let mut values = values.into_iter().peekable();
+        for &o in &outs {
+            let leaf = self.leaf(o).leaf;
+            while values.peek().is_some_and(|(l, _)| *l < leaf) {
+                let (l, _) = values.next().expect("peeked");
+                debug_assert!(false, "{:?} wrote {l}, outside its outputs", self.rule(c).key);
+            }
+            let was = self.is(o, CLAIMED);
+            if values.peek().is_some_and(|(l, _)| *l == leaf) {
+                let (_, value) = values.next().expect("peeked");
+                if !was {
+                    self.flag(o, CLAIMED, true);
+                    self.held.entry(producer).or_default().insert(leaf);
+                    rewired.push(o);
+                }
+                if self.offer(o, producer, value).0 {
+                    changed.push(o);
+                }
+            } else if was {
+                self.flag(o, CLAIMED, false);
+                self.unhold(producer, leaf);
+                rewired.push(o);
+                if self.withdraw(o, producer) {
+                    changed.push(o);
+                }
+            }
+        }
+        debug_assert!(values.next().is_none(), "{:?} wrote outside its outputs", self.rule(c).key);
+        for o in rewired {
+            self.rewired(o);
+        }
+        for &o in &changed {
+            if !self.is(o, PREVIEWED) && self.shown(doc, o).is_some() {
+                let leaf = self.leaf(o).leaf;
+                self.note(leaf, o);
+            }
+        }
+        // Readers of `Cx::settled` (constraint watchers, neighbour layouts)
+        // read `g.targets`, so wake them when a target moves even if the
+        // eased value at `t0` still equals the previous drawn value.
+        changed.extend(settled_changed.into_iter().filter_map(|l| self.find(l)));
+        changed
+    }
+
+    fn unhold(&mut self, producer: ProducerId, leaf: Leaf) {
+        if let Some(h) = self.held.get_mut(&producer) {
+            h.remove(&leaf);
+            if h.is_empty() {
+                self.held.remove(&producer);
+            }
+        }
+    }
+
+    /// `producer` asks to drive leaf cell `l` with `value`. The higher ranked
+    /// of it and the leaf's holder drives it, whichever asked first; the other
+    /// waits. A bound leaf is the binding's: every request on it waits.
+    /// Whether the driven value changed, and whether it had not asked before.
+    fn offer(&mut self, l: u32, producer: ProducerId, value: Value) -> (bool, bool) {
+        let x = self.leaf_mut(l);
+        let wait = |x: &mut LeafCell, p: ProducerId, v: Value| match x.waiting.binary_search_by_key(&p, |w| w.0) {
+            Ok(i) => {
+                x.waiting[i].1 = v;
+                false
+            }
+            Err(i) => {
+                x.waiting.insert(i, (p, v));
+                true
+            }
+        };
+        if x.formula.is_none() && x.by == Some(producer) {
+            let changed = x.value.as_ref() != Some(&value);
+            if changed {
+                x.value = Some(value);
+            }
+            return (changed, false);
+        }
+        let out = match x.by {
+            _ if x.formula.is_some() => (false, wait(x, producer, value)),
+            Some(by) if rank(by) < rank(producer) => (false, wait(x, producer, value)),
+            by => {
+                let asked = x.waiting.iter().position(|w| w.0 == producer).map(|i| x.waiting.remove(i)).is_some();
+                let old = x.value.replace(value);
+                x.by = Some(producer);
+                if let Some(by) = by {
+                    wait(x, by, old.expect("held"));
+                } else {
+                    let leaf = x.leaf;
+                    self.prime_key(crate::structure::Key::Wiring(leaf));
+                }
+                (true, !asked)
+            }
+        };
+        self.conflict(l);
+        out
+    }
+
+    /// `producer` no longer asks for leaf cell `l`. If it drove it, the best
+    /// waiting request is promoted at once (DS-10a). Whether the driven value
+    /// changed.
+    fn withdraw(&mut self, l: u32, producer: ProducerId) -> bool {
+        let x = self.leaf_mut(l);
+        let changed = if x.formula.is_none() && x.by == Some(producer) {
+            x.by = None;
+            x.value = None;
+            let leaf = x.leaf;
+            if !self.promote(l) {
+                self.prime_key(crate::structure::Key::Wiring(leaf));
+            }
+            true
+        } else {
+            x.waiting.retain(|w| w.0 != producer);
+            false
+        };
+        self.conflict(l);
+        changed
+    }
+
+    /// Drive an undriven, unbound leaf with its best waiting request, if it
+    /// has one.
+    fn promote(&mut self, l: u32) -> bool {
+        let x = self.leaf_mut(l);
+        if x.formula.is_some() || x.by.is_some() {
+            return false;
+        }
+        let Some(i) = (0..x.waiting.len()).min_by_key(|i| rank(x.waiting[*i].0)) else { return false };
+        let (best, value) = x.waiting.remove(i);
+        x.by = Some(best);
+        x.value = Some(value);
+        let owner = x.owner;
+        // A rule's request may be an old sample (a glide moved on while it
+        // waited): it runs again and claims afresh.
+        if owner != NONE && self.rule(owner).rule.producer() == best {
+            self.poke(owner);
+        }
+        true
+    }
+
+    /// The leaf's claim error, from who drives it and who waits: none, or one
+    /// naming them.
+    fn conflict(&mut self, l: u32) {
+        let x = self.leaf(l);
+        if x.waiting.is_empty() {
+            if !self.signal_errors.is_empty() {
+                let leaf = x.leaf;
+                self.signal_errors.remove(&leaf);
+            }
+            return;
+        }
+        let (leaf, names) = (x.leaf, x.waiting.iter().map(|w| w.0.0.to_string()).collect::<Vec<_>>().join(", "));
+        let message = if x.formula.is_some() {
+            format!("{leaf} is bound; producer {names} cannot drive it")
+        } else {
+            format!("{leaf} is already driven by producer {}; producer {names} cannot also drive it", x.by.map(|p| p.0).unwrap_or_default())
+        };
+        self.signal_errors.insert(leaf, message);
+    }
+
+    /// Make or replace the formula on `leaf`. It waits to run.
+    fn set_formula(&mut self, doc: Tree<'_>, leaf: Leaf, expr: std::sync::Arc<Expr>, tokens: &BTreeMap<String, Leaf>, level: bool) -> u32 {
+        let c = self.cell(leaf);
+        // Its last good value stays while the new one is worked out.
+        let last = if self.leaf(c).formula.is_some() { self.leaf_mut(c).value.take() } else { None };
+        self.drop_formula(c);
+        for n in expr.tokens() {
+            self.token_readers_by.entry(n).or_default().insert(leaf);
+        }
+        let (ctx, tracks, _, rec_keys) = resolve_cell_structure(doc, leaf, &expr, tokens);
+        let mut deps = expr.deps();
+        deps.extend(ctx.values().copied());
+        self.index_cell_keys(leaf, rec_keys);
+        let inputs: Vec<In> = deps.into_iter().map(|l| In { cell: self.cell(l), at: NONE }).collect();
+        for i in &inputs {
+            self.leaf_mut(i.cell).named += 1;
+        }
+        // A bound leaf is the binding's: a producer driving it waits, as it
+        // would had it asked after the binding came (DS-10a).
+        let x = self.leaf_mut(c);
+        if let Some(by) = x.by.take() {
+            let v = x.value.take().expect("held");
+            let i = x.waiting.binary_search_by_key(&by, |w| w.0).unwrap_or_else(|i| i);
+            x.waiting.insert(i, (by, v));
+        }
+        x.value = last;
+        let fixed = inputs.len();
+        x.formula = Some(Box::new(Formula { expr, compiled: crate::vm::EvalCache::new(), ctx, tracks, fixed, inputs }));
+        self.prime_key(crate::structure::Key::Wiring(leaf));
+        self.conflict(c);
+        self.edge_changed.insert(CellId::Leaf(leaf));
+        self.cells[c as usize].ran = 0;
+        if level {
+            self.cells[c as usize].height = 0;
+            self.rewired(c);
+            for slot in 0..fixed as u32 {
+                self.attach_fixed(c, slot);
+            }
+        } else {
+            for slot in 0..fixed as u32 {
+                self.attach(c, slot, Lane::Above);
+            }
+            return c;
+        }
+        self.queue(c);
+        c
+    }
+
+    /// Remove the formula of leaf cell `c` and its links. A request it held
+    /// off drives the leaf now (DS-10a).
+    fn drop_formula(&mut self, c: u32) {
+        if self.leaf(c).formula.is_none() {
+            return;
+        }
+        let leaf = self.leaf(c).leaf;
+        self.note_edge_gone();
+        let fixed = self.leaf(c).formula.as_ref().expect("checked").fixed;
+        for slot in (0..self.inputs(c).len()).rev() {
+            if slot < fixed {
+                let l = self.inputs(c)[slot].cell;
+                self.leaf_mut(l).named -= 1;
+            }
+            self.unlink(c, slot as u32, Lane::Above);
+        }
+        self.unindex_cell_keys(leaf);
+        self.prime_key(crate::structure::Key::Wiring(leaf));
+        self.edge_changed.insert(CellId::Leaf(leaf));
+        self.unblock(c);
+        self.unqueue(c);
+        if self.is(c, ASLEEP) {
+            self.asleep -= 1;
+            self.flag(c, ASLEEP | CHANGED | MAYBE, false);
+        }
+        let x = self.leaf_mut(c);
+        let old = x.formula.take().expect("checked");
+        x.value = None;
+        for n in old.expr.tokens() {
+            if let Some(set) = self.token_readers_by.get_mut(&n) {
+                set.remove(&leaf);
+                if set.is_empty() {
+                    self.token_readers_by.remove(&n);
+                }
+            }
+        }
+        if self.promote(c) {
+            self.prime_key(crate::structure::Key::Wiring(leaf));
+        }
+        self.conflict(c);
+    }
+
+    /// The leaf is no longer bound: it reads as what drives it, or as its
+    /// constant. Say so.
+    fn unbind(&mut self, doc: Tree<'_>, c: u32) {
+        self.drop_formula(c);
+        self.clear_error(c);
+        self.rewired(c);
+        self.leaf_mut(c).stored = None;
+        if self.shown(doc, c).is_some() {
+            let leaf = self.leaf(c).leaf;
+            self.note(leaf, c);
+        }
+        self.touch(c, NONE);
+        self.release(c);
+    }
+
+    /// Bind, bind anew or unbind `leaf` if what it has is not what it should
+    /// have. Whether it was.
+    fn rebind(&mut self, doc: Tree<'_>, leaf: Leaf, tokens: &BTreeMap<String, Leaf>) -> bool {
+        let want = wanted(&self.derived, doc, leaf);
+        let has = self.find(leaf).filter(|c| self.leaf(*c).formula.is_some());
+        match (has, want) {
+            (Some(c), Some(e)) if { let old = &self.leaf(c).formula.as_ref().expect("bound").expr; std::sync::Arc::ptr_eq(old, &e) || **old == *e } => false,
+            (_, Some(e)) => {
+                self.set_formula(doc, leaf, e, tokens, true);
+                true
+            }
+            (Some(c), None) => {
+                self.unbind(doc, c);
+                true
+            }
+            (None, None) => false,
+        }
+    }
+}
+
+// What the store asks of the graph.
 impl Reactive {
     /// Part of `StoreCore::drop_in_parts`.
     #[doc(hidden)]
     pub fn drop_in_parts(self, after: &mut dyn FnMut(&'static str)) {
-        let Reactive { nodes, dependents, resolved, leaf_changed_at, input_changed_at, key_changed_at, derived, cell_keys, cells_by_key, natives, owned, claims, base_readers, inputs, input_readers, key_readers, .. } = self;
-        drop(nodes);
-        after("graph: bound nodes");
-        drop(dependents);
-        after("graph: dependents");
-        drop(resolved);
-        after("graph: resolved values");
-        drop((leaf_changed_at, input_changed_at, key_changed_at));
-        after("graph: epoch stamps");
+        let Reactive { cells, by_node, derived, cell_keys, cells_by_key, inputs, input_readers, key_readers, .. } = self;
+        drop(cells);
+        after("graph: cells and links");
+        drop(by_node);
+        after("graph: names");
         drop(derived);
         after("graph: derived exprs");
         drop((cell_keys, cells_by_key));
         after("graph: cell keys");
-        drop((natives, owned, claims, base_readers));
-        after("graph: natives, owned, claims, base readers");
         drop((inputs, input_readers, key_readers));
         after("graph: inputs, input/key readers");
     }
@@ -829,7 +2376,7 @@ impl Reactive {
     /// Drain cells whose reactive edges changed since the last take, plus
     /// whether a full `rebuild` occurred (`EN-8b`).
     pub(crate) fn take_edge_changes(&mut self) -> (BTreeSet<CellId>, bool) {
-        (std::mem::take(&mut self.edge_changed_cells), std::mem::take(&mut self.edges_rebuilt))
+        (std::mem::take(&mut self.edge_changed), std::mem::take(&mut self.edges_rebuilt))
     }
 
     /// Drain query nodes whose output leaves gained or lost a reactive reader.
@@ -839,42 +2386,46 @@ impl Reactive {
 
     /// Whether `c` is currently a live cell in the graph.
     pub(crate) fn cell_exists(&self, c: CellId) -> bool {
-        self.exists(c)
+        self.number(c).is_some()
     }
 
     /// Every live cell id (used only on initial `OwnerIndex::rebuild`).
     pub(crate) fn all_cell_ids(&self) -> Vec<CellId> {
-        self.nodes.keys().map(|&l| CellId::Leaf(l)).chain(self.natives.keys().map(|&k| CellId::Native(k))).collect()
+        let mut out: Vec<CellId> = self.runners().map(|c| self.name(c)).collect();
+        out.sort_unstable();
+        out
+    }
+
+    fn leaves_read(&self, c: u32) -> impl Iterator<Item = Leaf> + '_ {
+        self.inputs(c).iter().map(|i| self.leaf(i.cell).leaf)
     }
 
     /// The leaves cell `c` reads (for `OwnerIndex` cross-owner edge accounting).
     pub(crate) fn cell_read_leaves(&self, c: CellId) -> Vec<Leaf> {
-        match c {
-            CellId::Leaf(l) => self.nodes.get(&l).map(|n| n.deps.iter().chain(&n.tracked).copied().collect()).unwrap_or_default(),
-            CellId::Native(k) => self.natives.get(&k).map(|n| n.reads.iter().copied().collect()).unwrap_or_default(),
-        }
+        self.number(c).map(|c| self.leaves_read(c).collect()).unwrap_or_default()
+    }
+
+    /// The leaf cells on `node`, in leaf order.
+    fn on_node(&self, node: NodeId) -> Vec<u32> {
+        let mut on = self.by_node.get(&node).cloned().unwrap_or_default();
+        on.sort_unstable_by_key(|(p, _)| *p);
+        on.into_iter().map(|(_, i)| i).collect()
     }
 
     /// Collect every cell on `nodes` (bindings + owned natives) and every cell
     /// that reads a leaf on `nodes` (used only when a subtree changes owner).
     pub(crate) fn cells_for_nodes(&self, nodes: &[NodeId], out: &mut BTreeSet<CellId>) {
         for &n in nodes {
-            for (l, _) in self.nodes.range(first_leaf(n)..).take_while(|(l, _)| l.node == n) {
-                out.insert(CellId::Leaf(*l));
+            for &(_, i) in self.by_node.get(&n).into_iter().flatten() {
+                let l = self.leaf(i);
+                if l.formula.is_some() {
+                    out.insert(CellId::Leaf(l.leaf));
+                }
+                if l.owner != NONE {
+                    out.insert(self.name(l.owner));
+                }
+                out.extend(l.readers.iter().map(|o| self.name(o.cell)));
             }
-            for (_, k) in self.owned.range(first_leaf(n)..).take_while(|(l, _)| l.node == n) {
-                out.insert(CellId::Native(*k));
-            }
-            for (_, ds) in self.dependents.range(first_leaf(n)..).take_while(|(l, _)| l.node == n) {
-                out.extend(ds.iter().copied());
-            }
-        }
-    }
-
-    fn note_dep_edge(&mut self, leaf: Leaf, cell: CellId) {
-        self.edge_changed_cells.insert(cell);
-        if leaf.path.facet == FacetKind::Query {
-            self.query_dep_changed.insert(leaf.node);
         }
     }
 
@@ -884,22 +2435,19 @@ impl Reactive {
         if self.escaped.asking.load(std::sync::atomic::Ordering::Relaxed) > 0 {
             self.escaped.asked.lock().expect("asked lock").insert(leaf.node);
         }
-        if !self.unneeded.is_empty()
-            && self.escaped.depth.load(std::sync::atomic::Ordering::Relaxed) > 0
-            && let Some(c) = self.cell_of(leaf)
-            && self.unneeded.contains(&c)
-        {
-            let old = self.behind(c);
-            *self.escaped.read.lock().expect("escaped lock").entry(leaf).or_default() |= old;
+        let Some(l) = self.find(leaf) else { return stored(doc, leaf) };
+        if self.asleep > 0 && self.escaped.depth.load(std::sync::atomic::Ordering::Relaxed) > 0 {
+            let r = self.runner(l);
+            if r != NONE && self.is(r, ASLEEP) {
+                *self.escaped.read.lock().expect("escaped lock").entry(leaf).or_default() |= self.is(r, CHANGED | MAYBE);
+            }
         }
-        read_with(&self.gesture_preview, &self.live_solve_preview, &self.runtime, &self.resolved, &self.nodes, doc, leaf)
+        self.shown(doc, l)
     }
 
-    /// Whether `leaf`'s cell is currently resting (unneeded) with at least one
-    /// input, key, or upstream resting cell newer than its `verified_at`
-    /// (`EN-8a`).
+    /// Whether `leaf`'s cell sleeps and something it reads may have changed.
     pub fn is_stale(&self, leaf: Leaf) -> bool {
-        self.cell_of(leaf).is_some_and(|c| self.unneeded.contains(&c) && self.behind(c))
+        self.find(leaf).map(|l| self.runner(l)).is_some_and(|r| r != NONE && self.is(r, ASLEEP) && self.is(r, CHANGED | MAYBE))
     }
 
     /// The sleeping inputs of a live host subscription. An always-running
@@ -914,7 +2462,7 @@ impl Reactive {
     ) -> (Vec<CellId>, BTreeSet<NodeId>) {
         let mut models = BTreeSet::new();
         let mut stack = leaves.to_vec();
-        let mut seen = BTreeSet::new();
+        let mut seen: BTreeSet<u32> = BTreeSet::new();
         let mut stale = false;
         while let Some(l) = stack.pop() {
             if !follow(l.node.expanded_root().unwrap_or(l.node)) { continue; }
@@ -925,234 +2473,67 @@ impl Reactive {
             {
                 stack.extend(crate::query::Queries::input_leaves(l.node));
             }
-            let mut visit = |c| {
+            let mut visit = |c: u32| {
                 if !seen.insert(c) { return; }
-                if self.unneeded.contains(&c) && self.cell_directly_behind(c) {
-                    stale = true;
-                }
-                stack.extend(self.cell_read_leaves(c));
-                if let CellId::Native(k) = c && let Some(n) = self.natives.get(&k) {
-                    stack.extend(n.base.iter().copied());
+                stale |= self.is(c, ASLEEP) && self.is(c, CHANGED);
+                stack.extend(self.leaves_read(c));
+                if let Body::Rule(r) = &self.cells[c as usize].body {
+                    stack.extend(r.base.iter().map(|i| self.leaf(i.cell).leaf));
                 }
             };
-            if self.nodes.contains_key(&l) { visit(CellId::Leaf(l)); }
-            if let Some(&k) = self.owned.get(&l) { visit(CellId::Native(k)); }
-            if clusters.var_cluster.contains_key(&l) && let Some(&k) = clusters.by_node.get(&l.node) {
-                visit(CellId::Native(NativeKey::Cluster(k)));
+            if let Some(i) = self.find(l) {
+                let x = self.leaf(i);
+                if x.formula.is_some() { visit(i); }
+                if x.owner != NONE { visit(x.owner); }
+            }
+            if clusters.var_cluster.contains_key(&l) && let Some(&k) = clusters.by_node.get(&l.node)
+                && let Some(&c) = self.rules.get(&NativeKey::Cluster(k)) {
+                visit(c);
             }
             let mut id = l.node;
             while let Some((owner, _)) = id.expanded_parts() {
-                if id.is_item_scope() { visit(CellId::Native(NativeKey::Repeat(owner))); }
+                if id.is_item_scope() && let Some(&c) = self.rules.get(&NativeKey::Repeat(owner)) { visit(c); }
                 id = owner;
             }
         }
         // Keep resting readers on the path awake for the same evaluation.
-        let cells = if stale { seen.into_iter().filter(|c| self.unneeded.contains(c)).collect() } else { vec![] };
+        let cells = if stale { seen.into_iter().filter(|c| self.is(*c, ASLEEP)).map(|c| self.name(c)).collect() } else { vec![] };
         (cells, models)
-    }
-
-    fn bump_epoch(&mut self) -> u64 {
-        self.epoch += 1;
-        self.epoch
-    }
-
-    fn leaf_version(&self, leaf: Leaf) -> u64 {
-        self.leaf_changed_at.get(&leaf).copied().unwrap_or(0)
-    }
-
-    fn stamp_leaf(&mut self, leaf: Leaf, ep: u64) {
-        if self.dependents.contains_key(&leaf) || self.base_readers.contains_key(&leaf) || self.owned.contains_key(&leaf) {
-            self.leaf_changed_at.insert(leaf, ep);
-        }
-    }
-
-    fn prune_leaf_stamp(&mut self, leaf: Leaf) {
-        if !self.dependents.contains_key(&leaf) && !self.base_readers.contains_key(&leaf) && !self.owned.contains_key(&leaf) {
-            self.leaf_changed_at.remove(&leaf);
-        }
-    }
-
-    fn mark_verified(&mut self, c: CellId, ep: u64) {
-        match c {
-            CellId::Leaf(l) => {
-                if let Some(n) = self.nodes.get_mut(&l) {
-                    n.verified_at = ep;
-                    n.must_run = false;
-                }
-            }
-            CellId::Native(k) => {
-                if let Some(n) = self.natives.get_mut(&k) {
-                    n.verified_at = ep;
-                    n.must_run = false;
-                }
-            }
-        }
-    }
-
-    fn mark_must_run(&mut self, c: CellId) {
-        match c {
-            CellId::Leaf(l) => {
-                if let Some(n) = self.nodes.get_mut(&l) {
-                    n.must_run = true;
-                }
-            }
-            CellId::Native(k) => {
-                if let Some(n) = self.natives.get_mut(&k) {
-                    n.must_run = true;
-                }
-            }
-        }
-    }
-
-    /// Record that an edge was dropped: every currently blocked cell is marked
-    /// `must_run` so even resting blocked cells retry on wake (`EN-8a`).
-    fn note_edge_gone(&mut self) {
-        self.edge_gone = true;
-        if !self.blocked.is_empty() {
-            let blocked: Vec<CellId> = self.blocked.iter().copied().collect();
-            for c in blocked {
-                self.mark_must_run(c);
-            }
-        }
-    }
-
-    /// Whether `c` has a direct input, base leaf, input key, structural key,
-    /// or `must_run` flag newer than its `verified_at`.
-    fn cell_directly_behind(&self, c: CellId) -> bool {
-        match c {
-            CellId::Leaf(l) => {
-                let Some(n) = self.nodes.get(&l) else { return false };
-                n.must_run || n.deps.iter().chain(&n.tracked).any(|d| self.leaf_version(*d) > n.verified_at)
-            }
-            CellId::Native(k) => {
-                let Some(n) = self.natives.get(&k) else { return false };
-                n.must_run
-                    || n.reads.iter().chain(&n.base).any(|d| self.leaf_version(*d) > n.verified_at)
-                    || n.inputs.iter().any(|i| self.input_changed_at.get(i).copied().unwrap_or(0) > n.verified_at)
-                    || n.keys.iter().any(|key| self.key_changed_at.get(key).copied().unwrap_or(0) > n.verified_at)
-            }
-        }
-    }
-
-    /// The cell `leaf` reads as, if one computes it.
-    fn cell_of(&self, leaf: Leaf) -> Option<CellId> {
-        if self.nodes.contains_key(&leaf) {
-            return Some(CellId::Leaf(leaf));
-        }
-        // A native writes a leaf only while it claims it: one it may write
-        // but does not (a fixed width layout does not publish) is read as
-        // what is beneath, and is no edge to it.
-        self.owned.get(&leaf).filter(|k| self.claims.get(k).is_some_and(|c| c.contains(&leaf))).map(|k| CellId::Native(*k))
-    }
-
-    /// Whether the cell exists.
-    fn exists(&self, c: CellId) -> bool {
-        match c {
-            CellId::Leaf(l) => self.nodes.contains_key(&l),
-            CellId::Native(k) => self.natives.contains_key(&k),
-        }
-    }
-
-    /// The cells `c` reads: its static and its tracked dependencies that
-    /// are cells (a constant has none).
-    fn reads_of(&self, c: CellId) -> Vec<CellId> {
-        match c {
-            CellId::Leaf(l) => self.nodes.get(&l).map(|n| n.deps.iter().chain(&n.tracked).filter_map(|d| self.cell_of(*d)).collect()).unwrap_or_default(),
-            CellId::Native(k) => self.natives.get(&k).map(|n| n.reads.iter().filter_map(|d| self.cell_of(*d)).filter(|d| *d != c).collect()).unwrap_or_default(),
-        }
     }
 
     /// Whether `from` reads, directly or through the cells it reads, a leaf
     /// of a node `inside` names (a repeat reading its own items' layout).
     pub(crate) fn reaches_into(&self, from: CellId, inside: &dyn Fn(NodeId) -> bool) -> bool {
-        let mut stack = vec![from];
-        let mut seen: BTreeSet<CellId> = BTreeSet::new();
+        let mut stack: Vec<u32> = self.number(from).into_iter().collect();
+        let mut seen: BTreeSet<u32> = BTreeSet::new();
         while let Some(c) = stack.pop() {
             if !seen.insert(c) {
                 continue;
             }
-            let leaves: Vec<Leaf> = match c {
-                CellId::Leaf(l) => self.nodes.get(&l).map(|n| n.deps.iter().chain(&n.tracked).copied().collect()).unwrap_or_default(),
-                CellId::Native(k) => self.natives.get(&k).map(|n| n.reads.iter().copied().collect()).unwrap_or_default(),
-            };
-            for l in leaves {
-                if inside(l.node) {
+            for i in self.inputs(c) {
+                if inside(self.leaf(i.cell).leaf.node) {
                     return true;
                 }
-                if let Some(d) = self.cell_of(l) {
-                    stack.push(d);
+                let r = self.runner(i.cell);
+                if r != NONE {
+                    stack.push(r);
                 }
             }
         }
         false
     }
 
-    /// The cells that read `c`'s value: a native's, any of its outputs.
-    fn readers_of(&self, c: CellId) -> Readers<'_> {
-        match c {
-            CellId::Leaf(l) => Readers::One(self.dependents.get(&l).map(|ds| ds.iter())),
-            CellId::Native(k) => Readers::Many(Box::new(
-                self.natives
-                    .get(&k)
-                    .into_iter()
-                    .flat_map(|n| n.rule.outputs().iter())
-                    .flat_map(|o| self.dependents.get(o).into_iter().flatten().copied())
-                    .filter(move |d| *d != c),
-            )),
-        }
-    }
-
-    /// How many resting (unneeded) cells are behind their inputs, computed on
-    /// demand from epoch version stamps (diagnostics/tests only; never called
-    /// on the hot frame path).
+    /// How many sleeping cells may be out of date (diagnostics and tests).
     pub fn stale_count(&self) -> usize {
-        self.unneeded.iter().filter(|&&c| self.behind(c)).count()
-    }
-
-    /// Given a set `woken` of cells that just left `self.unneeded` (closed
-    /// upwards against remaining `unneeded`), identify the directly-behind
-    /// roots `wake_primed`, mark every provably clean cell verified at
-    /// `self.epoch`, and return `wake_primed`.
-    fn collect_stale_wake(&mut self, woken: &BTreeSet<CellId>) -> BTreeSet<CellId> {
-        if woken.is_empty() {
-            return BTreeSet::new();
-        }
-        let wake_primed: BTreeSet<CellId> = woken.iter().copied().filter(|&c| self.exists(c) && self.cell_directly_behind(c)).collect();
-        let ep = self.epoch;
-        if wake_primed.is_empty() {
-            for &c in woken {
-                self.mark_verified(c, ep);
-            }
-            return wake_primed;
-        }
-        // Any cell in `woken` not reachable forward from `wake_primed` inside
-        // `woken` has no behind inputs directly or transitively: mark it
-        // verified now so it never re-checks spuriously.
-        let mut reachable = wake_primed.clone();
-        let mut stack: Vec<CellId> = wake_primed.iter().copied().collect();
-        while let Some(c) = stack.pop() {
-            let ds: Vec<CellId> = self.readers_of(c).collect();
-            for d in ds {
-                if woken.contains(&d) && reachable.insert(d) {
-                    stack.push(d);
-                }
-            }
-        }
-        for &c in woken {
-            if !reachable.contains(&c) {
-                self.mark_verified(c, ep);
-            }
-        }
-        wake_primed
+        self.cells.iter().filter(|c| c.is(ASLEEP) && c.is(CHANGED | MAYBE)).count()
     }
 
     /// Let `cells` rest: the store's owner-level demand no longer reaches
     /// them (`EN-8c`). Natives that always run (`rooted`) never rest.
     pub(crate) fn rest(&mut self, cells: impl IntoIterator<Item = CellId>) {
         for c in cells {
-            let always = matches!(c, CellId::Native(k) if self.natives.get(&k).is_some_and(|n| n.rooted));
-            if self.exists(c) && !always {
-                self.unneeded.insert(c);
+            if let Some(c) = self.number(c) {
+                self.sleep(c);
             }
         }
     }
@@ -1161,44 +2542,61 @@ impl Reactive {
     /// `cells` can rest (not a rooted native), and whether edge changes or
     /// wakes wait for the store to take them (`Store::check_demand`).
     #[cfg(feature = "differential")]
-    pub(crate) fn resting_state(&self, cells: Vec<CellId>) -> (&BTreeSet<CellId>, BTreeSet<CellId>, bool) {
-        let can_rest = cells.into_iter().filter(|&c| self.exists(c) && !matches!(c, CellId::Native(k) if self.natives.get(&k).is_some_and(|n| n.rooted))).collect();
-        (&self.unneeded, can_rest, !self.edge_changed_cells.is_empty() || self.edges_rebuilt || !self.woke.is_empty())
+    pub(crate) fn resting_state(&self, cells: Vec<CellId>) -> (BTreeSet<CellId>, BTreeSet<CellId>, bool) {
+        let resting = self.runners().filter(|c| self.is(*c, ASLEEP)).map(|c| self.name(c)).collect();
+        let can_rest = cells.into_iter().filter(|c| self.number(*c).is_some_and(|c| !self.is(c, ROOTED))).collect();
+        (resting, can_rest, !self.edge_changed.is_empty() || self.edges_rebuilt || !self.woke.is_empty())
     }
 
     /// Under the differential harness: awake cells that read a resting one,
     /// each with whether it is a rooted native (`Store::check_demand`).
     #[cfg(feature = "differential")]
     pub(crate) fn awake_reading_resting(&self) -> Vec<(CellId, CellId, bool)> {
-        let cells = self.nodes.keys().map(|&l| CellId::Leaf(l)).chain(self.natives.keys().map(|&k| CellId::Native(k)));
-        let rooted = |c: CellId| matches!(c, CellId::Native(k) if self.natives.get(&k).is_some_and(|n| n.rooted));
-        cells.filter(|c| !self.unneeded.contains(c)).flat_map(|c| self.reads_of(c).into_iter().filter(|d| self.unneeded.contains(d)).map(move |d| (c, d, rooted(c))).collect::<Vec<_>>()).collect()
+        let mut out = Vec::new();
+        for c in self.runners().filter(|c| !self.is(*c, ASLEEP)) {
+            for r in self.inputs(c).iter().map(|i| self.runner(i.cell)).filter(|r| *r != NONE && *r != c && self.is(*r, ASLEEP)) {
+                out.push((self.name(c), self.name(r), self.is(c, ROOTED)));
+            }
+        }
+        out.sort_unstable();
+        out
     }
 
     /// Wake `cells` (those of owners demand reaches again), evaluating the
     /// ones whose inputs moved while they rested. Whether it evaluated
     /// anything.
     pub(crate) fn wake_cells(&mut self, doc: Tree<'_>, cells: impl IntoIterator<Item = CellId>) -> bool {
-        let woken: BTreeSet<CellId> = cells.into_iter().filter(|c| self.unneeded.remove(c)).collect();
-        if let Some(pulled) = &mut self.pulled {
-            pulled.extend(woken.iter().copied());
+        let before = self.queued;
+        let mut maybe: Vec<u32> = Vec::new();
+        for c in cells {
+            let Some(c) = self.number(c).filter(|c| self.is(*c, ASLEEP)) else { continue };
+            if self.rouse(c) {
+                maybe.push(c);
+            }
+            if let Some(pulled) = &mut self.pulled {
+                pulled.push(c);
+            }
         }
-        if woken.is_empty() {
+        // What may have changed one of them must run too, if it still sleeps.
+        for c in maybe {
+            if self.behind_above(c) {
+                self.rouse_inputs(c);
+            }
+        }
+        if self.queued == before {
             return false;
         }
-        let wake = self.collect_stale_wake(&woken);
-        if wake.is_empty() {
-            return false;
-        }
-        let dirty = self.readers(&wake);
-        self.evaluate(doc, &dirty, &wake);
+        self.run(doc);
         true
     }
 
     /// Wake every resting cell: observe-all, and an edit plan's `scratch()`
     /// copy (the last until `EN-18`'s structure-sharing store).
     pub(crate) fn wake_all(&mut self, doc: Tree<'_>) -> bool {
-        let all: Vec<CellId> = self.unneeded.iter().copied().collect();
+        if self.asleep == 0 {
+            return false;
+        }
+        let all: Vec<CellId> = self.runners().filter(|c| self.is(*c, ASLEEP)).map(|c| self.name(c)).collect();
         self.wake_cells(doc, all)
     }
 
@@ -1206,20 +2604,27 @@ impl Reactive {
     /// rests and wakes with the unit `nodes` make up.
     pub(crate) fn cells_of(&self, nodes: &BTreeSet<NodeId>) -> Vec<CellId> {
         let mut out: Vec<CellId> = Vec::new();
-        let mut natives: BTreeSet<NativeKey> = BTreeSet::new();
+        let mut natives: BTreeSet<CellId> = BTreeSet::new();
         for &n in nodes {
-            out.extend(self.nodes.range(first_leaf(n)..).map(|(l, _)| *l).take_while(|l| l.node == n).map(CellId::Leaf));
-            natives.extend(self.owned.range(first_leaf(n)..).take_while(|(l, _)| l.node == n).map(|(_, k)| *k));
+            for i in self.on_node(n) {
+                let x = self.leaf(i);
+                if x.formula.is_some() {
+                    out.push(CellId::Leaf(x.leaf));
+                }
+                if x.owner != NONE {
+                    natives.insert(self.name(x.owner));
+                }
+            }
         }
         // A native writing into several units is each one's: the caller
         // rests it only once none of them is in demand (`Store::rests`).
-        out.extend(natives.into_iter().map(CellId::Native));
+        out.extend(natives);
         out
     }
 
     /// Whether `cell` is a native that writes no leaf (a cluster's watcher).
     pub(crate) fn writes_nothing(&self, cell: CellId) -> bool {
-        matches!(cell, CellId::Native(k) if self.natives.get(&k).is_some_and(|n| n.rule.outputs().is_empty()))
+        matches!(cell, CellId::Native(k) if self.rules.get(&k).is_some_and(|c| self.rule(*c).outs.is_empty()))
     }
 
     /// The nodes a cell belongs to, for its unit (`demand.rs`, rule 3): a
@@ -1229,12 +2634,12 @@ impl Reactive {
         match cell {
             CellId::Leaf(l) => vec![l.node],
             CellId::Native(k) => {
-                let Some(n) = self.natives.get(&k) else { return Vec::new() };
-                let outputs = n.rule.outputs();
-                let mut nodes: Vec<NodeId> = if !outputs.is_empty() {
-                    outputs.iter().map(|o| o.node).collect()
-                } else if !n.reads.is_empty() {
-                    n.reads.iter().map(|l| l.node).collect()
+                let Some(&c) = self.rules.get(&k) else { return Vec::new() };
+                let r = self.rule(c);
+                let mut nodes: Vec<NodeId> = if !r.outs.is_empty() {
+                    r.outs.iter().map(|o| self.leaf(*o).leaf.node).collect()
+                } else if !r.reads.is_empty() {
+                    self.leaves_read(c).map(|l| l.node).collect()
                 } else {
                     vec![k.node()]
                 };
@@ -1254,30 +2659,12 @@ impl Reactive {
     /// The cells woken outside a pull and an owner's wake since the last
     /// take (`woke`).
     pub(crate) fn take_woke(&mut self) -> BTreeSet<CellId> {
-        std::mem::take(&mut self.woke)
+        std::mem::take(&mut self.woke).into_iter().filter(|c| !matches!(self.cells[*c as usize].body, Body::Free)).map(|c| self.name(c)).collect()
     }
 
     /// The unneeded cells read from outside the graph since the last take.
     pub(crate) fn take_escaped(&self) -> BTreeMap<Leaf, bool> {
         std::mem::take(&mut *self.escaped.read.lock().expect("escaped lock"))
-    }
-
-    /// Whether an unneeded cell's value may be older than its inputs: either
-    /// it or an unneeded cell upstream of it has an input, key, or `must_run`
-    /// flag newer than its `verified_at`.
-    fn behind(&self, cell: CellId) -> bool {
-        let mut stack = vec![cell];
-        let mut seen = BTreeSet::new();
-        while let Some(c) = stack.pop() {
-            if !self.unneeded.contains(&c) || !seen.insert(c) {
-                continue;
-            }
-            if self.cell_directly_behind(c) {
-                return true;
-            }
-            stack.extend(self.reads_of(c));
-        }
-        false
     }
 
     /// Start (`true`) or end recording every node read: something asks
@@ -1315,7 +2702,7 @@ impl Reactive {
     /// anything was brought up to date, so that what read them may have
     /// read an old value.
     pub(crate) fn need(&mut self, doc: Tree<'_>, leaves: &BTreeSet<Leaf>) -> bool {
-        let cells: Vec<CellId> = leaves.iter().filter_map(|l| self.cell_of(*l)).collect();
+        let cells: Vec<CellId> = leaves.iter().filter_map(|l| self.find(*l)).map(|l| self.runner(l)).filter(|r| *r != NONE).map(|r| self.name(r)).collect();
         self.pull(doc, cells)
     }
 
@@ -1323,106 +2710,72 @@ impl Reactive {
     /// them rest again: a pull never keeps a hidden owner's cells running
     /// (council review of EN-8c). Whether anything was evaluated.
     pub(crate) fn pull(&mut self, doc: Tree<'_>, cells: Vec<CellId>) -> bool {
-        self.pulled = Some(BTreeSet::new());
-        let (wake, _) = self.wake_taken(cells);
-        if !wake.is_empty() {
-            let dirty = self.readers(&wake);
-            self.evaluate(doc, &dirty, &wake);
+        let (ran, pulled) = self.pull_awake(doc, cells);
+        for c in pulled {
+            self.sleep(c);
         }
-        let pulled = self.pulled.take().unwrap_or_default();
-        self.rest(pulled);
-        !wake.is_empty()
+        ran
     }
 
     /// As `pull`, but what it takes stays awake: `cells` and every resting
     /// cell they read, directly or through others, are brought up to date
     /// and returned, for the caller to rest again (`Store::rest_reached`).
     pub(crate) fn wake_held(&mut self, doc: Tree<'_>, cells: Vec<CellId>) -> Vec<CellId> {
-        self.pulled = Some(BTreeSet::new());
-        let (wake, _) = self.wake_taken(cells);
-        if !wake.is_empty() {
-            let dirty = self.readers(&wake);
-            self.evaluate(doc, &dirty, &wake);
+        self.pull_awake(doc, cells).1.into_iter().map(|c| self.name(c)).collect()
+    }
+
+    fn pull_awake(&mut self, doc: Tree<'_>, cells: Vec<CellId>) -> (bool, Vec<u32>) {
+        self.pulled = Some(Vec::new());
+        let cells: Vec<u32> = cells.into_iter().filter_map(|c| self.number(c)).collect();
+        let ran = self.rouse_with(cells);
+        if ran {
+            self.run(doc);
         }
-        self.pulled.take().unwrap_or_default().into_iter().collect()
+        (ran, self.pulled.take().unwrap_or_default())
     }
 
-    /// Take `from` and every unneeded cell it reads, directly or through
-    /// others, out of `unneeded`: the behind roots among them, and all of
-    /// them.
-    fn wake_taken(&mut self, from: impl IntoIterator<Item = CellId>) -> (BTreeSet<CellId>, BTreeSet<CellId>) {
-        let mut stack: Vec<CellId> = from.into_iter().collect();
-        let mut taken: BTreeSet<CellId> = BTreeSet::new();
-        while let Some(c) = stack.pop() {
-            if !self.unneeded.remove(&c) {
-                continue;
-            }
-            taken.insert(c);
-            stack.extend(self.reads_of(c));
-        }
-        self.pulled.as_mut().unwrap_or(&mut self.woke).extend(taken.iter().copied());
-        let wake = self.collect_stale_wake(&taken);
-        (wake, taken)
-    }
-
-    /// `wake_taken`, and how many cells it took out of `unneeded`.
-    fn wake_counted(&mut self, from: impl IntoIterator<Item = CellId>) -> (BTreeSet<CellId>, usize) {
-        let (wake, taken) = self.wake_taken(from);
-        (wake, taken.len())
-    }
-
-    /// `from` (needed live cells) and every needed cell that reads them,
-    /// directly or through others. Unneeded cells are skipped — epoch stamps
-    /// track their staleness until wake (`EN-8a`).
-    fn readers(&self, from: &BTreeSet<CellId>) -> BTreeSet<CellId> {
-        let mut dirty: BTreeSet<CellId> = from.iter().copied().filter(|c| self.exists(*c) && !self.unneeded.contains(c)).collect();
-        let mut stack: Vec<CellId> = dirty.iter().copied().collect();
-        while let Some(c) = stack.pop() {
-            let ds: Vec<CellId> = self.readers_of(c).collect();
-            for d in ds {
-                if self.exists(d) && !self.unneeded.contains(&d) && dirty.insert(d) {
-                    stack.push(d);
-                }
-            }
-        }
-        dirty
-    }
-
-    /// The runtime layer as published.
-    pub fn signals(&self) -> &Counted<BTreeMap<Leaf, Signal>, GRAPH_RUNTIME> {
-        &self.runtime
+    /// The runtime layer: every leaf a producer drives, and with what.
+    pub fn signals(&self) -> BTreeMap<Leaf, Signal> {
+        self.held.values().flatten().filter_map(|l| self.signal(*l).map(|s| (*l, s))).collect()
     }
 
     /// The signal on a leaf, if a producer holds it.
-    pub fn signal(&self, leaf: Leaf) -> Option<&Signal> {
-        self.runtime.get(&leaf)
+    pub fn signal(&self, leaf: Leaf) -> Option<Signal> {
+        let x = self.leaf(self.find(leaf)?);
+        x.by.map(|producer| Signal { value: x.value.clone().expect("held"), producer })
+    }
+
+    fn held_by(&self, leaf: Leaf) -> Option<ProducerId> {
+        self.find(leaf).and_then(|l| self.leaf(l).by)
     }
 
     /// Whether some producer currently drives this leaf.
     pub fn is_driven(&self, leaf: Leaf) -> bool {
-        self.runtime.contains_key(&leaf)
+        self.held_by(leaf).is_some()
     }
 
     /// Whether this producer currently drives this leaf.
     pub fn driven_by(&self, leaf: Leaf, producer: ProducerId) -> bool {
-        self.runtime.get(&leaf).is_some_and(|s| s.producer == producer)
+        self.held_by(leaf) == Some(producer)
     }
 
     /// The leaves a producer holds, with their values.
     pub fn published_by(&self, producer: ProducerId) -> BTreeMap<Leaf, Value> {
         // Its own requests, driving or waiting: never another's value
         // (review of DS-10a: freezing a losing host wrote the winner's).
-        let own = |l: &Leaf| match self.runtime.get(l) {
-            Some(s) if s.producer == producer => Some(s.value.clone()),
-            _ => self.waiting.get(l).and_then(|w| w.get(&producer)).cloned(),
+        let own = |l: Leaf| {
+            let x = self.leaf(self.find(l)?);
+            if x.by == Some(producer) { x.value.clone() } else { x.waiting.iter().find(|w| w.0 == producer).map(|w| w.1.clone()) }
         };
-        self.held.get(&producer).map(|ls| ls.iter().inspect(|_| crate::work::visit_map(crate::work::PRODUCER_PUBLISHED, 1)).filter_map(|l| own(l).map(|v| (*l, v))).collect()).unwrap_or_default()
+        let held = self.held.get(&producer);
+        crate::work::visit_map(crate::work::PRODUCER_PUBLISHED, held.map_or(0, BTreeSet::len));
+        held.into_iter().flatten().filter_map(|l| own(*l).map(|v| (*l, v))).collect()
     }
 
     /// Whether the graph holds `leaf` against `producer`: bound, or driven
     /// by a higher-ranked producer.
     pub(crate) fn refuses(&self, leaf: Leaf, producer: ProducerId) -> bool {
-        self.nodes.contains_key(&leaf) || self.runtime.get(&leaf).is_some_and(|s| s.producer != producer && rank(s.producer) < rank(producer))
+        self.find(leaf).map(|l| self.leaf(l)).is_some_and(|x| x.formula.is_some() || x.by.is_some_and(|p| p != producer && rank(p) < rank(producer)))
     }
 
     /// A leaf as it settles: a layout's placement at its target rather than
@@ -1431,7 +2784,7 @@ impl Reactive {
     /// depends on how far a glide has got (review of DS-7, Sol).
     pub(crate) fn settled(&self, doc: Tree<'_>, leaf: Leaf) -> Option<Value> {
         if let Some(g) = &self.glide
-            && self.runtime.get(&leaf).is_some_and(|s| s.producer == ProducerId::LAYOUT)
+            && self.driven_by(leaf, ProducerId::LAYOUT)
             && let Some(t) = g.targets.get(&leaf)
         {
             return Some(t.clone());
@@ -1449,35 +2802,27 @@ impl Reactive {
     /// and reported. Leaves whose readable value moved are noted and their
     /// dependents re-evaluated, as for a constant that was set.
     pub fn publish(&mut self, doc: Tree<'_>, producer: ProducerId, values: BTreeMap<Leaf, Value>) {
+        let was = self.held.remove(&producer).unwrap_or_default();
+        let same = was.len() == values.len() && was.iter().eq(values.keys());
+        let now: BTreeSet<Leaf> = if same { was.clone() } else { values.keys().copied().collect() };
         let mut changed: Vec<Leaf> = Vec::new();
-        let was: BTreeSet<Leaf> = self.held.remove(&producer).unwrap_or_default();
-        let mut now: BTreeSet<Leaf> = BTreeSet::new();
         for (leaf, value) in values {
-            if self.offer(leaf, producer, value) {
+            let l = self.cell(leaf);
+            if self.offer(l, producer, value).0 {
                 changed.push(leaf);
             }
-            now.insert(leaf);
         }
-        for leaf in was.difference(&now) {
-            if self.withdraw(*leaf, producer) {
-                changed.push(*leaf);
+        if !same {
+            for leaf in was.difference(&now) {
+                if let Some(l) = self.find(*leaf) && self.withdraw(l, producer) {
+                    changed.push(*leaf);
+                }
             }
         }
         if !now.is_empty() {
             self.held.insert(producer, now);
         }
-        if changed.is_empty() {
-            return;
-        }
-        for &l in &changed {
-            // Only visible when no preview shadows this leaf.
-            if !self.is_previewed(&l)
-                && let Some(v) = self.read(doc, l)
-            {
-                self.note(l, v);
-            }
-        }
-        self.invalidate(doc, changed);
+        self.driven(doc, changed);
     }
 
     /// Change part of what `producer` publishes: `set` publishes those
@@ -1486,32 +2831,41 @@ impl Reactive {
     /// few leaves a frame uses, rather than replacing its whole map (DS-2).
     pub fn publish_delta(&mut self, doc: Tree<'_>, producer: ProducerId, set: BTreeMap<Leaf, Value>, unset: &[Leaf]) {
         let mut changed: Vec<Leaf> = Vec::new();
-        let mut held = self.held.remove(&producer).unwrap_or_default();
         for (leaf, value) in set {
-            if self.offer(leaf, producer, value) {
+            let l = self.cell(leaf);
+            let (moved, new) = self.offer(l, producer, value);
+            if new {
+                self.held.entry(producer).or_default().insert(leaf);
+            }
+            if moved {
                 changed.push(leaf);
             }
-            held.insert(leaf);
         }
-        for leaf in unset {
-            if held.remove(leaf) && self.withdraw(*leaf, producer) {
-                changed.push(*leaf);
+        for &leaf in unset {
+            if self.held.get(&producer).is_some_and(|h| h.contains(&leaf)) {
+                self.unhold(producer, leaf);
+                if let Some(l) = self.find(leaf) && self.withdraw(l, producer) {
+                    changed.push(leaf);
+                }
             }
         }
-        if !held.is_empty() {
-            self.held.insert(producer, held);
-        }
-        if changed.is_empty() {
+        self.driven(doc, changed);
+    }
+
+    /// What drives `leaves` changed: say so, and run what reads them.
+    fn driven(&mut self, doc: Tree<'_>, leaves: Vec<Leaf>) {
+        if leaves.is_empty() {
             return;
         }
-        for &l in &changed {
-            if !self.is_previewed(&l)
-                && let Some(v) = self.read(doc, l)
+        for &leaf in &leaves {
+            if let Some(l) = self.find(leaf)
+                && !self.is(l, PREVIEWED)
+                && self.shown(doc, l).is_some()
             {
-                self.note(l, v);
+                self.note(leaf, l);
             }
         }
-        self.invalidate(doc, changed);
+        self.invalidate(doc, leaves);
     }
 
     /// Release everything `producer` publishes.
@@ -1521,40 +2875,50 @@ impl Reactive {
 
     /// Whether any binding reads `leaf`.
     pub fn is_read(&self, leaf: Leaf) -> bool {
-        self.dependents.get(&leaf).is_some_and(|d| !d.is_empty())
+        self.find(leaf).is_some_and(|l| !self.leaf(l).readers.is_empty())
+    }
+
+    fn formula(&self, leaf: Leaf) -> Option<&Formula> {
+        self.find(leaf).and_then(|l| self.leaf(l).formula.as_deref())
     }
 
     pub fn is_bound(&self, leaf: Leaf) -> bool {
-        self.nodes.contains_key(&leaf)
+        self.formula(leaf).is_some()
     }
 
     /// The expression a leaf resolves through: its binding, or the signal a
     /// connection derives for it.
     pub fn expr_of(&self, leaf: Leaf) -> Option<&Expr> {
-        self.nodes.get(&leaf).map(|n| &*n.expr)
+        self.formula(leaf).map(|f| &*f.expr)
     }
 
     /// Each bound leaf that reads context, with the provider each `@name`
     /// resolved to.
     pub fn contexts(&self) -> impl Iterator<Item = (Leaf, &BTreeMap<String, Leaf>)> {
-        self.nodes.iter().filter(|(_, n)| !n.ctx.is_empty()).map(|(l, n)| (*l, &n.ctx))
+        let mut out: Vec<_> = self.cells.iter().filter_map(|c| match &c.body {
+            Body::Leaf(l) => l.formula.as_ref().filter(|f| !f.ctx.is_empty()).map(|f| (l.leaf, &f.ctx)),
+            _ => None,
+        }).collect();
+        out.sort_unstable_by_key(|(l, _)| *l);
+        out.into_iter()
     }
 
     /// Context providers for bindings on one node of the inspected figure.
     pub(crate) fn contexts_on(&self, id: NodeId) -> impl Iterator<Item = &BTreeMap<String, Leaf>> {
-        self.nodes.range(first_leaf(id)..).take_while(move |(l, _)| l.node == id)
-            .filter_map(|(_, n)| (!n.ctx.is_empty()).then_some(&n.ctx))
+        self.on_node(id).into_iter().filter_map(|i| self.leaf(i).formula.as_ref()).map(|f| &f.ctx).filter(|c| !c.is_empty())
     }
 
     /// What `leaf`'s binding reads, directly (`inspect`, `EN-14`).
     pub(crate) fn deps_of(&self, leaf: Leaf) -> Vec<Leaf> {
-        self.nodes.get(&leaf).map(|n| n.deps.iter().chain(&n.tracked).copied().collect()).unwrap_or_default()
+        self.cell_read_leaves(CellId::Leaf(leaf))
     }
 
     /// The cells that read `leaf`: bindings and engine computations
     /// (`inspect`, `EN-14`).
     pub(crate) fn readers_of_leaf(&self, leaf: Leaf) -> Vec<CellId> {
-        self.dependents.get(&leaf).map(|d| d.iter().copied().collect()).unwrap_or_default()
+        let mut out: Vec<CellId> = self.find(leaf).into_iter().flat_map(|l| &self.leaf(l).readers).map(|o| self.name(o.cell)).collect();
+        out.sort_unstable();
+        out
     }
 
     /// The code models whose input reads `from`, directly or through
@@ -1562,17 +2926,21 @@ impl Reactive {
     /// or resting (the SDK's `settled`, after a commit's writes). Each cell is visited once.
     pub(crate) fn code_models_reading(&self, from: impl IntoIterator<Item = Leaf>) -> BTreeSet<NodeId> {
         let input = |l: &Leaf| l.path.facet == FacetKind::Query && l.path.field == "input";
-        let mut seen: BTreeSet<CellId> = from.into_iter().map(CellId::Leaf).collect();
-        let mut stack: Vec<CellId> = seen.iter().copied().collect();
+        let mut seen: BTreeSet<Leaf> = from.into_iter().collect();
+        let mut stack: Vec<Leaf> = seen.iter().copied().collect();
         let mut models = BTreeSet::new();
-        while let Some(c) = stack.pop() {
-            let mut next: Vec<CellId> = self.readers_of(c).collect();
-            if let CellId::Leaf(l) = c
-                && input(&l)
-                && models.insert(l.node)
-            {
+        while let Some(l) = stack.pop() {
+            let mut next: Vec<Leaf> = Vec::new();
+            for o in self.find(l).into_iter().flat_map(|l| &self.leaf(l).readers) {
+                match &self.cells[o.cell as usize].body {
+                    Body::Leaf(x) => next.push(x.leaf),
+                    Body::Rule(r) => next.extend(r.outs.iter().map(|o| self.leaf(*o).leaf)),
+                    Body::Free => {}
+                }
+            }
+            if input(&l) && models.insert(l.node) {
                 // Its answer feeds the models reading it (`BL-4`).
-                next.extend(crate::query::OUTPUTS.map(|field| CellId::Leaf(Leaf { node: l.node, path: crate::facet::LeafPath { facet: FacetKind::Query, field } })));
+                next.extend(crate::query::OUTPUTS.map(|field| Leaf { node: l.node, path: crate::facet::LeafPath { facet: FacetKind::Query, field } }));
             }
             stack.extend(next.into_iter().filter(|d| seen.insert(*d)));
         }
@@ -1581,7 +2949,7 @@ impl Reactive {
 
     /// The producers asking for `leaf` that do not drive it.
     pub(crate) fn waiting_on(&self, leaf: Leaf) -> Vec<ProducerId> {
-        self.waiting.get(&leaf).map(|w| w.keys().copied().collect()).unwrap_or_default()
+        self.find(leaf).map(|l| self.leaf(l).waiting.iter().map(|w| w.0).collect()).unwrap_or_default()
     }
 
     /// Every leaf `leaf` reads, directly or through other bindings.
@@ -1589,12 +2957,8 @@ impl Reactive {
         let mut out = BTreeSet::new();
         let mut stack = vec![leaf];
         while let Some(l) = stack.pop() {
-            if let Some(n) = self.nodes.get(&l) {
-                for d in n.deps.iter().chain(&n.tracked) {
-                    if out.insert(*d) {
-                        stack.push(*d);
-                    }
-                }
+            if let Some(c) = self.number(CellId::Leaf(l)) {
+                stack.extend(self.leaves_read(c).filter(|d| out.insert(*d)));
             }
         }
         out
@@ -1608,13 +2972,9 @@ impl Reactive {
         &self.live_solve_preview
     }
 
-    fn is_previewed(&self, leaf: &Leaf) -> bool {
-        self.gesture_preview.contains_key(leaf) || self.live_solve_preview.contains_key(leaf)
-    }
-
     /// Seed the initial derived bindings before `rebuild` (EN-2c).
     pub(crate) fn set_initial_derived(&mut self, derived: BTreeMap<Leaf, std::sync::Arc<Expr>>) {
-        self.derived = derived.into();
+        self.derived = derived;
     }
 
     #[cfg(feature = "structure-oracle")]
@@ -1622,77 +2982,27 @@ impl Reactive {
         &self.derived
     }
 
-    /// Reconcile derived bindings from Stage 2 `DerivedBindingMakers` (EN-2c):
-    /// updates `self.derived`, installs/drops affected `BoundNode`s, raises
-    /// heights, and either evaluates immediately (`run == true`) or queues
-    /// them in `self.pending` for the upcoming pass (`run == false`).
+    /// Reconcile derived bindings from Stage 2 `DerivedBindingMakers` (EN-2c),
+    /// running what changed now, or in the pass about to come (`run == false`).
     pub(crate) fn sync_derived(&mut self, doc: Tree<'_>, diff: Vec<(Leaf, Option<std::sync::Arc<Expr>>)>, tokens: &BTreeMap<String, Leaf>, run: bool) {
-        if diff.is_empty() {
-            return;
-        }
         let mut changed = Vec::new();
         for (leaf, want) in diff {
-            match want {
-                Some(e) => {
-                    if self.derived.get(&leaf) != Some(&e) {
-                        self.derived.insert(leaf, e);
-                        changed.push(leaf);
-                    }
-                }
-                None => {
-                    if self.derived.remove(&leaf).is_some() {
-                        changed.push(leaf);
-                    }
-                }
+            let moved = match want {
+                Some(e) => self.derived.get(&leaf) != Some(&e) && { self.derived.insert(leaf, e); true },
+                None => self.derived.remove(&leaf).is_some(),
+            };
+            if moved {
+                changed.push(leaf);
             }
         }
         if changed.is_empty() {
             return;
         }
-        let ep = self.bump_epoch();
-        let mut primed: BTreeSet<CellId> = BTreeSet::new();
-        let mut made: Vec<CellId> = Vec::new();
         for leaf in changed {
-            let want: Option<std::sync::Arc<Expr>> = self.derived.get(&leaf).cloned().or_else(|| {
-                doc.is_live(leaf.node).then(|| doc.leaf(leaf.node, leaf.path).and_then(Slot::shared_expr).cloned()).flatten()
-            });
-            match (self.nodes.get(&leaf).map(|n| &n.expr), want) {
-                (Some(old), Some(e)) if std::sync::Arc::ptr_eq(old, &e) || **old == *e => {}
-                (_, Some(e)) => {
-                    self.set_cell(doc, leaf, e, tokens);
-                    made.push(CellId::Leaf(leaf));
-                    primed.insert(CellId::Leaf(leaf));
-                }
-                (Some(_), None) => {
-                    self.drop_cell(leaf);
-                    self.resolved.remove(&leaf);
-                    self.errors.remove(&leaf);
-                    self.stamp_leaf(leaf, ep);
-                    if let Some(v) = self.read(doc, leaf) {
-                        self.note(leaf, v);
-                    }
-                    primed.extend(self.dependents.get(&leaf).into_iter().flatten().copied());
-                }
-                (None, None) => {}
-            }
-        }
-        if !made.is_empty() {
-            let made_set: BTreeSet<CellId> = made.iter().copied().collect();
-            self.need_what_reads_reach(doc, &made_set);
+            self.rebind(doc, leaf, tokens);
         }
         if run {
-            if self.edge_gone {
-                primed.extend(self.blocked.iter().copied());
-            }
-            primed.retain(|c| self.exists(*c) && !self.unneeded.contains(c));
-            if !primed.is_empty() {
-                let dirty = self.readers(&primed);
-                self.need_what_reads_reach(doc, &dirty);
-                self.evaluate(doc, &dirty, &primed);
-            }
-        } else {
-            let live: Vec<CellId> = primed.into_iter().filter(|c| self.exists(*c) && !self.unneeded.contains(c)).collect();
-            self.pending.extend(live);
+            self.run(doc);
         }
     }
 
@@ -1701,91 +3011,39 @@ impl Reactive {
     pub fn rebuild(&mut self, doc: Tree<'_>) {
         // Everything is evaluated below; the store rests hidden owners
         // again (`take_edge_changes` reports the rebuild).
-        self.unneeded.clear();
-        self.bump_epoch();
-        self.leaf_changed_at.clear();
-        self.key_changed_at.clear();
-        self.structure += 1;
-        self.edges_rebuilt = true;
-        self.edge_changed_cells.clear();
-        let old_bound: BTreeSet<Leaf> = self.nodes.keys().copied().collect();
-        self.nodes.clear();
-        self.dependents.clear();
-        self.token_readers_by.clear();
-        self.cell_keys.clear();
-        self.cells_by_key.clear();
+        for i in 0..self.cells.len() as u32 {
+            self.flag(i, ASLEEP | CHANGED | MAYBE, false);
+            self.unqueue(i);
+            if let Body::Leaf(l) = &mut self.cells[i as usize].body {
+                l.stored = None;
+            }
+        }
+        self.asleep = 0;
         // Stored bindings, then the derived bindings seeded by Stage 2
         // `DerivedBindingMakers` (derived takes precedence over stored).
-        let derived: Vec<(Leaf, std::sync::Arc<Expr>)> = self.derived.iter().map(|(l, e)| (*l, e.clone())).collect();
         let tokens = crate::palette::leaves(doc);
-        let stored: Vec<(Leaf, std::sync::Arc<Expr>)> = doc.bound_slots().map(|(l, e)| (l, e.clone())).collect();
-        for (leaf, shared) in stored.into_iter().chain(derived) {
-            let expr = shared.as_ref();
-            let mut deps = expr.deps();
-            for n in expr.tokens() {
-                self.token_readers_by.entry(n).or_default().insert(leaf);
-            }
-            let (ctx, tracks, _, rec_keys) = resolve_cell_structure(doc, leaf, expr, &tokens);
-            deps.extend(ctx.values().copied());
-            for d in &deps {
-                self.dependents.entry(*d).or_default().insert(CellId::Leaf(leaf));
-            }
-            self.index_cell_keys(leaf, rec_keys);
-            self.nodes.insert(
-                leaf,
-                BoundNode {
-                    expr: shared,
-                    compiled: crate::vm::EvalCache::new(),
-                    deps: deps.into_iter().collect(),
-                    ctx,
-                    tracks,
-                    tracked: SmallSet::new(),
-                    verified_at: 0,
-                    must_run: true,
-                },
-            );
+        let mut want: BTreeMap<Leaf, std::sync::Arc<Expr>> = doc.bound_slots().map(|(l, e)| (l, e.clone())).collect();
+        want.extend(self.derived.iter().map(|(l, e)| (*l, e.clone())));
+        // A slot that stopped being bound reads as its constant again.
+        let gone: Vec<u32> = self.runners().filter(|c| matches!(self.name(*c), CellId::Leaf(l) if !want.contains_key(&l))).collect();
+        for c in gone {
+            self.unbind(doc, c);
         }
-        // The natives' edges, as they last read.
-        let native_reads: Vec<(NativeKey, Vec<Leaf>)> = self.natives.iter().map(|(k, n)| (*k, n.reads.iter().copied().collect())).collect();
-        for (k, reads) in native_reads {
-            if let Some(n) = self.natives.get_mut(&k) {
-                n.must_run = true;
-            }
-            for r in reads {
-                self.dependents.entry(r).or_default().insert(CellId::Native(k));
-            }
+        for (leaf, expr) in want {
+            self.set_formula(doc, leaf, expr, &tokens, false);
         }
-        // Who drives a leaf doesn't depend on order (DS-10a): a producer on
-        // a leaf now bound waits; one waiting on a leaf no longer bound
-        // drives it.
-        let demoted: Vec<Leaf> = self.runtime.keys().filter(|l| self.nodes.contains_key(l)).copied().collect();
-        for leaf in demoted {
-            let old = self.runtime.remove(&leaf).expect("listed");
-            self.waiting.entry(leaf).or_default().insert(old.producer, old.value);
-            self.conflict(leaf);
+        self.edges_rebuilt = true;
+        self.edge_changed.clear();
+        self.level_all();
+        for c in self.runners().collect::<Vec<_>>() {
+            self.queue(c);
         }
-        let freed: Vec<Leaf> = self.waiting.keys().filter(|l| !self.nodes.contains_key(l)).copied().collect();
-        for leaf in freed {
-            self.promote(leaf);
-            self.conflict(leaf);
-        }
-        // A slot that stopped being bound reads as its constant again; say so.
-        for leaf in old_bound {
-            if !self.nodes.contains_key(&leaf) {
-                self.resolved.remove(&leaf);
-                self.errors.remove(&leaf);
-                if let Some(v) = self.read(doc, leaf) {
-                    self.note(leaf, v);
-                }
-            }
-        }
-        let all: BTreeSet<CellId> = self.nodes.keys().copied().map(CellId::Leaf).chain(self.natives.keys().map(|k| CellId::Native(*k))).collect();
-        self.evaluate(doc, &all, &all);
+        self.run(doc);
     }
 
     /// Single recorded-read graph update driven directly by touched
     /// `structure::Key`s and changed theme token names (engine.md §3.2, §3.6;
-    /// EN-7, replacing `regraph`/`Rescope`/`restructure` and `prime_touched`).
+    /// EN-7).
     ///
     /// Reconciles bound slots on touched nodes/facets/leaves, re-resolves
     /// `@name` providers and boundary `types::declared` checks for any binding
@@ -1799,53 +3057,58 @@ impl Reactive {
         tokens: &BTreeMap<String, Leaf>,
         changed_tokens: &[String],
     ) -> Vec<Leaf> {
-        let ep = self.bump_epoch();
-        let start = first_leaf;
+        use crate::structure::Key;
         let mut touched_leaves: Vec<Leaf> = Vec::new();
         let mut touched_nodes: BTreeSet<NodeId> = BTreeSet::new();
-        let mut touched_facets: BTreeSet<(NodeId, crate::facet::FacetKind)> = BTreeSet::new();
-        let mut recheck_cells: BTreeSet<Leaf> = BTreeSet::new();
-
+        let mut touched_facets: BTreeSet<(NodeId, FacetKind)> = BTreeSet::new();
+        let mut recheck: BTreeSet<Leaf> = BTreeSet::new();
         for &key in keys {
             match key {
-                crate::structure::Key::Leaf(l) => touched_leaves.push(l),
-                crate::structure::Key::Node(n) | crate::structure::Key::FacetSet(n) => {
+                Key::Leaf(l) => touched_leaves.push(l),
+                Key::Node(n) | Key::FacetSet(n) => {
                     touched_nodes.insert(n);
                 }
-                crate::structure::Key::Facet(n, kind) => {
+                Key::Facet(n, kind) => {
                     touched_facets.insert((n, kind));
                 }
                 _ => {}
             }
-            if let Some(ks) = self.key_readers.get(&key) {
-                self.key_changed_at.insert(key, ep);
-                self.pending.extend(ks.iter().map(|k| CellId::Native(*k)).filter(|c| !self.unneeded.contains(c)));
-            }
+            self.prime_key(key);
             if let Some(cs) = self.cells_by_key.get(&key) {
-                recheck_cells.extend(cs.iter().copied());
+                recheck.extend(cs.iter().copied());
             }
         }
         for name in changed_tokens {
             if let Some(cs) = self.token_readers_by.get(name) {
-                recheck_cells.extend(cs.iter().copied());
+                recheck.extend(cs.iter().copied());
             }
         }
         touched_leaves.sort_unstable();
         touched_leaves.dedup();
 
-        // Candidate leaves that may have gained, changed, or lost a binding.
+        // What the document stores is read afresh, and leaves that may have
+        // gained, changed or lost a binding are looked at.
         let mut look: BTreeSet<Leaf> = BTreeSet::new();
         for &l in &touched_leaves {
-            if self.nodes.contains_key(&l)
-                || (doc.is_live(l.node) && doc.leaf(l.node, l.path).and_then(Slot::expr).is_some())
-            {
+            if let Some(i) = self.find(l) {
+                self.leaf_mut(i).stored = None;
+            }
+            if self.is_bound(l) || (doc.is_live(l.node) && doc.leaf(l.node, l.path).and_then(Slot::expr).is_some()) {
                 look.insert(l);
             }
         }
-        for &n in &touched_nodes {
-            look.extend(self.nodes.range(start(n)..).map(|(l, _)| *l).take_while(|l| l.node == n));
+        for (n, kind) in touched_nodes.iter().map(|n| (*n, None)).chain(touched_facets.iter().filter(|(n, _)| !touched_nodes.contains(n)).map(|(n, k)| (*n, Some(*k)))) {
+            for i in self.on_node(n) {
+                let x = self.leaf_mut(i);
+                if kind.is_none_or(|k| x.leaf.path.facet == k) {
+                    x.stored = None;
+                    if x.formula.is_some() {
+                        look.insert(x.leaf);
+                    }
+                }
+            }
             if doc.is_live(n) {
-                for f in doc.facets_of(n) {
+                for f in doc.facets_of(n).filter(|f| kind.is_none_or(|k| f.kind() == k)) {
                     for field in f.field_names() {
                         if f.get(field).and_then(Slot::expr).is_some() {
                             look.insert(Leaf { node: n, path: crate::facet::LeafPath::new(f.kind(), field).expect("declared field") });
@@ -1854,144 +3117,63 @@ impl Reactive {
                 }
             }
         }
-        for &(n, kind) in &touched_facets {
-            if touched_nodes.contains(&n) {
-                continue;
-            }
-            look.extend(self.nodes.range(start(n)..).map(|(l, _)| *l).take_while(|l| l.node == n).filter(|l| l.path.facet == kind));
-            if doc.is_live(n)
-                && let Some(f) = doc.facet(n, kind)
-            {
-                for field in f.field_names() {
-                    if f.get(field).and_then(Slot::expr).is_some() {
-                        look.insert(Leaf { node: n, path: crate::facet::LeafPath::new(kind, field).expect("declared field") });
-                    }
-                }
-            }
-        }
-
-        let mut primed: BTreeSet<CellId> = BTreeSet::new();
-        let mut rebuilt: BTreeSet<Leaf> = BTreeSet::new();
-
         for leaf in look {
-            let want: Option<std::sync::Arc<Expr>> = self.derived.get(&leaf).cloned().or_else(|| {
-                doc.is_live(leaf.node).then(|| doc.leaf(leaf.node, leaf.path).and_then(Slot::shared_expr).cloned()).flatten()
-            });
-            match (self.nodes.get(&leaf).map(|n| &n.expr), want) {
-                (Some(old), Some(e)) if std::sync::Arc::ptr_eq(old, &e) || **old == *e => {}
-                (_, Some(e)) => {
-                    self.set_cell(doc, leaf, e, tokens);
-                    primed.insert(CellId::Leaf(leaf));
-                    rebuilt.insert(leaf);
-                }
-                (Some(_), None) => {
-                    self.drop_cell(leaf);
-                    self.resolved.remove(&leaf);
-                    self.errors.remove(&leaf);
-                    self.stamp_leaf(leaf, ep);
-                    if let Some(v) = self.read(doc, leaf) {
-                        self.note(leaf, v);
-                    }
-                    primed.extend(self.dependents.get(&leaf).into_iter().flatten().copied());
-                    rebuilt.insert(leaf);
-                }
-                (None, None) => {}
+            if self.rebind(doc, leaf, tokens) {
+                recheck.remove(&leaf);
             }
         }
 
         // Re-check bindings whose recorded `@name` provider keys, theme token,
         // or boundary `types::declared` keys were touched.
-        for leaf in recheck_cells {
-            if rebuilt.contains(&leaf) {
-                continue;
-            }
-            let Some((expr, old_ctx)) = self.nodes.get(&leaf).map(|n| (n.expr.clone(), n.ctx.clone())) else {
-                continue;
-            };
+        let mut again: Vec<u32> = Vec::new();
+        for leaf in recheck {
+            let Some(f) = self.formula(leaf) else { continue };
+            let expr = f.expr.clone();
             let (ctx, tracks, has_declared, rec_keys) = resolve_cell_structure(doc, leaf, &expr, tokens);
-            if ctx != old_ctx {
-                self.set_cell(doc, leaf, expr, tokens);
-                primed.insert(CellId::Leaf(leaf));
-            } else {
-                let mut tracks_changed = false;
-                if let Some(b) = self.nodes.get_mut(&leaf) {
-                    tracks_changed = b.tracks != tracks;
-                    b.tracks = tracks;
-                }
-                self.index_cell_keys(leaf, rec_keys);
-                if tracks_changed || has_declared {
-                    self.mark_must_run(CellId::Leaf(leaf));
-                    primed.insert(CellId::Leaf(leaf));
-                }
+            if ctx != self.formula(leaf).expect("bound").ctx {
+                self.set_formula(doc, leaf, expr, tokens, true);
+                continue;
+            }
+            let c = self.find(leaf).expect("bound");
+            let f = self.leaf_mut(c).formula.as_mut().expect("bound");
+            let tracks_changed = std::mem::replace(&mut f.tracks, tracks) != tracks;
+            self.index_cell_keys(leaf, rec_keys);
+            if tracks_changed || has_declared {
+                self.poke(c);
+                again.push(c);
             }
         }
 
-        // Prime value readers of every touched leaf; stamp leaf epoch so
-        // resting readers detect staleness on wake without being queued now.
-        for &l in &touched_leaves {
-            self.stamp_leaf(l, ep);
-            self.wake(l);
-            if let Some(ds) = self.dependents.get(&l) {
-                primed.extend(ds.iter().copied().filter(|c| !self.unneeded.contains(c)));
-            }
-            if let Some(ns) = self.base_readers.get(&l) {
-                primed.extend(ns.iter().map(|k| CellId::Native(*k)).filter(|c| !self.unneeded.contains(c)));
-            }
-            if let Some(&k) = self.owned.get(&l)
-                && !self.claims.get(&k).is_some_and(|c| c.contains(&l))
-            {
-                self.mark_must_run(CellId::Native(k));
-                if !self.unneeded.contains(&CellId::Native(k)) {
-                    primed.insert(CellId::Native(k));
-                }
-            }
+        // The readers of every touched leaf, and the rule that may write it.
+        for &leaf in &touched_leaves {
+            self.wake(leaf);
+            let Some(l) = self.find(leaf) else { continue };
+            self.touch_all(l);
+            again.extend(self.leaf(l).readers.iter().map(|o| o.cell));
         }
 
-        primed.extend(std::mem::take(&mut self.pending));
-        primed.retain(|c| self.exists(*c) && !self.unneeded.contains(c));
-
-        // Primed tracking cells drop stale tracked reads BEFORE checking
-        // `edge_gone` so an authored `Op::Set` that retargets a `deref`
-        // immediately signals edge removal and retries blocked cycle cells.
-        for c in &primed {
-            let CellId::Leaf(l) = c else { continue };
-            let old: Vec<Leaf> = self.nodes.get_mut(l).map(|n| std::mem::take(&mut n.tracked).into_iter().collect()).unwrap_or_default();
-            if !old.is_empty() {
-                self.note_edge_gone();
-                self.prime_key(crate::structure::Key::Wiring(*l));
+        // A formula that finds its reads by running forgets them now, so an
+        // edit that points a `deref` elsewhere frees what its loop blocked.
+        for c in again {
+            let Body::Leaf(x) = &self.cells[c as usize].body else { continue };
+            let Some(f) = x.formula.as_ref().filter(|f| f.inputs.len() > f.fixed) else { continue };
+            let (leaf, fixed) = (x.leaf, f.fixed);
+            if self.is(c, ASLEEP) {
+                continue;
             }
-            for t in old {
-                self.note_dep_edge(t, *c);
-                if let Some(ds) = self.dependents.get_mut(&t) {
-                    ds.remove(c);
-                    if ds.is_empty() {
-                        self.dependents.remove(&t);
-                        self.prune_leaf_stamp(t);
-                    }
-                }
+            while self.inputs(c).len() > fixed {
+                self.unlink(c, self.inputs(c).len() as u32 - 1, Lane::Above);
             }
+            self.relevel(c);
+            self.note_edge_gone();
+            self.prime_key(Key::Wiring(leaf));
         }
-        if !self.pending.is_empty() {
-            primed.extend(std::mem::take(&mut self.pending).into_iter().filter(|c| self.exists(*c) && !self.unneeded.contains(c)));
-        }
-        // Retry blocked cells whenever any edge was dropped (via drop_cell,
-        // set_cell replacement, tracked-read clear, set_natives, or sync_derived).
         if self.edge_gone {
-            self.edge_gone = false;
-            let blocked: Vec<CellId> = self.blocked.iter().copied().filter(|c| self.exists(*c)).collect();
-            for &c in &blocked {
-                self.mark_must_run(c);
-                if !self.unneeded.contains(&c) {
-                    primed.insert(c);
-                }
+            for c in self.blocked.clone() {
+                self.poke(c);
             }
         }
-
-        if !primed.is_empty() {
-            let dirty = self.readers(&primed);
-            self.need_what_reads_reach(doc, &dirty);
-            self.evaluate(doc, &dirty, &primed);
-        }
+        self.run(doc);
         touched_leaves
     }
 
@@ -2037,249 +3219,95 @@ impl Reactive {
         }
     }
 
-    /// Make needed every unneeded cell the needed ones of `cells` read,
-    /// directly or through others, bringing the stale ones up to date.
-    fn need_what_reads_reach(&mut self, doc: Tree<'_>, cells: &BTreeSet<CellId>) {
-        if self.unneeded.is_empty() {
-            return;
+    /// Everything that hangs on leaf cell `l` from outside the graph: its
+    /// readers, the rules that read it beneath their claim, and the rule that
+    /// may write it but does not (a claim another producer held may have
+    /// been released, and it claims the leaf again).
+    fn touch_all(&mut self, l: u32) {
+        self.touch(l, NONE);
+        for i in 0..self.leaf(l).beneath.len() {
+            self.poke(self.leaf(l).beneath[i].cell);
         }
-        let mut reached: BTreeSet<CellId> = BTreeSet::new();
-        let mut stack: Vec<CellId> = cells.iter().filter(|c| !self.unneeded.contains(c)).copied().collect();
-        while let Some(c) = stack.pop() {
-            for d in self.reads_of(c) {
-                if self.unneeded.contains(&d) && reached.insert(d) {
-                    stack.push(d);
-                }
-            }
-        }
-        if reached.is_empty() {
-            return;
-        }
-        if self.pulled.is_none() {
-            self.woke.extend(reached.iter().copied());
-        }
-        self.wake_cells(doc, reached);
-    }
-
-    /// Make or replace the cell for `leaf`, reading `expr`.
-    fn set_cell(&mut self, doc: Tree<'_>, leaf: Leaf, expr: std::sync::Arc<Expr>, tokens: &BTreeMap<String, Leaf>) {
-        self.drop_cell(leaf);
-        self.structure += 1;
-        let mut deps = expr.deps();
-        for n in expr.tokens() {
-            self.token_readers_by.entry(n).or_default().insert(leaf);
-        }
-        let (ctx, tracks, _, rec_keys) = resolve_cell_structure(doc, leaf, &expr, tokens);
-        deps.extend(ctx.values().copied());
-        let cell = CellId::Leaf(leaf);
-        self.edge_changed_cells.insert(cell);
-        for d in &deps {
-            self.dependents.entry(*d).or_default().insert(cell);
-            self.note_dep_edge(*d, cell);
-        }
-        self.index_cell_keys(leaf, rec_keys);
-        self.nodes.insert(
-            leaf,
-            BoundNode {
-                expr,
-                compiled: crate::vm::EvalCache::new(),
-                deps: deps.into_iter().collect(),
-                ctx,
-                tracks,
-                tracked: SmallSet::new(),
-                verified_at: 0,
-                must_run: true,
-            },
-        );
-        self.prime_key(crate::structure::Key::Wiring(leaf));
-        // A bound leaf is the binding's: a producer driving it waits, as it
-        // would had it asked after the binding came (DS-10a).
-        if let Some(old) = self.runtime.remove(&leaf) {
-            self.waiting.entry(leaf).or_default().insert(old.producer, old.value);
-            self.claim_came_or_went(leaf);
-        }
-        self.conflict(leaf);
-    }
-
-    /// Remove `leaf`'s cell and its edges.
-    fn drop_cell(&mut self, leaf: Leaf) {
-        let Some(old) = self.nodes.remove(&leaf) else { return };
-        self.note_edge_gone();
-        self.unindex_cell_keys(leaf);
-        self.prime_key(crate::structure::Key::Wiring(leaf));
-        // A request the binding held off drives it now (DS-10a).
-        if self.promote(leaf) {
-            self.claim_came_or_went(leaf);
-        }
-        self.conflict(leaf);
-        let cell = CellId::Leaf(leaf);
-        self.edge_changed_cells.insert(cell);
-        for d in old.deps.iter().chain(&old.tracked) {
-            self.note_dep_edge(*d, cell);
-            if let Some(ds) = self.dependents.get_mut(d) {
-                ds.remove(&cell);
-                if ds.is_empty() {
-                    self.dependents.remove(d);
-                    self.prune_leaf_stamp(*d);
-                }
-            }
-        }
-        for n in old.expr.tokens() {
-            if let Some(set) = self.token_readers_by.get_mut(&n) {
-                set.remove(&leaf);
-                if set.is_empty() {
-                    self.token_readers_by.remove(&n);
-                }
-            }
-        }
-        self.blocked.remove(&cell);
-        self.unneeded.remove(&cell);
-    }
-
-    fn finish_binding(&mut self, leaf: Leaf, result: Result<Value, String>) -> bool {
-        let cell = CellId::Leaf(leaf);
-        // Readers run again when this value changes, and when it starts
-        // or stops failing (a recovery to the same value still clears
-        // their errors).
-        if result.is_ok() {
-            self.blocked.remove(&cell);
-        }
-        match result {
-            Ok(v) => {
-                let recovered = self.errors.remove(&leaf).is_some();
-                if self.resolved.get(&leaf) != Some(&v) {
-                    self.resolved.insert(leaf, v.clone());
-                    self.note(leaf, v);
-                    true
-                } else {
-                    recovered
-                }
-            }
-            // A new reason is a change too: readers name it ("depends
-            // on …, which failed: <why>").
-            Err(e) => self.errors.insert(leaf, e.clone()).as_ref() != Some(&e),
+        let owner = self.leaf(l).owner;
+        if owner != NONE && !self.is(l, CLAIMED) {
+            self.poke(owner);
         }
     }
 
     /// The values of `changed` leaves moved (a constant was set, or the
-    /// overlay changed). Stamp their epoch and re-evaluate needed dependents
-    /// in local topological order (`EN-8a`).
+    /// overlay changed): run what reads them.
     pub fn invalidate(&mut self, doc: Tree<'_>, changed: impl IntoIterator<Item = Leaf>) {
-        let ep = self.bump_epoch();
-        let mut primed: BTreeSet<CellId> = BTreeSet::new();
-        let changed: Vec<Leaf> = changed.into_iter().collect();
-        let mut axes = Vec::new();
-        for l in &changed {
-            self.stamp_leaf(*l, ep);
+        for leaf in changed {
             // A player waiting on it (a query's constant input, a trace's
             // delay) hears of it as of a value a cell wrote (council review
             // of DS-2).
-            self.wake(*l);
-            if let Some(ds) = self.dependents.get(l) {
-                // Bind a repeated pose together. Each direct item.field has
-                // exactly one input, already published, so none of these axes
-                // needs a separate place in the topological queue. Keep the
-                // normal write, epoch and reader paths for each output.
-                let item = (l.path.facet == FacetKind::Item && !self.tracing())
-                    .then(|| self.runtime.get(l)).flatten()
-                    .filter(|s| s.producer == ProducerId::ITEMS && !self.is_previewed(l));
-                for &c in ds {
-                    if self.unneeded.contains(&c) { continue; }
-                    if let (Some(row), CellId::Leaf(axis)) = (item, c)
-                        && axis.path.facet == FacetKind::Transform3d
-                        && let Some(Expr::Get(source, field)) = self.expr_of(axis)
-                        && matches!(source.as_ref(), Expr::Ref(r) if r == l)
-                        && let Some(Value::Number(v)) = row.value.field(field)
-                    {
-                        axes.push((axis, *v));
-                    } else {
-                        primed.insert(c);
-                    }
-                }
-                for (axis, v) in axes.drain(..) {
-                    let c = CellId::Leaf(axis);
-                    self.evaluations += 1;
-                    self.mark_verified(c, ep);
-                    if self.finish_binding(axis, Ok(Value::Number(v))) {
-                        self.stamp_leaf(axis, ep);
-                        primed.extend(self.readers_of(c).filter(|d| !self.unneeded.contains(d)));
-                    }
-                }
-            }
-            // A native that reads it beneath its own claim.
-            if let Some(ns) = self.base_readers.get(l) {
-                primed.extend(ns.iter().map(|k| CellId::Native(*k)).filter(|c| !self.unneeded.contains(c)));
-            }
-            // The native that may write it: a claim another producer held
-            // may have been released, and it claims the leaf again.
-            if let Some(&k) = self.owned.get(l)
-                && !self.claims.get(&k).is_some_and(|c| c.contains(l))
-            {
-                self.mark_must_run(CellId::Native(k));
-                if !self.unneeded.contains(&CellId::Native(k)) {
-                    primed.insert(CellId::Native(k));
-                }
+            self.wake(leaf);
+            if let Some(l) = self.find(leaf) {
+                self.leaf_mut(l).stored = None;
+                self.touch_all(l);
+                self.release(l);
             }
         }
-        if primed.is_empty() && self.pending.is_empty() && !self.edge_gone {
-            return;
-        }
-        let dirty = self.readers(&primed);
-        self.evaluate(doc, &dirty, &primed);
+        self.run(doc);
+    }
+
+    fn previewed(&self, leaf: Leaf) -> bool {
+        self.gesture_preview.contains_key(&leaf) || self.live_solve_preview.contains_key(&leaf)
     }
 
     /// Preview a value for an active user gesture without writing the document.
     pub fn preview(&mut self, doc: Tree<'_>, leaf: Leaf, value: Value) {
-        let before = self.read(doc, leaf);
-        self.gesture_preview.insert(leaf, value.clone());
-        if before.as_ref() != Some(&value) {
-            self.note(leaf, value);
+        let l = self.cell(leaf);
+        let before = self.shown(doc, l);
+        self.flag(l, PREVIEWED, true);
+        let same = before.as_ref() == Some(&value);
+        self.gesture_preview.insert(leaf, value);
+        if !same {
+            self.note(leaf, l);
             self.invalidate(doc, [leaf]);
         }
     }
 
-    /// Drop one leaf's user-gesture preview; it falls back to live solve / document.
-    pub fn unpreview(&mut self, doc: Tree<'_>, leaf: Leaf) {
-        if self.gesture_preview.remove(&leaf).is_some() {
-            let v = self.read(doc, leaf).or_else(|| {
-                doc.live(leaf.node)
-                    .and_then(|_| leaf.path.facet.default_facet().get(leaf.path.field)?.constant().cloned())
-            });
-            if let Some(v) = v {
-                self.note(leaf, v);
-            }
-            self.invalidate(doc, [leaf]);
-        }
-    }
-
-    /// Drop every user-gesture preview without touching `live_solve_preview`.
-    pub fn clear_gesture_preview(&mut self, doc: Tree<'_>) {
-        if self.gesture_preview.is_empty() {
-            return;
-        }
-        let leaves: Vec<Leaf> = self.gesture_preview.keys().copied().collect();
-        self.gesture_preview.clear();
-        for &l in &leaves {
-            let v = self.read(doc, l).or_else(|| {
-                doc.live(l.node)
-                    .and_then(|_| l.path.facet.default_facet().get(l.path.field)?.constant().cloned())
-            });
-            if let Some(v) = v {
-                self.note(l, v);
+    /// `leaves` lost a preview: they read as what is beneath. A leaf of a
+    /// facet the node lacks (a gesture that would have added it) reads nothing
+    /// now: report its default if still live, so whatever drew the preview
+    /// redraws without it.
+    fn unpreviewed(&mut self, doc: Tree<'_>, leaves: Vec<Leaf>) {
+        for &leaf in &leaves {
+            let Some(l) = self.find(leaf) else { continue };
+            let still = self.previewed(leaf);
+            self.flag(l, PREVIEWED, still);
+            if self.shown(doc, l).is_some() || (doc.live(leaf.node).is_some() && leaf.path.facet.default_facet().get(leaf.path.field).is_some_and(|s| s.constant().is_some())) {
+                self.note(leaf, l);
             }
         }
         self.invalidate(doc, leaves);
     }
 
+    /// Drop one leaf's user-gesture preview; it falls back to live solve / document.
+    pub fn unpreview(&mut self, doc: Tree<'_>, leaf: Leaf) {
+        if self.gesture_preview.remove(&leaf).is_some() {
+            self.unpreviewed(doc, vec![leaf]);
+        }
+    }
+
+    /// Drop every user-gesture preview without touching `live_solve_preview`.
+    pub fn clear_gesture_preview(&mut self, doc: Tree<'_>) {
+        if !self.gesture_preview.is_empty() {
+            let leaves = std::mem::take(&mut self.gesture_preview).into_keys().collect();
+            self.unpreviewed(doc, leaves);
+        }
+    }
+
     /// Preview a live constraint-solve pose (`resolve_clusters_live`, EN-12).
     pub fn preview_live_solve(&mut self, doc: Tree<'_>, leaf: Leaf, value: Value) {
-        let before = self.read(doc, leaf);
+        let l = self.cell(leaf);
+        let before = self.shown(doc, l);
         self.live_solve_preview.insert(leaf, value);
-        let after = self.read(doc, leaf);
+        self.flag(l, PREVIEWED, true);
+        let after = self.shown(doc, l);
         if before != after {
-            if let Some(v) = after {
-                self.note(leaf, v);
-            }
+            self.note(leaf, l);
             self.invalidate(doc, [leaf]);
         }
     }
@@ -2289,13 +3317,13 @@ impl Reactive {
         if self.live_solve_preview.is_empty() {
             return;
         }
-        let leaves: Vec<Leaf> = self.live_solve_preview.keys().copied().collect();
-        self.live_solve_preview.clear();
-        for &l in &leaves {
-            if !self.gesture_preview.contains_key(&l)
-                && let Some(v) = self.read(doc, l)
-            {
-                self.note(l, v);
+        let leaves: Vec<Leaf> = std::mem::take(&mut self.live_solve_preview).into_keys().collect();
+        for &leaf in &leaves {
+            let Some(l) = self.find(leaf) else { continue };
+            let still = self.previewed(leaf);
+            self.flag(l, PREVIEWED, still);
+            if !still && self.shown(doc, l).is_some() {
+                self.note(leaf, l);
             }
         }
         self.invalidate(doc, leaves);
@@ -2303,46 +3331,32 @@ impl Reactive {
 
     /// Drop both gesture and live-solve previews; values fall back to the document.
     pub fn clear_previews(&mut self, doc: Tree<'_>) {
-        if self.gesture_preview.is_empty() && self.live_solve_preview.is_empty() {
-            return;
+        let mut leaves: BTreeSet<Leaf> = std::mem::take(&mut self.gesture_preview).into_keys().collect();
+        leaves.extend(std::mem::take(&mut self.live_solve_preview).into_keys());
+        if !leaves.is_empty() {
+            self.unpreviewed(doc, leaves.into_iter().collect());
         }
-        let mut leaves: BTreeSet<Leaf> = self.gesture_preview.keys().copied().collect();
-        leaves.extend(self.live_solve_preview.keys().copied());
-        self.gesture_preview.clear();
-        self.live_solve_preview.clear();
-        for &l in &leaves {
-            // A leaf of a facet the node lacks (a gesture that would have
-            // added it) reads nothing now: report its default if still live,
-            // so whatever drew the preview redraws without it.
-            let v = self.read(doc, l).or_else(|| {
-                doc.live(l.node)
-                    .and_then(|_| l.path.facet.default_facet().get(l.path.field)?.constant().cloned())
-            });
-            if let Some(v) = v {
-                self.note(l, v);
-            }
-        }
-        self.invalidate(doc, leaves);
     }
 
     /// Whether a value change or a mark is waiting to be taken.
     pub(crate) fn has_pending(&self) -> bool {
-        !self.changes.is_empty() || !self.marked.is_empty()
+        !self.changed.is_empty() || !self.marked.is_empty()
     }
 
     /// Report a leaf as changed with no change to its value: something it
     /// derives (a text's glyphs, when a font arrives) moved.
-    pub(crate) fn mark(&mut self, leaf: Leaf, _value: Value) {
+    pub(crate) fn mark(&mut self, leaf: Leaf) {
         self.wake(leaf);
-        self.touched.insert(leaf);
+        let l = self.find(leaf).unwrap_or(NONE);
+        self.log(leaf, l, IN_MOVED);
         self.marked.insert(leaf);
     }
 
     /// What `take_changed`, `take_marks` and `take_moved` would return,
     /// without taking them.
     #[cfg_attr(not(feature = "differential"), allow(dead_code))]
-    pub(crate) fn peek(&self) -> (BTreeSet<Leaf>, BTreeSet<Leaf>, &BTreeSet<Leaf>) {
-        (self.changes.keys().copied().collect(), self.marked.clone(), &self.touched)
+    pub(crate) fn peek(&self) -> (BTreeSet<Leaf>, BTreeSet<Leaf>, BTreeSet<Leaf>) {
+        (self.changed.iter().map(|c| c.0).collect(), self.marked.clone(), self.moved.iter().map(|c| c.0).collect())
     }
 
     /// The leaves marked since the last take.
@@ -2350,11 +3364,42 @@ impl Reactive {
         std::mem::take(&mut self.marked)
     }
 
-    /// The one place a resolved change is recorded.
-    fn note(&mut self, leaf: Leaf, value: Value) {
+    /// The one place a resolved change is recorded. `l` is the leaf's cell.
+    fn note(&mut self, leaf: Leaf, l: u32) {
         self.wake(leaf);
-        self.touched.insert(leaf);
-        self.changes.insert(leaf, value);
+        self.log(leaf, l, IN_MOVED);
+        self.log(leaf, l, IN_CHANGED);
+    }
+
+    /// Add a leaf to one of the two lists, once.
+    fn log(&mut self, leaf: Leaf, l: u32, list: u32) {
+        if l != NONE {
+            if self.is(l, list) {
+                return;
+            }
+            self.flag(l, list, true);
+        }
+        if list == IN_MOVED { &mut self.moved } else { &mut self.changed }.push((leaf, l));
+    }
+
+    fn drain(&mut self, list: u32) -> BTreeSet<Leaf> {
+        let log = std::mem::take(if list == IN_MOVED { &mut self.moved } else { &mut self.changed });
+        for &(_, l) in &log {
+            if l != NONE {
+                self.flag(l, list, false);
+            }
+        }
+        log.into_iter().map(|c| c.0).collect()
+    }
+
+    /// Leaves whose resolved value moved since the last take.
+    pub(crate) fn take_moved(&mut self) -> BTreeSet<Leaf> {
+        self.drain(IN_MOVED)
+    }
+
+    /// The leaves whose resolved value moved since the last take.
+    pub(crate) fn take_changed(&mut self) -> BTreeSet<Leaf> {
+        self.drain(IN_CHANGED)
     }
 
     /// A leaf changed: the watched leaf, and the watched node that owns it
@@ -2362,7 +3407,7 @@ impl Reactive {
     fn wake(&mut self, leaf: Leaf) {
         // Playhead scrubs, their cancellation and session writes follow
         // this same path. Only clocks whose inputs moved need resampling.
-        if self.watched.contains(&leaf) || (leaf.path.facet == FacetKind::Clock && matches!(leaf.path.field, "t" | "page")) {
+        if (leaf.path.facet == FacetKind::Clock && matches!(leaf.path.field, "t" | "page")) || (!self.watched.is_empty() && self.watched.contains(&leaf)) {
             self.woken.insert(leaf);
         }
         if !self.watched_nodes.is_empty() {
@@ -2407,784 +3452,43 @@ impl Reactive {
     /// Clear and replace watched leaves (only on `rebuild_owners` / mode switch).
     pub(crate) fn set_watched_leaves(&mut self, leaves: BTreeSet<Leaf>) {
         self.woken.retain(|l| l.path.facet == FacetKind::Clock || leaves.contains(l));
-        self.watched = leaves;
+        self.watched = leaves.into_iter().collect();
+    }
+
+    /// Whether a watched leaf of `node`'s `kind` facet moved since the last take.
+    pub(crate) fn is_woken(&self, node: NodeId, kind: FacetKind) -> bool {
+        self.woken.range(first_leaf(node)..).take_while(|l| l.node == node).any(|l| l.path.facet == kind) || (kind == FacetKind::Query && self.query_dep_changed.contains(&node))
     }
 
     /// The nodes whose watched leaves of `kind` changed since the last
     /// take; those of other kinds stay for their own player.
-    /// Whether a watched leaf of `node`'s `kind` facet moved since the last take.
-    pub(crate) fn is_woken(&self, node: NodeId, kind: crate::facet::FacetKind) -> bool {
-        self.woken.range(first_leaf(node)..).take_while(|l| l.node == node).any(|l| l.path.facet == kind) || (kind == crate::facet::FacetKind::Query && self.query_dep_changed.contains(&node))
-    }
-
-    pub(crate) fn take_woken(&mut self, kind: crate::facet::FacetKind) -> Vec<NodeId> {
+    pub(crate) fn take_woken(&mut self, kind: FacetKind) -> Vec<NodeId> {
         let mut out: Vec<NodeId> = self.woken.iter().filter(|l| l.path.facet == kind).map(|l| l.node).collect();
         self.woken.retain(|l| l.path.facet != kind);
         out.dedup();
         out
     }
 
-
-    /// Leaves whose resolved value moved since the last take.
-    pub(crate) fn take_moved(&mut self) -> BTreeSet<Leaf> {
-        std::mem::take(&mut self.touched)
-    }
-
-    /// The leaves whose resolved value moved since the last take.
-    pub(crate) fn take_changed(&mut self) -> BTreeSet<Leaf> {
-        std::mem::take(&mut self.changes).into_keys().collect()
-    }
-
-    /// Compute local topological ranks for `cells` (a subset of live cells),
-    /// ignoring edges outside `cells` and breaking transient cycle back-edges
-    /// cleanly. Strictly O(|cells| + |E(cells)|), stack-safe iterative DFS
-    /// (`EN-8a`, replacing global heights and quadratic `compute_heights`).
-    fn compute_local_ranks(&self, cells: &BTreeSet<CellId>, base: u32) -> HashMap<CellId, u32> {
-        let mut state: HashMap<CellId, u8> = HashMap::with_capacity(cells.len());
-        let mut rank: HashMap<CellId, u32> = HashMap::with_capacity(cells.len());
-        let mut stack: Vec<(CellId, bool)> = Vec::new();
-        for &start in cells {
-            if state.contains_key(&start) {
-                continue;
-            }
-            stack.push((start, false));
-            while let Some((c, expanded)) = stack.pop() {
-                if expanded {
-                    let mut best = base;
-                    for d in self.reads_of(c) {
-                        if let Some(&r) = rank.get(&d) {
-                            best = best.max(r + 1);
-                        }
-                    }
-                    rank.insert(c, best);
-                    state.insert(c, 2);
-                    continue;
-                }
-                if state.contains_key(&c) {
-                    continue;
-                }
-                state.insert(c, 1);
-                stack.push((c, true));
-                for d in self.reads_of(c) {
-                    if cells.contains(&d) && !state.contains_key(&d) {
-                        stack.push((d, false));
-                    }
-                }
-            }
-        }
-        rank
-    }
-
-    /// Locally raise queued readers of `start` inside `pass.queued_rank` so
-    /// every reader waiting in this pass runs strictly after `start` (O(|queued|)).
-    fn raise_queued(&self, pass: &mut Pass<'_>, start: CellId, start_rank: u32) {
-        let mut stack = vec![(start, start_rank)];
-        let mut budget = pass.queued_rank.len().saturating_mul(2) + 64;
-        while let Some((c, h)) = stack.pop() {
-            let readers: Vec<CellId> = self.readers_of(c).collect();
-            for r in readers {
-                if let Some(&rh) = pass.queued_rank.get(&r)
-                    && rh <= h
-                {
-                    if budget == 0 {
-                        return;
-                    }
-                    budget -= 1;
-                    let nh = h + 1;
-                    pass.ensure_at_least(r, nh);
-                    stack.push((r, nh));
-                }
-            }
-        }
-    }
-
-    /// Schedule a cell `d` that was newly primed dynamically inside `evaluate`
-    /// (e.g. a newly claimed native output or newly added tracked read),
-    /// guaranteeing its needed downstream cone runs in glitch-free order after
-    /// `pass.cur_rank`.
-    fn schedule_dynamic_reader(&self, pass: &mut Pass<'_>, d: CellId) {
-        if !self.exists(d) || self.unneeded.contains(&d) {
-            return;
-        }
-        pass.primed.insert(d);
-        let min_r = pass.cur_rank + 1;
-        if let Some(&existing) = pass.queued_rank.get(&d) {
-            if existing < min_r {
-                pass.ensure_at_least(d, min_r);
-                self.raise_queued(pass, d, min_r);
-            }
-            return;
-        }
-        let sub = self.readers(&BTreeSet::from([d]));
-        for (sc, sr) in self.compute_local_ranks(&sub, min_r) {
-            pass.ensure_at_least(sc, sr);
-        }
-        self.raise_queued(pass, d, min_r);
-    }
-
-    /// The leaves of `reads` whose cells read `target`, directly or through
-    /// others: the reads that would close a cycle. One walk, with what it
-    /// has seen not reach `target` shared between them.
-    fn closing(&self, reads: impl Iterator<Item = Leaf>, target: CellId) -> Vec<Leaf> {
-        let mut clear: BTreeSet<CellId> = BTreeSet::new();
-        let mut out = Vec::new();
-        for l in reads {
-            let Some(start) = self.cell_of(l) else { continue };
-            let mut seen = BTreeSet::new();
-            let mut stack = vec![start];
-            let mut found = false;
-            while let Some(c) = stack.pop() {
-                if c == target {
-                    found = true;
-                    break;
-                }
-                if clear.contains(&c) || !seen.insert(c) {
-                    continue;
-                }
-                stack.extend(self.reads_of(c));
-            }
-            if found {
-                out.push(l);
-            } else {
-                clear.extend(seen);
-            }
-        }
-        out
-    }
-
-    /// Whether the cell `from` reads `target`, directly or through others.
-    fn reaches(&self, from: CellId, target: CellId) -> bool {
-        let mut seen = BTreeSet::new();
-        let mut stack = vec![from];
-        while let Some(c) = stack.pop() {
-            if c == target {
-                return true;
-            }
-            stack.extend(self.reads_of(c).into_iter().filter(|d| seen.insert(*d)));
-        }
-        false
-    }
-
-    /// Evaluate `dirty` in local topological order (`EN-8a`). A node runs only
-    /// if it is primed: a leaf it reads changed since the last pass. Primed-ness
-    /// spreads from a node to its dependents only when its own value or error
-    /// actually changed, which is the equality cutoff. A binding with a tracked
-    /// read or a native may find it depends on a cell still waiting in this
-    /// pass; it defers until after that cell finishes without publishing a
-    /// provisional value.
-    fn evaluate(&mut self, doc: Tree<'_>, dirty: &BTreeSet<CellId>, primed: &BTreeSet<CellId>) {
-        let mut primed: BTreeSet<CellId> = primed.iter().copied().filter(|c| self.exists(*c) && !self.unneeded.contains(c)).collect();
-        let mut dirty: BTreeSet<CellId> = dirty.iter().copied().filter(|c| self.exists(*c) && !self.unneeded.contains(c)).collect();
-        let pending: BTreeSet<CellId> = std::mem::take(&mut self.pending).into_iter().filter(|c| self.exists(*c) && !self.unneeded.contains(c)).collect();
-        if !pending.is_empty() {
-            dirty.extend(self.readers(&pending));
-            primed.extend(pending);
-        }
-        // Whether an edge went in this pass: a cell blocked on a cycle may
-        // be free of it now (the kernel's R6; handoff §4.10).
-        let mut edge_removed = std::mem::take(&mut self.edge_gone);
-        if primed.is_empty() && !(edge_removed && !self.blocked.is_empty()) {
-            return;
-        }
-        let pass_epoch = self.bump_epoch();
-        let mut queued_rank = self.compute_local_ranks(&dirty, 1);
-        let mut queue: BTreeSet<(u32, CellId)> = queued_rank.iter().map(|(&c, &r)| (r, c)).collect();
-        // Static dependencies never queue a node twice; tracked ones may, a
-        // bounded number of times in an acyclic graph. The limit is a guard.
-        let mut budget = dirty.len().saturating_mul(4) + 1024;
-        // Bindings whose cycle check waited once for the rest of the pass.
-        let mut deferred: BTreeSet<CellId> = BTreeSet::new();
-        // How many were blocked before the last retry: retries go on while
-        // one frees something.
-        let mut last_blocked: Option<usize> = None;
-        let mut cur_rank: u32 = 0;
-        loop {
-            while let Some((r, cell)) = queue.pop_first() {
-                queued_rank.remove(&cell);
-                cur_rank = r;
-                if !primed.remove(&cell) {
-                    if !self.unneeded.contains(&cell) {
-                        self.mark_verified(cell, pass_epoch);
-                    }
-                    continue;
-                }
-                if self.unneeded.contains(&cell) {
-                    continue;
-                }
-                let leaf = match cell {
-                    CellId::Leaf(l) => l,
-                    CellId::Native(k) => {
-                        if budget == 0 {
-                            self.native_problems.insert(k, "did not settle: tracked reads keep changing each other".into());
-                            self.blocked.insert(cell);
-                            self.mark_verified(cell, pass_epoch);
-                            continue;
-                        }
-                        budget -= 1;
-                        let mut pass = Pass {
-                            queue: &mut queue,
-                            queued_rank: &mut queued_rank,
-                            primed: &mut primed,
-                            deferred: &mut deferred,
-                            edge_removed: &mut edge_removed,
-                            cur_rank,
-                            pass_epoch,
-                        };
-                        let more = self.run_native(doc, k, &mut pass);
-                        budget = budget.saturating_add(more);
-                        continue;
-                    }
-                };
-                if budget == 0 {
-                    self.errors.insert(leaf, "did not settle: tracked reads keep changing each other".into());
-                    self.blocked.insert(cell);
-                    self.mark_verified(cell, pass_epoch);
-                    continue;
-                }
-                budget -= 1;
-                self.evaluations += 1;
-                let node = &self.nodes[&leaf];
-                let tracks = node.tracks;
-                let tracing = self.tracing();
-                let reads: std::cell::RefCell<BTreeSet<Leaf>> = Default::default();
-                // Unneeded cells a tracked read reached: needed from now on.
-                let reached: std::cell::RefCell<BTreeSet<CellId>> = Default::default();
-                let missing: std::cell::RefCell<BTreeSet<NodeId>> = Default::default();
-                let result = {
-                    let unneeded = &self.unneeded;
-                    let gesture_preview = &self.gesture_preview;
-                    let live_solve_preview = &self.live_solve_preview;
-                    let runtime = &self.runtime;
-                    let resolved = &self.resolved;
-                    let nodes = &self.nodes;
-                    let errors = &self.errors;
-                    // The first failed input this binding read, if any.
-                    let upstream: std::cell::Cell<Option<Leaf>> = std::cell::Cell::new(None);
-                    let read = |l| {
-                        if tracks || tracing {
-                            reads.borrow_mut().insert(l);
-                        }
-                        if let Some(c) = self.cell_of(l)
-                            && unneeded.contains(&c)
-                        {
-                            reached.borrow_mut().insert(c);
-                        }
-                        if l.node.is_expanded() && !unneeded.is_empty() && !doc.is_live(l.node) {
-                            missing.borrow_mut().insert(l.node);
-                        }
-                        if errors.contains_key(&l) && !gesture_preview.contains_key(&l) && !live_solve_preview.contains_key(&l) {
-                            if upstream.get().is_none() {
-                                upstream.set(Some(l));
-                            }
-                            return None;
-                        }
-                        read_with(gesture_preview, live_solve_preview, runtime, resolved, nodes, doc, l)
-                    };
-                    let n = &nodes[&leaf];
-                    let out = n
-                        .compiled
-                        .eval(&n.expr, &read, Some(&n.ctx))
-                        .and_then(|v| as_leaf_kind(leaf, v, resolved))
-                        .and_then(|v| {
-                            if leaf.path.is_structural() {
-                                Err(crate::expr::EvalError::Type(format!("{} decides structure and is read as its set value; a formula here is not used yet", leaf.path)))
-                            } else {
-                                Ok(v)
-                            }
-                        })
-                        .and_then(|v| match crate::types::declared(doc, leaf) {
-                            // A boundary leaf with a declared type checks what it
-                            // computes or receives (types-and-units.md §3.3, §3.5).
-                            Some((ty, owner)) => ty
-                                .check(&v, &|name| crate::facet::LeafPath::new(crate::facet::FacetKind::Args, name).ok().and_then(|path| read(Leaf { node: owner, path })))
-                                .map_err(|e| crate::expr::EvalError::Type(format!("{}: {e}", boundary_name(doc, leaf)))),
-                            None => Ok(v),
-                        });
-                    match (out, upstream.get()) {
-                        (Err(_), Some(failed)) => {
-                            // Name the input at the root of the failure.
-                            let why = errors.get(&failed).map(String::as_str).unwrap_or("");
-                            let root = why.strip_prefix("depends on ").unwrap_or("");
-                            Err(if root.is_empty() { format!("depends on {failed}, which failed: {why}") } else { format!("depends on {root}") })
-                        }
-                        (Err(e), None) => Err(e.to_string()),
-                        (Ok(v), _) => Ok(v),
-                    }
-                };
-                if tracing {
-                    self.trace_run(doc, cell, reads.borrow().iter(), node.verified_at);
-                }
-                self.missing.extend(missing.into_inner());
-                // A tracked read reached a cell nothing needed: it and what it
-                // reads are needed now. The stale ones among them are evaluated
-                // first and this binding after them, before what it read is
-                // checked for a cycle (a stale cell's edges are what it read
-                // when it was last evaluated, not what it reads now). Whether
-                // or not their values move, this binding runs again.
-                let reached = reached.into_inner();
-                if !reached.is_empty() {
-                    let (wake, taken) = self.wake_counted(reached);
-                    if !wake.is_empty() {
-                        budget = budget.saturating_add(taken.saturating_mul(4));
-                        let mut sub = self.readers(&wake);
-                        sub.remove(&cell);
-                        let sub_ranks = self.compute_local_ranks(&sub, cur_rank + 1);
-                        let mut pass = Pass {
-                            queue: &mut queue,
-                            queued_rank: &mut queued_rank,
-                            primed: &mut primed,
-                            deferred: &mut deferred,
-                            edge_removed: &mut edge_removed,
-                            cur_rank,
-                            pass_epoch,
-                        };
-                        for (c, sr) in sub_ranks {
-                            pass.ensure_at_least(c, sr);
-                        }
-                        pass.primed.extend(wake);
-                        // After everything waiting, nested wakes included.
-                        let cell_rank = pass.max_rank() + 1;
-                        pass.primed.insert(cell);
-                        pass.ensure_at_least(cell, cell_rank);
-                        self.raise_queued(&mut pass, cell, cell_rank);
-                        continue;
-                    }
-                }
-                // What the tracked reads read this time becomes what this
-                // binding depends on, beyond its static dependencies.
-                let mut result = result;
-                if tracks {
-                    let node = &self.nodes[&leaf];
-                    let tracked: SmallSet<Leaf> = reads.into_inner().into_iter().filter(|l| !node.deps.contains(l)).collect();
-                    if tracked != node.tracked {
-                        let old = node.tracked.clone();
-                        if let Some(own) = tracked.iter().find(|t| **t == leaf || self.cell_of(**t).is_some_and(|tc| self.reaches(tc, cell))) {
-                            // What it reads, or what that reads, may still be
-                            // waiting in this pass (a wake beneath it): its edges
-                            // are those of its last evaluation until it runs.
-                            // Read this once more after everything waiting.
-                            if primed.iter().any(|t| *t != cell && self.exists(*t)) && deferred.insert(cell) {
-                                let mut pass = Pass {
-                                    queue: &mut queue,
-                                    queued_rank: &mut queued_rank,
-                                    primed: &mut primed,
-                                    deferred: &mut deferred,
-                                    edge_removed: &mut edge_removed,
-                                    cur_rank,
-                                    pass_epoch,
-                                };
-                                let next_r = pass.max_rank() + 1;
-                                pass.primed.insert(cell);
-                                pass.ensure_at_least(cell, next_r);
-                                continue;
-                            }
-                            result = Err(format!("reads {own} through deref, which depends on this leaf: a cycle"));
-                            self.blocked.insert(cell);
-                        } else {
-                            for gone in old.difference(&tracked) {
-                                self.note_dep_edge(*gone, cell);
-                                if let Some(ds) = self.dependents.get_mut(gone) {
-                                    ds.remove(&cell);
-                                    if ds.is_empty() {
-                                        self.dependents.remove(gone);
-                                        self.prune_leaf_stamp(*gone);
-                                    }
-                                }
-                                edge_removed = true;
-                            }
-                            if tracked != old {
-                                self.prime_key(crate::structure::Key::Wiring(leaf));
-                            }
-                            for new in tracked.difference(&old) {
-                                self.note_dep_edge(*new, cell);
-                                self.dependents.entry(*new).or_default().insert(cell);
-                            }
-                            // A newly read cell still waiting in this pass:
-                            // read it again once it has been evaluated.
-                            let wait_rank = tracked
-                                .iter()
-                                .filter_map(|t| self.cell_of(*t))
-                                .filter(|&tc| tc != cell)
-                                .filter_map(|tc| queued_rank.get(&tc).copied())
-                                .max();
-                            let node = self.nodes.get_mut(&leaf).expect("bound");
-                            node.tracked = tracked;
-                            if let Some(wr) = wait_rank {
-                                let mut pass = Pass {
-                                    queue: &mut queue,
-                                    queued_rank: &mut queued_rank,
-                                    primed: &mut primed,
-                                    deferred: &mut deferred,
-                                    edge_removed: &mut edge_removed,
-                                    cur_rank,
-                                    pass_epoch,
-                                };
-                                let next_r = wr.max(cur_rank) + 1;
-                                pass.primed.insert(cell);
-                                pass.ensure_at_least(cell, next_r);
-                                self.raise_queued(&mut pass, cell, next_r);
-                                continue;
-                            }
-                        }
-                    }
-                }
-                let changed = self.finish_binding(leaf, result);
-                if tracing {
-                    self.trace_result(if changed { "changed" } else { "equal" }, self.errors.contains_key(&leaf));
-                }
-                self.mark_verified(cell, pass_epoch);
-                if changed {
-                    self.stamp_leaf(leaf, pass_epoch);
-                    let ds: Vec<CellId> = self.readers_of(cell).collect();
-                    let mut pass = Pass {
-                        queue: &mut queue,
-                        queued_rank: &mut queued_rank,
-                        primed: &mut primed,
-                        deferred: &mut deferred,
-                        edge_removed: &mut edge_removed,
-                        cur_rank,
-                        pass_epoch,
-                    };
-                    for d in ds {
-                        self.schedule_dynamic_reader(&mut pass, d);
-                    }
-                }
-            }
-            if edge_removed && !self.blocked.is_empty() && last_blocked.is_none_or(|n| self.blocked.len() < n) {
-                edge_removed = false;
-                last_blocked = Some(self.blocked.len());
-                let blocked: Vec<CellId> = self.blocked.iter().copied().filter(|c| self.exists(*c)).collect();
-                for &c in &blocked {
-                    self.mark_must_run(c);
-                }
-                let needed_blocked: BTreeSet<CellId> = blocked.into_iter().filter(|c| !self.unneeded.contains(c)).collect();
-                if !needed_blocked.is_empty() {
-                    let retry_dirty = self.readers(&needed_blocked);
-                    let ranks = self.compute_local_ranks(&retry_dirty, cur_rank + 1);
-                    let mut pass = Pass {
-                        queue: &mut queue,
-                        queued_rank: &mut queued_rank,
-                        primed: &mut primed,
-                        deferred: &mut deferred,
-                        edge_removed: &mut edge_removed,
-                        cur_rank,
-                        pass_epoch,
-                    };
-                    for (c, r) in ranks {
-                        pass.ensure_at_least(c, r);
-                    }
-                    pass.primed.extend(needed_blocked);
-                    continue;
-                }
-            }
-            break;
-        }
-    }
-
-    /// Run native `k` in the pass: its reads become its edges, its result
-    /// its claims (handoff §4.10). It is queued again instead when what it
-    /// read was stale and nothing needed it, or when its reads depend on a
-    /// cell still waiting in this pass (the kernel's R5): its result would be
-    /// provisional. The budget the wakes it made add.
-    fn run_native(&mut self, doc: Tree<'_>, k: NativeKey, pass: &mut Pass<'_>) -> usize {
-        let cell = CellId::Native(k);
-        let rule = self.natives[&k].rule.clone();
-        // `evaluations` counts expressions; a native counts its own runs.
-        self.natives.get_mut(&k).expect("native").runs += 1;
-        if matches!(k, NativeKey::Repeat(_) | NativeKey::Cluster(_)) {
-            self.ran.insert(k);
-        }
-        if matches!(k, NativeKey::Component(_)) {
-            self.components_rev += 1;
-        }
-        let (result, reads, base, reached, inputs, marks, extra, mut keys) = {
-            let mut cx = Cx {
-                doc,
-                graph: &*self,
-                me: k,
-                reads: Default::default(),
-                base: Default::default(),
-                reached: Default::default(),
-                inputs: Default::default(),
-                marks: Default::default(),
-                extra: Default::default(),
-                keyed: rule.keyed(),
-                keys: Default::default(),
-            };
-            let result = rule.compute(&mut cx);
-            (result, cx.reads.into_inner(), cx.base.into_inner(), cx.reached.into_inner(), cx.inputs.into_inner(), cx.marks.into_inner(), cx.extra.into_inner(), cx.keys.into_inner())
-        };
-        let tracing = self.tracing();
-        if tracing {
-            self.trace_run(doc, cell, reads.iter().chain(&base), self.natives[&k].verified_at);
-        }
-        // What it read that nothing needed is needed now: evaluated first,
-        // this after it.
-        if !reached.is_empty() {
-            let (wake, taken) = self.wake_counted(reached);
-            if !wake.is_empty() {
-                let mut sub = self.readers(&wake);
-                sub.remove(&cell);
-                for (c, sr) in self.compute_local_ranks(&sub, pass.cur_rank + 1) {
-                    pass.ensure_at_least(c, sr);
-                }
-                pass.primed.extend(wake);
-                let cell_rank = pass.max_rank() + 1;
-                pass.primed.insert(cell);
-                pass.ensure_at_least(cell, cell_rank);
-                self.raise_queued(pass, cell, cell_rank);
-                return taken.saturating_mul(4);
-            }
-        }
-        // A read that reaches this native back would close a cycle. It is
-        // checked before any edge is made, as a binding's is (the read that
-        // closes a cycle is never an edge, spec §6.3), and only for reads
-        // that are new. It may run through an edge a cell still queued
-        // drops, so it waits once.
-        let mut result = result;
-        let mut reads = reads;
-        let old = self.natives[&k].reads.clone();
-        // All of them when cells were made since it last checked (a binding
-        // reading its output closes a cycle through an old read), else the
-        // new ones.
-        let closing = if self.natives[&k].checked == self.structure {
-            self.closing(reads.difference(&old).copied(), cell)
-        } else {
-            self.closing(reads.iter().copied(), cell)
-        };
-        if !closing.is_empty() {
-            if pass.primed.iter().any(|t| *t != cell && self.exists(*t)) && pass.deferred.insert(cell) {
-                let next_r = pass.max_rank() + 1;
-                pass.primed.insert(cell);
-                pass.ensure_at_least(cell, next_r);
-                return 0;
-            }
-            let own = closing.first().copied().expect("one");
-            result = Err(Failure::Error(format!("reads {own}, which depends on this: a cycle")));
-            self.blocked.insert(cell);
-            for l in &closing {
-                reads.remove(l);
-            }
-        }
-        self.natives.get_mut(&k).expect("native").checked = self.structure;
-        // Its edges: what it read this time.
-        let old = std::mem::take(&mut self.natives.get_mut(&k).expect("native").reads);
-        for gone in old.difference(&reads) {
-            self.note_dep_edge(*gone, cell);
-            if let Some(ds) = self.dependents.get_mut(gone) {
-                ds.remove(&cell);
-                if ds.is_empty() {
-                    self.dependents.remove(gone);
-                    self.prune_leaf_stamp(*gone);
-                }
-            }
-            *pass.edge_removed = true;
-        }
-        for new in reads.difference(&old) {
-            self.note_dep_edge(*new, cell);
-            self.dependents.entry(*new).or_default().insert(cell);
-        }
-        let old_base = std::mem::take(&mut self.natives.get_mut(&k).expect("native").base);
-        for gone in old_base.difference(&base) {
-            if let Some(ns) = self.base_readers.get_mut(gone) {
-                ns.remove(&k);
-                if ns.is_empty() {
-                    self.base_readers.remove(gone);
-                    self.prune_leaf_stamp(*gone);
-                }
-            }
-        }
-        for new in base.difference(&old_base) {
-            self.base_readers.entry(*new).or_default().insert(k);
-        }
-        let old_inputs = std::mem::take(&mut self.natives.get_mut(&k).expect("native").inputs);
-        for gone in old_inputs.difference(&inputs) {
-            if let Some(ns) = self.input_readers.get_mut(gone) {
-                ns.remove(&k);
-            }
-        }
-        for new in inputs.difference(&old_inputs) {
-            self.input_readers.entry(*new).or_default().insert(k);
-        }
-        // What it read of structure and wiring, kept only when it differs from
-        // its last run's (an exact comparison, engine.md §3.2).
-        keys.sort_unstable();
-        keys.dedup();
-        if self.natives[&k].keys != keys {
-            // Only the difference: a child added to a long stack changes a
-            // few of its keys, not all of them (both lists are sorted).
-            let old = std::mem::take(&mut self.natives.get_mut(&k).expect("native").keys);
-            let (mut i, mut j) = (0, 0);
-            let mut gone = Vec::new();
-            while i < old.len() || j < keys.len() {
-                match (old.get(i), keys.get(j)) {
-                    (Some(a), Some(b)) if a == b => {
-                        i += 1;
-                        j += 1;
-                    }
-                    (Some(a), b) if b.is_none_or(|b| a < b) => {
-                        gone.push(*a);
-                        i += 1;
-                    }
-                    (_, Some(b)) => {
-                        self.key_readers.entry(*b).or_default().insert(k);
-                        j += 1;
-                    }
-                    (_, None) => unreachable!("one list has more"),
-                }
-            }
-            self.unkey(k, &gone);
-            self.natives.get_mut(&k).expect("native").keys = keys;
-        }
-        let native = self.natives.get_mut(&k).expect("native");
-        native.reads = reads;
-        native.base = base;
-        native.inputs = inputs;
-        // R5: if any cell this native reads is still waiting in this pass,
-        // defer until after it (and raise any queued readers of this native
-        // above it) so no provisional claims are published.
-        if closing.is_empty() {
-            let wait_rank = self.natives[&k]
-                .reads
-                .iter()
-                .filter_map(|l| self.cell_of(*l))
-                .filter(|&tc| tc != cell)
-                .filter_map(|tc| pass.queued_rank.get(&tc).copied())
-                .max();
-            if let Some(wr) = wait_rank {
-                let next_r = wr.max(pass.cur_rank) + 1;
-                pass.primed.insert(cell);
-                pass.ensure_at_least(cell, next_r);
-                self.raise_queued(pass, cell, next_r);
-                return 0;
-            }
-        }
-        // Its result: claims, or a failure.
-        let outputs: Vec<Leaf> = rule.outputs().iter().copied().filter(|o| !self.nodes.contains_key(o)).collect();
-        let mut changed: Vec<Leaf> = Vec::new();
-        let errored = std::mem::replace(&mut self.natives.get_mut(&k).expect("native").errored, matches!(result, Err(Failure::Error(_))));
-        if errored && !matches!(result, Err(Failure::Error(_))) {
-            // Out of error: its outputs no longer carry it.
-            for o in &outputs {
-                if self.errors.remove(o).is_some() {
-                    changed.push(*o);
-                }
-            }
-        }
-        match result {
-            Ok(values) => {
-                self.blocked.remove(&cell);
-                self.native_problems.remove(&k);
-                changed.extend(self.claim(doc, k, values));
-                if extra.as_ref().is_some_and(|h| h.0.downcast_ref::<crate::solve::Violated>().is_some_and(|v| !v.0.is_empty())) {
-                    self.violated.insert(k);
-                } else {
-                    self.violated.remove(&k);
-                }
-                self.natives.get_mut(&k).expect("native").extra = extra;
-                for l in marks {
-                    let v = self.read(doc, l).unwrap_or(Value::Str(String::new()));
-                    self.mark(l, v);
-                }
-            }
-            Err(Failure::Error(e)) => {
-                self.native_problems.remove(&k);
-                for o in &outputs {
-                    if self.errors.insert(*o, e.clone()).as_ref() != Some(&e) {
-                        changed.push(*o);
-                    }
-                }
-            }
-            Err(Failure::KeepLast(e)) => {
-                self.blocked.remove(&cell);
-                self.native_problems.insert(k, e);
-            }
-        }
-        if tracing {
-            let outcome = if !changed.is_empty() { "outputs changed" } else if outputs.is_empty() { "no outputs" } else { "outputs equal" };
-            self.trace_result(outcome, self.natives[&k].errored || self.native_problems.contains_key(&k));
-        }
-        self.mark_verified(cell, pass.pass_epoch);
-        changed.sort();
-        changed.dedup();
-        for o in changed {
-            self.stamp_leaf(o, pass.pass_epoch);
-            let ds: Vec<CellId> = self.dependents.get(&o).into_iter().flatten().copied().filter(|d| *d != cell).collect();
-            for d in ds {
-                self.schedule_dynamic_reader(pass, d);
-            }
-        }
-        0
-    }
-
-    /// Replace what native `k` claims with `values`, with `publish`'s rules
-    /// (first claim wins, a bound leaf is refused, a leaf left out is
-    /// released). The leaves whose readable value moved.
-    fn claim(&mut self, doc: Tree<'_>, k: NativeKey, values: BTreeMap<Leaf, Value>) -> Vec<Leaf> {
-        let producer = self.natives[&k].rule.producer();
-        let (values, settled_changed) = if producer == ProducerId::LAYOUT { self.glided(k, values) } else { (values, Vec::new()) };
-        let was = self.claims.remove(&k).unwrap_or_default();
-        let mut now: BTreeSet<Leaf> = BTreeSet::new();
-        let mut changed: Vec<Leaf> = Vec::new();
-        for (leaf, value) in values {
-            if !self.natives[&k].rule.outputs().contains(&leaf) {
-                debug_assert!(false, "{k:?} wrote {leaf}, outside its outputs");
-                continue;
-            }
-            if self.offer(leaf, producer, value) {
-                changed.push(leaf);
-            }
-            now.insert(leaf);
-        }
-        for leaf in was.difference(&now) {
-            if self.withdraw(*leaf, producer) {
-                changed.push(*leaf);
-            }
-        }
-        let held = self.held.entry(producer).or_default();
-        for l in &was {
-            held.remove(l);
-        }
-        held.extend(now.iter().copied());
-        if held.is_empty() {
-            self.held.remove(&producer);
-        }
-        if !now.is_empty() {
-            self.claims.insert(k, now);
-        }
-        for &l in &changed {
-            if !self.is_previewed(&l)
-                && let Some(v) = self.read(doc, l)
-            {
-                self.note(l, v);
-            }
-        }
-        // Readers of `Cx::settled` (constraint watchers, neighbour layouts)
-        // read `g.targets`, so wake them when a target moves even if the
-        // eased value at `t0` still equals the previous drawn value.
-        changed.extend(settled_changed);
-        changed
-    }
-
     /// How many times the native that writes `leaf` has run, if one does:
     /// tests use it to check that a change runs only what it reaches.
     pub fn native_runs(&self, leaf: Leaf) -> Option<u64> {
-        self.owned.get(&leaf).and_then(|k| self.natives.get(k)).map(|n| n.runs)
+        self.find(leaf).map(|l| self.leaf(l).owner).filter(|o| *o != NONE).map(|o| self.rule(o).runs)
     }
 
     /// How many times native `k` has run.
     pub fn runs_of(&self, k: NativeKey) -> Option<u64> {
-        self.natives.get(&k).map(|n| n.runs)
+        self.rules.get(&k).map(|c| self.rule(*c).runs)
     }
 
     /// A layout native's targets as drawn: transitions started for the nodes
     /// whose target moved, from where they are drawn, and every node in
     /// flight eased. Also returns the leaves whose settled target (`g.targets`)
     /// changed, so `Cx::settled` readers wake even at `t == t0`.
-    fn glided(&mut self, k: NativeKey, mut values: BTreeMap<Leaf, Value>) -> (BTreeMap<Leaf, Value>, Vec<Leaf>) {
-        let Some(g) = self.glide.as_mut() else { return (values, Vec::new()) };
+    fn glided(&mut self, c: u32, mut values: BTreeMap<Leaf, Value>) -> (BTreeMap<Leaf, Value>, Vec<Leaf>) {
+        let Some(mut g) = self.glide.take() else { return (values, Vec::new()) };
+        let k = self.rule(c).key;
         let (xp, yp) = xy();
-        let mine: BTreeSet<NodeId> = self.natives[&k].rule.outputs().iter().map(|l| l.node).collect();
+        let mine: BTreeSet<NodeId> = self.rule(c).outs.iter().map(|o| self.leaf(*o).leaf.node).collect();
         let num = |m: &BTreeMap<Leaf, Value>, node: NodeId, path| m.get(&Leaf { node, path }).and_then(|v| v.as_f64());
         let nodes: Vec<NodeId> = values.keys().filter(|l| l.path == xp).map(|l| l.node).collect();
         for node in nodes {
@@ -3192,20 +3496,16 @@ impl Reactive {
             if (num(&g.targets, node, xp), num(&g.targets, node, yp)) == (Some(tx), Some(ty)) || Some(node) == g.floating {
                 continue;
             }
-            let shown = |path| self.runtime.get(&Leaf { node, path }).filter(|s| s.producer == ProducerId::LAYOUT).and_then(|s| s.value.as_f64());
+            let shown = |path| self.signal(Leaf { node, path }).filter(|s| s.producer == ProducerId::LAYOUT).and_then(|s| s.value.as_f64());
             let (Some(sx), Some(sy)) = (shown(xp), shown(yp)) else { continue };
             let Some(&(ms, ease)) = g.specs.get(&node) else { continue };
             g.anims.insert(node, Anim { from: [sx, sy], to: [tx, ty], t0: g.clock, ms, ease });
         }
-        let mut settled_changed: Vec<Leaf> = values
-            .iter()
-            .filter(|(l, v)| g.targets.get(l) != Some(*v))
-            .map(|(l, _)| *l)
-            .collect();
+        let mut settled_changed: Vec<Leaf> = values.iter().filter(|(l, v)| g.targets.get(l) != Some(*v)).map(|(l, _)| *l).collect();
         let prev = g.targets_by.remove(&k).unwrap_or_default();
         for l in prev {
             if !values.contains_key(&l)
-                && self.owned.get(&l).is_none_or(|o| *o == k)
+                && self.find(l).is_none_or(|i| matches!(self.leaf(i).owner, o if o == NONE || o == c))
                 && g.targets.remove(&l).is_some()
             {
                 settled_changed.push(l);
@@ -3220,6 +3520,7 @@ impl Reactive {
             g.targets_by.insert(k, next);
         }
         g.apply(&mut values, &|n| mine.contains(&n));
+        self.glide = Some(g);
         (values, settled_changed)
     }
 
@@ -3265,25 +3566,16 @@ impl Reactive {
         }
         g.apply(&mut values, &|_| true);
         let mut changed = Vec::new();
-        for (l, v) in values {
-            if let Some(s) = self.runtime.get_mut(&l)
-                && s.producer == ProducerId::LAYOUT
-                && s.value != v
+        for (leaf, v) in values {
+            if let Some(l) = self.find(leaf)
+                && self.leaf(l).by == Some(ProducerId::LAYOUT)
+                && self.leaf(l).value.as_ref() != Some(&v)
             {
-                s.value = v;
-                changed.push(l);
+                self.leaf_mut(l).value = Some(v);
+                changed.push(leaf);
             }
         }
-        for &l in &changed {
-            if !self.is_previewed(&l)
-                && let Some(v) = self.read(doc, l)
-            {
-                self.note(l, v);
-            }
-        }
-        if !changed.is_empty() {
-            self.invalidate(doc, changed);
-        }
+        self.driven(doc, changed);
         moving
     }
 
@@ -3297,11 +3589,9 @@ impl Reactive {
         self.set_input_run(doc, key, value, true);
     }
 
-    /// Set an input (`None` clears it); with `run == false`, prime its readers
-    /// into `pending` for the upcoming pass instead of evaluating immediately.
+    /// Set an input (`None` clears it); with `run == false`, its readers wait
+    /// for the pass about to come.
     pub(crate) fn set_input_run(&mut self, doc: Tree<'_>, key: InputKey, value: Option<std::sync::Arc<dyn std::any::Any + Send + Sync>>, run: bool) {
-        let ep = self.bump_epoch();
-        self.input_changed_at.insert(key, ep);
         match value {
             Some(v) => {
                 self.inputs.insert(key, Held(v));
@@ -3310,24 +3600,15 @@ impl Reactive {
                 self.inputs.remove(&key);
             }
         }
-        let primed: BTreeSet<CellId> = self
-            .input_readers
-            .get(&key)
-            .into_iter()
-            .flatten()
-            .filter(|k| self.natives.contains_key(k))
-            .map(|k| CellId::Native(*k))
-            .filter(|c| !self.unneeded.contains(c))
-            .collect();
-        if primed.is_empty() {
-            return;
+        let before = self.queued;
+        for k in self.input_readers.get(&key).cloned().unwrap_or_default() {
+            if let Some(&c) = self.rules.get(&k) {
+                self.poke(c);
+            }
         }
-        if !run {
-            self.pending.extend(primed);
-            return;
+        if run && self.queued > before {
+            self.run(doc);
         }
-        let dirty = self.readers(&primed);
-        self.evaluate(doc, &dirty, &primed);
     }
 
     /// Monotonic revision bumped whenever any `NativeKey::Component(_)` is
@@ -3343,26 +3624,24 @@ impl Reactive {
 
     /// What native `k` handed the store at its last run.
     pub(crate) fn native_extra(&self, k: NativeKey) -> Option<&(dyn std::any::Any + Send + Sync)> {
-        self.natives.get(&k).and_then(|n| n.extra.as_ref()).map(|h| &*h.0)
+        self.rules.get(&k).and_then(|c| self.rule(*c).extra.as_ref()).map(|h| &*h.0)
     }
 
     /// Run the natives `keys` in the next pass (their structure changed).
     pub(crate) fn prime_natives(&mut self, keys: impl IntoIterator<Item = NativeKey>) {
-        let cells: Vec<CellId> = keys.into_iter().filter(|k| self.natives.contains_key(k)).map(CellId::Native).collect();
-        for &c in &cells {
-            self.mark_must_run(c);
-            if !self.unneeded.contains(&c) {
-                self.pending.insert(c);
+        for k in keys {
+            if let Some(&c) = self.rules.get(&k) {
+                self.poke(c);
             }
         }
     }
 
     fn prime_key(&mut self, key: crate::structure::Key) {
         if let Some(ks) = self.key_readers.get(&key) {
-            let cells: Vec<CellId> = ks.iter().map(|k| CellId::Native(*k)).collect();
-            let ep = self.bump_epoch();
-            self.key_changed_at.insert(key, ep);
-            self.pending.extend(cells.into_iter().filter(|c| !self.unneeded.contains(c)));
+            let cells: Vec<u32> = ks.iter().filter_map(|k| self.rules.get(k)).copied().collect();
+            for c in cells {
+                self.poke(c);
+            }
         }
     }
 
@@ -3370,14 +3649,13 @@ impl Reactive {
     /// structure oracle compares (§3.5).
     #[cfg(feature = "structure-oracle")]
     pub(crate) fn native_current(&self, k: NativeKey) -> bool {
-        let c = CellId::Native(k);
-        self.natives.contains_key(&k) && !self.unneeded.contains(&c) && !self.pending.contains(&c)
+        self.rules.get(&k).is_some_and(|c| !self.is(*c, ASLEEP | QUEUED))
     }
 
     /// The leaves native `k` holds a claim on.
     #[cfg(feature = "structure-oracle")]
     pub(crate) fn claims_of(&self, k: NativeKey) -> BTreeSet<Leaf> {
-        self.claims.get(&k).cloned().unwrap_or_default()
+        self.rules.get(&k).map(|c| self.rule(*c).outs.iter().filter(|o| self.is(**o, CLAIMED)).map(|o| self.leaf(*o).leaf).collect()).unwrap_or_default()
     }
 
     /// What native `k` handed the store at its last run.
@@ -3393,72 +3671,9 @@ impl Reactive {
                 ks.remove(&k);
                 if ks.is_empty() {
                     self.key_readers.remove(key);
-                    self.key_changed_at.remove(key);
                 }
             }
         }
-    }
-
-    /// `producer` asks to drive `leaf` with `value`. The higher ranked of
-    /// it and the leaf's holder drives it, whichever asked first; the other
-    /// waits (`waiting`). A bound leaf is the binding's: every request on
-    /// it waits. Whether the driven value changed.
-    fn offer(&mut self, leaf: Leaf, producer: ProducerId, value: Value) -> bool {
-        let changed = if self.nodes.contains_key(&leaf) {
-            self.waiting.entry(leaf).or_default().insert(producer, value);
-            false
-        } else {
-            match self.runtime.get(&leaf) {
-                Some(s) if s.producer == producer => {
-                    let changed = s.value != value;
-                    if changed {
-                        self.runtime.insert(leaf, Signal { value, producer });
-                    }
-                    changed
-                }
-                Some(s) if rank(s.producer) < rank(producer) => {
-                    self.waiting.entry(leaf).or_default().insert(producer, value);
-                    false
-                }
-                Some(_) => {
-                    let old = self.runtime.insert(leaf, Signal { value, producer }).expect("held");
-                    let w = self.waiting.entry(leaf).or_default();
-                    w.remove(&producer);
-                    w.insert(old.producer, old.value);
-                    true
-                }
-                None => {
-                    if let Some(w) = self.waiting.get_mut(&leaf) {
-                        w.remove(&producer);
-                    }
-                    self.runtime.insert(leaf, Signal { value, producer });
-                    self.claim_came_or_went(leaf);
-                    true
-                }
-            }
-        };
-        self.conflict(leaf);
-        changed
-    }
-
-    /// `producer` no longer asks for `leaf`. If it drove it, the best
-    /// waiting request is promoted at once (DS-10a). Whether the driven
-    /// value changed.
-    fn withdraw(&mut self, leaf: Leaf, producer: ProducerId) -> bool {
-        let changed = if self.runtime.get(&leaf).is_some_and(|s| s.producer == producer) {
-            self.runtime.remove(&leaf);
-            if !self.promote(leaf) {
-                self.claim_came_or_went(leaf);
-            }
-            true
-        } else {
-            if let Some(w) = self.waiting.get_mut(&leaf) {
-                w.remove(&producer);
-            }
-            false
-        };
-        self.conflict(leaf);
-        changed
     }
 
     /// Drop what waits on the leaves of nodes that went (review of DS-10a,
@@ -3466,79 +3681,25 @@ impl Reactive {
     /// sets do not retain dead leaves. Called before the bindings of those
     /// nodes are dropped.
     pub(crate) fn forget_waiting(&mut self, gone: impl Iterator<Item = NodeId>) {
-        if self.waiting.is_empty() {
-            return;
-        }
         for n in gone {
-            let leaves: Vec<Leaf> = self.waiting.range(first_leaf(n)..).map(|(l, _)| *l).take_while(|l| l.node == n).collect();
-            for l in leaves {
-                if let Some(waiters) = self.waiting.remove(&l) {
-                    for p in waiters.into_keys() {
-                        if let Some(h) = self.held.get_mut(&p) {
-                            h.remove(&l);
-                            if h.is_empty() {
-                                self.held.remove(&p);
-                            }
-                        }
-                    }
+            for l in self.on_node(n) {
+                if self.leaf(l).waiting.is_empty() {
+                    continue;
+                }
+                let leaf = self.leaf(l).leaf;
+                for (p, _) in std::mem::take(&mut self.leaf_mut(l).waiting) {
+                    self.unhold(p, leaf);
                 }
                 self.conflict(l);
+                self.release(l);
             }
         }
     }
 
-    /// Drive an undriven, unbound `leaf` with its best waiting request, if
-    /// it has one.
-    fn promote(&mut self, leaf: Leaf) -> bool {
-        if self.nodes.contains_key(&leaf) || self.runtime.contains_key(&leaf) {
-            return false;
-        }
-        let Some(w) = self.waiting.get_mut(&leaf) else { return false };
-        let Some(&best) = w.keys().min_by_key(|p| rank(**p)) else { return false };
-        let value = w.remove(&best).expect("present");
-        self.runtime.insert(leaf, Signal { value, producer: best });
-        // A native's request may be an old sample (a glide moved on while
-        // it waited): it runs again and claims afresh.
-        if let Some(&k) = self.owned.get(&leaf)
-            && self.natives.get(&k).is_some_and(|n| n.rule.producer() == best)
-        {
-            self.mark_must_run(CellId::Native(k));
-            if !self.unneeded.contains(&CellId::Native(k)) {
-                self.pending.insert(CellId::Native(k));
-            }
-        }
-        true
-    }
-
-    /// `leaf`'s claim error, from who drives it and who waits: none, or one
-    /// naming them. Tidies an empty waiting list.
-    fn conflict(&mut self, leaf: Leaf) {
-        let waiting: Vec<ProducerId> = self.waiting.get(&leaf).map(|w| w.keys().copied().collect()).unwrap_or_default();
-        if waiting.is_empty() {
-            self.waiting.remove(&leaf);
-            self.signal_errors.remove(&leaf);
-            return;
-        }
-        let names = waiting.iter().map(|p| p.0.to_string()).collect::<Vec<_>>().join(", ");
-        let message = if self.nodes.contains_key(&leaf) {
-            format!("{leaf} is bound; producer {names} cannot drive it")
-        } else {
-            let by = self.runtime.get(&leaf).map(|s| s.producer.0).unwrap_or_default();
-            format!("{leaf} is already driven by producer {by}; producer {names} cannot also drive it")
-        };
-        self.signal_errors.insert(leaf, message);
-    }
-
-    /// A claim on `leaf` came or went: the natives watching its wiring run in
-    /// the next pass (`flush`, or any pass).
-    fn claim_came_or_went(&mut self, leaf: Leaf) {
-        self.prime_key(crate::structure::Key::Wiring(leaf));
-    }
-
-    /// Run what waits in `pending`.
+    /// Run what waits.
     pub(crate) fn flush(&mut self, doc: Tree<'_>) {
-        if !self.pending.is_empty() {
-            self.evaluate(doc, &BTreeSet::new(), &BTreeSet::new());
+        if self.queued > 0 {
+            self.run(doc);
         }
     }
 
@@ -3548,19 +3709,15 @@ impl Reactive {
     pub(crate) fn glide_off(&mut self) {
         let Some(g) = self.glide.take() else { return };
         let (xp, _) = xy();
-        let keys: BTreeSet<NativeKey> = g.anims.keys().filter_map(|&n| self.owned.get(&Leaf { node: n, path: xp }).copied()).collect();
-        for k in keys {
-            if self.natives.contains_key(&k) {
-                let c = CellId::Native(k);
-                self.mark_must_run(c);
-                if !self.unneeded.contains(&c) {
-                    self.pending.insert(c);
-                }
+        for &node in g.anims.keys() {
+            let owner = self.find(Leaf { node, path: xp }).map_or(NONE, |l| self.leaf(l).owner);
+            if owner != NONE {
+                self.poke(owner);
             }
         }
     }
 
-    /// Whether a repeat native ran since the last take: a repeat's inputs
+    /// The repeat natives that ran since the last take: a repeat's inputs
     /// changed.
     pub(crate) fn take_ran_repeats(&mut self) -> Vec<NodeId> {
         let ran: Vec<NodeId> = self.ran.iter().filter_map(|k| match k {
@@ -3571,8 +3728,6 @@ impl Reactive {
         ran
     }
 
-    /// Whether cluster `k`'s native ran since `clear_ran` (something of it
-    /// changed).
     /// The cluster natives that ran since their cluster last solved
     /// (`clear_ran`): the clusters something of which changed.
     pub(crate) fn ran_clusters(&self) -> impl Iterator<Item = NodeId> + '_ {
@@ -3592,12 +3747,13 @@ impl Reactive {
 
     /// The native cells' keys.
     pub(crate) fn native_keys(&self) -> impl Iterator<Item = NativeKey> + '_ {
-        self.natives.keys().copied()
+        crate::work::visit_map(crate::work::GRAPH_NATIVES, self.rules.len());
+        self.rules.keys().copied()
     }
 
     /// The rule of native `k`, if there is one.
     pub(crate) fn native(&self, k: NativeKey) -> Option<&dyn Native> {
-        self.natives.get(&k).map(|n| &*n.rule)
+        self.rules.get(&k).map(|c| &*self.rule(*c).rule)
     }
 
     /// Make, replace or drop native cells as one batch (`None` drops), then
@@ -3605,31 +3761,26 @@ impl Reactive {
     /// natives are made where structure changes, not inside a pass). A
     /// native kept with the same rule is left as it is; `rooted` ones run
     /// whether or not anything observed needs them. Without `run` they wait
-    /// for the next pass: one about to run over the same change
-    /// (`restructure`).
+    /// for the next pass: one about to run over the same change.
     pub(crate) fn set_natives(&mut self, doc: Tree<'_>, batch: Vec<(NativeKey, Option<(std::sync::Arc<dyn Native>, bool)>)>, run: bool) {
-        let ep = self.bump_epoch();
-        let mut primed: BTreeSet<CellId> = BTreeSet::new();
         // The leaves the natives made in this batch will write: a claim a
         // dropped native held on one passes to its new owner, so what it
         // last wrote stands (a warm start, and what a first solve that does
         // not converge keeps) when islands merge or split.
-        let incoming: BTreeMap<Leaf, (NativeKey, ProducerId)> =
-            batch.iter().filter_map(|(k, n)| n.as_ref().map(|(r, _)| (*k, r))).flat_map(|(k, r)| r.outputs().iter().map(move |o| (*o, (k, r.producer())))).collect();
-        let mut passed: BTreeMap<NativeKey, BTreeSet<Leaf>> = BTreeMap::new();
-        let mut released: Vec<Leaf> = Vec::new();
+        let incoming: BTreeMap<Leaf, ProducerId> = batch.iter().filter_map(|(_, n)| n.as_ref()).flat_map(|(r, _)| r.outputs().iter().map(move |o| (*o, r.producer()))).collect();
+        let mut released: Vec<u32> = Vec::new();
+        let mut loose: Vec<u32> = Vec::new();
         let mut runs_of: BTreeMap<NativeKey, u64> = BTreeMap::new();
-        self.structure += 1;
         if batch.iter().any(|(k, _)| matches!(k, NativeKey::Component(_))) {
             self.components_rev += 1;
         }
         for (k, new) in &batch {
-            let Some(old) = self.natives.remove(k) else { continue };
+            let Some(&c) = self.rules.get(k) else { continue };
             self.violated.remove(k);
-            let cell = CellId::Native(*k);
-            self.edge_changed_cells.insert(cell);
+            self.edge_changed.insert(CellId::Native(*k));
+            let producer = self.rule(c).rule.producer();
             if new.is_none()
-                && old.rule.producer() == ProducerId::LAYOUT
+                && producer == ProducerId::LAYOUT
                 && let Some(g) = self.glide.as_mut()
                 && let Some(prev) = g.targets_by.remove(k)
             {
@@ -3639,148 +3790,96 @@ impl Reactive {
                     }
                 }
             }
-            for r in &old.reads {
-                self.note_dep_edge(*r, cell);
-                if let Some(ds) = self.dependents.get_mut(r) {
-                    ds.remove(&cell);
-                    if ds.is_empty() {
-                        self.dependents.remove(r);
-                        self.prune_leaf_stamp(*r);
-                    }
-                }
-            }
-            for b in &old.base {
-                if let Some(ns) = self.base_readers.get_mut(b) {
-                    ns.remove(k);
-                    if ns.is_empty() {
-                        self.base_readers.remove(b);
-                        self.prune_leaf_stamp(*b);
-                    }
-                }
-            }
-            self.unkey(*k, &old.keys);
-            for o in old.rule.outputs() {
-                if self.owned.get(o) == Some(k) {
-                    self.owned.remove(o);
-                    self.prune_leaf_stamp(*o);
-                }
-                // Only an error it wrote: a binding's own stays.
-                if old.errored && !self.nodes.contains_key(o) && self.errors.remove(o).is_some() {
-                    self.stamp_leaf(*o, ep);
-                    primed.extend(self.dependents.get(o).into_iter().flatten().copied());
-                }
-            }
-            runs_of.insert(*k, old.runs);
-            if !old.reads.is_empty() {
+            if !self.rule(c).reads.is_empty() {
                 self.note_edge_gone();
             }
-            let producer = old.rule.producer();
-            for l in self.claims.remove(k).unwrap_or_default() {
-                match incoming.get(&l) {
-                    Some(&(to, p)) if p == producer => {
-                        passed.entry(to).or_default().insert(l);
-                    }
-                    _ => {
-                        if let Some(h) = self.held.get_mut(&producer) {
-                            h.remove(&l);
-                            if h.is_empty() {
-                                self.held.remove(&producer);
-                            }
-                        }
-                        if self.withdraw(l, producer) {
-                            released.push(l);
-                        }
-                    }
+            for lane in [Lane::Above, Lane::Beneath] {
+                while let n @ 1.. = self.lane(c, lane).len() as u32 {
+                    self.unlink(c, n - 1, lane);
                 }
             }
-            self.blocked.remove(&cell);
-            self.unneeded.remove(&cell);
-            self.native_problems.remove(k);
-            for i in &old.inputs {
-                if let Some(ns) = self.input_readers.get_mut(i) {
+            let r = self.rule_mut(c);
+            let (keys, inputs, outs, errored) = (std::mem::take(&mut r.keys), std::mem::take(&mut r.inputs), std::mem::take(&mut r.outs), r.errored);
+            runs_of.insert(*k, r.runs);
+            self.unkey(*k, &keys);
+            for i in inputs {
+                if let Some(ns) = self.input_readers.get_mut(&i) {
                     ns.remove(k);
                 }
             }
+            for o in outs {
+                let leaf = self.leaf(o).leaf;
+                self.leaf_mut(o).owner = NONE;
+                // Only an error it wrote: a binding's own stays.
+                if errored && self.leaf(o).formula.is_none() && self.clear_error(o) {
+                    self.touch(o, NONE);
+                }
+                if self.is(o, CLAIMED) && incoming.get(&leaf) != Some(&producer) {
+                    self.flag(o, CLAIMED, false);
+                    self.unhold(producer, leaf);
+                    if self.withdraw(o, producer) {
+                        released.push(o);
+                    }
+                }
+                loose.push(o);
+            }
+            self.unblock(c);
+            self.unqueue(c);
+            if self.is(c, ASLEEP) {
+                self.asleep -= 1;
+            }
+            self.native_problems.remove(k);
+            self.rules.remove(k);
+            self.cells[c as usize] = Cell::new(Body::Free);
+            self.free.push(c);
         }
         for (k, new) in batch {
             let Some((rule, rooted)) = new else { continue };
-            let cell = CellId::Native(k);
-            self.edge_changed_cells.insert(cell);
-            for o in rule.outputs() {
-                debug_assert!(self.owned.get(o).is_none_or(|o2| *o2 == k), "{o} owned twice");
-                self.owned.insert(*o, k);
+            self.edge_changed.insert(CellId::Native(k));
+            let outs: Vec<u32> = rule.outputs().iter().map(|o| self.cell(*o)).collect();
+            let c = self.add(Body::Rule(Box::new(RuleCell {
+                key: k,
+                rule,
+                outs: outs.clone(),
+                reads: Vec::new(),
+                base: Vec::new(),
+                runs: runs_of.get(&k).copied().unwrap_or(0),
+                errored: false,
+                inputs: Vec::new(),
+                extra: None,
+                keys: Vec::new(),
+            })));
+            self.flag(c, ROOTED, rooted);
+            self.rules.insert(k, c);
+            for o in outs {
+                let x = self.leaf_mut(o);
+                debug_assert!(x.owner == NONE || x.owner == c, "{} owned twice", x.leaf);
+                x.owner = c;
+                // Readers of its outputs now read through it.
+                self.touch(o, c);
+                loose.push(o);
             }
-            if let Some(ls) = passed.remove(&k) {
-                self.claims.insert(k, ls);
-            }
-            let runs = runs_of.get(&k).copied().unwrap_or(0);
-            self.natives.insert(
-                k,
-                NativeCell {
-                    rule,
-                    reads: BTreeSet::new(),
-                    base: BTreeSet::new(),
-                    verified_at: 0,
-                    must_run: true,
-                    rooted,
-                    runs,
-                    errored: false,
-                    checked: 0,
-                    inputs: BTreeSet::new(),
-                    extra: None,
-                    keys: Vec::new(),
-                },
-            );
-            primed.insert(cell);
-            // Readers of its outputs now read through it.
-            let readers: Vec<CellId> = self.natives[&k].rule.outputs().iter().flat_map(|o| self.dependents.get(o).into_iter().flatten().copied()).collect();
-            primed.extend(readers);
+            self.queue(c);
+        }
+        loose.sort_unstable();
+        loose.dedup();
+        for &o in &loose {
+            self.rewired(o);
         }
         // Released leaves read as they would without a native: say so.
-        for l in released {
-            self.stamp_leaf(l, ep);
-            if !self.is_previewed(&l)
-                && let Some(v) = self.read(doc, l)
-            {
-                self.note(l, v);
+        for o in released {
+            if !self.is(o, PREVIEWED) && self.shown(doc, o).is_some() {
+                let leaf = self.leaf(o).leaf;
+                self.note(leaf, o);
             }
-            primed.extend(self.dependents.get(&l).into_iter().flatten().copied());
+            self.touch(o, NONE);
         }
-        primed.retain(|c| self.exists(*c) && !self.unneeded.contains(c));
+        for o in loose {
+            self.release(o);
+        }
         if run {
-            let dirty = self.readers(&primed);
-            self.evaluate(doc, &dirty, &primed);
-        } else {
-            self.pending.extend(primed);
+            self.run(doc);
         }
-    }
-}
-
-/// The pass's state a native's run takes part in.
-struct Pass<'a> {
-    queue: &'a mut BTreeSet<(u32, CellId)>,
-    queued_rank: &'a mut HashMap<CellId, u32>,
-    primed: &'a mut BTreeSet<CellId>,
-    deferred: &'a mut BTreeSet<CellId>,
-    edge_removed: &'a mut bool,
-    cur_rank: u32,
-    pass_epoch: u64,
-}
-
-impl Pass<'_> {
-    fn ensure_at_least(&mut self, cell: CellId, min_rank: u32) {
-        if let Some(&old) = self.queued_rank.get(&cell) {
-            if old >= min_rank {
-                return;
-            }
-            self.queue.remove(&(old, cell));
-        }
-        self.queued_rank.insert(cell, min_rank);
-        self.queue.insert((min_rank, cell));
-    }
-
-    fn max_rank(&self) -> u32 {
-        self.queue.last().map_or(self.cur_rank, |(r, _)| (*r).max(self.cur_rank))
     }
 }
 
@@ -3814,44 +3913,13 @@ fn resolve_cell_structure(
     (ctx, has_deref || has_declared, has_declared, rec.into_inner())
 }
 
-fn read_with(
-    gesture_preview: &BTreeMap<Leaf, Value>,
-    live_solve_preview: &BTreeMap<Leaf, Value>,
-    runtime: &BTreeMap<Leaf, Signal>,
-    resolved: &BTreeMap<Leaf, Value>,
-    nodes: &BTreeMap<Leaf, BoundNode>,
-    doc: Tree<'_>,
-    leaf: Leaf,
-) -> Option<Value> {
-    if let Some(v) = gesture_preview.get(&leaf) {
-        return Some(v.clone());
-    }
-    if let Some(v) = live_solve_preview.get(&leaf) {
-        return Some(v.clone());
-    }
-    if nodes.contains_key(&leaf) {
-        return resolved.get(&leaf).cloned();
-    }
-    if let Some(s) = runtime.get(&leaf) {
-        return Some(s.value.clone());
-    }
-    // A node that went has no stored value: a tombstone's facets are kept
-    // for undo, and a copy removed outright has none (handoff §4.6).
-    doc.live(leaf.node)?;
-    let base = doc.leaf(leaf.node, leaf.path)?;
-    if let Some(s) = doc.solve_leaf(leaf) {
-        return s.constant().cloned();
-    }
-    base.constant().cloned()
-}
-
 /// A bound value as its leaf holds it: SVG path data on a geometry leaf
 /// (`path.d`) becomes geometry (plans/specs/plot.md §2), and a quoted word
 /// on a text leaf is text.
-fn as_leaf_kind(leaf: Leaf, v: Value, resolved: &BTreeMap<Leaf, Value>) -> Result<Value, crate::expr::EvalError> {
+fn as_leaf_kind(leaf: Leaf, v: Value, last: Option<&Value>) -> Result<Value, crate::expr::EvalError> {
     match v {
         Value::Record { .. } if leaf.path.kind() == crate::value::ValueKind::Geometry && v.field("series").is_some() => {
-            let previous = match resolved.get(&leaf) {
+            let previous = match last {
                 Some(Value::Geometry(g)) => g.series().map(|s| s.as_ref()),
                 _ => None,
             };
@@ -4157,7 +4225,8 @@ mod tests {
         // A rooted one runs regardless.
         let rooted = native(&mut s, 1, vec![leaf(a, "size.w")], vec![leaf(b, "size.w")], Mode::Sum, true);
         s.reactive.rest(s.reactive.cells_of(&BTreeSet::from([b])));
-        assert!(!s.reactive.unneeded.contains(&CellId::Native(NativeKey::Test(b, 1))), "a rooted native never rests");
+        let c = s.reactive.rules[&NativeKey::Test(b, 1)];
+        assert!(!s.reactive.is(c, ASLEEP), "a rooted native never rests");
         let _ = rooted;
     }
 
@@ -4247,8 +4316,9 @@ mod tests {
         assert!(s.reactive.errors.get(&leaf(b, "size.h")).is_some_and(|e| e.contains("cycle")), "{:?}", s.reactive.errors);
         assert!(s.reactive.errors.get(&leaf(a, "size.w")).is_some_and(|e| e.contains("depends on")), "{:?}", s.reactive.errors);
         // The read that closed it is no edge: the graph remains acyclic.
-        assert!(!s.reactive.natives[&NativeKey::Test(b, 0)].reads.contains(&leaf(a, "size.w")));
-        assert!(!s.reactive.reaches(CellId::Native(NativeKey::Test(b, 0)), CellId::Leaf(leaf(a, "size.w"))));
+        assert!(!s.reactive.cell_read_leaves(CellId::Native(NativeKey::Test(b, 0))).contains(&leaf(a, "size.w")));
+        let (from, to) = (s.reactive.find(leaf(a, "size.w")).unwrap(), s.reactive.rules[&NativeKey::Test(b, 0)]);
+        assert!(!s.reactive.reaches(from, to));
     }
 
     #[test]
@@ -4407,3 +4477,4 @@ mod tests {
         assert!(!s.reactive.is_stale(out));
     }
 }
+

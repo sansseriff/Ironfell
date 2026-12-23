@@ -1,6 +1,6 @@
 //! Ephemeral numeric presentation transitions. Semantic values, bindings,
 //! history and exports always observe the target; only the drawn control eases.
-use crate::{contexts, Leaf, NodeId, StoreCore, Value};
+use crate::{contexts, Leaf, NodeId, StoreCore};
 
 #[derive(Clone)]
 pub(crate) struct Tween {
@@ -36,18 +36,18 @@ impl StoreCore {
         let Some(m) = contexts::motion(&declared).filter(|m| m.ms > 0.0) else { return };
         if from == to { return; }
         self.motion.values.insert(leaf, Tween { from, to, start: self.motion.clock, seconds: m.ms / 1000.0, ease: m.ease });
-        self.reactive.mark(leaf, Value::Number(to));
+        self.reactive.mark(leaf);
     }
 
     pub fn cancel_presentation(&mut self, leaf: Leaf) {
-        if let Some(t) = self.motion.values.remove(&leaf) {
-            self.reactive.mark(leaf, Value::Number(t.to));
+        if self.motion.values.remove(&leaf).is_some() {
+            self.reactive.mark(leaf);
         }
     }
 
     pub(crate) fn clear_presentation(&mut self) {
-        for (leaf, t) in std::mem::take(&mut self.motion.values) {
-            self.reactive.mark(leaf, Value::Number(t.to));
+        for leaf in std::mem::take(&mut self.motion.values).into_keys() {
+            self.reactive.mark(leaf);
         }
     }
 
@@ -58,7 +58,7 @@ impl StoreCore {
             let target = self.resolved(leaf.node, leaf.path).and_then(|v| v.as_f64());
             if self.tree().is_live(leaf.node) {
                 moving.push(leaf.node);
-                self.reactive.mark(leaf, Value::Number(t.to));
+                self.reactive.mark(leaf);
                 if target == Some(t.to) && self.motion.clock < t.start + t.seconds {
                     self.motion.values.insert(leaf, t);
                 }

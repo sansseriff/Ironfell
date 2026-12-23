@@ -1860,7 +1860,7 @@ impl StoreCore {
     }
 
     /// Every runtime signal currently published, by leaf.
-    pub fn signals(&self) -> &std::collections::BTreeMap<Leaf, Signal> {
+    pub fn signals(&self) -> std::collections::BTreeMap<Leaf, Signal> {
         self.reactive.signals()
     }
 
@@ -1985,8 +1985,7 @@ impl StoreCore {
         let ids: Vec<NodeId> = Tree::of(&self.docs).nodes_of_type(text).filter(|&n| Tree::of(&self.docs).is_live(n)).collect();
         for id in &ids {
             let leaf = Leaf { node: *id, path };
-            let value = self.reactive.read(Tree::of(&self.docs), leaf).unwrap_or(Value::Str(String::new()));
-            self.reactive.mark(leaf, value);
+            self.reactive.mark(leaf);
         }
         // New faces measure differently: layouts holding text reflow.
         self.reactive.set_input(Tree::of(&self.docs), graph::InputKey::Fonts, Some(std::sync::Arc::new(generation)));
@@ -6064,8 +6063,8 @@ impl StoreCore {
         if mark_session {
             let doc = Tree::of(&self.docs);
             for &leaf in &leaves {
-                if let Some(v) = self.reactive.read(doc, leaf) {
-                    self.reactive.mark(leaf, v);
+                if self.reactive.read(doc, leaf).is_some() {
+                    self.reactive.mark(leaf);
                 }
             }
         }

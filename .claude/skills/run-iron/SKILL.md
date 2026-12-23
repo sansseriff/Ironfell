@@ -122,6 +122,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `bun .claude/skills/run-iron/retained-tools.mjs` (set BASE and DPR=1 or 2) | ~15 s. Expect iron_engine shapes, pen and handle editing, group selection and stationary hover, and SDK overrides passed. |
 | `bun .claude/skills/run-iron/retained-plot.mjs` (set BASE and DPR=1 or 2) | ~12 s. Expect iron_engine phase portrait pan and undo passed, SDK drag through inert overlay passed, and standalone curve, dash, trim, fill and click-through passed. |
 | `bun .claude/skills/run-iron/retained-trace.mjs` (set BASE) | ~40 s. Expect five iron_engine edit summaries, including a synthetic 26 ms worker delay that freezes on a burst. Expect iron_engine archive with Refraction slider.value while hidden, reload/export, clear and 64-window eviction. Checks idle sleep, trace export, automatic hold, hold off, main and nonisolated Chrome. OVERHEAD=1 runs a separate ~25 s worker comparison. |
+| `cargo test -p iron_engine --lib --profile dev-opt --target aarch64-apple-darwin` | Apple M5, ~2 s after compilation. Includes Metal editor drag and undo compared to fresh frames at 1× and 2×. No window required. |
 | `bun run wasm` retained WebGPU, warm M5 | 6–12 s |
 | ⏱ `bun run wasm:small`, size-optimized, M5 | ~2 min |
 | `bun run test:engine` with live Coax and interactions, M5 | ~20 s |

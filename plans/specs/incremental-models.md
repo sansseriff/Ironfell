@@ -1,6 +1,7 @@
 # Incremental models
 
 **Status:** a design, 23 December 2026. Nothing here is built. Work keys `IM-0` to `IM-6`.
+**Superseded in part:** [model signals](model-signals.md) replaces the design and the build plan (§3, §7). The measurements, checks and review here stand.
 **Covers** a code model's answer, from an input that moves to the shapes that are drawn.
 Whole-document reads (the Tour, Layers, the Inspector) are a separate piece of work.
 

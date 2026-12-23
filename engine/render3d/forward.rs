@@ -47,7 +47,7 @@ pub struct Frame {
 struct Slot {
     data: Rc<Geometry>,
     tinted_alpha: bool,
-    vertices: Buffer,
+    streams: [Buffer; 3],
     indices: Buffer,
 }
 // A world owns the lookup. Cameras hold strong references to exactly
@@ -276,11 +276,11 @@ impl Forward {
                         module: &shader,
                         entry_point: Some(entry),
                         compilation_options: Default::default(),
-                        buffers: &[Some(VertexBufferLayout {
-                            array_stride: 40,
-                            step_mode: VertexStepMode::Vertex,
-                            attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x4],
-                        })],
+                        buffers: &[
+                            Some(VertexBufferLayout { array_stride: 12, step_mode: VertexStepMode::Vertex, attributes: &vertex_attr_array![0=>Float32x3] }),
+                            Some(VertexBufferLayout { array_stride: 12, step_mode: VertexStepMode::Vertex, attributes: &vertex_attr_array![1=>Float32x3] }),
+                            Some(VertexBufferLayout { array_stride: 16, step_mode: VertexStepMode::Vertex, attributes: &vertex_attr_array![2=>Float32x4] }),
+                        ],
                     },
                     primitive: PrimitiveState {
                         topology: if i & 1 != 0 {
@@ -516,24 +516,46 @@ impl Forward {
                 cache.0.insert(Rc::as_ptr(&slot.data), Rc::downgrade(slot));
             }
             let retired = self.slots.split_off(first);
-            for draw in &meshes[first..] {
+            for (i, draw) in meshes[first..].iter().enumerate() {
                 let geo = &draw.geometry;
                 let key = Rc::as_ptr(geo);
                 if let Some(slot) = cache.0.get(&key).and_then(|s| s.upgrade()) {
                     self.slots.push(slot);
                     continue;
                 }
-                let v = bytemuck::cast_slice(&geo.vertices);
-                let idx = bytemuck::cast_slice(&geo.indices);
+                // Each stream is immutable. Another camera can still draw
+                // the previous colors while this one adopts a new field.
+                let old = retired.get(i);
+                let mut upload = |data: &[u8], usage| {
+                    let b = buffer(d, data.len() as u64, usage);
+                    q.write_buffer(&b, 0, data);
+                    bytes += data.len();
+                    b
+                };
+                let streams = std::array::from_fn(|j| {
+                    let range = [0..3, 3..6, 6..10][j].clone();
+                    if let Some(prev) = old
+                        && prev.data.vertices.len() == geo.vertices.len()
+                        && prev.data.vertices.iter().zip(&geo.vertices).all(|(a,b)| a[range.clone()] == b[range.clone()])
+                    {
+                        return prev.streams[j].clone();
+                    }
+                    let mut column = Vec::with_capacity(range.len() * geo.vertices.len());
+                    for v in &geo.vertices {
+                        column.extend_from_slice(&v[range.clone()]);
+                    }
+                    upload(bytemuck::cast_slice(&column), BufferUsages::VERTEX)
+                });
+                let indices = match old {
+                    Some(prev) if prev.data.indices == geo.indices => prev.indices.clone(),
+                    _ => upload(bytemuck::cast_slice(&geo.indices), BufferUsages::INDEX),
+                };
                 let slot = Rc::new(Slot {
                     data: geo.clone(),
                     tinted_alpha: geo.vertices.iter().any(|v| v[9] < 1.),
-                    vertices: buffer(d, v.len() as u64, BufferUsages::VERTEX),
-                    indices: buffer(d, idx.len() as u64, BufferUsages::INDEX),
+                    streams,
+                    indices,
                 });
-                q.write_buffer(&slot.vertices, 0, v);
-                q.write_buffer(&slot.indices, 0, idx);
-                bytes += v.len() + idx.len();
                 cache.0.insert(key, Rc::downgrade(&slot));
                 self.slots.push(slot);
             }
@@ -721,7 +743,9 @@ impl Forward {
                 + 2 * usize::from(draw.double_sided)
                 + 4 * usize::from(blend);
             pass.set_pipeline(&self.pipes[k]);
-            pass.set_vertex_buffer(0, slot.vertices.slice(..));
+            for (j, stream) in slot.streams.iter().enumerate() {
+                pass.set_vertex_buffer(j as u32, stream.slice(..));
+            }
             pass.set_index_buffer(slot.indices.slice(..), IndexFormat::Uint32);
             pass.draw_indexed(
                 0..slot.data.indices.len() as u32,
@@ -881,13 +905,19 @@ pub(crate) fn check_forward_pages(
     };
     assert_eq!(center(), [255, 0, 0]);
     assert_eq!(run(&mut p, &frame), 0);
+    frame.draws[1025].object[28..32].copy_from_slice(&[1., 0., 0., -0.1]);
+    assert_eq!(run(&mut p, &frame), 160, "moving the plane only updates its object");
+    assert_eq!(center(), [0, 0, 0]);
+    frame.draws[1025].object[31] = 0.1;
+    assert_eq!(run(&mut p, &frame), 160);
+    assert_eq!(center(), [255, 0, 0]);
     frame.scalars[0] = 1.;
     frame.scalars[1024] = 1.;
     assert_eq!(run(&mut p, &frame), 8);
     frame.draws[1].geometry = triangle(0.5);
     frame.draws[1].object[12] = 0.;
     frame.draws[1].object[14] = 0.5;
-    assert_eq!(run(&mut p, &frame), 132 + 160);
+    assert_eq!(run(&mut p, &frame), 3 * 16 + 160, "only RGBA and pose");
     let pixel = center();
     assert!(pixel[0].abs_diff(128) <= 1 && pixel[2].abs_diff(128) <= 1);
     frame.draws.swap(1, 2);

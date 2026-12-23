@@ -102,6 +102,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 
 | step | typical time |
 |---|---|
+| `bun .claude/skills/run-iron/fps.mjs` (set BASE, headed macOS Chrome at 2×) | ~30 s. Run alone after builds finish. Expect eight iron_engine drag windows, a moving rim and one linked answer per upstream job. ORBITS=1 measures four orbits instead. |
 | ⏱ `bun .claude/skills/run-iron/retained-fourier.mjs` (set BASE) | ~75 s. Expect ten iron_engine windows in .agents/fourier. Both cursor modes require zero requests and full projections after warmup. |
 | ⏱ `bun .claude/skills/run-iron/fourier-input.mjs` (set BASE) | ~20 s. iron_engine 5K drags. Time requires zero requests and projections, harmonics requests models and splices keyed rows without page projection. |
 | `bun .claude/skills/run-iron/retained-images.mjs` (BASE and DPR=1 or 2, macOS sips for HEIC) | ~15 s. Expect iron_engine crop and texture reuse, binary archive opened in clean scope, editable SVG import, PNG, JPEG, HEIC and hash-only reload passed. |
@@ -129,7 +130,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `bun .claude/skills/run-iron/points.mjs` (BASE defaults to port 5379) | ~18 s. Expect the point cloud and gauge to move 80 px, zero dots after clear and matching pixels on reload. Set GFX=webgl2 or MAIN=1 for other hosts. Both pan and zoom must match fresh renders. PROBE=1 checks WebGPU uploads and same-frame changes on a coax-probe build. |
 | ⏱ `REACTIVE=1` five-launch coax matrix with 1.1 s windows | ~5 min. Expect 95 windows and no pinned-image mismatches. |
 | ⏱ `benchmarks/render/qualification/browser.py` from root | ~2 minutes per density including both browser APIs and six smoke assertions per API. Expect empty failure lists, matching camera steps and visible tiles. |
-| `bun .claude/skills/run-iron/retained-demo.mjs` (`BASE=… SCHEME=dark DPR=2 OUT=<dir>`): the demo as a visitor meets it | ~25 s; expect ten `<page> <parameter> <before> -> <after>` lines, then `ok`. `OUT` keeps a screenshot of each page |
+| `bun .claude/skills/run-iron/retained-demo.mjs` (`BASE=… SCHEME=dark DPR=2 OUT=<dir>`): the demo as a visitor meets it | ~27 s including preview and Escape checks on the lens and solar peak. Expect ten `<page> <parameter> <before> -> <after>` lines, then `ok`. `OUT` keeps a screenshot of each page |
 | `bun .claude/skills/run-iron/code-bench/visibility-smoke.ts` (Vite 5197) | ~3 s; expect `PASS: look-at projection, occlusion evidence, generated identity and rendered front mesh` |
 | `bun .claude/skills/run-iron/code-bench/bench-a/run-a.ts --agent dry` (Vite on 5197) | ~77 s, free grading controls. Expect 9 ok and zero MISMATCH. Review visual evidence separately. |
 | `bun .claude/skills/run-iron/code-bench/batch-edit-smoke.ts` (Vite on 5197) | ~3 s. Expect `PASS: stale source rejected atomically, preview isolated, two models and a parameter edited together, one undo restored sources and geometry` |
@@ -270,7 +271,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | ⏱ `cargo build -p iron-native`, warm, after adding a native dependency (objc2-core-video) | ~2 min (2m 02s, 2026-10-27) |
 | native CPU pacing capture, with unlocked screen | ~25 s plus startup |
 | `zsh benchmarks/coax-drag/run.sh` ([fixture and dev-opt build](../../../benchmarks/coax-drag/README.md)) | ~70–90 s after build, keep the native window visible. Expect `IRON_NATIVE_TEST` with 15 passing checks, no errors and four condition summaries with plot samples. The runner stops after 180 s. |
-| ⏱ iron_engine `bun run native:build`, Apple M5 dev-opt | ~39–60 s after JS probe or native host edits, ~90 s after shared Rust, ~2m30 cold, 3m44 after removing Bevy and rebuilding shared dependencies |
+| ⏱ iron_engine `bun run native:build`, Apple M5 dev-opt | ~39–60 s after JS probe or native host edits, ~90 s after shared Rust, ~2m20 after the demo integration with a concurrent wasm build, ~2m30 cold, 3m44 after removing Bevy and rebuilding shared dependencies |
 | packaged iron_engine workspace self-test (23 checks, including Metal and reload) | ~15–23 s |
 | iron_engine demo test, Apple M5 dev-opt Metal + Chrome 159 fast WebGPU | ~13 s native + ~11 s web |
 | iron_engine adaptive latency sweep (solo, panels, full) | ~44 s total, unlocked display, moves the mouse |

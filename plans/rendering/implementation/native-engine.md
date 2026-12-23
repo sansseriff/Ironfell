@@ -2,8 +2,8 @@
 
 **Status · 23 December 2026.** TD-10.1–3 verified on Apple M5. The user
 accepted the two small median latency increases below. Web and macOS now
-share iron_engine without the Bevy control. TD-10.4 needs Windows and Linux
-desktops. No change to the 3D scene.
+share iron_engine without the Bevy control. TD-10.4 records the standalone Windows
+and Wayland trials in a separate PR. No change to the 3D scene.
 
 ## TD-10.1 · Build natively
 
@@ -128,6 +128,28 @@ and iron_document suite code_model 19 passed. Fast wasm-bench iron_engine
 both test:engine scripts and retained-agent.mjs passed. Latency view tests passed all eight checks
 at 2× in Chrome, covering worker/main, solo/panels/full and both developer menu
 states. Both engine dependency checks and the native app tree passed.
+
+### Demo integration at 21b0e87e
+
+Apple M5, macOS 27.3. The shared editor passed 45 iron_engine dev-opt
+library tests including Metal drag and undo, the binary column test and
+eight sight tests. Both Chrome 159 fast wasm-bench WebGPU builds (shared
+editor and macOS host branches) passed six smoke assertions and ten
+demo interactions at 2×. The lens and solar previews changed before
+release and reverted on Escape. The ray hit followed the filled heatsink
+section. The browser worker still sends typed columns. The native webview
+still sends numeric arrays through its JSON mailbox.
+
+The packaged iron_engine dev-opt Metal host passed 23 workspace checks,
+six cursor checks and six surface checks. Keep the account-server check
+in the host change so the packaged app skips /api/me. Chrome and native
+both issued 44 reload requests. All 44 native replies were accepted
+(193/304 ms p50/p95 request to acknowledgment). Of 90 live requests,
+one was dropped and 88 of 89 acknowledgments were accepted (16/16 ms).
+Six dark demo pictures were identical. One heatsink pixel differed by
+one level. The web gallery test timed out once locating Interference and
+passed on retry without changes. Svelte reported zero errors and 11
+warnings. No new pointer latency trial.
 
 ### Input to screen capture
 
@@ -259,12 +281,21 @@ cargo tree --workspace --locked --target all -e normal,build --prefix none | gre
 cargo test --target aarch64-apple-darwin --profile dev-opt -p iron-render-bench --features qualification --bin qualify -- --include-ignored
 ```
 
+### Integration recheck after rebasing on 21b0e87e
+
+Apple M5, macOS 27.3, iron_engine dev-opt Metal. All 46 library tests,
+22 code_model-filtered document tests, 23 packaged workspace checks,
+six cursor and six surface checks passed. Chrome 159 WebGPU fast wasm-bench
+(19,654,673 bytes) passed the six smoke assertions and both test:engine
+scripts. Svelte reported zero errors and 11 warnings. Shipped dependency
+checks passed. Six dark demos matched exactly. One heatsink pixel differed
+by one level. Each host issued 44 requests and made eight full projections.
+All 44 native reload requests were acknowledged (209/282 ms p50/p95).
+Of 90 live requests, 89 had acknowledgments by capture end (16/17 ms).
+No new pointer latency run.
+
 ## TD-10.4 · Windows and Linux
 
-No Windows 11 or Ubuntu environment was linked to this session. Each trial
-needs a graphical desktop with GPU access, its system webview, input and a
-way to test scaling. First test a transparent webview over a wgpu surface,
-including resize, scale changes and input, for up to one day per platform.
-If the Windows overlay fails, try the unchanged web engine in WebView2.
-WebGPU support in WebKitGTK is unknown. CI installers and the packaged
-workspace checks on both real systems remain open.
+The standalone trials in PR #49 cover transparency, resize, scaling
+and input. The packaged iron_engine host still targets macOS. Windows
+and Ubuntu need integration, CI installers and packaged workspace checks.

@@ -12,6 +12,7 @@
  * Model data never crosses the UI thread.
  */
 
+import { linkedData } from './columns';
 import { ANSWER_BYTES, COUNTER_INDEX, canWait, counter, drain, type Answer } from './answer_buffer';
 import { now, record, tracing, type TraceEvent } from './model_trace';
 
@@ -46,6 +47,8 @@ class CodeRunner {
   private next = 0;
   /** Each batch's jobs not answered yet, in order. */
   private batches = new Map<number, QueryRequest[]>();
+  /** References only. Expand linked fields only if a restart actually happens. */
+  private retrySources = new WeakMap<QueryRequest, Map<string, unknown>>();
   /** The newest request per node: older answers are dropped. */
   private newest = new Map<string, number>();
   /** The job running now, and its deadline. */
@@ -113,6 +116,13 @@ class CodeRunner {
       this.running = null;
     }
     const [job] = jobs.splice(i, 1);
+    // On a restart the remaining jobs lose the worker's in-batch data.
+    if (result.ok) for (const next of jobs) {
+      if (!next.links?.some(link => link.node === result.node)) continue;
+      let sources = this.retrySources.get(next);
+      if (!sources) this.retrySources.set(next, sources = new Map());
+      sources.set(result.node, result.payload);
+    }
     if (!jobs.length) this.batches.delete(batch);
     if (!this.batches.size) this.stopTimer();
     else this.watchStart();
@@ -197,17 +207,26 @@ class CodeRunner {
   private restart(failed: (job: QueryRequest, id: number) => string | null) {
     this.drain();
     this.retire();
-    const again: QueryRequest[] = [];
+    const again: QueryRequest[][] = [];
     for (const [id, jobs] of this.batches) {
+      const retry: QueryRequest[] = [];
       for (const job of jobs) {
         if (!this.wanted(job)) continue;
         const why = failed(job, id);
-        if (why === null) again.push(job);
-        else this.deliver(id, job, false, why);
+        if (why !== null) {
+          this.deliver(id, job, false, why);
+          continue;
+        }
+        const sources = this.retrySources.get(job);
+        for (const link of job.links ?? []) if (sources?.has(link.node)) {
+          job.input = { ...job.input as object, [link.field]: linkedData(sources.get(link.node), link.path) };
+        }
+        retry.push(job);
       }
+      if (retry.length) again.push(retry);
     }
     this.batches.clear();
-    this.run(again);
+    for (const jobs of again) this.run(jobs);
   }
 
   run(jobs: QueryRequest[]) {
@@ -218,7 +237,7 @@ class CodeRunner {
       const worker = this.spawn();
       const trace = tracing();
       worker.postMessage({ batch: id, ...(trace ? { trace } : {}), jobs: jobs.map((r) => ({ node: r.node, source: r.source ?? '', input: r.input, links: r.links ?? [], action: r.action })) });
-      this.batches.set(id, [...jobs]);
+      this.batches.set(id, jobs.map(job => ({ ...job })));
       if (trace) record({ k: 'batch', t: now(), batch: id, nodes: jobs.map((j) => j.node), outstanding: this.batches.size });
       this.watchStart();
     } catch (error) {

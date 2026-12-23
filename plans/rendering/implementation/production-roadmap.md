@@ -243,7 +243,7 @@ COAX_FIXTURE. The [interaction test](../../../.claude/skills/run-iron/retained-i
 checks 633 → 505 nm, unchanged placement, linked pixels, undo, Escape, idle
 sleep, 2.60 s scrub, clip and key drags and column buttons. Three native
 controls tests passed, including a meter needle driving its bound pivot.
-Run `cargo test --target aarch64-apple-darwin -p iron_engine --test controls`
+Run `cargo test --target aarch64-apple-darwin -p iron_engine --lib`
 and `cargo test --target aarch64-apple-darwin -p iron-render-bench --bin iron-render-bench forward_pages_rebind_patch_and_retire -- --ignored`.
 The renderer passed 27 gallery tabs in both themes at light 1× and dark 2×,
 32 vq-1 comparisons (worst RGB MAE 0.695/255), emoji, stream and six smoke

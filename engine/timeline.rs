@@ -92,7 +92,7 @@ fn apply_ops(store: &mut Store, label: &str, ops: Vec<Op>) -> Result<u64, String
         .apply(TransactionInput {
             label: label.into(),
             actor: Actor::Human,
-            ts: js_sys::Date::now() as u64,
+            ts: crate::host::timestamp(),
             idempotency_key: None,
             ops,
             exact: false,

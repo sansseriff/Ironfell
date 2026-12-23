@@ -17,40 +17,29 @@ use iron_document::composition::{self, Dims};
 use iron_document::contexts::{self, Field, Focus, Values};
 use commands::ZOOM;
 use kurbo::{Affine, Point, Rect, Shape, Vec2};
-use std::{cell::RefCell, collections::BTreeMap};
+use std::collections::BTreeMap;
 use tools::{Drawing, Tool};
 
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(js_namespace=rustBridge)]
-    fn send_event_from_worker(event: String);
-    #[wasm_bindgen(js_namespace=rustBridge)]
-    fn collect_queries() -> String;
-    #[wasm_bindgen(js_namespace=rustBridge)]
-    fn trace_input() -> Vec<f64>;
-    #[wasm_bindgen(js_namespace=rustBridge)]
-    pub(crate) fn take_points(node: &str, seq: f64) -> Option<js_sys::Float32Array>;
-}
 pub struct View {
-    pub id: String,
-    pub page: NodeId,
-    pub rect: [u32; 4],
-    pub transform: Affine,
+    pub(crate) id: String,
+    pub(crate) page: NodeId,
+    pub(crate) rect: [u32; 4],
+    pub(crate) transform: Affine,
     /// How far a 3D page is turned and tilted, from its own framing.
-    pub orbit: [f32; 2],
+    pub(crate) orbit: [f32; 2],
     /// The embed it is the picture of, standing in a 3D page.
-    pub plane: Option<NodeId>,
+    pub(crate) plane: Option<NodeId>,
     /// How much of its page that shows.
-    pub region: Rect,
+    pub(crate) region: Rect,
     /// The canvas's pixels to its page, as the pointer sees it there.
-    pub through: Option<glam::DMat3>,
+    pub(crate) through: Option<glam::DMat3>,
     /// The pointer is on something that stands in it.
-    pub covered: bool,
-    pub dpr: f64,
-    pub policy: Values,
+    pub(crate) covered: bool,
+    pub(crate) dpr: f64,
+    pub(crate) policy: Values,
     /// What a pan has yet to move, under half a pixel.
-    pub rest: kurbo::Vec2,
-    pub fit: Fit,
+    pub(crate) rest: kurbo::Vec2,
+    pub(crate) fit: Fit,
 }
 
 /// Whether a view keeps its whole page in sight. A page larger than its view
@@ -66,12 +55,13 @@ pub enum Fit {
 }
 
 pub struct Editor {
-    pub doc: Store,
-    pub selection: Vec<NodeId>,
-    pub instance: String,
-    pub views: Vec<View>,
-    pub changed: bool,
-    pub gpu: Option<panels::Panels>,
+    host: Host,
+    pub(crate) doc: Store,
+    pub(crate) selection: Vec<NodeId>,
+    pub(crate) instance: String,
+    pub(crate) views: Vec<View>,
+    pub(crate) changed: bool,
+    pub(crate) gpu: Option<panels::Panels>,
     /// The room this document is shared in.
     pub(super) room: Option<rooms::Live>,
     size: [u32; 2],
@@ -87,7 +77,7 @@ pub struct Editor {
     points: Option<tools::Points>,
     boxes: boxes::Boxes,
     /// Kept between questions about a 3D page.
-    pub solids: sight::Solids,
+    pub(crate) solids: sight::Solids,
     crop: Option<(String, crop::Crop)>,
     /// What the last cut put on the clipboard. Its first paste moves it.
     cut: Option<String>,
@@ -261,10 +251,7 @@ enum Gesture {
     Sequence(drags::Sequence, Click),
     Stroke(drags::Stroke),
 }
-pub(super) fn emit(event: Value) {
-    send_event_from_worker(event.to_string());
-}
-fn queries(requests: Vec<query::Request>, work: &mut Work) {
+fn queries(host: &Host, requests: Vec<query::Request>, work: &mut Work) {
     if work.trace.is_some() {
         for r in requests.iter().take(8) {
             work.note(|| {
@@ -286,7 +273,7 @@ fn queries(requests: Vec<query::Request>, work: &mut Work) {
         if let Some(a)=r.action {job["action"]=json!({"name":a.name,"args":a.args,"preview":a.preview});}
         job
     }).collect();
-    emit(json!({"ty":"queries","requests":jobs,"reset":false}));
+    host.emit(json!({"ty":"queries","requests":jobs,"reset":false}));
 }
 impl View {
     /// Move by whole device pixels, carrying the rest to the next move, so
@@ -334,11 +321,12 @@ impl View {
     }
 }
 impl Editor {
-    fn new(size: [u32; 2], dpr: f64) -> Self {
+    pub(crate) fn new(host: Host, size: [u32; 2], dpr: f64) -> Self {
         Self {
+            host,
             doc: Store::new(),
             selection: vec![],
-            instance: js_sys::Math::random().to_string(),
+            instance: crate::host::instance(),
             views: vec![],
             changed: true,
             gpu: None,
@@ -401,6 +389,25 @@ impl Editor {
             timeline: None,
             keymaps: BTreeMap::new(),
         }
+    }
+    pub fn resize(&mut self, size: [u32; 2]) {
+        self.size = size;
+        self.changed = true;
+    }
+    pub fn set_scale_factor(&mut self, dpr: f64) {
+        for v in &mut self.views {
+            v.transform = Affine::scale(dpr / self.dpr) * v.transform;
+        }
+        self.layout = true;
+        self.dpr = dpr;
+        self.changed = true;
+    }
+    pub fn set_frame_time(&mut self, ahead: f64) {
+        self.ahead = if ahead.is_finite() { ahead } else { 0. };
+    }
+    pub fn fonts_changed(&mut self) {
+        self.refresh = true;
+        self.changed = true;
     }
     fn sync_views(&mut self) {
         let tree = self.doc.tree();
@@ -549,7 +556,7 @@ impl Editor {
             if !changed && previous.get(&v.id) == Some(&commands) && !self.reset {
                 continue;
             }
-            emit(
+            self.host.emit(
                 json!({"ty":"focus","panel":v.id,"palette":values.get(Field::PALETTE),"keys":values.get(Field::KEYS),"commands":commands}),
             );
         }
@@ -620,7 +627,7 @@ impl Editor {
             self.hovered = hover;
             self.hover_panel = panel;
             self.changed = true;
-            emit(json!({"ty":"hover","list":hover.into_iter().collect::<Vec<_>>()}));
+            self.host.emit(json!({"ty":"hover","list":hover.into_iter().collect::<Vec<_>>()}));
         }
     }
     /// Tell the document's actions what the pointer came into and left.
@@ -641,7 +648,7 @@ impl Editor {
         }
     }
     fn fire(&mut self, node: NodeId, event: &str, at: bool) {
-        let ts = js_sys::Date::now() as u64;
+        let ts = crate::host::timestamp();
         let human = iron_document::Actor::Human;
         let fired = if at {
             self.doc.fire_at(node, event, human, ts)
@@ -735,10 +742,10 @@ impl Editor {
         .unwrap_or_else(|| "default".into());
         if self.cursor != next {
             self.cursor = next;
-            emit(json!({"ty":"cursor","cursor":self.cursor}));
+            self.host.emit(json!({"ty":"cursor","cursor":self.cursor}));
         }
     }
-    fn tick(&mut self) {
+    pub fn tick(&mut self) {
         if self.crop.as_ref().is_some_and(|(panel, c)| {
             !self.selection.contains(&c.id())
                 || !self.views.iter().any(|v| {
@@ -795,16 +802,15 @@ impl Editor {
         let out = self.doc.advance(now);
         self.continuous = out.wake.continuous;
         self.work.asks += out.queries.len() as u64;
-        queries(out.queries, &mut self.work);
+        queries(&self.host, out.queries, &mut self.work);
         // Calls a gesture made to a code model's actions.
-        queries(self.doc.take_action_requests(), &mut self.work);
+        queries(&self.host, self.doc.take_action_requests(), &mut self.work);
         let requests = self.doc.ask_queries(now).0;
         self.work.asks += requests.len() as u64;
-        queries(requests, &mut self.work);
+        queries(&self.host, requests, &mut self.work);
         if !self.doc.pending_queries().is_empty() {
             let collect = now_ms();
-            let answers: Vec<(NodeId, u64, bool, Value)> =
-                serde_json::from_str(&collect_queries()).unwrap_or_default();
+            let answers = self.host.collect();
             self.work.model_collect_ms += now_ms() - collect;
             for (id, seq, ok, payload) in answers {
                 let accepted = answers::take_answer(&mut self.doc, id, seq, ok, payload);
@@ -814,7 +820,7 @@ impl Editor {
             }
             let requests = self.doc.ask_queries(now).0;
             self.work.asks += requests.len() as u64;
-            queries(requests, &mut self.work);
+            queries(&self.host, requests, &mut self.work);
         }
         let delta = self.doc.take_changes();
         // Fonts and loads change boxes without changing a node.
@@ -982,6 +988,7 @@ impl Editor {
                     })
                 };
                 retry = !gpu.render(
+                    self.size,
                     &mut self.photos,
                     &self.doc,
                     &self.views,
@@ -1035,14 +1042,14 @@ impl Editor {
             .map(|f| json!({"family":f.name,"file":f.file}))
             .collect();
         if !fonts.is_empty() {
-            emit(json!({"ty":"fonts","fonts":fonts}));
+            self.host.emit(json!({"ty":"fonts","fonts":fonts}));
         }
         if authored && !reset {
-            emit(json!({"ty":"documentChanged","version":version}));
+            self.host.emit(json!({"ty":"documentChanged","version":version}));
         }
         if reset || self.announced != self.selection {
             self.announced = self.selection.clone();
-            emit(json!({"ty":"selection","list":self.selection}));
+            self.host.emit(json!({"ty":"selection","list":self.selection}));
         }
         let nodes = delta.nodes();
         if authored
@@ -1051,7 +1058,7 @@ impl Editor {
             || session != self.session
             || nodes.iter().any(|n| self.all || self.interests.contains(n))
         {
-            emit(
+            self.host.emit(
                 json!({"ty":"stateChanged","version":version,"sessionVersion":session,"resolvedVersion":self.revision,"nodes":nodes,
             "authored":authored,"structure":structure,"compositions":structure||authored,"reset":reset,
             "canUndo":self.doc.history().can_undo(),"canRedo":self.doc.history().can_redo()}),
@@ -1060,7 +1067,7 @@ impl Editor {
         let active = self.trace.as_ref().and_then(|_| self.gesture_label());
         if let Some(trace) = &mut self.trace {
             let released = trace.released.take();
-            let input = trace_input();
+            let input = self.host.trace_input(start);
             let mut render = std::mem::take(self.work.trace.as_mut().unwrap());
             let mut changes = Vec::new();
             if trace.detailed || now_ms() - input[1] > 5. {
@@ -1113,10 +1120,10 @@ impl Editor {
         self.refresh = retry;
         self.reset = false;
         if reset {
-            emit(json!({"ty":"scopeReady"}));
+            self.host.emit(json!({"ty":"scopeReady"}));
         }
     }
-    fn dispatch(&mut self, name: &str, args: &[Value]) -> Result<String, String> {
+    pub fn dispatch(&mut self, name: &str, args: &[Value]) -> Result<String, String> {
         if self.trace.is_some() {
             match (name, args) {
                 (
@@ -1266,7 +1273,7 @@ impl Editor {
             }
             "build_info" | "frame_stats" => {
                 let t = (now_ms() - self.start) / 1000.;
-                let build = json!({"profile":"retained","opt":env!("IRON_OPT_LEVEL"),"simd":cfg!(target_feature="simd128"),"fast":env!("IRON_OPT_LEVEL")=="3","gfx":"webgpu"});
+                let build = json!({"profile":"retained","opt":env!("IRON_OPT_LEVEL"),"simd":cfg!(target_feature="simd128"),"fast":env!("IRON_OPT_LEVEL")=="3","gfx":host::GRAPHICS});
                 if name == "build_info" {
                     build
                 } else {
@@ -1316,7 +1323,7 @@ impl Editor {
                             self.views.clear();
                         }
                         self.gesture = None;
-                        emit(json!({"ty":"queries","requests":[],"reset":true}));
+                        self.host.emit(json!({"ty":"queries","requests":[],"reset":true}));
                     }
                 }
                 return Ok(reply);
@@ -1334,7 +1341,7 @@ impl Editor {
         styled
     }
     /// Whether the next frame may differ from this one.
-    fn restless(&self) -> bool {
+    pub fn restless(&self) -> bool {
         self.reset
             || self.changed
             || self.hover_dirty && self.gesture.is_none()
@@ -1387,10 +1394,10 @@ impl Editor {
     }
     fn finish_crop(&mut self, cancel: bool) {
         if let Some((_, c)) = self.crop.take() {
-            c.finish(&mut self.doc, cancel, js_sys::Date::now() as u64);
+            c.finish(&mut self.doc, cancel, crate::host::timestamp());
             self.changed = true;
             self.hover_dirty = true;
-            emit(json!({"ty":"scopeReady"}));
+            self.host.emit(json!({"ty":"scopeReady"}));
         }
     }
     /// Edit a text node's words in a panel, with the word at `at` (in the
@@ -1430,18 +1437,18 @@ impl Editor {
             self.gesture = None;
         }
         let id = edit.id;
-        match edit.finish(&mut self.doc, cancel, js_sys::Date::now() as u64) {
+        match edit.finish(&mut self.doc, cancel, crate::host::timestamp()) {
             text::End::Kept => {}
             text::End::Removed if self.selection.contains(&id) => self.select_one(None),
             text::End::Removed => {}
             text::End::Failed(reason) => {
-                emit(json!({"ty":"commandFailed","id":"text","reason":reason}))
+                self.host.emit(json!({"ty":"commandFailed","id":"text","reason":reason}))
             }
         }
         self.changed = true;
         self.hover_dirty = true;
         self.publish_focus();
-        emit(json!({"ty":"scopeReady"}));
+        self.host.emit(json!({"ty":"scopeReady"}));
     }
     /// Tell the page's textarea what the edit is now.
     fn publish_text(&mut self) {
@@ -1450,7 +1457,7 @@ impl Editor {
             Some(e.event(&self.doc, view))
         });
         if now != self.text_sent {
-            emit(now.clone().unwrap_or_else(|| {
+            self.host.emit(now.clone().unwrap_or_else(|| {
                 json!({"ty":"textEdit","active":false,"node":"","text":"","anchor":0,"focus":0,"caret":[0,0,0],"seq":0})
             }));
             self.text_sent = now;
@@ -1478,7 +1485,7 @@ impl Editor {
             self.drawing.pen.edit(&self.doc, id);
         }
         self.changed = true;
-        emit(json!({"ty":"tool","tool":tool.name()}));
+        self.host.emit(json!({"ty":"tool","tool":tool.name()}));
     }
     pub(super) fn reset_input(&mut self) {
         self.crop = None;
@@ -1535,7 +1542,7 @@ impl Editor {
         }
         self.doc.cancel_gesture();
         let targets = if let Some((version, original)) = drag.duplicate.take() {
-            if !self.doc.retract(version, js_sys::Date::now() as u64) {
+            if !self.doc.retract(version, crate::host::timestamp()) {
                 return Err("Another edit followed the duplicate".into());
             }
             original
@@ -1561,7 +1568,7 @@ impl Editor {
         self.select(targets);
         Ok(())
     }
-    fn motion(&mut self, x: f32, y: f32) {
+    pub fn motion(&mut self, x: f32, y: f32) {
         let at = Point::new(x as f64 * self.dpr, y as f64 * self.dpr);
         let delta = at - self.pointer;
         self.pointer = at;
@@ -1580,7 +1587,7 @@ impl Editor {
         if let Err(reason) = self.retarget_drag() {
             self.gesture = None;
             self.changed = true;
-            emit(json!({"ty":"commandFailed","id":"duplicate","reason":reason}));
+            self.host.emit(json!({"ty":"commandFailed","id":"duplicate","reason":reason}));
             return;
         }
         if matches!(self.gesture, Some((_, Gesture::Reach(_)))) && self.press_origin.distance(at) > 3. * self.dpr {
@@ -1845,7 +1852,7 @@ impl Editor {
             };
             if matches!(self.drawing.tool, Tool::Place(_) | Tool::Wire) {
                 if let Err(reason) = made {
-                    emit(json!({"ty":"commandFailed","id":self.drawing.tool.name(),"reason":reason}));
+                    self.host.emit(json!({"ty":"commandFailed","id":self.drawing.tool.name(),"reason":reason}));
                 }
                 self.changed = true;
                 return;
@@ -1971,7 +1978,7 @@ impl Editor {
                     .relations_from(id)
                     .find(|r| r.rel == iron_document::RelKind::Projects)
                     .map(|r| r.to.to_string());
-                emit(json!({"ty":"open","panel":panel,"node":id,"name":name,"stands_for":subject}));
+                self.host.emit(json!({"ty":"open","panel":panel,"node":id,"name":name,"stands_for":subject}));
                 return;
             }
         }
@@ -2183,11 +2190,11 @@ impl Editor {
                 let result = document::convert_path(&mut self.doc, id, false);
                 if result["ok"] != true {
                     if let Some(cuts) = result.get("cuts") {
-                        emit(
+                        self.host.emit(
                             json!({"ty":"convertQuestion","question":{"node":id,"type":ty,"cuts":cuts}}),
                         );
                     } else {
-                        emit(json!({"ty":"commandFailed","id":"to_path","reason":result["error"]}));
+                        self.host.emit(json!({"ty":"commandFailed","id":"to_path","reason":result["error"]}));
                     }
                     return;
                 }
@@ -2202,7 +2209,7 @@ impl Editor {
                     .apply(iron_document::TransactionInput {
                         label: "edit as path".into(),
                         actor: iron_document::Actor::Human,
-                        ts: js_sys::Date::now() as u64,
+                        ts: crate::host::timestamp(),
                         idempotency_key: None,
                         ops,
                         exact: false,
@@ -2295,7 +2302,7 @@ impl Editor {
         let Some((panel, gesture)) = self.gesture.take() else {
             return;
         };
-        let ts = js_sys::Date::now() as u64;
+        let ts = crate::host::timestamp();
         match gesture {
             Gesture::PointMarquee(..) => {
                 if !cancel && still && std::mem::take(&mut self.leave_points) {
@@ -2320,7 +2327,7 @@ impl Editor {
             Gesture::Link(_) | Gesture::Library(_) => {}
             Gesture::Plug(p) => {
                 if let Err(reason) = p.finish(&mut self.doc, cancel) {
-                    emit(json!({"ty":"commandFailed","id":"connect","reason":reason}));
+                    self.host.emit(json!({"ty":"commandFailed","id":"connect","reason":reason}));
                 }
             }
             Gesture::Wheel(_, label) => {
@@ -2335,7 +2342,7 @@ impl Editor {
                 if cancel || still {
                     self.doc.cancel_gesture();
                 } else if let Some(Err(e)) = self.doc.commit_gesture(label, iron_document::Actor::Human, ts) {
-                    emit(json!({"ty":"commandFailed","id":"trim","reason":format!("{e:?}")}));
+                    self.host.emit(json!({"ty":"commandFailed","id":"trim","reason":format!("{e:?}")}));
                 }
             }
             Gesture::Sequence(s, click) => {
@@ -2376,7 +2383,7 @@ impl Editor {
                 self.changed = true;
                 return;
             }
-            Gesture::Grip(g) => g.finish(&mut self.doc, cancel, still, js_sys::Date::now() as u64),
+            Gesture::Grip(g) => g.finish(&mut self.doc, cancel, still, crate::host::timestamp()),
             Gesture::Draw(press) => {
                 if !cancel && let Some(v) = self.views.iter().find(|v| v.id == panel) {
                     let clicked = press.screen.distance(self.pointer) <= v.slop();
@@ -2387,7 +2394,7 @@ impl Editor {
                         v.world(self.pointer),
                         self.modifiers,
                         clicked,
-                        js_sys::Date::now() as u64,
+                        crate::host::timestamp(),
                     ) {
                         Ok(id) if self.drawing.tool == Tool::Text => {
                             let version = self.doc.authored().version();
@@ -2397,7 +2404,7 @@ impl Editor {
                             return;
                         }
                         Ok(id) => self.select_one(Some(id)),
-                        Err(e) => emit(
+                        Err(e) => self.host.emit(
                             json!({"ty":"commandFailed","id":self.drawing.tool.name(),"reason":e}),
                         ),
                     }
@@ -2410,7 +2417,7 @@ impl Editor {
                 }
             }
             Gesture::Control(drive, _, _) => {
-                drive.finish(&mut self.doc, cancel, js_sys::Date::now() as u64)
+                drive.finish(&mut self.doc, cancel, crate::host::timestamp())
             }
             Gesture::Slide(s) => self.finish_slide(s, cancel),
             Gesture::Space(drag, click) => self.finish_space(*drag, click, cancel),
@@ -2426,7 +2433,7 @@ impl Editor {
                     .iter()
                     .find(|v| v.id == panel)
                     .is_some_and(|v| self.press_origin.distance(self.pointer) <= v.slop());
-                g.finish(&mut self.doc, cancel || click, js_sys::Date::now() as u64);
+                g.finish(&mut self.doc, cancel || click, crate::host::timestamp());
                 if !cancel && click && under.is_some() {
                     self.select_one(under);
                 }
@@ -2442,7 +2449,7 @@ impl Editor {
                 for h in &drag.handles {
                     self.doc.end_drag(h);
                 }
-                let ts = js_sys::Date::now() as u64;
+                let ts = crate::host::timestamp();
                 let mut rollback = cancel;
                 if cancel {
                     self.doc.cancel_gesture();
@@ -2459,7 +2466,7 @@ impl Editor {
                         }
                         Err(e) => {
                             rollback = true;
-                            emit(
+                            self.host.emit(
                                 json!({"ty":"commandFailed","id":"move","reason":format!("{e:?}")}),
                             );
                         }
@@ -2467,7 +2474,7 @@ impl Editor {
                 }
                 if rollback && let Some((version, ids)) = drag.duplicate {
                     if !self.doc.retract(version, ts) {
-                        emit(
+                        self.host.emit(
                             json!({"ty":"commandFailed","id":"duplicate","reason":"Another edit followed the duplicate"}),
                         );
                     }
@@ -2476,9 +2483,9 @@ impl Editor {
             }
         }
         self.changed = true;
-        emit(json!({"ty":"scopeReady"}));
+        self.host.emit(json!({"ty":"scopeReady"}));
     }
-    fn message(&mut self, r: request::Request) -> Value {
+    pub fn message(&mut self, r: request::Request) -> Value {
         use request::Request::*;
         let (ty, id, result) = match r {
             DocumentCall {
@@ -2774,112 +2781,4 @@ fn double_press(last: Option<(Point, f64)>, at: Point, v: &View) -> bool {
         now_ms() - t < v.policy.get(Field::DOUBLE_CLICK).parse().unwrap_or(400.)
             && p.distance(at) <= v.slop().max(4. * v.dpr)
     })
-}
-thread_local! {
- static APPS:RefCell<BTreeMap<u64,Editor>>=const{RefCell::new(BTreeMap::new())};
- static NEXT:std::cell::Cell<u64>=const{std::cell::Cell::new(1)};
-}
-fn with<T>(id: u64, f: impl FnOnce(&mut Editor) -> T) -> T {
-    APPS.with_borrow_mut(|apps| f(apps.get_mut(&id).expect("released editor")))
-}
-#[wasm_bindgen]
-pub fn init_retained_app_with_canvas(
-    canvas: web_sys::OffscreenCanvas,
-    dpr: f32,
-    _worker: bool,
-    _flags: u32,
-) -> u64 {
-    console_error_panic_hook::set_once();
-    let id = NEXT.with(|n| n.replace(n.get() + 1));
-    APPS.with_borrow_mut(|apps| {
-        apps.insert(
-            id,
-            Editor::new([canvas.width(), canvas.height()], dpr as f64),
-        )
-    });
-    wasm_bindgen_futures::spawn_local(async move {
-        match panels::Panels::new(canvas).await {
-            Ok(gpu) => APPS.with_borrow_mut(|apps| {
-                if let Some(app) = apps.get_mut(&id) {
-                    app.gpu = Some(gpu);
-                    app.changed = true;
-                }
-            }),
-            Err(e) => emit(json!({"ty":"renderLost","kind":"webgpu","error":format!("{e:?}")})),
-        }
-    });
-    id
-}
-#[wasm_bindgen]
-pub fn is_preparation_completed(id: u64) -> u32 {
-    with(id, |e| e.gpu.is_some() as u32)
-}
-#[wasm_bindgen]
-pub fn release_app(id: u64) {
-    APPS.with_borrow_mut(|apps| apps.remove(&id));
-}
-#[wasm_bindgen]
-pub fn enter_frame(id: u64) {
-    with(id, Editor::tick)
-}
-#[wasm_bindgen]
-pub fn enter_frame_with_mouse(id: u64, x: f32, y: f32, moved: bool) {
-    with(id, |e| {
-        if moved {
-            e.motion(x, y);
-        }
-        e.tick()
-    })
-}
-#[wasm_bindgen]
-pub fn mouse_move(id: u64, x: f32, y: f32) {
-    with(id, |e| e.motion(x, y))
-}
-#[wasm_bindgen]
-pub fn resize(id: u64, w: u32, h: u32) {
-    with(id, |e| {
-        e.size = [w, h];
-        e.changed = true;
-    })
-}
-#[wasm_bindgen]
-pub fn set_scale_factor(id: u64, dpr: f64) {
-    with(id, |e| {
-        for v in &mut e.views {
-            v.transform = Affine::scale(dpr / e.dpr) * v.transform;
-        }
-        e.layout = true;
-        e.dpr = dpr;
-        e.changed = true;
-    })
-}
-#[wasm_bindgen]
-pub fn set_frame_time(id: u64, ahead: f64) {
-    with(id, |e| e.ahead = if ahead.is_finite() { ahead } else { 0. })
-}
-#[wasm_bindgen]
-pub fn register_font(bytes: Vec<u8>) -> String {
-    let names = iron_text::engine().register(bytes);
-    APPS.with_borrow_mut(|apps| {
-        for e in apps.values_mut() {
-            e.refresh = true;
-            e.changed = true;
-        }
-    });
-    names.join(", ")
-}
-#[wasm_bindgen]
-pub fn engine_message(id: u64, message: &str) -> Result<String, JsValue> {
-    let request = serde_json::from_str(message).map_err(|e| e.to_string())?;
-    Ok(with(id, |e| e.message(request)).to_string())
-}
-#[wasm_bindgen]
-pub fn document_call(id: u64, name: &str, args_json: &str) -> Result<String, JsValue> {
-    let args: Vec<Value> = serde_json::from_str(args_json).map_err(|e| e.to_string())?;
-    Ok(with(id, |e| e.dispatch(name, &args))?)
-}
-
-#[wasm_bindgen]
-pub fn needs_frame(id: u64) -> bool {
-    with(id, |e| e.restless())
 }

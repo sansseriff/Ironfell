@@ -2,7 +2,7 @@
 
 22 December 2026 · `TD-1`…`TD-12`, for iron_engine on WebGPU. **The user approved
 `TD-6a`, `TD-1` and `TD-2` on 23 December. `TD-6a` is built and reviewed on `t3/engine-3d-build`.
-`TD-10` is under way in its own thread. The other steps wait for the user.** Read [3D components](../../specs/component-3d.md) for
+The web and macOS hosts now share iron_engine (TD-10). The other steps wait for the user.** Read [3D components](../../specs/component-3d.md) for
 what is being built and the [source study](../research/engine-3d.md) for why. Written so
 another agent can build it without the conversation behind it.
 
@@ -44,8 +44,8 @@ Keys are names, not positions. This is the order to build in.
 | later | `TD-12` | Bounced light | `TD-7`, and `TD-10` for the live version | set after a trial |
 
 The look comes first because it is small, it needs none of the rest, and every later
-picture is judged with it. `TD-3` to `TD-5` can swap places. `TD-10` touches the host, not
-the scene; its agent and this one meet only in `web_ffi.rs` and `Panels::new`.
+picture is judged with it. `TD-3` to `TD-5` can swap places. The hosts share
+[the editor](../../../engine/editor.rs) and `Panels::new`.
 
 ## TD-1 · 3D placement
 
@@ -196,7 +196,11 @@ metalness stays zero and glass retains its own finish.
   3D views were captured in both themes before interaction at 1680×1000,
   1×. No demo colours needed correction. The beam's discrete stress bands
   and the lack of ground shadows remain visible. Fast smoke passed six
-  assertions. Bun still fails the same 17 preview tests as the baseline.
+  assertions. Before TD-10 the baseline and TD-6a both failed 17 preview tests.
+* With master `9f244365` on Apple M5, iron_engine WebGPU in Chrome 159
+  passed smoke and the 2× lighting check. All six Metal checks passed.
+  Rust passed 987 tests with 12 ignored. Bun passed 375 with nine skipped.
+  Fast Wasm, the dependency check and the UI check passed (11 warnings).
 * Net −2 Rust, TypeScript and WGSL lines excluding tests. Next after review,
   measure the `TD-1` graph cost on the heatsink and beam against the 5% gate.
 
@@ -287,26 +291,11 @@ poses in Rust, not by expanding formulas as 2D does, which would grow with each 
 
 ## TD-10 · The native app
 
-Today `src-native` hosts `engine-bevy`, and `engine/lib.rs` compiles only for wasm. The
-browser ties are few: 33 of about 45 uses are in `web_ffi.rs`; the rest are a clock, an
-event call and the canvas in `Panels::new`.
-
-1. **Build natively.** Split `web_ffi.rs` into the editor and a thin browser host. The
-   editor takes a small host: time, events out, kernel answers in, a surface, fonts.
-   *Check:* the engine's own tests drive a whole editor on Metal without a browser, and
-   the wasm size and frame CPU do not change.
-2. **Host it on macOS.** Give it the Tauri window's surface, the existing display-link
-   pacing and the existing commands. *Check:* the 23 packaged workspace checks pass; a
-   native picture of each demo page matches the web engine; latency is no worse than
-   [the Bevy host's](../latency-view.md).
-3. **Delete `engine-bevy`,** Bevy and the old probes, and re-home the benchmarks that use
-   it as a control. *Check:* `cargo tree` has no Bevy in any shipped target.
-4. **Windows and Linux.** First a one-day test per system of the one unknown: a
-   transparent web view over a wgpu surface, with resizing, scaling and input. Nothing in
-   Iron has run there. *Check:* installers built in CI; the workspace checks pass on real
-   Windows 11 and Ubuntu machines. **If the overlay fails on Windows,** its web view is
-   Chromium-based and may run the web engine as it is; test that before a second design.
-   WebKitGTK is not known to offer WebGPU, so Linux has no such fallback.
+[TD-10.1–3](native-engine.md) landed on 23 December. The shared editor
+runs on WebGPU in [the browser](../../../engine/web_ffi/mod.rs) and on
+Metal in [the macOS host](../../../engine/native.rs). The Bevy control and
+its dependent probes were removed. The [Windows and Linux overlay trials](native-engine.md#td-104--windows-and-linux)
+passed. App integration and packaging on those platforms remain open.
 
 ## TD-11 · Systems
 

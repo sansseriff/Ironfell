@@ -8,7 +8,7 @@ mod field {
 mod gpu;
 use field::*;
 use gpu::Gpu;
-use ironfell::qualification::{Recorded, Replay};
+use iron_engine::qualification::{Recorded, Replay};
 use kurbo::{Affine, BezPath, Cap, Join, Stroke};
 use peniko::{Color, Fill};
 use serde_json::{Value, json};
@@ -88,7 +88,7 @@ fn backend<'a>(name: &str, g: &'a Gpu) -> Draw<'a> {
                         continue;
                     }
                     let list = Arc::new(Recorded::record(|b| {
-                        let paint = |b: &mut ironfell::qualification::DisplayListBuilder<'_>| {
+                        let paint = |b: &mut iron_engine::qualification::DisplayListBuilder<'_>| {
                             if let Some(st) = &s.stroke {
                                 b.stroke(Affine::IDENTITY, st.clone(), s.color, s.path.clone());
                             } else {

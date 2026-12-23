@@ -1,5 +1,5 @@
 //! Vsync grid from a `CVDisplayLink`, which runs on its own thread. The standalone
-//! probe (`src/iron_latency_probe`) found a main-thread `CADisplayLink`'s timestamps
+//! probe found a main-thread `CADisplayLink`'s timestamps
 //! jumping by part of a period whenever that thread was busy.
 use objc2_core_video::{
     CVDisplayLink, CVGetHostClockFrequency, CVOptionFlags, CVReturn, CVTimeStamp, kCVReturnSuccess,

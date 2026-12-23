@@ -1,0 +1,24 @@
+[package]
+name = "overlay-trial"
+version = "0.1.0"
+publish = false
+edition = "2024"
+
+[workspace]
+
+[profile.dev]
+debug = 0
+
+[dependencies]
+tao = "=0.38.0"
+wry = "=0.58.2"
+pollster = "0.4"
+
+[target.'cfg(windows)'.dependencies]
+wgpu = { version = "=30.0.1", default-features = false, features = ["std", "dx12"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+wgpu = { version = "=30.0.1", default-features = false, features = ["std", "vulkan"] }
+
+[target.'cfg(target_os = "linux")'.build-dependencies]
+cc = "1"

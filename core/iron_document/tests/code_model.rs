@@ -634,3 +634,20 @@ fn a_url_answer_is_not_available_in_the_code_workers_batch() {
     assert_eq!(again.len(), 1);
     assert_eq!(again[0].input.field("x"), Some(&Value::Number(7.)));
 }
+
+#[test]
+fn replacing_the_model_host_retries_only_unanswered_reads() {
+    let mut store = Store::new();
+    edit(&mut store, SCENE).unwrap();
+    let first = store.advance_queries(0.).pop().unwrap();
+    store.disconnect_models();
+    assert!(store.query_tick_due());
+    let retry = store.advance_queries(0.1).pop().unwrap();
+    assert_eq!(retry.node, first.node);
+    assert!(retry.seq > first.seq);
+    assert!(retry.action.is_none());
+    assert!(!store.resolve_query(first.node, first.seq, Ok(Value::Number(1.))));
+    assert!(store.resolve_query(retry.node, retry.seq, Ok(Value::Number(2.))));
+    store.disconnect_models();
+    assert!(store.advance_queries(0.2).is_empty());
+}

@@ -39,98 +39,6 @@ export function diff(a, b, n) {
   return { ...rates, ms, instructions, cycles, cpu: sum(ms), million: sum(instructions) };
 }
 
-export async function install(page) {
-  await page.addInitScript(() => {
-    const WorkerClass = window.Worker;
-    window.Worker = class extends WorkerClass {
-      constructor(url, opts) {
-        super(url, opts);
-        if (String(url).includes("/src-ui/worker.ts")) window.engineWorker = this;
-      }
-    };
-  });
-}
-
-export async function compare({ page, control, cpu, duration, runs, mode, fixture }) {
-  const direct = process.env.SHIFT_BRIDGE
-    ? ["direct", "hold1", "hold2", "hold3", "bridge", "repeat", "replacement"]
-    : ["direct", "bridge", "replacement"];
-  for (const path of mode === "bevy" ? ["stock"] : mode === "direct" ? direct : [mode]) {
-    const swap = path === "replacement";
-    if (path === "bridge") await control("experiment", "bridge");
-    if (swap) {
-      const original = page.workers().find((w) => w.url().includes("/src-ui/worker.ts"));
-      if (!original) throw Error("Expected an engine worker");
-      const closed = original.waitForEvent("close", { timeout: 5000 });
-      await page.evaluate(() => {
-        window.engineWorker.terminate();
-        const old = document.getElementById("bevy-canvas");
-        old.replaceWith(old.cloneNode(false));
-      });
-      await closed;
-      const viewport = [340, 36, 960, 714];
-      await start(page, viewport, fixture);
-    }
-    await page.waitForTimeout(
-      swap ? 8000 : path === "stock" ? 4500 : ["hold2", "hold3"].includes(path) ? 0 : 600,
-    );
-    const get = () => page.evaluate(() => window.call({ mode: 4 }));
-    if (swap) {
-      if (page.workers().some((w) => w.url().includes("/src-ui/worker.ts"))) throw Error("Engine restarted");
-      await get();
-    }
-    const before = swap ? null : await control();
-    if (!swap) await page.evaluate(() => window.__iron.timings(true));
-    const a = await counters(cpu);
-    const startTime = performance.now();
-    await page.waitForTimeout(duration);
-    const elapsed = performance.now() - startTime;
-    const b = await counters(cpu);
-    let row;
-    if (swap) {
-      const { stats, times } = await get();
-      const [n, queries, early, answers, late, patched, graph, bytes, presents] = stats;
-      row = {
-        path,
-        n,
-        queries,
-        early,
-        answers,
-        late,
-        patched,
-        graph: graph / n,
-        bytes,
-        presents,
-        worker: times.reduce((x, y) => x + y) / n,
-      };
-    } else {
-      const { phases, schedules } = await page.evaluate(() => window.__iron.timings(true));
-      const after = await control();
-      const delta = (k) => after.graph[k] - before.graph[k];
-      const n = phases.frame.n;
-      const stage = (k) => schedules[k]?.mean ?? 0;
-      row = {
-        path,
-        n,
-        queries: delta("advance requests"),
-        early: delta("early nodes"),
-        answers: delta("after published"),
-        late: delta("late nodes"),
-        patched: delta("patched") || 0,
-        bytes: after.bytes - before.bytes,
-        worker: phases.frame.total / n,
-        main: stage("PreUpdate") + stage("PostUpdate"),
-        render: stage("render: extract") + stage("render: update"),
-        calls: schedules["render: update"]?.n ?? 0,
-        forward: schedules["coax forward"]?.n ?? 0,
-      };
-    }
-    Object.assign(row, { elapsed }, diff(a, b, row.n));
-    console.error(path, row.n, row.worker, row.cpu, row.million);
-    runs.push(row);
-  }
-}
-
 export async function start(page, viewport, doc) {
   await page.evaluate(
     async ({ viewport, doc }) => {
@@ -146,7 +54,7 @@ export async function start(page, viewport, doc) {
           worker.postMessage(data, transfer);
         });
       const canvas = (
-        document.querySelector("#bevy-canvas") ?? document.querySelector("canvas")
+        document.querySelector("#engine-canvas") ?? document.querySelector("canvas")
       ).transferControlToOffscreen();
       await window.call({ viewport, doc, canvas }, [canvas]);
     },

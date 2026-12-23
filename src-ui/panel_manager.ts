@@ -4,7 +4,7 @@ import { pixelRatio, watchPixelRatio } from './runtime/settings.svelte';
 import { onThemeChange, theme } from './runtime/theme.svelte';
 import { SessionAdapter, type RuntimeMode, type PanelRectMsg } from './runtime/session_adapter';
 import { InputManager } from './runtime/input_manager';
-import { canUseWebGpu, chooseBackend, type Backend } from './runtime/backend_policy';
+import { canUseWebGpu } from './runtime/webgpu';
 import { DocumentClient } from './runtime/document_client.svelte';
 import { copied, setSelectionCount } from './runtime/clipboard';
 import { applyCursor } from './cursors';
@@ -27,27 +27,11 @@ interface PanelEntry {
 
 /**
  * Owns the single full-window canvas, the render session (worker or main thread),
- * and the registry of Bevy panels (DOM placeholder divs whose rects are mirrored
- * to camera viewports / vello regions in Rust).
+ * and the registry of canvas panels (DOM placeholder divs whose rects are mirrored
+ * to panel viewports in Rust).
  *
- * Layout is strictly DOM -> Bevy: the browser lays panels out, we measure and post.
+ * Layout is strictly DOM -> the engine: the browser lays panels out, we measure and post.
  */
-/**
- * WebGL2 capability probe.
- *
- * Deliberately runs against a throwaway canvas: `getContext()` permanently binds
- * a context type to a canvas, and a canvas that already has one can no longer be
- * handed to `transferControlToOffscreen()`. Probing the real canvas would
- * therefore break the worker handoff it is meant to guard.
- */
-function hasWebGL2(): boolean {
-  try {
-    return !!document.createElement("canvas").getContext("webgl2");
-  } catch {
-    return false;
-  }
-}
-
 /** The least time between two canvas resizes while the window is resized
  *  (web: a resize reconfigures the worker's canvas; native follows every
  *  frame, `handleWindowResize`). */
@@ -80,10 +64,7 @@ export class PanelManager {
   isInitialized = false;
   loadingInProgress = false;
   backendSupported = true;
-  showBackendWarning: 'WebGPU' | 'WebGL2' | null = null;
-  /** Which graphics build is loaded. Resolved during `boot`. */
-  backend: Backend = 'webgl2';
-
+  showBackendWarning: 'WebGPU' | null = null;
   getMode(): RuntimeMode { return this.mode; }
 
   /** Boot the app on the given full-window canvas. Called once on App mount. */
@@ -91,11 +72,10 @@ export class PanelManager {
     this.mode = isNativeHost() ? 'native' : mode;
     this.canvas = canvas;
 
-    this.backend = isNativeHost() ? 'webgl2' : await chooseBackend();
-    console.log(`[gfx] engine: ${__IRON_ENGINE__}, backend: ${this.backend}`);
-    if (!isNativeHost() && (this.backend === 'webgpu' ? !await canUseWebGpu() : !hasWebGL2())) {
+    console.log(`[gfx] engine: iron_engine, backend: ${isNativeHost() ? 'Metal' : 'webgpu'}`);
+    if (!isNativeHost() && !await canUseWebGpu()) {
       this.backendSupported = false;
-      this.showBackendWarning = this.backend === 'webgpu' ? 'WebGPU' : 'WebGL2';
+      this.showBackendWarning = 'WebGPU';
       return;
     }
 
@@ -113,7 +93,7 @@ export class PanelManager {
     }
   }
 
-  /** Register a Bevy panel placeholder. Safe to call before or after boot. */
+  /** Register a canvas panel placeholder. Safe to call before or after boot. */
   registerPanel(id: string, kind: string, el: HTMLElement, composition = ""): void {
     this.unregisterPanel(id);
     const ro = new ResizeObserver(() => this.postPanelRect(id));
@@ -164,7 +144,7 @@ export class PanelManager {
     this.textInput?.dispose();
     this.textInput = null;
 
-    // 2. Dispose old session (stops RAF; main mode releases the Bevy app; worker terminates).
+    // 2. Dispose old session (stops RAF; main mode releases the editor; worker terminates).
     this.session?.dispose();
     this.session = null;
 
@@ -209,7 +189,7 @@ export class PanelManager {
     this.session = session;
     session.onMessage((data) => { if (this.session === session) this.handleSessionMessage(data); });
     this.docClient.init(data => session.post(data), session.id);
-    session.attachCanvas(this.canvas!, this.backend);
+    session.attachCanvas(this.canvas!);
     if (this.session !== session) return;
     session.resizeCanvas(...this.canvasPhysicalSize(), pixelRatio());
     this.syncAllPanels();

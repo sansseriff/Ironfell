@@ -107,7 +107,7 @@ impl View {
             dpr,
             policy: Values::default(),
             rest: Default::default(),
-            fit: crate::web_ffi::Fit::No,
+            fit: crate::editor::Fit::No,
         }
     }
     pub fn fit(&mut self, region: Rect, density: f64) {
@@ -316,7 +316,7 @@ impl Editor {
             self.hovered = hover;
             self.hover_panel = panel;
             self.changed = true;
-            emit(json!({"ty":"hover","list":hover.into_iter().collect::<Vec<_>>()}));
+            self.host.emit(json!({"ty":"hover","list":hover.into_iter().collect::<Vec<_>>()}));
         }
         true
     }
@@ -563,9 +563,9 @@ impl Editor {
         }
     }
     fn commit_held(&mut self, id: &str, label: String) {
-        let ts = js_sys::Date::now() as u64;
+        let ts = crate::host::timestamp();
         if let Some(Err(e)) = self.doc.commit_gesture(label, iron_document::Actor::Human, ts) {
-            emit(json!({"ty":"commandFailed","id":id,"reason":format!("{e:?}")}));
+            self.host.emit(json!({"ty":"commandFailed","id":id,"reason":format!("{e:?}")}));
         }
     }
 

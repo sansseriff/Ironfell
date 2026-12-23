@@ -2,8 +2,8 @@
   import { onMount, onDestroy } from "svelte";
   import { controllerManager } from "../controller-manager.svelte";
 
-  // A Bevy panel is an empty placeholder div: the DOM lays it out, and its
-  // rectangle is mirrored to a camera viewport / vello region in Rust. A
+  // A canvas panel is an empty placeholder div: the DOM lays it out, and its
+  // rectangle is mirrored to a viewport in the shared editor. A
   // "composition" panel shows one composition (ECM §7.1), named by node id
   // or by name; "" lets Rust pick the first one with matching dimensions.
   let { id, kind, composition = "" }: { id: string; kind: string; composition?: string } = $props();
@@ -19,10 +19,10 @@
   });
 </script>
 
-<div bind:this={el} class="bevy-panel" data-panel-id={id}></div>
+<div bind:this={el} class="canvas-panel" data-panel-id={id}></div>
 
 <style>
-  .bevy-panel {
+  .canvas-panel {
     width: 100%;
     height: 100%;
     /* Input falls through to the full-window canvas beneath the UI layer */

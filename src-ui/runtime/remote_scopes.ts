@@ -1,3 +1,4 @@
+import { isNativeHost } from './native_host';
 import { RemoteAssets } from './remote_assets';
 import { copyBytes, assertScopeId, isNonNegSafeInt, readSnapshotMeta, type ScopeStorage } from './scope_storage';
 
@@ -21,6 +22,8 @@ export type SharedScope = { id: string; name: string; updated_at: string; org?: 
 /** Who is signed in on this site: null for nobody, undefined where the site
  *  has no accounts (a static host). */
 export async function account(): Promise<{ username: string; name: string } | null | undefined> {
+  // The packaged webview serves local assets and has no account server.
+  if (isNativeHost()) return undefined;
   const response = await fetch('/api/me', { cache: 'no-store' }).catch(() => undefined);
   if (response?.status === 401) return null;
   if (!response?.ok || !response.headers.get('Content-Type')?.includes('json')) return undefined;

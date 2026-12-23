@@ -16,7 +16,6 @@ type AssetReader = (hash: string) => Promise<Uint8Array | null>;
 import { snapshotVersion } from './scope_storage';
 import { caughtUpRule } from '../model/code-tools';
 import { DetachedEngine } from './detached_engine';
-import type { Backend } from './backend_policy';
 
 /** `op` indexes the intent a `tx_apply` error is about. */
 export type PreviewError = { op?: number | null; message: string };
@@ -137,10 +136,10 @@ let queue: Promise<unknown> = Promise.resolve();
 
 /** Run one preview after any already running; `snapshot` is read when its turn comes.
  *  Invalid requests fail immediately without queueing or reading the document. */
-export function runPreview(snapshot: () => Promise<string>, backend: Backend, request: PreviewRequest, deadlineMs?: number, readAsset?: AssetReader, revision?: AbortSignal): Promise<PreviewAnswer>;
-export function runPreview(snapshot: () => Promise<string>, backend: Backend, request: PreviewBatchRequest, deadlineMs?: number, readAsset?: AssetReader, revision?: AbortSignal): Promise<PreviewBatchAnswer>;
-export function runPreview(snapshot: () => Promise<string>, backend: Backend, request: PreviewRequest | PreviewBatchRequest, deadlineMs?: number, readAsset?: AssetReader, revision?: AbortSignal): Promise<PreviewAnswer | PreviewBatchAnswer>;
-export function runPreview(snapshot: () => Promise<string>, backend: Backend, request: PreviewRequest | PreviewBatchRequest, deadlineMs?: number, readAsset?: AssetReader, revision?: AbortSignal): Promise<PreviewAnswer | PreviewBatchAnswer> {
+export function runPreview(snapshot: () => Promise<string>, request: PreviewRequest, deadlineMs?: number, readAsset?: AssetReader, revision?: AbortSignal): Promise<PreviewAnswer>;
+export function runPreview(snapshot: () => Promise<string>, request: PreviewBatchRequest, deadlineMs?: number, readAsset?: AssetReader, revision?: AbortSignal): Promise<PreviewBatchAnswer>;
+export function runPreview(snapshot: () => Promise<string>, request: PreviewRequest | PreviewBatchRequest, deadlineMs?: number, readAsset?: AssetReader, revision?: AbortSignal): Promise<PreviewAnswer | PreviewBatchAnswer>;
+export function runPreview(snapshot: () => Promise<string>, request: PreviewRequest | PreviewBatchRequest, deadlineMs?: number, readAsset?: AssetReader, revision?: AbortSignal): Promise<PreviewAnswer | PreviewBatchAnswer> {
   const batch = isBatch(request);
   const problems = previewProblems(request);
   if (problems.length) {
@@ -150,7 +149,7 @@ export function runPreview(snapshot: () => Promise<string>, backend: Backend, re
   let started = false;
   const run = queue.then(() => {
     started = true;
-    return previewOnce(snapshot, backend, request, batch, deadlineMs, readAsset, revision);
+    return previewOnce(snapshot, request, batch, deadlineMs, readAsset, revision);
   });
   queue = run.catch(() => {});
   if (!revision) return run;
@@ -169,7 +168,6 @@ export function runPreview(snapshot: () => Promise<string>, backend: Backend, re
 
 async function previewOnce(
   snapshot: () => Promise<string>,
-  backend: Backend,
   request: PreviewRequest | PreviewBatchRequest,
   batch: boolean,
   deadlineMs?: number,
@@ -204,13 +202,13 @@ async function previewOnce(
     const text = await bounded(snapshot());
     version = snapshotVersion(text);
     const { prefetchWasm, forgetWasm } = await bounded(import('./wasm_loader'));
-    const compiling = prefetchWasm(backend);
+    const compiling = prefetchWasm();
     const module = await bounded(compiling).catch((e) => {
       if (controller.signal.aborted) forgetWasm(compiling);
       throw e;
     });
     engine = new DetachedEngine(deadline, timeoutMs);
-    await engine.start(backend, module, size);
+    await engine.start(module, size);
     const ready = engine.event('scopeReady');
     ready.catch(() => {});
     await engine.request({ ty: 'documentLoad', text });

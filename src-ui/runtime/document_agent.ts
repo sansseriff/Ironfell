@@ -1,6 +1,5 @@
 import { demoDocument } from '../demo';
 import { makeCodeTools } from '../model/code-tools';
-import { chooseBackend } from './backend_policy';
 import { DetachedEngine } from './detached_engine';
 import { detachedPicture, runPreview, textureLoader } from './preview';
 import { QuerySubscriptions } from './query_subscriptions';
@@ -10,8 +9,7 @@ import { prefetchWasm } from './wasm_loader';
 
 /** One bounded SDK run against an explicitly named document. No editor state is borrowed. */
 export async function runInDocument(id: string, script: string, token?: string) {
-  const backend = await chooseBackend();
-  const module = await prefetchWasm(backend);
+  const module = await prefetchWasm();
   const life = new AbortController();
   // Keep the worker alive through the final storage drain, even if the script times out.
   const engine = new DetachedEngine(AbortSignal.timeout(150_000), 30_000);
@@ -27,7 +25,7 @@ export async function runInDocument(id: string, script: string, token?: string) 
   }, storage, webLocks());
   const subscriptions = new QuerySubscriptions(c => engine.call(c), interest => engine.post({ ty: 'setUiInterest', ...interest }));
   try {
-    await engine.start(backend, module, [1024, 768]);
+    await engine.start(module, [1024, 768]);
     return await scopes.withDocument(id, async () => {
       life.signal.throwIfAborted();
       const read = (hash: string) => scopes.getAsset(hash);
@@ -48,7 +46,7 @@ export async function runInDocument(id: string, script: string, token?: string) 
         command: command => engine.command(command),
         subscribe: (command, value) => subscriptions.subscribe(command, value),
         picture: (source, options = {}) => detachedPicture(engine, source, options, textures),
-        preview: request => runPreview(save, backend, request, undefined, read, life.signal),
+        preview: request => runPreview(save, request, undefined, read, life.signal),
         selection: () => [],
       });
       try {

@@ -1,8 +1,7 @@
 # Retained renderer implementation
 
-20 December 2026. Work in [engine](../../../engine/README.md). Keep
-[engine-bevy](../../../engine-bevy/README.md) frozen as a comparison and
-native host. Shared logic lives in core. Every performance result must name
+23 December 2026. Web and [native](native-engine.md) share
+[iron_engine](../../../engine/README.md). Shared logic lives in core. Every performance result must name
 the executable, entry point, document, backend, and capabilities exercised.
 
 3D work from 22 December 2026 is ordered in the [3D engine roadmap](engine-3d-roadmap.md)

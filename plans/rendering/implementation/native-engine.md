@@ -1,8 +1,9 @@
 # TD-10 · One editor for web and desktop
 
-**Status:** TD-10.1 verified. TD-10.2 runs the shared editor in the macOS
-package. The remaining gate is input latency in solo and panels. Keep the
-comparison engine until that check passes. No change to the 3D scene.
+**Status · 23 December 2026.** TD-10.1–3 verified on Apple M5. The user
+accepted the two small median latency increases below. Web and macOS now
+share iron_engine without the Bevy control. TD-10.4 needs Windows and Linux
+desktops. No change to the 3D scene.
 
 ## TD-10.1 · Build natively
 
@@ -73,7 +74,7 @@ Resizing clips old panel rectangles to the drawable until the new bounds arrive.
 
 Apple M5, macOS 27.3, iron_engine dev-opt Metal, packaged unsigned app,
 60 Hz, 2×. The ordinary application dependency tree has neither Bevy nor
-Vello. The separate comparison probe still opts into Bevy. The workspace
+Vello. At this stage only the separate comparison probe opted into Bevy. The workspace
 actually has 23 checks. The first launch with a persisted layout failed at
 undo. The test now opens an unsaved demo with the default layout. Two later
 runs failed to return a final report, one after showing the surface again.
@@ -197,17 +198,73 @@ One pair per layout cannot resolve such small differences reliably.
 A second 3 ms initial margin trial (td10f) gave square / ring p50s of
 35.92 / 38.32 ms in panels and 35.65 / 37.75 ms in full. Discarded solo
 after three interference flags. There is no consistent reason to change
-the 4 ms default. The strict no-regression check remains open. Next use
-alternating runs of both packages with the pointer free to check the
-spread across launches before retiring the control.
+the 4 ms default. The user accepted these results for removal.
+This closes the decision without claiming that every median improved.
+No further pointer sweeps were run.
 
-## TD-10.3 and TD-10.4 · Gates
+## TD-10.3 · Remove Bevy
 
-Keep the comparison engine and probes until TD-10.2 passes. Then list and
-remove the old engine and its dependencies separately, preserving benchmark
-coverage. Windows 11 and Ubuntu each need a real overlay, resize, scale and
-input trial before packaging and workspace verification.
+Removed engine-bevy, the comparison builds, inspector, standalone latency
+crate, native composition and ECS probes, old Coax adapters and Bevy variants
+in the separate latency lab. The lab keeps winit and raw wgpu controls.
+The shared [Latency view](../latency-view.md) covers pointer comparisons
+through the ordinary editor. The old full-page filming test timed out before
+readiness and its marker required Bevy. Removed that scene and its drivers.
+Historical results stay available. Use d100ad80 for the retired code.
+
+The [protocol generator](../../../scripts/generate-ui-protocol.py) now uses
+iron_engine's wire signatures, events, reply records and geometry limits.
+The generated TypeScript is unchanged. The first drag test exposed missing
+direct undo and redo signatures, which are now checked too. The benchmark
+uses [the shared mesh implementation](../../../engine/qualification.rs)
+with the mesh-bench feature. Vello remains only in independent controls.
+
+### Removal checks · Apple M5, macOS 27.3
+
+- Locked normal and build dependencies passed the guard for iron_engine
+  on wasm32 and the host, and iron-native on Apple Silicon. No Bevy or
+  Vello in any shipped tree. No Bevy across the workspace with all targets.
+- Native dev-opt iron_engine on Metal passed 46 library tests including
+  drag and undo at both densities. iron-native passed 12 tests. The
+  unsigned package passed 23 workspace, six surface and six cursor checks.
+  A cursor check caught a blocked request to /api/me after integrating
+  the account menu. The native webview now skips that web-only call.
+  A regression test covers both hosts, including execution without a window.
+- Chrome 159.0.8154.113 iron_engine WebGPU, fast wasm-bench (19,694,372
+  bytes), passed six smoke assertions, both test:engine scripts, the agent
+  checks and eight Latency view checks at 2×. An early full-layout run
+  sampled a revision during startup. The test waits for the demo to settle
+  before starting that drag. The fast Vite bundle built. 76 Bun tests
+  passed. Type checks reported zero errors and 11 Svelte warnings.
+- Same-code comparison of the seven dark demo pictures again found six
+  exact matches and three one-level heatsink pixels. Native and Chrome
+  each made 75 requests and eight full projections. Native made 8,105
+  placements and 39 presents, Chrome 11,140 and 40. On native the 47
+  accepted reload answers took 134/168 ms request to acknowledgment
+  (p50/p95), the 89 live answers 16/17 ms. Every final reload request
+  landed. The previous build measured 146/362 ms for 46 accepted reload
+  answers and the same live p50/p95.
+- iron-render-bench dev-opt on Metal passed the shared ramp and opacity
+  test and eight analytic probes. Of 66 iron_engine frames, 65 matched a
+  fresh draw exactly. Returning from zoom had mean absolute error 0.151
+  levels, maximum 60 and zero bad interior pixels, within the existing
+  limits. All 66 passed the independent 4× Skia check. Other independent
+  reference suites were not rerun. The standalone Coax wasm-bench viewer
+  initially failed to compile against the projection and pipeline APIs.
+  It builds with coax-probe after updating both calls. No viewer timing run.
+
+```sh
+bash engine/check-deps.sh
+cargo tree --workspace --locked --target all -e normal,build --prefix none | grep -E '^bevy(_| )' # expect no matches
+cargo test --target aarch64-apple-darwin --profile dev-opt -p iron-render-bench --features qualification --bin qualify -- --include-ignored
+```
+
+## TD-10.4 · Windows and Linux
 
 No Windows 11 or Ubuntu environment was linked to this session. Each trial
-needs a graphical desktop with GPU access, its system webview, input and
-a way to test scaling. No installer or overlay result on either platform yet.
+needs a graphical desktop with GPU access, its system webview, input and a
+way to test scaling. First test a transparent webview over a wgpu surface,
+including resize, scale changes and input, for up to one day per platform.
+If the Windows overlay fails, try the unchanged web engine in WebView2.
+WebGPU support in WebKitGTK is unknown. CI installers and the packaged
+workspace checks on both real systems remain open.

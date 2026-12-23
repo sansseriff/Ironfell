@@ -1,6 +1,6 @@
 //! Native benchmark access to the same display lists, tessellator and render
-//! passes as live views. No Bevy schedule, atlas or alternate rasterizer.
-pub use super::{DisplayListBuilder, Recorded};
+//! passes as live views.
+pub use super::display_list::{DisplayListBuilder, Recorded};
 use super::{display_list::DrawCmd, mesh};
 use kurbo::Affine;
 use std::sync::Arc;

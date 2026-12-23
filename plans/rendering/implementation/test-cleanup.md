@@ -57,7 +57,7 @@ while it was still running. They now wait their turn, as a worker's do.
 * context, layout, promote, scope-menu, scopes, snapping, snapping-motion. No command
   failed. Add assertions where they have none.
 * iron_document's 876 tests, and the other core crates. This code is in use.
-* engine-bevy's 97 tests, until that engine is deleted. Don't run them routinely.
+* TD-10.3 retired the Bevy suite. The shared editor now owns the wire reply checks.
 * core/render unit tests ran nowhere outside the Bevy feature build. They now run in
   `cargo test --target aarch64-apple-darwin -p iron_engine`.
 

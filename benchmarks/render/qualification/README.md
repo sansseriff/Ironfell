@@ -1,6 +1,7 @@
 # Renderer qualification
 
-This suite runs production Iron meshes, Vello GPU 0.3 and Vello Classic
+This suite calls [iron_engine replay](../../../engine/qualification.rs) with
+the same recordings and mesh code used by the editor. It runs Iron meshes, Vello GPU 0.3 and Vello Classic
 0.12.1 on a native wgpu adapter. Skia 144.1 and ThorVG 1.1.4 are independent
 CPU pixel references. The browser driver checks live Iron views separately.
 The [qualification plan](../../../plans/rendering/renderer-qualification.md)

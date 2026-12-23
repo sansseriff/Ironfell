@@ -1,5 +1,11 @@
 # The Latency view: built-in input-latency checks
 
+**23 December 2026.** [TD-10](implementation/native-engine.md) records
+iron_engine results on macOS and the removal of the separate probes.
+The current [Latency view](../../engine/hands.rs) draws the session square
+and pointer ring with the shared retained renderer. The Bevy and Vello
+paths and measurements below describe the earlier host.
+
 **Status:** built and measured 2026-11-05 (web: Chrome, Safari; native: Tauri).
 The worker runtime's extra Vello frame is found and fixed (§7).
 Owning record for the Latency view, its probe and its measurements. Background

@@ -5,16 +5,10 @@ edition = "2024"
 description = "Iron's macOS native host feasibility experiment"
 default-run = "iron-native"
 
-[[bin]]
-name = "iron-native-probe"
-path = "src/probe.rs"
-required-features = ["composition-probe"]
-
 [dependencies]
 iron_engine = { path = "../engine" }
 wgpu = { version = "30", default-features = false, features = ["metal"] }
 pollster = "0.4"
-bevy = { workspace = true, optional = true, features = ["multi_threaded"] }
 tauri = { version = "2", features = ["macos-private-api"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -32,4 +26,3 @@ tauri-build = { version = "2", features = [] }
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
-composition-probe = ["dep:bevy"]

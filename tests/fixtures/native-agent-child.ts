@@ -12,11 +12,6 @@ if (process.argv.includes('--safe-mode')) {
   }
 } else {
   assert.equal(process.env.IRON_NATIVE_AGENT_PROVIDER, 'claude');
-  if (process.env.IRON_TEST_ADAPTIVE === '1') {
-    assert.equal(process.env.IRON_NATIVE_RENDER_MODE, 'sync');
-    assert.equal(process.env.IRON_NATIVE_PACING, 'adaptive');
-    assert.equal(process.env.IRON_NATIVE_FRAME_LATENCY, '2');
-  }
   const endpoint = process.env.IRON_NATIVE_AGENT_ENDPOINT!;
   const headers = { Origin: 'tauri://localhost', 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.IRON_NATIVE_AGENT_TOKEN}` };
   const response = await fetch(`${endpoint}/complete`, { method: 'POST', headers, body: JSON.stringify({ provider: 'claude', system: 'Fixture', messages: [{ role: 'user', content: 'Verify profile' }] }) });

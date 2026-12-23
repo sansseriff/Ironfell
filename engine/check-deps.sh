@@ -1,10 +1,14 @@
 #!/bin/bash
 set -eu
 cd "$(dirname "$0")/.."
-for target in wasm32-unknown-unknown "$(rustc -vV | sed -n 's/^host: //p')"; do
-  tree=$(cargo tree --locked -p iron_engine --target "$target" -e normal,build --prefix none)
+check_shipped() {
+  local tree
+  tree=$(cargo tree --locked -p "$1" --target "$2" -e normal,build --prefix none)
   if grep -E '^(bevy|vello)(_| )' <<<"$tree"; then
-    echo 'The active engine must be independent of Bevy and Vello.' >&2
+    echo "$1 on $2 must be independent of Bevy and Vello." >&2
     exit 1
   fi
-done
+}
+check_shipped iron_engine wasm32-unknown-unknown
+check_shipped iron_engine "$(rustc -vV | sed -n 's/^host: //p')"
+check_shipped iron-native aarch64-apple-darwin

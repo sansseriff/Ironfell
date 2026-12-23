@@ -4,7 +4,6 @@ import { AdapterBridge } from './adapter_bridge';
 import { FrameHold, HOLD_BYTES } from './frame_hold';
 import { startPageBusy, startPageLayout } from './page_busy';
 import { frameMode } from './frame_mode.svelte';
-import type { Backend } from './backend_policy';
 
 export type RuntimeMode = 'worker' | 'main' | 'native';
 
@@ -40,9 +39,6 @@ export class SessionAdapter {
   private frameHold: FrameHold | null = null;
   private stopPageBusy: (() => void) | null = null;
   private stopPageLayout: (() => void) | null = null;
-  /** The wasm backend, for the frame modes' per-device memory. */
-  private backendName: Backend | null = null;
-
   private pendingInit: { canvas: HTMLCanvasElement; dpr: number } | null = null;
   private latestCanvasSize: { width: number; height: number; dpr: number } | null = null;
   private latestPanelRects = new Map<string, PanelRectMsg>();
@@ -64,26 +60,18 @@ export class SessionAdapter {
     return this.enginePrepared;
   }
 
-  /**
-   * Create the bridge, ship the wasm, and create the single Bevy window.
-   *
-   * `backend` selects which of the two artifacts is loaded. It is decided once,
-   * by the caller, and travels with the bytes so the worker pairs them with the
-   * matching wasm-bindgen glue.
-   */
-  attachCanvas(canvas: HTMLCanvasElement, backend: Backend): void {
+  attachCanvas(canvas: HTMLCanvasElement): void {
     if (this.bridge) {
       console.warn('SessionAdapter: canvas already attached');
       return;
     }
     try { this.bridge = new AdapterBridge(this.mode, canvas); }
     catch (error) { this.handleBridgeMessage({ ty: 'runtimeError', error: String(error) }); return; }
-    this.backendName = backend;
     this.bridge.setHandler((data: any) => this.handleBridgeMessage(data));
     this.pendingInit = { canvas, dpr: pixelRatio() };
     if (import.meta.env.MODE !== 'native' && this.mode !== 'native') {
       const bridge = this.bridge;
-      void import('./wasm_loader').then(({ WasmLoader }) => { if (!this.disposed) return new WasmLoader().sendToAdapter(bridge, backend); }).catch(e => { this.handleBridgeMessage({ ty: 'runtimeError', error: String(e) }); });
+      void import('./wasm_loader').then(({ sendToAdapter }) => { if (!this.disposed) return sendToAdapter(bridge); }).catch(e => { this.handleBridgeMessage({ ty: 'runtimeError', error: String(e) }); });
     }
   }
 
@@ -139,7 +127,7 @@ export class SessionAdapter {
     this.stopPageLayout?.();
     this.stopPageLayout = null;
     try { this.stop(); } catch { }
-    // Release the Bevy app (main mode frees GPU resources in-place; the worker is
+    // Release the editor (main mode frees GPU resources in-place; the worker is
     // torn down with terminate() inside bridge.dispose()).
     try { this.post({ ty: 'releaseApp' }); } catch { }
     try { this.bridge?.dispose(); } catch { }

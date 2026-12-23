@@ -7,7 +7,7 @@
   try {
     for(let i=0;i<300&&!window.__iron;i++) await sleep(100);
     await sleep(3000);
-    const canvas=document.getElementById('bevy-canvas');
+    const canvas=document.getElementById('engine-canvas');
     canvas.focus();
     // The editor chooses a cursor only inside a visible composition. Put
     // the synthetic pointer there, independent of the physical mouse.

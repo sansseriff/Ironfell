@@ -65,6 +65,7 @@ impl Editor {
             let middle = kurbo::Vec2::new(v.rect[2] as f64 / 2., v.rect[3] as f64 / 2.);
             let shift = middle - (v.transform * r.center()).to_vec2();
             v.transform = Affine::translate(shift) * v.transform;
+            v.fit = Fit::No;
         }
         self.changed = true;
         Ok(())

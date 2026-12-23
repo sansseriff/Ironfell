@@ -12,7 +12,7 @@ page.on('pageerror', e => errors.push(String(e)));
 page.on('console', m => { if (m.text().includes('panicked at')) errors.push(m.text()); });
 const assert = (ok: unknown, why: string) => { if (!ok) throw new Error(why); };
 try {
-  await page.goto(process.env.URL ?? 'http://localhost:5188/Ironfell/?demo&showcase=0');
+  await page.goto(process.env.URL ?? 'http://localhost:5188/Ironfell/?demo=scene');
   await page.waitForFunction(async () => !!(window as any).__iron && (await (window as any).__iron.view({ fidelity: 'full' })).includes('name="square"'), { timeout: 180000 });
   await page.locator('.loading').waitFor({ state: 'detached' });
   await page.locator('[data-view-strip]').first().waitFor();

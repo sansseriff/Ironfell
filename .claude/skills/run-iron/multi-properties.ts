@@ -19,7 +19,7 @@ const undo = async () => { await page.evaluate(() => (window as any).__iron.undo
 const input = (label: string) => page.getByRole('textbox', { name: label, exact: true });
 const type = async (label: string, value: string) => { await input(label).fill(value); await input(label).press('Tab'); };
 try {
-  await page.goto(process.env.URL ?? 'http://localhost:5173/Ironfell/?gfx=webgl2&demo&layout=default');
+  await page.goto(process.env.URL ?? 'http://localhost:5173/Ironfell/?gfx=webgl2&demo=gallery&layout=default');
   await page.waitForSelector('.loading', { state: 'detached', timeout: 60000 });
   await until(async () => {
     try { await call({ op: 'schema' }); return (await page.evaluate(() => (window as any).__iron.view({ fidelity: 'full' }))).includes('name="controls"'); }

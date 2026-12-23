@@ -50,7 +50,7 @@ const channel=new BroadcastChannel("gpu-count");channel.onmessage=()=>channel.po
       return post.call(this, m, ...rest);
     };
   });
-  await page.goto((process.env.BASE || "http://localhost:5173/Ironfell/") + "?new=empty&showcase=0");
+  await page.goto((process.env.BASE || "http://localhost:5173/Ironfell/") + "?new=empty");
   await page.waitForFunction(() => window.__documentOpened && window.__iron?.engine === "retained");
   await page.waitForTimeout(500);
   const r = await page.evaluate(() => {
@@ -174,7 +174,7 @@ const channel=new BroadcastChannel("gpu-count");channel.onmessage=()=>channel.po
   await wheel(null, [-7]);
   assert((await picture()).equals(moved), "redo did not restore the drawing");
   // A flat page replays a bundle, which needs no textures. An edit does.
-  await page.goto((process.env.BASE || "http://localhost:5173/Ironfell/") + "?new=empty&showcase=0");
+  await page.goto((process.env.BASE || "http://localhost:5173/Ironfell/") + "?new=empty");
   await page.waitForFunction(() => window.__documentOpened && window.__iron?.engine === "retained");
   await page.evaluate((x) => window.__iron.importSvg(x), `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="640">${cells(0, 3000)}</svg>`);
   await page.waitForTimeout(400);

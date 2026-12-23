@@ -10,7 +10,7 @@ try {
   const cpu = async () => (await cdp.send('SystemInfo.getProcessInfo')).processInfo;
   const stats = () => page.evaluate(()=>window.__iron.command({op:'frame_stats'}));
   page.on('pageerror',e=>{throw e});
-  await page.goto((process.env.BASE || 'http://localhost:5173/Ironfell/')+'?demo&showcase=0');
+  await page.goto((process.env.BASE || 'http://localhost:5173/Ironfell/')+'?demo=scene');
   await page.waitForFunction(()=>window.__documentOpened && window.__iron.engine === 'retained');
   const sample = async (label, load) => {
     const start = await stats(), a = await counters(cpu);

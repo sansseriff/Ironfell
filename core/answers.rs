@@ -44,9 +44,10 @@ pub fn take_answer(store: &mut iron_document::Store, node: NodeId, seq: u64, ok:
         let points = serde_json::from_value::<Vec<f32>>(_packet).ok();
         points.ok_or_else(|| "missing point packet".to_owned()).and_then(|xy| unpack_points(&payload, &xy))
     } else { Ok(iron_document::query::from_plain(&payload)) };
-    let apply_writes = result.is_ok();
+    // A model that runs every frame has moved on before an action answers.
+    let apply_writes = store.take_action(seq) && result.is_ok();
     let taken = store.resolve_query(node, seq, result);
-    if taken && apply_writes && let Some(writes) = writes {
+    if apply_writes && let Some(writes) = writes {
         let label = action.unwrap_or_else(|| "action".to_owned());
         if let Err(why) = store.apply_action_writes(node, &writes, &label, iron_document::Actor::Human, 0) {
             store.fail_query(node, why);

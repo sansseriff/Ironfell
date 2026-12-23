@@ -12,7 +12,7 @@ import { PageHost } from './page-host';
  * `Worker.prototype.postMessage`, the first `room_exchange` posted after a
  * `tx_apply`, so the worker applies the write before it reads the bad frame.
  */
-const link = new URL(process.env.IRON_URL ?? 'http://localhost:5197/Ironfell/?gfx=webgl2&new=empty&showcase=0');
+const link = new URL(process.env.IRON_URL ?? 'http://localhost:5197/Ironfell/?gfx=webgl2&new=empty');
 link.searchParams.set('runtime', 'worker');
 const url = link.href;
 

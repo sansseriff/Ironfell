@@ -38,7 +38,7 @@ try {
   const open = async (p) => {
     await p.goto(
       (process.env.BASE ?? "http://localhost:5379/Ironfell/") +
-        "?new=empty&showcase=0&gfx=" +
+        "?new=empty&gfx=" +
         (process.env.GFX ?? "webgpu") +
         (process.env.MAIN ? "&runtime=main" : ""),
     );

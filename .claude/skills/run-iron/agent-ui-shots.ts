@@ -61,7 +61,7 @@ const ask = { kind: 'user', id: 'u2', turnId: 't2', text: 'Now make it a reusabl
 
 type Case = { name: string; path: string; providers?: any[]; threads?: any[]; setup?: any; size?: [number, number]; act?: (page: Page) => Promise<void>; full?: boolean };
 const setup = (extra = {}) => ({ welcomeDone: false, authFlow: null, installJob: null, ...extra });
-const APP = '?demo&agents&layout=default';
+const APP = '?demo=gallery&agents&layout=default';
 const WELCOME = '?agents&welcome';
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message the agent' }).first();
 const clickIf = async (page: Page, name: RegExp) => { const b = page.getByRole('button', { name }).first(); if (await b.count()) await b.click(); };

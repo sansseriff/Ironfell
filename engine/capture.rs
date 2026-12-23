@@ -250,6 +250,7 @@ impl Editor {
                 dpr: 1.,
                 policy: Values::default(),
                 rest: Default::default(),
+                fit: Fit::No,
             };
             let mut json = match next {
                 Some(f) => f.json(c.source),

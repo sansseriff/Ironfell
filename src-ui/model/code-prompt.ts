@@ -263,6 +263,8 @@ interface Tx {
   setOverrides(id: NodeRef, entries: Record<string, Record<string, number>>): void;  // replace all entries as a constant record (any safe item key, drags keep committing; {} clears)
   /** Show a 3D composition inside a 2D one (480 × 360 unless given). It frames its content on a
    *  plain background, lit; view picks the camera the person orbits from (default 'iso'). */
+  // A 3D view on a page: set(it, { 'affords.style': 'select: open' }) lets a plain drag orbit it or pull its solids' drags;
+  // without it a drag moves the frame, and a double-click goes in.
   embed(parent: NodeRef, source: NodeRef, o?: BoxOpts & { view?: 'iso' | 'front' | 'side' | 'top'; camera?: NodeRef }): Ref;
   camera(parent: NodeRef, options: { name: string; position: Vec3; rotation?: Vec3; fov?: number; aspect?: number }): Ref; // 3D, looks down -Z, Euler XYZ and vertical fov in radians; pass to embed instead of view
   // Primitives (rect, ellipse, path, text, group…) using CSS/SVG props: x, y, width, height, fill, stroke,
@@ -357,7 +359,8 @@ interface Interactive {
     axis?: 'x' | 'y' | 'xy';
     drives: DragTarget | { x: DragTarget; y: DragTarget };  // what the drag writes
     value?: number | { x: number; y: number };  // the driven field's current value (default: the item's px position)
-    scale?: number;                 // field units per px (e.g. 1 / pxPerMm); default 1
+    scale?: number;                 // field units per px (e.g. 1 / pxPerMm); default 1. A mesh3d follows the pointer along its scene's
+                                    // x or y axis: field units per unit of the 3D scene there
     min?: number; max?: number;
     snap?: number[];                // field values it snaps to within 6 px (a detent)
   };

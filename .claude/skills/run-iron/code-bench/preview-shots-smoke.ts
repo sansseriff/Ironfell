@@ -24,14 +24,14 @@
  *     preview, the tx's refs stay pending, nothing leaks, and committing the same
  *     tx afterwards applies exactly what it held.
  *
- *   IRON_URL=http://localhost:5196/Ironfell/?gfx=webgl2&new=empty&showcase=0 \
+ *   IRON_URL=http://localhost:5196/Ironfell/?gfx=webgl2&new=empty \
  *     bun .claude/skills/run-iron/code-bench/preview-shots-smoke.ts
  */
 import assert from "node:assert/strict";
 import { PageHost } from "./page-host";
 import { decodePng } from "./png";
 
-const URL = process.env.IRON_URL ?? "http://localhost:5196/Ironfell/?gfx=webgl2&new=empty&showcase=0";
+const URL = process.env.IRON_URL ?? "http://localhost:5196/Ironfell/?gfx=webgl2&new=empty";
 const KNOWN_BOOT_ERR = /ERR_CONNECTION_REFUSED|Engine message failed theme.*engine is not attached/s;
 /** A 3D picture's size (capture.rs `VIEW_3D`). */
 const VIEW_3D: [number, number] = [800, 600];

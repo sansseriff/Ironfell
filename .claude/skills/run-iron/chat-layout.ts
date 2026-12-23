@@ -7,7 +7,7 @@ const page = await browser.newPage({ viewport: { width: 1680, height: 1000 }, de
 const errors: string[] = [];
 page.on('pageerror', error => errors.push(String(error)));
 try {
-  await page.goto(process.env.URL ?? 'http://localhost:5189/Ironfell/?demo');
+  await page.goto(process.env.URL ?? 'http://localhost:5189/Ironfell/?demo=gallery');
   page.setDefaultTimeout(15000);
   await page.getByRole('button', { name: 'lesson', exact: true }).first().click();
   await page.waitForFunction(() => (window as any).__narrative?.get('lesson')?.status().blocks > 1, undefined, { timeout: 15000 });

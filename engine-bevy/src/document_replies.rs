@@ -374,6 +374,7 @@ pub struct Composition {
     pub name: Option<String>,
     pub dims: String,
     pub session: bool,
+    pub embedded: bool,
 }
 
 // replies: compositions
@@ -393,14 +394,6 @@ pub struct PictureAsset {
 pub struct ImportedImage {
     pub ok: bool,
     pub id: String,
-}
-
-// replies: demo
-#[derive(serde::Deserialize)]
-pub struct Demo {
-    pub ok: bool,
-    #[serde(default)]
-    pub already: Option<bool>,
 }
 
 // replies: agent_undo

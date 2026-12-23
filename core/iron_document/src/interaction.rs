@@ -21,7 +21,7 @@ pub fn target(r: &Resolver, chain: &[NodeId], open: &dyn Fn(usize) -> bool, deep
             continue;
         }
         let edited = r.editing.is_some() && crate::expand::main_definition(r.doc, chain[i]) == r.editing;
-        if !((i == 0 && v.is(Field::SELECT, "window")) || open(i) || edited) {
+        if !((i == 0 && (v.is(Field::SELECT, "window") || v.is(Field::SELECT, "open"))) || open(i) || edited) {
             return i;
         }
     }

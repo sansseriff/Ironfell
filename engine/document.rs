@@ -47,15 +47,16 @@ impl Editor {
         self.reset_input();
         self.doc = next;
         self.selection.clear();
+        self.left.clear();
         self.room = None;
         self.renew_instance();
     }
 
     pub fn call(&mut self, name: &str, args: &[Json]) -> Result<String, String> {
         let expected = match name {
-            "save" | "version" | "scope_info" | "demo" | "showcase" | "schema" | "commands" | "compositions" | "selection" | "entities" | "undo" | "redo"
+            "save" | "version" | "scope_info" | "scope_template" | "schema" | "commands" | "compositions" | "selection" | "entities" | "undo" | "redo"
             | "library_list" | "workspace_strip" | "contexts" | "narrative_list" | "tokens" | "problems" => 0,
-            "load" | "scope_assign" | "scope_template" | "scope_log" | "edit_plan" | "edit_math_sources" | "index" | "view" | "agent_undo" | "inspect" | "inspect_nodes"
+            "load" | "scope_assign" | "scope_log" | "edit_plan" | "edit_math_sources" | "index" | "view" | "agent_undo" | "inspect" | "inspect_nodes"
             | "connections" | "library_describe" | "settled" | "doc_tree" | "doc_find" | "doc_changes" | "colors" | "image_assets" | "image_demand"
             | "composition_info" | "counterparts" | "spatial_query" | "room_open" | "follow_peer" => 1,
             "scope_freeze" | "edit_plan_math" | "tx_apply" | "tx_plan" | "layers" | "select" | "inspect_patch" | "leaf_json" | "set_run_mode"
@@ -123,7 +124,7 @@ impl Editor {
                 self.clear_peers(s(0)?, arg(args, 1)?);
                 "{}".into()
             }
-            "scope_template" => json!({"snapshot":demo::template_snapshot(s(0)?)?}).to_string(),
+            "scope_template" => json!({"snapshot":iron_document::starter()}).to_string(),
             "scope_log" => scope_log(store, arg(args, 0)?, self.reset)?,
             "load" => {
                 self.install_document(Store::load(s(0)?).map_err(|e| e.to_string())?);
@@ -133,7 +134,6 @@ impl Editor {
                 store.solve_resting();
                 store.save()
             }
-            "demo" | "showcase" => seed(store, name),
             "view" => store.view_current(&serde_json::from_str(s(0)?).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?,
             "edit_plan" => plan_edit(store, s(0)?, None),
             "edit_math_sources" => json!(edit::math_sources(store.tree(), s(0)?)).to_string(),
@@ -156,10 +156,11 @@ impl Editor {
             "commands" => iron_document::commands::registry_json().to_string(),
             "compositions" => {
                 let doc = store.tree();
+                let all = composition::compositions(doc);
+                let inside = composition::embedded_in(doc, &all);
                 json!(
-                    composition::compositions(doc)
-                        .into_iter()
-                        .map(|c| json!({"id":c,"name":node_name(doc,c),"dims":dims(doc,c),"session":c.is_session()}))
+                    all.into_iter()
+                        .map(|c| json!({"id":c,"name":node_name(doc,c),"dims":dims(doc,c),"session":c.is_session(),"embedded":inside.contains(&c)}))
                         .collect::<Vec<_>>()
                 )
                 .to_string()
@@ -442,27 +443,6 @@ fn scope_log(store: &Store, since: u64, pending: bool) -> Result<String, String>
         }
     };
     Ok(json!({"pending": pending, "scope": scope, "version": version, "gap": gap, "ndjson": ndjson, "count": count}).to_string())
-}
-
-fn seed(store: &mut Store, name: &str) -> String {
-    let tx = if name == "demo" {
-        if store.tree().live_nodes().any(|n| !n.id.is_session()) {
-            return json!({"ok":true,"already":true}).to_string();
-        }
-        demo::demo_scene(store)
-    } else {
-        if page(store.tree(), "circuit").is_some() {
-            return json!({"ok":true,"already":true}).to_string();
-        }
-        match demo::showcase(store) {
-            Ok(tx) => tx,
-            Err(e) => return fail(e),
-        }
-    };
-    match store.apply(tx) {
-        Ok(a) => json!({"ok":true,"version":a.version.0}).to_string(),
-        Err(es) => fail(es.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ")),
-    }
 }
 
 fn apply(store: &mut Store, transaction_json: &str, expect_version: u32) -> String {

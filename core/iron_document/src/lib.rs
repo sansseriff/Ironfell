@@ -78,6 +78,7 @@ pub mod shape;
 pub mod plug;
 pub mod solve;
 pub mod standard;
+mod starter;
 pub mod sym;
 pub mod text;
 pub mod layers;
@@ -113,6 +114,7 @@ pub use op::{Actor, ApplyError, ErrorKind, Op, Transaction, TransactionInput};
 pub use order::OrderKey;
 pub use registry::{ChildPolicy, Host, TypeId, TypeSpec};
 pub use serial::LoadError;
+pub use starter::starter;
 pub use solve::{Finger, SolverProblem, SolverSummary, Unmet};
 pub use units::Dim;
 pub use value::{AssetRef, Slot, Value, ValueKind};
@@ -2044,6 +2046,24 @@ impl StoreCore {
         let (target, v) = target?;
         self.preview(target.node, target.path, v);
         Ok(())
+    }
+
+    /// What dragging a code model's solid along `axis` writes (`handle::solid_drag`).
+    pub fn solid_drag(&mut self, id: NodeId, axis: &str) -> Option<handle::Entry> {
+        self.current(|s| handle::solid_drag(Tree::of(&s.docs), &s.reactive, id, axis))
+    }
+
+    /// Preview that drag at `y` along its axis.
+    pub fn preview_entry(&mut self, e: &handle::Entry, y: f64) -> Result<(), String> {
+        let (leaf, v) = self.current(|s| handle::resolve_entry(Tree::of(&s.docs), &s.reactive, e, y))?;
+        self.preview(leaf.node, leaf.path, v);
+        Ok(())
+    }
+
+    /// Whether `seq` was an action called here and not answered yet. What an
+    /// action sets is the person's, however many answers have passed it.
+    pub fn take_action(&mut self, seq: u64) -> bool {
+        self.queries.take_action(seq)
     }
 
     pub fn gesture_in_progress(&self) -> bool {

@@ -34,6 +34,7 @@ class FakeEngine implements ScopeEngine {
   async save() {
     return `{"schema": 16,${this.scope ? ` "scope": "${this.scope}",` : ''} "next_ids": {}, "next_rels": {}, "version": ${this.version},\n "nodes": {}}`;
   }
+  async demo() { return '{"schema": 16, "next_ids": {}, "next_rels": {}, "version": 0,\n "nodes": {}}'; }
   async command<C extends ScopeCommand>(command: C): Promise<ScopeReply<C>> {
     return this.handle(command) as Promise<ScopeReply<C>>;
   }
@@ -60,7 +61,7 @@ class FakeEngine implements ScopeEngine {
         return { version: this.version, replayed, skipped, failed };
       }
       case 'scope_assign': this.scope = command.id || null; return { scope: this.scope };
-      case 'scope_template': return { snapshot: `{"schema": 16, "next_ids": {}, "next_rels": {}, "version": ${command.kind === 'demo' ? 30 : 1},\n "nodes": {}}` };
+      case 'scope_template': return { snapshot: `{"schema": 16, "next_ids": {}, "next_rels": {}, "version": 1,\n "nodes": {}}` };
       case 'scope_log': {
         if (this.pendingFor > 0) { this.pendingFor--; return { pending: true }; }
         const since = command.since;
@@ -262,27 +263,24 @@ test('a room journals before sending, queues offline and protects unconfirmed wo
 test('a new page makes a scope of the demo, and edits go to the log one segment per batch', async () => {
   const storage = new MemoryScopeStorage();
   const engine = new FakeEngine();
-  engine.apply(3); // the demo
   const scopes = new Scopes(engine, storage, null);
-  let prepared = false;
-  assert.equal(await scopes.boot(async () => { prepared = true; engine.apply(1); }), 'created');
-  assert.ok(prepared, 'the showcase runs before the scope is made');
+  assert.equal(await scopes.boot(), 'created');
   assert.match(id(scopes), /^[0-9A-HJKMNP-TV-Z]{26}$/);
   assert.equal(engine.scope, id(scopes));
-  assert.deepEqual(storage.snapshots(id(scopes)), [4]);
+  assert.deepEqual(storage.snapshots(id(scopes)), [0]);
 
   engine.apply(2); await scopes.flush();
   engine.apply(1); await scopes.flush();
   await scopes.flush(); // nothing new: no empty segment
-  assert.deepEqual(storage.segments(id(scopes)), [5, 7]);
+  assert.deepEqual(storage.segments(id(scopes)), [1, 3]);
 
   // A reload opens it: the snapshot, then every logged transaction.
   const next = new FakeEngine();
   const reopened = new Scopes(next, storage, null);
-  assert.equal(await reopened.boot(async () => assert.fail('an opened scope adds no showcase')), 'opened');
+  assert.equal(await reopened.boot(), 'opened');
   assert.equal(next.opened[0].id, id(scopes));
-  assert.deepEqual(next.opened[0].log.map(l => JSON.parse(l).version), [5, 6, 7]);
-  assert.equal(next.version, 7);
+  assert.deepEqual(next.opened[0].log.map(l => JSON.parse(l).version), [1, 2, 3]);
+  assert.equal(next.version, 3);
 });
 
 test('the log is folded into a snapshot past a threshold and when the feed has a gap', async () => {
@@ -290,7 +288,7 @@ test('the log is folded into a snapshot past a threshold and when the feed has a
   const engine = new FakeEngine();
   const scopes = new Scopes(engine, storage, null);
   scopes.compactAt = { transactions: 5, bytes: 1e9 };
-  await scopes.boot(async () => {});
+  await scopes.boot();
   const sid = id(scopes);
 
   engine.apply(3); await scopes.flush();
@@ -312,7 +310,7 @@ test('a plain load replaces the open scope\'s contents with a new snapshot', asy
   const storage = new MemoryScopeStorage();
   const engine = new FakeEngine();
   const scopes = new Scopes(engine, storage, null);
-  await scopes.boot(async () => {});
+  await scopes.boot();
   const sid = id(scopes);
   engine.apply(2); await scopes.flush();
   // `__iron.load(text)`: another document, with no scope.
@@ -327,7 +325,7 @@ test('a transaction that fails to replay keeps what loaded and sets the rest asi
   const storage = new MemoryScopeStorage();
   const first = new FakeEngine();
   const scopes = new Scopes(first, storage, null);
-  await scopes.boot(async () => {});
+  await scopes.boot();
   const sid = id(scopes);
   first.apply(2); await scopes.flush();
   first.apply(2); await scopes.flush();
@@ -335,7 +333,7 @@ test('a transaction that fails to replay keeps what loaded and sets the rest asi
   const next = new FakeEngine();
   next.failAt = 3;
   const reopened = new Scopes(next, storage, null);
-  await reopened.boot(async () => {});
+  await reopened.boot();
   assert.equal(next.version, 2);
   assert.match(reopened.state().notice, /could not be restored/);
   assert.equal(storage.broken(sid), 1);
@@ -348,12 +346,12 @@ test('a second tab opens the scope read-only, writes nothing, and can take it ov
   const locks = sharedLocks();
   const a = new FakeEngine();
   const tabA = new Scopes(a, storage, locks());
-  await tabA.boot(async () => {});
+  await tabA.boot();
   const sid = id(tabA);
 
   const b = new FakeEngine();
   const tabB = new Scopes(b, storage, locks());
-  assert.equal(await tabB.boot(async () => {}), 'opened');
+  assert.equal(await tabB.boot(), 'opened');
   assert.ok(tabB.state().readOnly);
   assert.throws(() => b.apply(3), /read-only/); await tabB.flush();
   assert.deepEqual(storage.segments(sid), [], 'the read-only tab wrote nothing');
@@ -377,7 +375,7 @@ test('an engine restart writes nothing until the scope is reopened', async () =>
   const storage = new MemoryScopeStorage();
   const engine = new FakeEngine();
   const scopes = new Scopes(engine, storage, null);
-  await scopes.boot(async () => {});
+  await scopes.boot();
   const sid = id(scopes);
   engine.apply(2); await scopes.flush();
 
@@ -395,7 +393,7 @@ test('opening a saved file makes a new scope and leaves the old one compacted', 
   const storage = new MemoryScopeStorage();
   const engine = new FakeEngine();
   const scopes = new Scopes(engine, storage, null);
-  await scopes.boot(async () => {});
+  await scopes.boot();
   const old = id(scopes);
   engine.apply(2); scopes.changed(engine.version);
   await scopes.importText('{"schema": 8, "next_ids": {}, "next_rels": {}, "version": 12,\n "nodes": {}}', 'imported');
@@ -410,7 +408,7 @@ test('the scope menu: new, rename, open, duplicate, export, delete', async () =>
   const storage = new MemoryScopeStorage();
   const engine = new FakeEngine();
   const scopes = new Scopes(engine, storage, null);
-  await scopes.boot(async () => {});
+  await scopes.boot();
   const first = id(scopes);
   engine.apply(2); scopes.changed(engine.version);
 
@@ -459,10 +457,10 @@ test('a scope open in another tab cannot be deleted from here', async () => {
   const storage = new MemoryScopeStorage();
   const locks = sharedLocks();
   const tabA = new Scopes(new FakeEngine(), storage, locks());
-  await tabA.boot(async () => {});
+  await tabA.boot();
   const a = id(tabA);
   const tabB = new Scopes(new FakeEngine(), storage, locks());
-  await tabB.boot(async () => {});
+  await tabB.boot();
   await tabB.create('demo');
   await assert.rejects(tabB.remove(a), /another tab/);
   assert.ok(await storage.read(a), 'still there');
@@ -472,19 +470,19 @@ test('the app opens the scope its URL names, a new one, or says the scope is mis
   const storage = new MemoryScopeStorage();
   const engine = new FakeEngine();
   const first = new Scopes(engine, storage, null);
-  assert.equal(await first.boot(async () => {}, { create: 'empty' }), 'created');
+  assert.equal(await first.boot({ create: 'empty' }), 'created');
   const a = id(first);
   await first.close();
   assert.equal(first.state().current, null, 'closed: back to the scopes page');
   const second = new Scopes(engine, storage, null);
-  assert.equal(await second.boot(async () => {}, { create: 'demo' }), 'created');
+  assert.equal(await second.boot({ create: 'demo' }), 'created');
   const b = id(second);
   assert.notEqual(a, b);
   const third = new Scopes(new FakeEngine(), storage, null);
-  assert.equal(await third.boot(async () => {}, { open: a }), 'opened');
+  assert.equal(await third.boot({ open: a }), 'opened');
   assert.equal(id(third), a, 'the named scope, not the last one');
   const fourth = new Scopes(new FakeEngine(), storage, null);
-  assert.equal(await fourth.boot(async () => {}, { open: 'NOSUCHSCOPE' }), 'missing');
+  assert.equal(await fourth.boot({ open: 'NOSUCHSCOPE' }), 'missing');
   assert.equal(fourth.state().current, null);
 });
 
@@ -494,7 +492,7 @@ test('the library manages storage and the editor duplicates after replay', async
   const engine = new FakeEngine();
   engine.apply(3);
   const app = new Scopes(engine, storage, locks());
-  await app.boot(async () => {});
+  await app.boot();
   const a = id(app);
   engine.apply(2);
   await app.flush(); // two transactions in the log, past the snapshot
@@ -504,11 +502,11 @@ test('the library manages storage and the editor duplicates after replay', async
   await assert.rejects(library.remove(a), /another tab/);
   const next = new FakeEngine();
   const reopened = new Scopes(next, storage, locks());
-  await reopened.boot(async () => {}, { open: a });
+  await reopened.boot({ open: a });
   await reopened.duplicate();
   const copy = id(reopened);
   assert.notEqual(copy, a);
-  assert.equal(next.version, 5, 'the copy includes edits from the log');
+  assert.equal(next.version, 2, 'the copy includes edits from the log');
   assert.equal((await storage.read(copy))!.log.length, 0);
   await reopened.close();
 
@@ -533,7 +531,7 @@ test('an offline cache cannot silently omit a journaled edit from any copy', asy
   await storage.writeMeta({ ...(await storage.read(scope))!.meta, remote: true });
   const record = { scope, schema: 16, replica: '2'.repeat(32), after: 0, outbox: '[{"seq":1}]' };
   await storage.writeRoom(record);
-  await app.boot(async () => {}, { open: scope });
+  await app.boot({ open: scope });
   await assert.rejects(app.duplicate(), /pending edits/);
   await assert.rejects(app.exportFile(), /pending edits/);
   await assert.rejects(app.exportText(), /pending edits/);
@@ -577,7 +575,7 @@ test('typed scope/room commands and replies reject non-scope ops and narrow disc
   assert.deepEqual(assets, []);
   const checkTypes = (typed: ScopeEngine) => {
     // @ts-expect-error Non-scope commands cannot cross ScopeEngine.
-    void typed.command({ op: 'demo' });
+    void typed.command({ op: 'compositions' });
     // @ts-expect-error Wrong argument type for scope_log.
     void typed.command({ op: 'scope_log', since: '0' });
     // @ts-expect-error room_open requires the full request payload.
@@ -665,12 +663,12 @@ test('failed handoff freezes holder, refuses second transfer, and permits rescue
   });
   const a = new FakeEngine();
   const tabA = new Scopes(a, storage, makeLocks());
-  await tabA.boot(async () => {});
+  await tabA.boot();
   const sid = id(tabA);
 
   const b = new FakeEngine();
   const tabB = new Scopes(b, storage, makeLocks());
-  await tabB.boot(async () => {}, { open: sid });
+  await tabB.boot({ open: sid });
   assert.equal(tabB.state().readOnly, true);
 
   a.apply(1);
@@ -728,7 +726,7 @@ test('remote room takeover, cached fallback, and read-only duplication agree on 
     const b = new FakeEngine();
     wireRoom(b, sid);
     const tabB = new Scopes(b, storage, locks());
-    await tabB.boot(async () => {}, { open: sid });
+    await tabB.boot({ open: sid });
     assert.equal(tabB.state().readOnly, true);
     assert.equal(tabB.state().room, undefined);
 

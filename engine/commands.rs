@@ -10,7 +10,7 @@ use iron_document::{
 use kurbo::Vec2;
 
 /// How far a view zooms, CSS px per page px.
-const ZOOM: (f64, f64) = (0.05, 64.);
+pub(super) const ZOOM: (f64, f64) = (0.05, 64.);
 
 pub(super) fn step(label: impl Into<String>, ops: Vec<Op>) -> TransactionInput {
     TransactionInput {
@@ -230,14 +230,12 @@ impl Editor {
         let middle = Point::new(w / 2., h / 2.);
         let (at, z) = match id {
             "zoom-fit" | "zoom-selection" => {
-                let ids = if id == "zoom-fit" {
-                    self.doc.tree().children(v.page).to_vec()
+                let r = if id == "zoom-fit" {
+                    self.gpu.as_ref().and_then(|g| g.extent(v.page))
                 } else {
-                    self.selection.clone()
+                    select::frame(&self.doc, &self.boxes, &self.selection, v.page)
                 };
-                let Some(r) = select::frame(&self.doc, &self.boxes, &ids, v.page) else {
-                    return;
-                };
+                let Some(r) = r else { return };
                 // Room around it, a twentieth on each side.
                 let fit = |space: f64, size: f64| space / (size.max(1e-6) * 1.1);
                 (r.center(), fit(w, r.width()).min(fit(h, r.height())) / v.dpr)
@@ -252,6 +250,7 @@ impl Editor {
         let to = middle.to_vec2() - at.to_vec2() * z;
         v.transform = Affine::translate((to.x.round(), to.y.round())) * Affine::scale(z);
         v.rest = Vec2::ZERO;
+        v.fit = Fit::No;
         self.changed = true;
         self.hover_dirty = true;
     }

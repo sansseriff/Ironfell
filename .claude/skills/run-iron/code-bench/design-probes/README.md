@@ -26,7 +26,7 @@ grading belongs to `../creative/` and is not done here.
 ```sh
 cd .claude/skills/run-iron/code-bench/design-probes && bun test     # offline
 bun .claude/skills/run-iron/code-bench/design-probes/api-surface.ts  # static survey (--json for data)
-IRON_URL="http://localhost:5197/Ironfell/?gfx=webgl2&new=empty&showcase=0" \
+IRON_URL="http://localhost:5197/Ironfell/?gfx=webgl2&new=empty" \
   bun .claude/skills/run-iron/code-bench/design-probes/design-smoke.ts           # DPR=2 for 2×; --strict
 ```
 

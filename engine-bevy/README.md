@@ -7,7 +7,7 @@ limited to keeping the control buildable against shared code.
 
 At the repository root run `bun run wasm:bevy`, then
 `bun run dev:bevy --port 5380 --strictPort`. Open
-`http://localhost:5380/Ironfell/?gfx=webgpu&demo&showcase=0`.
+`http://localhost:5380/Ironfell/?gfx=webgpu&demo=scene`.
 Check `__iron.engine === "bevy"`. Select WebGL2 with `?gfx=webgl2` on
 this server. The two browser binaries are built separately.
 `bun run build:bevy` bundles previously built reference binaries.

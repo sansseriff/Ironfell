@@ -12,7 +12,7 @@ const USAGE = `Usage: bun run .claude/skills/run-iron/code-bench/scale/run-scale
   --counts <csv>       Increasing counts <=5000 (default: 10,50,150)
   --ms <number>        Continuous-time sample window per count in ms (default: 1500)
   --warmup <number>    Warmup wait per count in ms (default: 400)
-  --url <url>          Iron URL (default: $IRON_URL or http://localhost:5173/Ironfell/?gfx=webgl2&new=empty&showcase=0)
+  --url <url>          Iron URL (default: $IRON_URL or http://localhost:5173/Ironfell/?gfx=webgl2&new=empty)
   --json               Emit JSON rows instead of a text table
   -h, --help           Print this usage message`;
 
@@ -39,7 +39,7 @@ interface Row {
 const argv = process.argv.slice(2);
 if (argv.includes("-h") || argv.includes("--help")) { console.log(USAGE); process.exit(0); }
 const flag = (k: string, d: string) => { const i = argv.indexOf(k); return i >= 0 && argv[i + 1] ? argv[i + 1] : d; };
-const url = flag("--url", process.env.IRON_URL ?? "http://localhost:5173/Ironfell/?gfx=webgl2&new=empty&showcase=0");
+const url = flag("--url", process.env.IRON_URL ?? "http://localhost:5173/Ironfell/?gfx=webgl2&new=empty");
 const modeArg = flag("--mode", "both");
 const modes: Mode[] = modeArg === "both" ? ["3d", "2d"] : modeArg === "3d" || modeArg === "2d" ? [modeArg] : (() => { throw new Error(`bad --mode: ${modeArg}`); })();
 const counts = flag("--counts", "10,50,150").split(",").map((s) => Number(s.trim())).filter((n) => Number.isInteger(n) && n >= 0 && n <= 5000);

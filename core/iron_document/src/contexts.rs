@@ -105,8 +105,8 @@ pub const FIELDS: &[FieldSpec] = &[
         name: "select",
         view: false,
         kind: Kind::Choice,
-        options: &["none", "target", "through", "closed", "window", "inert"],
-        doc: "what a press reaches: a target; passed through to its children; a target never entered; a window (at the top of a view its content selects directly); inert; or nothing",
+        options: &["none", "target", "through", "closed", "window", "inert", "open"],
+        doc: "what a press reaches: a target; passed through to its children; a target never entered; a window (at the top of a view its content selects directly); open, a window whose 3D scene takes presses and drags without being entered; inert; or nothing",
     },
     FieldSpec { domain: "affords", name: "enter", view: false, kind: Kind::Choice, options: &["select", "edit", "open"], doc: "what entering this node from its container does: select it, start its edit, or open it (a double-click asks the shell to open what it stands for: a timeline band opens its transition)" },
     FieldSpec { domain: "affords", name: "edit", view: false, kind: Kind::Choice, options: &["none", "text", "points", "crop"], doc: "edit text, path points or the source frame of an image" },
@@ -372,7 +372,7 @@ impl Values {
 
     /// Selectable by a press, a marquee or select-all.
     pub fn selectable(&self) -> bool {
-        matches!(self.get(Field::SELECT), "target" | "closed" | "window")
+        matches!(self.get(Field::SELECT), "target" | "closed" | "window" | "open")
     }
 
     fn apply(&mut self, rule: &Rule, source: Source) {

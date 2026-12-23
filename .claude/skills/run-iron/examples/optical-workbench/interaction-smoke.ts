@@ -5,14 +5,14 @@
  *   3. Real pointer click on "Focus the screen" focuses the bench (`verdict.level === "ok"`).
  *
  * Usage:
- *   URL=http://localhost:5196/Ironfell/?gfx=webgl2&new=empty&showcase=0 \
+ *   URL=http://localhost:5196/Ironfell/?gfx=webgl2&new=empty \
  *     bun .claude/skills/run-iron/examples/optical-workbench/interaction-smoke.ts
  */
 import { PageHost } from "../../code-bench/page-host";
 import { buildScript, checkScript } from "./build";
 
 const arg = (k: string) => { const i = process.argv.indexOf(k); return i >= 0 ? process.argv[i + 1] : undefined; };
-const url = arg("--url") ?? process.env.URL ?? "http://localhost:5173/Ironfell/?gfx=webgl2&new=empty&showcase=0";
+const url = arg("--url") ?? process.env.URL ?? "http://localhost:5173/Ironfell/?gfx=webgl2&new=empty";
 
 type CheckState = {
   models: { name: string; status?: string; missing?: boolean; error?: string }[];

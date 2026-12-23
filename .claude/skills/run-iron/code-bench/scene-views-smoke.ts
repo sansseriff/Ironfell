@@ -6,7 +6,7 @@ const host = await PageHost.launch();
 try {
   // The optional local agent is unrelated to document inspection.
   await host.page.route('http://127.0.0.1:4318/**', route => route.fulfill({ json: {} }));
-  await host.goto(process.env.IRON_URL ?? 'http://localhost:5173/Ironfell/?gfx=webgl2&new=empty&showcase=0', 'window.__iron?.code');
+  await host.goto(process.env.IRON_URL ?? 'http://localhost:5173/Ironfell/?gfx=webgl2&new=empty', 'window.__iron?.code');
   await host.page.waitForFunction('window.__documentOpened !== undefined');
   const script = `
     if (!iron.describe('tx.preview').includes('shots') || !iron.describe('ui.mesh3d').includes('mesh3d(')) throw Error('SDK discovery mismatch');

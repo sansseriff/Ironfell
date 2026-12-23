@@ -31,7 +31,7 @@ const MODEL = arg("--model", "claude-opus-5-5");
 const EFFORT = arg("--effort", "high");
 const STAMP = arg("--out") ? "" : `e3-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}`;
 const OUT = arg("--out") ? resolve(arg("--out")) : join(ROOT, ".agents/bench", STAMP);
-const IRON_URL = process.env.IRON_URL ?? "http://localhost:5173/Ironfell/?gfx=webgl2&new=empty&showcase=0";
+const IRON_URL = process.env.IRON_URL ?? "http://localhost:5173/Ironfell/?gfx=webgl2&new=empty";
 const TURN_MS = Number(process.env.TURN_MINUTES ?? 15) * 60_000;
 
 const PROMPTS: Record<TaskId, [string, string]> = {

@@ -88,7 +88,7 @@ try {
     });
     await page.goto(
       (process.env.BASE || "http://localhost:5173/Ironfell/") +
-        "?new=empty&showcase=0",
+        "?new=empty",
     );
     await page.waitForFunction(
       () =>

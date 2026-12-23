@@ -1,5 +1,5 @@
-//! The demo's gallery (plans/specs/demo.md): each page is an edit
-//! (plans/specs/markup.md), seeded by `document_bridge::demo`. Every page
+//! Pages of formulas, plots, clips and connections, each an edit
+//! (plans/specs/markup.md). Every page
 //! must plan and apply in one transaction on a fresh store, and a node that
 //! reads a placed plot's ports (`$plot.x_lo`) must see them.
 
@@ -7,17 +7,17 @@ use iron_document::facet::Name;
 use iron_document::*;
 
 const PAGES: [(&str, &str); 11] = [
-    ("oscillator", include_str!("../../demo/gallery/oscillator.xml")),
-    ("refraction", include_str!("../../demo/gallery/refraction.xml")),
-    ("interference", include_str!("../../demo/gallery/interference.xml")),
-    ("wave packet", include_str!("../../demo/gallery/wavepacket.xml")),
-    ("fourier", include_str!("../../demo/gallery/fourier.xml")),
-    ("kepler", include_str!("../../demo/gallery/kepler.xml")),
-    ("lorenz", include_str!("../../demo/gallery/lorenz.xml")),
-    ("blackbody", include_str!("../../demo/gallery/blackbody.xml")),
-    ("enzyme", include_str!("../../demo/gallery/enzyme.xml")),
-    ("RC charging", include_str!("../../demo/gallery/rc.xml")),
-    ("pulses", include_str!("../../demo/gallery/pulses.xml")),
+    ("oscillator", include_str!("gallery/oscillator.xml")),
+    ("refraction", include_str!("gallery/refraction.xml")),
+    ("interference", include_str!("gallery/interference.xml")),
+    ("wave packet", include_str!("gallery/wavepacket.xml")),
+    ("fourier", include_str!("gallery/fourier.xml")),
+    ("kepler", include_str!("gallery/kepler.xml")),
+    ("lorenz", include_str!("gallery/lorenz.xml")),
+    ("blackbody", include_str!("gallery/blackbody.xml")),
+    ("enzyme", include_str!("gallery/enzyme.xml")),
+    ("RC charging", include_str!("gallery/rc.xml")),
+    ("pulses", include_str!("gallery/pulses.xml")),
 ];
 
 fn tx(label: &str, ops: Vec<Op>) -> TransactionInput {

@@ -26,7 +26,7 @@ const TASKS_ARG = arg("--tasks", "task1,task5").split(",") as TaskId[];
 const REPS = Number(arg("--reps", "1"));
 const MODEL = arg("--model", "claude-opus-5-5");
 const EFFORT = arg("--effort", "high");
-const BASE_URL = arg("--url", "http://localhost:5173/Ironfell/?gfx=webgl2&new=empty&showcase=0");
+const BASE_URL = arg("--url", "http://localhost:5173/Ironfell/?gfx=webgl2&new=empty");
 const STAMP = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
 const OUT_ROOT = resolve(arg("--out", `.agents/bench/vfs-${STAMP}`));
 const MCP_SCRIPT = resolve(import.meta.dir, "mcp-vfs.ts");

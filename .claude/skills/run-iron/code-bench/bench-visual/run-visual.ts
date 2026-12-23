@@ -32,7 +32,7 @@ const ROOT = fileURLToPath(new globalThis.URL("../../../../../", import.meta.url
 const argv = process.argv;
 const arg = (k: string, d = "") => { const i = argv.indexOf(k); return i > 0 ? argv[i + 1] : d; };
 const MODE = arg("--mode", "dry") as "dry" | "trial";
-const URL = arg("--url", "http://localhost:5197/Ironfell/?gfx=webgl2&new=empty&showcase=0");
+const URL = arg("--url", "http://localhost:5197/Ironfell/?gfx=webgl2&new=empty");
 const OUT = resolve(ROOT, arg("--out", `.agents/bench/visual-${MODE}-${randomUUID()}`));
 const MINUTES = Number(arg("--minutes", "35"));
 const json = JSON.stringify;

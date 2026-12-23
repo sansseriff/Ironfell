@@ -17,7 +17,7 @@ import { decodePng, type PngImage } from './png';
 import { createAgentBridge } from '../../../../scripts/agent-bridge/server';
 import type { Runtime } from '../../../../scripts/agent-bridge/runtimes';
 
-const IRON_URL = process.env.IRON_URL ?? 'http://127.0.0.1:5199/Ironfell/?gfx=webgl2&new=empty&showcase=0';
+const IRON_URL = process.env.IRON_URL ?? 'http://127.0.0.1:5199/Ironfell/?gfx=webgl2&new=empty';
 const ORIGIN = new URL(IRON_URL).origin;
 const KNOWN_BOOT_ERR = /ERR_CONNECTION_REFUSED/;
 const IMG_W = 160;

@@ -280,7 +280,7 @@ thousand ordinary shapes stores no affordance data and resolves through
 
 | Part | Values |
 |---|---|
-| `select` | `target`, `through`, `closed`, `window`, `inert`, `none` |
+| `select` | `target`, `through`, `closed`, `window`, `inert`, `open` (a framed 3D scene takes presses and drags without being entered), `none` |
 | `drag` | `point`, `box`, `track`, `ring`, `sequence`, `region`, `relation`, `drop`, `none` |
 | `activate` | `none`, `toggle`, `step`, `choose` |
 | `drives` | one of the node's own leaves, or the kind's default |

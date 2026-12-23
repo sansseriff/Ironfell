@@ -34,7 +34,7 @@ try {
   const cursor=()=>page.evaluate(()=>document.querySelector("canvas").dataset.cursor);
   const snapping=on=>page.evaluate(on=>window.__iron.snapping(on),on);
 
-  await open("?new=empty&showcase=0");
+  await open("?new=empty");
   const root=(await xml()).match(/<composition id="([^"]+)"/)[1];
   // `inner` shows through an artboard that starts at (0, 0).
   const {aliases}=await ok(`<edit><composition id="$in" name="inner" dims="2d"><rect name="a" x="100" y="100" w="60" h="60" color="#3366cc"/><rect name="b" x="260" y="140" w="60" h="60" color="#cc6633"/></composition></edit>`);
@@ -101,7 +101,7 @@ try {
   assert.notEqual(await ticks(),before);
   assert.equal(await version(),v+1,"one step once it rests");
 
-  await open("?demo&showcase=0");
+  await open("?demo=scene");
   await snapping(false);
   await page.evaluate(()=>window.__dock.getPanel("components").api.setActive());await wait(500);
   r=await page.locator('[data-panel-id="components"]').boundingBox();

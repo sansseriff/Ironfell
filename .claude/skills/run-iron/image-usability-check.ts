@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { fileURLToPath } from 'node:url';
 
-const url = process.env.URL ?? 'http://localhost:5173/Ironfell/?gfx=webgl2&demo';
+const url = process.env.URL ?? 'http://localhost:5173/Ironfell/?gfx=webgl2&demo=gallery';
 const browser = await chromium.launch({ executablePath: process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--no-sandbox'] });
 const page = await browser.newPage({ viewport: { width: 1680, height: 1000 }, deviceScaleFactor: Number(process.env.DPR ?? 1) });
 const errors: string[] = [];

@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { PageHost } from "../code-bench/page-host";
 
-const URL = process.env.IRON_URL ?? "http://localhost:5196/Ironfell/?gfx=webgl2&new=empty&showcase=0";
+const URL = process.env.IRON_URL ?? "http://localhost:5196/Ironfell/?gfx=webgl2&new=empty";
 const KNOWN_BOOT_ERR = /ERR_CONNECTION_REFUSED|Engine message failed theme.*engine is not attached/s;
 const INIT = { yaw: 0.35, pitch: -0.25 } as const;
 

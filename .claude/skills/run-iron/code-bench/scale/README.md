@@ -13,7 +13,7 @@ Opt-in executable benchmark driving a live Iron page via `PageHost` and the `iro
 ```sh
 # Against a running Vite server (e.g. port 5196):
 bun run .claude/skills/run-iron/code-bench/scale/run-scale.ts \
-  --url 'http://localhost:5196/Ironfell/?gfx=webgl2&new=empty&showcase=0' \
+  --url 'http://localhost:5196/Ironfell/?gfx=webgl2&new=empty' \
   --counts 10,50,150 --ms 1500
 
 # 3D-only JSON output:

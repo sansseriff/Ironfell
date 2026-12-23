@@ -46,7 +46,7 @@ const MODEL = arg("--model", "claude-opus-5-5");
 const EFFORT = arg("--effort", "high");
 const SESSIONS = arg("--sessions", "resume") as "resume" | "fresh";
 const [FIRST, LAST] = arg("--turns", `1-${TURNS.length}`).split("-").map(Number);
-const URL = arg("--url", "http://localhost:5173/Ironfell/?gfx=webgl2&new=empty&showcase=0");
+const URL = arg("--url", "http://localhost:5173/Ironfell/?gfx=webgl2&new=empty");
 const PORT = Number(arg("--port", "5361"));
 const MAX_TURNS = Number(arg("--max-turns", "40"));
 const DOC = arg("--doc");

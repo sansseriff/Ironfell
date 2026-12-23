@@ -205,3 +205,12 @@ test('an error from a superseded job cannot fail the next run of the same node',
   workers[1].finish('#1');
   assert.deepEqual(answers, ['#1/2/true']);
 }));
+
+test('a release in the same batch as the last move, or passed by later requests, still answers', () => withRunner(async (loader, workers, answers) => {
+  const act = (seq: number, preview: boolean): QueryRequest => ({ ...code('#2', seq), action: { name: 'drag', args: null, preview } });
+  loader.request([act(1, true), act(2, false)]);
+  loader.request([code('#2', 3)]);
+  const [both, later] = workers[0].sent;
+  for (const batch of [both, both, later]) workers[0].finish('#2', batch);
+  assert.deepEqual(answers, ['#2/2/true', '#2/3/true'], 'the move is passed, the release is not');
+}));

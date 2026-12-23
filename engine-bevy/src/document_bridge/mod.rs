@@ -23,13 +23,13 @@ pub mod capture;
 pub mod chunks;
 #[path = "../../../core/clock.rs"]
 pub mod clock;
-#[path = "../../../core/demo/demo.rs"]
-mod demo;
+/// The document these tests measure: the old demo, thirty small pages.
+#[cfg(test)]
+const GALLERY: &str = include_str!("../../../tests/fixtures/gallery.json");
 #[cfg(test)]
 mod demo_tests;
 #[cfg(test)]
 mod scaling;
-pub use demo::{demo_scene, showcase, template_snapshot};
 pub mod inspector;
 pub mod gas;
 mod highlight;

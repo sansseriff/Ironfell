@@ -57,8 +57,9 @@ pub struct Entry {
     pub scale: f64,
     pub lo: f64,
     pub hi: f64,
-    /// Values the field snaps to within `SNAP_PX`.
+    /// Values the field snaps to within `near`, in the drag's own units.
     pub snap: Vec<f64>,
+    pub near: f64,
 }
 
 /// How near, in document px, a dragged item snaps to one of its detents.
@@ -69,7 +70,7 @@ impl Entry {
     fn write(&self, now: Option<Value>, y: f64) -> Value {
         let mut v = self.value + (y - self.at) * self.scale;
         if let Some(s) = self.snap.iter().copied().filter(|s| s.is_finite()).min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs()))
-            && ((s - v) / self.scale).abs() <= SNAP_PX
+            && ((s - v) / self.scale).abs() <= self.near
         {
             v = s;
         }
@@ -101,7 +102,20 @@ fn scene_drag(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf, depth: usize) -> O
     if leaf.path.facet != crate::facet::FacetKind::Transform2d || !leaf.node.is_expanded() {
         return None;
     }
-    let mut n = leaf.node;
+    let axis = leaf.path.field;
+    let at = reactive.read(doc, leaf).and_then(|v| v.as_f64());
+    Some(match scene_entry(doc, reactive, leaf.node, axis, depth)? {
+        // Measured from the dragged part itself, which need not stand at the
+        // item's own x (a legend's label, right of its swatch).
+        Ok(e) => Handle::Entry(Box::new(Entry { at: at.unwrap_or(e.at), ..e })),
+        Err(why) => Handle::Locked(format!("{leaf}: {why}")),
+    })
+}
+
+/// What dragging the scene item that `node` draws would write, along `axis`
+/// (`x` or `y`). `None` when the item has no drag.
+fn scene_entry(doc: Tree<'_>, reactive: &Reactive, node: NodeId, axis: &str, depth: usize) -> Option<Result<Entry, String>> {
+    let mut n = node;
     let item = loop {
         n = doc.live(n)?.parent?;
         if doc.has(n, crate::facet::FacetKind::Item) {
@@ -110,15 +124,13 @@ fn scene_drag(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf, depth: usize) -> O
     };
     let scene = doc.live(n)?.parent?;
     let drag = item.field("drag")?;
-    let axis = match leaf.path.field {
-        "x" => "x",
-        "y" => "y",
-        _ => return None,
-    };
+    if !matches!(axis, "x" | "y") {
+        return None;
+    }
     let num = |k: &str, d: f64| drag.field(k).and_then(Value::as_f64).filter(|v| !v.is_nan()).unwrap_or(d);
     let field = drag.field(&format!("f{axis}")).and_then(Value::as_str).unwrap_or("");
     if field.is_empty() {
-        return Some(Handle::Locked(format!("{leaf}: this item is dragged along the other axis only")));
+        return Some(Err("this item is dragged along the other axis only".into()));
     }
     // A graph-authored row can bind a local let directly. Require the row
     // formula to read that exact leaf. A model reply cannot grant write access
@@ -139,7 +151,7 @@ fn scene_drag(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf, depth: usize) -> O
         _ => None,
     };
     let Some(input) = input else {
-        return Some(Handle::Locked(format!("{leaf}: its drag names no input of its code model")));
+        return Some(Err("its drag names no input of its code model".into()));
     };
     let key = drag.field("key").and_then(Value::as_str).unwrap_or("").to_owned();
     // The input's own handle says what the drag can write: the input itself,
@@ -150,8 +162,8 @@ fn scene_drag(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf, depth: usize) -> O
         Handle::Direct => (input, None),
         Handle::Alias { source } => (source, None),
         Handle::Linear { source, .. } if key.is_empty() => (source, Some(input)),
-        Handle::Locked(why) => return Some(Handle::Locked(format!("{leaf}: its drag writes {input}: {why}"))),
-        _ => return Some(Handle::Locked(format!("{leaf}: its drag writes {input}, which no drag can set"))),
+        Handle::Locked(why) => return Some(Err(format!("its drag writes {input}: {why}"))),
+        _ => return Some(Err(format!("its drag writes {input}, which no drag can set"))),
     };
     let snap = match drag.field(&format!("snap{axis}")) {
         Some(Value::Series { data, .. }) => data.to_vec(),
@@ -159,21 +171,38 @@ fn scene_drag(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf, depth: usize) -> O
         Some(Value::Number(x)) => vec![*x],
         _ => Vec::new(),
     };
-    // Measured from the dragged part itself, which need not stand at the
-    // item's own x (a legend's label, right of its swatch).
-    let at = reactive.read(doc, leaf).and_then(|v| v.as_f64()).or_else(|| item.field(axis).and_then(Value::as_f64)).unwrap_or(0.0);
-    Some(Handle::Entry(Box::new(Entry {
+    Some(Ok(Entry {
         source,
         through,
         key,
         field: field.to_owned(),
-        at,
+        at: item.field(axis).and_then(Value::as_f64).unwrap_or(0.0),
         value: num(&format!("v{axis}"), 0.0),
         scale: num("scale", 1.0),
         lo: num(&format!("min{axis}"), f64::NEG_INFINITY),
         hi: num(&format!("max{axis}"), f64::INFINITY),
         snap,
-    })))
+        near: SNAP_PX,
+    }))
+}
+
+/// What dragging the solid `node`, a code model's scene item, along `axis` of
+/// its scene writes: its place then counts from where it was taken.
+pub fn solid_drag(doc: Tree<'_>, reactive: &Reactive, node: NodeId, axis: &str) -> Option<Entry> {
+    let e = scene_entry(doc, reactive, node, axis, 0)?.ok()?;
+    Some(Entry { at: 0.0, ..e })
+}
+
+/// The leaf and the value `e` writes once what it drags is at `y`.
+pub fn resolve_entry(doc: Tree<'_>, reactive: &Reactive, e: &Entry, y: f64) -> Result<(Leaf, Value), String> {
+    let Some(input) = e.through else {
+        return Ok((e.source, e.write(reactive.read(doc, e.source), y)));
+    };
+    // The drag's value is the input's: inverted onto its source.
+    match handle(doc, reactive, input) {
+        Handle::Linear { source, a, b } if source == e.source => invert(doc, reactive, input, source, a, b, &e.write(None, y)),
+        _ => Err(format!("a drag's input {input} no longer inverts onto {}", e.source)),
+    }
 }
 
 /// The leaf a code model's input `name` reads, for the scene group `scene`
@@ -628,14 +657,7 @@ pub fn resolve_target(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf, value: Val
         Handle::Alias { source } => Ok((source, value)),
         Handle::Entry(e) => {
             let y = magnitude(&value).ok_or_else(|| format!("{leaf}: a drag takes a number"))?;
-            let Some(input) = e.through else {
-                return Ok((e.source, e.write(reactive.read(doc, e.source), y)));
-            };
-            // The drag's value is the input's: inverted onto its source.
-            match handle(doc, reactive, input) {
-                Handle::Linear { source, a, b } if source == e.source => invert(doc, reactive, input, source, a, b, &e.write(None, y)),
-                _ => Err(format!("{leaf}: its drag's input {input} no longer inverts onto {}", e.source)),
-            }
+            resolve_entry(doc, reactive, &e, y).map_err(|why| format!("{leaf}: {why}"))
         }
         Handle::Locked(reason) => Err(reason),
     }

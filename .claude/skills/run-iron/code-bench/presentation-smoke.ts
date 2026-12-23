@@ -5,14 +5,14 @@
  * frame and names the code model and key of what runs past it. Correcting the model and
  * verifying again passes, and only then does the run report presentation.verified.
  *
- *   IRON_URL=http://localhost:5197/Ironfell/?gfx=webgl2&new=empty&showcase=0 \
+ *   IRON_URL=http://localhost:5197/Ironfell/?gfx=webgl2&new=empty \
  *     bun .claude/skills/run-iron/code-bench/presentation-smoke.ts
  */
 import assert from 'node:assert/strict';
 import { PageHost } from './page-host';
 import { decodePng } from './png';
 
-const url = process.env.IRON_URL ?? 'http://localhost:5197/Ironfell/?gfx=webgl2&new=empty&showcase=0';
+const url = process.env.IRON_URL ?? 'http://localhost:5197/Ironfell/?gfx=webgl2&new=empty';
 const model = (bottom: number) => `function run(inputs, ui) {
   return { scene: [
     ui.text({ key: 'title', x: 260, y: ${bottom - 400}, content: 'Side view', fontSize: 14, fill: '#212529' }),

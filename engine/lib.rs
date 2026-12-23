@@ -158,8 +158,6 @@ fn texture(d: &Device, [width, height]: [u32; 2], format: TextureFormat) -> Text
 
 #[path = "../core/answers.rs"]
 mod answers;
-#[path = "../core/demo/demo.rs"]
-mod demo;
 mod document;
 mod ops;
 mod panels;

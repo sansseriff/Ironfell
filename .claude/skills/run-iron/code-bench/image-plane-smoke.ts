@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { PageHost } from "./page-host";
 import { decodePng, type PngImage } from "./png";
 
-const URL = process.env.IRON_URL ?? "http://localhost:5196/Ironfell/?gfx=webgl2&new=empty&showcase=0";
+const URL = process.env.IRON_URL ?? "http://localhost:5196/Ironfell/?gfx=webgl2&new=empty";
 const KNOWN_BOOT_ERR = /ERR_CONNECTION_REFUSED/;
 const IMG_W = 160;
 const IMG_H = 120;

@@ -114,7 +114,7 @@ try {
   if (await page.locator('.welcome').count()) throw new Error('the first-run page came back');
 
   // Settings: choose a program that does not run, put it back, sign out.
-  await page.goto(`${url}?demo&agents&layout=default`);
+  await page.goto(`${url}?demo=gallery&agents&layout=default`);
   await page.waitForFunction(() => !!(globalThis as any).__documentOpened && !document.querySelector('.loading'), null, { timeout: 30_000 });
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('tab', { name: 'Agents' }).click();

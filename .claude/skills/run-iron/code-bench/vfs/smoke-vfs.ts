@@ -8,7 +8,7 @@ import { PageHost } from "../page-host";
 import { IronVfs } from "./vfs-tools";
 import { diffIronSvelte } from "./diff-svelte";
 
-const BASE_URL = "http://localhost:5173/Ironfell/?gfx=webgl2&new=empty&showcase=0";
+const BASE_URL = "http://localhost:5173/Ironfell/?gfx=webgl2&new=empty";
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(`ASSERTION FAILED: ${msg}`);

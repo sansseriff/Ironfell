@@ -1,7 +1,7 @@
 # Active Iron web engine
 
 Run `bun install` and `bun run dev` at the repository root. Open
-`http://localhost:5173/Ironfell/?demo&showcase=0` in a WebGPU browser.
+`http://localhost:5173/Ironfell/?demo=scene` in a WebGPU browser.
 Use `bun run wasm` after Rust edits. Check `__iron.engine` in the console
 for `retained`. The network panel should show one Iron binary, from
 `src-ui/wasm/retained` in development. A missing adapter raises a warning.

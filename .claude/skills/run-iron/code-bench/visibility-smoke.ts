@@ -4,7 +4,7 @@ import { decodePng } from './png';
 
 const host = await PageHost.launch();
 try {
-  await host.goto(process.env.IRON_URL ?? 'http://localhost:5197/Ironfell/?gfx=webgl2&new=empty&showcase=0', 'window.__iron?.code');
+  await host.goto(process.env.IRON_URL ?? 'http://localhost:5197/Ironfell/?gfx=webgl2&new=empty', 'window.__iron?.code');
   await host.page.waitForFunction('!!window.__documentOpened && !!window.__iron.scope().current');
   host.takeLogs();
   const script = `

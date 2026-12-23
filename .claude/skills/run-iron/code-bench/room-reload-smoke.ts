@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { PageHost } from './page-host';
 
-const url = process.env.IRON_URL ?? 'http://localhost:5197/Ironfell/?gfx=webgl2&new=empty&showcase=0';
+const url = process.env.IRON_URL ?? 'http://localhost:5197/Ironfell/?gfx=webgl2&new=empty';
 const host = await PageHost.launch();
 try {
   await host.page.route('**/pair', route => route.fulfill({ status: 200, json: {} }));

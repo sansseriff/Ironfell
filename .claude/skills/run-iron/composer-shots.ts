@@ -1,10 +1,10 @@
 // Screenshots of the chat composer: empty, a few lines, and past its cap,
 // in light and dark, at 1x and 2x. Prints each field's measurements.
-//   URL=http://127.0.0.1:5185/Ironfell/?gfx=webgl2&demo OUT=/tmp/composer bun run composer-shots.ts
+//   URL=http://127.0.0.1:5185/Ironfell/?gfx=webgl2&demo=gallery OUT=/tmp/composer bun run composer-shots.ts
 import { chromium } from 'playwright-core';
 import { mkdir } from 'node:fs/promises';
 
-const url = process.env.URL ?? 'http://127.0.0.1:5175/Ironfell/?gfx=webgl2&demo';
+const url = process.env.URL ?? 'http://127.0.0.1:5175/Ironfell/?gfx=webgl2&demo=gallery';
 const out = process.env.OUT ?? '/tmp/composer';
 await mkdir(out, { recursive: true });
 const browser = await chromium.launch({ executablePath: process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--no-sandbox'] });

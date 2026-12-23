@@ -9,8 +9,8 @@ import assert from 'node:assert/strict';
 import { createAgentBridge } from '../../../scripts/agent-bridge/server';
 import { codexRuntime } from '../../../scripts/agent-bridge/runtimes';
 
-const url = process.env.URL ?? 'http://127.0.0.1:5175/Ironfell/?gfx=webgl2&demo';
-if (!new URL(url).searchParams.has('demo')) throw new Error('Chat tests require an ephemeral ?demo URL');
+const url = process.env.URL ?? 'http://127.0.0.1:5175/Ironfell/?gfx=webgl2&demo=gallery';
+if (!new URL(url).searchParams.has('demo')) throw new Error('Chat tests require an ephemeral ?demo=gallery URL');
 const runtimeMode = process.env.RUNTIME ?? 'worker';
 const live = process.env.LIVE_AGENT === '1';
 const token = randomBytes(24).toString('hex');

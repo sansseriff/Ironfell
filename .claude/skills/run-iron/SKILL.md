@@ -12,7 +12,7 @@ Run the following from the repository root in separate terminals.
 ```sh
 bun run dev --port 5185 --strictPort
 export BASE=http://localhost:5185/Ironfell/
-(cd .claude/skills/run-iron && GPU=1 URL="${BASE}?demo&showcase=0" SIZE=1680x1000@1 bun run drive.ts < smoke.txt)
+(cd .claude/skills/run-iron && GPU=1 URL="${BASE}?demo=scene" SIZE=1680x1000@1 bun run drive.ts < smoke.txt)
 bun run test:engine
 ```
 
@@ -127,14 +127,14 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `bun .claude/skills/run-iron/points.mjs` (BASE defaults to port 5379) | ~18 s. Expect the point cloud and gauge to move 80 px, zero dots after clear and matching pixels on reload. Set GFX=webgl2 or MAIN=1 for other hosts. Both pan and zoom must match fresh renders. PROBE=1 checks WebGPU uploads and same-frame changes on a coax-probe build. |
 | ⏱ `REACTIVE=1` five-launch coax matrix with 1.1 s windows | ~5 min. Expect 95 windows and no pinned-image mismatches. |
 | ⏱ `benchmarks/render/qualification/browser.py` from root | ~2 minutes per density including both browser APIs and six smoke assertions per API. Expect empty failure lists, matching camera steps and visible tiles. |
-| ⏱ `demo-shots.ts` with all 27 tabs at both densities in both themes | ~3–4 min per browser backend. Set `SHOT_ROOT` for a separate tree. Compare two trees with `python3 compare-demos.py reference candidate` and Pillow. |
+| `bun .claude/skills/run-iron/retained-demo.mjs` (`BASE=… SCHEME=dark DPR=2 OUT=<dir>`): the demo as a visitor meets it | ~25 s; expect ten `<page> <parameter> <before> -> <after>` lines, then `ok`. `OUT` keeps a screenshot of each page |
 | `bun .claude/skills/run-iron/code-bench/visibility-smoke.ts` (Vite 5197) | ~3 s; expect `PASS: look-at projection, occlusion evidence, generated identity and rendered front mesh` |
 | `bun .claude/skills/run-iron/code-bench/bench-a/run-a.ts --agent dry` (Vite on 5197) | ~77 s, free grading controls. Expect 9 ok and zero MISMATCH. Review visual evidence separately. |
 | `bun .claude/skills/run-iron/code-bench/batch-edit-smoke.ts` (Vite on 5197) | ~3 s. Expect `PASS: stale source rejected atomically, preview isolated, two models and a parameter edited together, one undo restored sources and geometry` |
 | `bun .claude/skills/run-iron/code-bench/source-workspace-smoke.ts` (Vite on 5197) | ~3 s. Expect `PASS: source list/read/search bounded with revisions, peer edit refused a stale batch whole, fresh batch edited two models and a parameter with diffs keeping the peer edit, draft retry refused after a peer edit until accepted and still guarded, one undo restored each step, same-version reload refused` |
 | `bun .claude/skills/run-iron/code-bench/presentation-smoke.ts` (Vite on 5197) | ~5 s. Expect `PASS: off-page generated items flagged by commit status, capture frame and iron.verify at 1x/2x; corrected page verifies` |
 | `bun .claude/skills/run-iron/code-bench/capture-frame-smoke.ts` (Vite on 5197) | ~3 s; expect `PASS: 1x/2x PNG pixels map to authored rectangles at full and reduced density` |
-| `IRON_URL="http://localhost:5197/Ironfell/?gfx=webgl2&new=empty&showcase=0" bun .claude/skills/run-iron/code-bench/design-probes/design-smoke.ts --strict` (`DPR=2` for 2×) | ~10 s at 1× or 2× (9 s, 10 s, 2026-12-16). Expect `71 browser findings (0 gaps/bugs, 0 probe errors)`, the report's count line `ok: 82 · … · observed: 5 · unmeasured: 0 · error: 0`, and exit 0; `--strict` exits 1 on any gap-* or bug-* |
+| `IRON_URL="http://localhost:5197/Ironfell/?gfx=webgl2&new=empty" bun .claude/skills/run-iron/code-bench/design-probes/design-smoke.ts --strict` (`DPR=2` for 2×) | ~10 s at 1× or 2× (9 s, 10 s, 2026-12-16). Expect `71 browser findings (0 gaps/bugs, 0 probe errors)`, the report's count line `ok: 82 · … · observed: 5 · unmeasured: 0 · error: 0`, and exit 0; `--strict` exits 1 on any gap-* or bug-* |
 | `bun .claude/skills/run-iron/code-bench/bench-visual/run-visual.ts --mode dry` (starts its own page) | ~47 s (2026-12-16). Expect 11 `ok` scenarios; `control-false-alarm`, `wrong-then-fixed`, `ungrounded` and `breaks-preservation` show their expected ✗ |
 | `bun .claude/skills/run-iron/code-bench/creative/vq-check.ts` (no browser) | ~9 s. Expect `ALL VQ CHECKS PASSED (166 assertions …)` |
 | `bun code-bench/takeover-smoke.ts` (Vite 5198 WebGL2, or set IRON_URL) | ~8 s. Expect `PASS: two-tab transfer drains delayed edits, cancels drag and refuses stale writes`. |
@@ -143,7 +143,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `bun code-bench/document-target-smoke.ts` (WebGL2, set IRON_URL for the local port) | ~5 s. Expect `PASS: two detached agents saved distinct documents while the editor stayed on a third` and `PASS: delayed SDK edit and both stale apply paths rejected across equal-version replacements`. |
 | `bun code-bench/scene-views-smoke.ts` (WebGL2, set IRON_URL for the local port) | ~5 s. Expect `PASS: transformed views, Unicode deletion and undo, mixed-model ownership and hits`. Also checks nested spatial hits and SDK discovery in Chrome. |
 | `bun code-bench/inspect-smoke.ts` (WebGL2, set IRON_URL for the local port) | ~5 s. Expect `PASS: plan, camera, outline, generated mesh, raycast, explain, param edit, stale guard and indexed triangle` and `PASS: placed slider commit waits for both external models`. |
-| `IRON_URL="http://localhost:5197/Ironfell/?gfx=webgl2&new=empty&showcase=0" bun .claude/skills/run-iron/code-bench/preview-shots-smoke.ts` | ~6 s. Expect `PASS: scope switch cancels preview during worker startup` and `PASS: tx.preview shots: opposing lookAt cameras, 2D region/density mapping, bad middle shots isolated, one worker per preview, live and tx isolation` plus pixel counts. |
+| `IRON_URL="http://localhost:5197/Ironfell/?gfx=webgl2&new=empty" bun .claude/skills/run-iron/code-bench/preview-shots-smoke.ts` | ~6 s. Expect `PASS: scope switch cancels preview during worker startup` and `PASS: tx.preview shots: opposing lookAt cameras, 2D region/density mapping, bad middle shots isolated, one worker per preview, live and tx isolation` plus pixel counts. |
 | `bun .claude/skills/run-iron/code-bench/account-smoke.ts` (a server with accounts at IRON_ROOM_URL; IRON_SERVER its binary, with DATABASE_URL) | ~15 s; expect `PASS accounts`: two devices on one account, refused to others, a viewer, a role change, a removal. The server allows 10 sign-ups an address in 15 minutes: restart it to run this often. |
 | `bun .claude/skills/run-iron/code-bench/presence-smoke.ts` (same room setup) | ~7 s; expect `PASS: 1x/2x room cursors, selection, follow, Escape and departure without document or undo changes` |
 | `bun .claude/skills/run-iron/code-bench/room-smoke.ts` (disposable sync server, Vite on 5197; scopes §10.6) | ~4 s; expect `PASS: bidirectional sync, concurrent writes, snapshot agreement, remote-safe undo, lost ack and offline reconnect exactly once, local recovery, delayed join guard` |
@@ -207,7 +207,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `contexts.txt` | ~35 s |
 | `keys.txt` | ~30 s |
 | `menu.txt` (right-click menu, command keys, group/ungroup) | ~20 s |
-| `entities.txt` (Entities, Inspector entity edits; showcase URL) | ~25 s |
+| `entities.txt` (Entities, Inspector entity edits; `?demo=gallery`) | ~25 s |
 | `sequence.txt` | ~30 s |
 | `schematic.txt` | ~40 s |
 | `scopes.txt` | ~15 s |
@@ -450,7 +450,7 @@ for a live viewer screenshot), `humanDelta()`, `mark()`, `sceneItems()`, `tree()
 `/shot`, `/mouse`, `/goto`, `/logs`); handy for poking at the SDK by hand:
 
 ```sh
-cd .claude/skills/run-iron && bun code-bench/page-host.ts --url 'http://localhost:5173/Ironfell/?gfx=webgl2&new=empty&showcase=0' --port 5199 &
+cd .claude/skills/run-iron && bun code-bench/page-host.ts --url 'http://localhost:5173/Ironfell/?gfx=webgl2&new=empty' --port 5199 &
 curl -s -X POST localhost:5199/eval -d '{"js":"await __iron.code.index()"}'
 ```
 
@@ -768,7 +768,7 @@ optimises the image dependencies; rerun.
 
 Settings: `PROVIDER=codex|claude` (default codex), `MODEL` (default: the runtime's own),
 `TURN_MINUTES` (per-turn limit, default 10; a turn past it is stopped and the run ends),
-`APP_PATH` (path and query on the probe's server, default `/Ironfell/?gfx=webgl2&demo`),
+`APP_PATH` (path and query on the probe's server, default `/Ironfell/?gfx=webgl2&demo=gallery`),
 `RUNTIME=worker|main`, `HEADED=1` to watch, `SIZE=WxH`, `FIXTURE=1` for the scripted runtime
 (`tests/fixtures/fake-agent-runtime.ts`). Live runs use the signed-in Codex or Claude Code
 login and consume its usage: ask the user before running them.
@@ -781,21 +781,13 @@ Each run writes `.agents/probe/<timestamp>/` (gitignored):
   and console errors.
 - `turn-N-before.xml`, `turn-N-after.xml`: the whole document (`__iron.view`, full fidelity),
   read once it has stopped changing.
-- `turn-N-after.json`: the saved document after the turn (`__iron.save()`), what
-  `demo_markup` reads (below).
+- `turn-N-after.json`: the saved document after the turn (`__iron.save()`).
 - `turn-N.png`: the page after the turn; with `SHOW=name,name`, also
   `turn-N-<name>.png`, each named composition's own picture (`picture`, content only).
 - `agent-log.jsonl`: this run's agent log (system prompt, every call, every turn outcome).
 
-From a run to demo markup (plans/specs/demo.md): `cargo run -p iron_document --target
-aarch64-apple-darwin --example demo_markup -- turn-3-after.json <composition>` prints
-that composition as node markup with `<place>`, the form the demo's gallery is seeded
-from (`src/document_bridge/gallery/*.xml`), and warns on stderr about what it cannot
-write (relations such as a clip's `animates`, non-standard components, ids outside the
-composition). A run that kept no JSON can be rebuilt: `replay-edits.ts edits.json out.json`
+A run that kept no JSON can be rebuilt: `replay-edits.ts edits.json out.json`
 applies a JSON list of `<edit>` blocks on a fresh demo page and saves the document.
-`demo-shots.ts` screenshots every composition tab of the demo, light and dark at 1× and
-2×, into `.agents/demo-shots/` (`SCHEMES`, `DPRS`, titles as arguments to narrow it).
 
 Read `report.md` and the screenshots first; the log holds the full system prompt and
 messages. The page's boot-time pairing attempt on 4318 is filtered from console errors.
@@ -841,7 +833,7 @@ every other state has `hidden`, so no scrollbar shows (~15 s; the wasm need not 
 current, so a worktree can serve a copy of the main checkout's `src-ui/wasm/`):
 
 ```sh
-cd .claude/skills/run-iron && URL='http://127.0.0.1:5185/Ironfell/?gfx=webgl2&demo' OUT=/tmp/composer bun run composer-shots.ts
+cd .claude/skills/run-iron && URL='http://127.0.0.1:5185/Ironfell/?gfx=webgl2&demo=gallery' OUT=/tmp/composer bun run composer-shots.ts
 ```
 
 ### Chat history
@@ -961,7 +953,7 @@ entries per line). Console output is on in development (Vite's dev server, so ev
 driver run) and with `?bevy=console` or `?bevy=debuglog`; a production build keeps the
 lines in the engine log only. `?bevy=nolog` installs no logger at all.
 
-The demo has no problems: `cargo test -p iron_document --target aarch64-apple-darwin
+The gallery has no problems: `cargo test -p iron_document --target aarch64-apple-darwin
 --test suite gallery::every_page_settles` checks every gallery page, shown and hidden.
 
 **Kernel latency** (bitter-lesson BL-11): `bun run .claude/skills/run-iron/kernel-latency.ts`
@@ -1018,7 +1010,7 @@ serving the old binary (2026-11-12: a worktree's engine ran yesterday's contexts
 
 ```bash
 bun run dev --port 5185 --strictPort --force &
-export GPU=1 URL="http://localhost:5185/Ironfell/?showcase=0&demo"
+export GPU=1 URL="http://localhost:5185/Ironfell/?demo=scene"
 ```
 
 The shell is a dock of views (`src-ui/views/`, plans/specs/panels-and-session.md):
@@ -1696,7 +1688,7 @@ cd -
 
 | command | what it does |
 |---|---|
-| `nav [url]` | open the app; default `$URL`, else `http://localhost:5173/Ironfell/?gfx=webgl2&showcase=0&demo&bevy=debuglog` (`&demo`: an unsaved demo, not the last scope; plans/specs/scopes.md D11; `showcase=0` leaves out the contexts showcase and the whole gallery, Lorenz included, so measure performance without it). With `URL` set, a script's own `nav <url>` keeps its path and query but goes to URL's host, so a worktree's Vite on 5185 runs every script |
+| `nav [url]` | open the app; default `$URL`, else `http://localhost:5173/Ironfell/?gfx=webgl2&demo=scene&bevy=debuglog` (`&demo`: an unsaved demo, not the last scope; plans/specs/scopes.md D11). With `URL` set, a script's own `nav <url>` keeps its path and query but goes to URL's host, so a worktree's Vite on 5185 runs every script |
 | `ready` | wait until the `.loading` overlay leaves the DOM and the frame loop is cycling (cadence probe frame count advancing between polls), then read the viewer panel rect. About 6 s under SwiftShader |
 | `shot <name>` | screenshot to `screenshots/<name>.png` |
 | `move x y`, `down [button]`, `up [button]`, `drag x0 y0 x1 y1 [steps]` | pointer in window pixels; `down right` … `up right` around `move`s orbits a 3D panel's camera |
@@ -2479,10 +2471,10 @@ name (`$laser.out`). Selecting one in the Entities panel shows, in the Inspector
 Over time list (accumulators, traces, queries, live; Reset starts them over with no
 undo step), Connect… (ports of entities on the same pages, outputs first), "+ Input",
 "Picture on <page>" and Delete (with its pictures and wires). The page is in the
-showcase, so run with it:
+gallery fixture, so run with it:
 
 ```sh
-cd .claude/skills/run-iron && URL='http://localhost:5173/Ironfell/?gfx=webgl2&demo&bevy=debuglog' SIZE=1680x1000@1 bun run drive.ts < entities.txt; cd -
+cd .claude/skills/run-iron && URL='http://localhost:5173/Ironfell/?gfx=webgl2&demo=gallery&bevy=debuglog' SIZE=1680x1000@1 bun run drive.ts < entities.txt; cd -
 ```
 
 Expected, minus `nav`, `ready`, `screenshot`, `clicked` and the showcase's `applied`
@@ -2663,59 +2655,16 @@ Native: `--test suite contexts::`
 a rule on the standard meter's pivot reaches both placed meters, and turning one
 moves its `in`).
 
-## The contexts showcase (2026-10-27)
+## The demo and the script fixtures (2026-12-22)
 
-History: since 2026-11-13 the showcase is the demo's gallery, Outline, Data, Circuit and
-RC charging (`plans/specs/demo.md`); Pitch and Dials are gone.
-
-The app's own URL adds three tabs after the demo scene, one transaction "open
-showcase" (`document_bridge::demo::showcase`): **Outline** (a notation whose texts
-edit on entering: a table's cell takes words on the first double-click; a column
-stack to drag, glide and Alt+arrow), **Pitch** (a notation with its own palette, keys
-and inspector sections, and a card lit by its own interaction state), **Dials**
-(controls made of inline `affords` facets; the needle shows its pivot as a dot) and **Data** (demo 4: three sliders shown
-as a table of bound readouts and as bars; dragging a bar's top sets the data, 0.40 to
-0.60, and typing 90 into its cell sets it to 0.90, the words inverting through their
-`fmt` binding while the binding stays).
-`drive.ts`'s default URL carries `showcase=0`, so every other script's ids follow the
-demo scene as before; this script navigates without it. A saved layout from before
-2026-10-27 lacks the tabs: open `?layout=default` or use the Document view's **Reset
-layout**. After a build, with Vite up:
-
-```sh
-# showcase.txt was retired 2026-11-09 (an exit demo for a finished feature; its logic has Rust tests). The walkthrough below is history.
-```
-
-Inspect `screenshots/showcase-outline.png`, `showcase-pitch.png` and
-`showcase-dials.png`. Expected, minus `nav` and `ready` lines:
-
-```
-["outline","pitch","dials"]
-tab Outline
-[["Move (V)","Rectangle (R)","Pen (P)","Text (T)"]]
-tab Pitch
-[["Move (V)","Text (T)","Table (B)"]]
-undefined
-0.45
-1
-tab Dials
-["affords.drag=\"ring\" affords.drag.by=\"inline on #…\"","affords.drives=\"transform2d.rot\" affords.drives.by=\"inline on #…\""]
-tab Data
-undefined
-["0.40","north  | {= fmt(#4e.slider.value * 100, 0)}"]
-["0.60","north  | {= fmt(#4e.slider.value * 100, 0)}"]
-"90"
-["0.90","north  | {= fmt(#4e.slider.value * 100, 0)}"]
-applied "open demo scene" (282 ops, System) -> v1
-applied "open showcase" (1314 ops, System) -> v2
-applied "set size.h" (1 ops, Human) -> v3
-applied "edit text" (1 ops, Human) -> v4
-(no page errors)
-```
-
-Outline's chrome is touch-like (no hover light, 14 px grips reaching twice as far)
-and Pitch's orange with round grips, from their contexts' view rules. A fifth tab,
-**Circuit**, holds a divider in the schematic notation (`schematic.txt`).
+`?demo` opens the demo people see, unsaved: seven pages and a tour, an ordinary
+document in `src-ui/demo/demo.json` (`plans/specs/demo.md`). `retained-demo.mjs` checks
+it. Scripts whose ids and names belong to the old scenes open a fixture instead, in the
+dev server only: `?demo=scene` (`tests/fixtures/scene.json`, `drive.ts`'s default) or
+`?demo=gallery` (`tests/fixtures/gallery.json`: the scene, the gallery, Outline, Data,
+Circuit and the lesson). They are documents, so the transaction versions in the expected
+outputs below that begin with "open demo scene" or "open showcase" now start at the
+fixture's own version, without those lines.
 
 ## Chrome as data (2026-10-27)
 
@@ -2929,8 +2878,8 @@ plans/specs/scopes.md phase 4. **The engine starts empty**: no demo is
 queued at startup, so a stored scope opens with nothing applied before it.
 On `enginePrepared` the shell gives the engine its document
 (`DocumentClient.startDocument`): the scope the URL names, or on an unsaved
-page (`&demo`, the benchmarks, the native build) the `demo` engine call, then
-`stress`/`meters` and the `showcase`. **The app's own layout** is the Main view
+page (`&demo`, the benchmarks, the native build) the demo document
+(`src-ui/demo/`), then `stress`/`meters`. **The app's own layout** is the Main view
 (`viewer`), Timeline, Model, Library and Inspector (`baseLayout` in
 `src-ui/views/workspace.ts`; since 2026-11-04 the Document view opens from the
 add-view menu, there is no Stats view, and a fresh layout's left group shows the
@@ -3027,8 +2976,8 @@ the 14,407 nodes are inside shared references), 19–20 ms and 1.1 MB per query;
 
 plans/specs/narrative-panel.md §8. A narrative is a `narrative` root of `block`
 nodes (`block` and `richtext` facets); the **Lesson** tab (Document group) is a
-`narrative` view of the demo's `lesson`, which is part of the showcase, so a
-`showcase=0` page (every other script) shows "No narrative named lesson" with a
+`narrative` view of the gallery fixture's `lesson`, so a
+`?demo=scene` page (every other script) shows "No narrative named lesson" with a
 New button instead. The panel is ProseMirror (`src-ui/narrative/`): typing is one
 `narrative_edit` transaction per 400 ms pause, Cmd+Z is the store's undo, `#`
 opens a mention menu, live values are atoms, a view block's header (or scrolling
@@ -3045,7 +2994,7 @@ tab, while scrolling and clicking view blocks still select their compositions.
 Run `bun run narrative-resize.ts` from this directory; expected: `narrative resize,
 scroll and click: passed; no page errors`.
 
-`narrative.txt` (no `showcase=0`, so ids differ from other scripts; masked
+`narrative.txt` (`?demo=gallery`, so ids differ from other scripts; masked
 below as `#ID`). Expected, minus `nav`, `ready`, `tab`, `key` and `screenshot`
 lines:
 
@@ -3244,7 +3193,7 @@ modes, from `.claude/skills/run-iron`:
 
 ```sh
 GPU=1 SIZE=1680x1000@1 bun run drive.ts < document-calls.txt
-GPU=1 SIZE=1680x1000@1 URL='http://localhost:5173/Ironfell/?gfx=webgl2&demo&contractRuntime=main' bun run drive.ts < document-calls.txt
+GPU=1 SIZE=1680x1000@1 URL='http://localhost:5173/Ironfell/?gfx=webgl2&demo=gallery&contractRuntime=main' bun run drive.ts < document-calls.txt
 ```
 
 The fixture sets the runtime in Settings, reloads, rejects unknown operations,
@@ -3496,8 +3445,8 @@ Automation prompt over the screen. Build the probe once, then from
 
 ```sh
 ../../../scripts/latency/build.sh
-URL='http://127.0.0.1:5185/Ironfell/?demo' REPEAT=2 bun run latency-measure.ts      # Chrome (own profile), worker+main × solo+panels
-BROWSER=safari URL='http://127.0.0.1:5185/Ironfell/?demo' bun run latency-measure.ts
+URL='http://127.0.0.1:5185/Ironfell/?demo=gallery' REPEAT=2 bun run latency-measure.ts      # Chrome (own profile), worker+main × solo+panels
+BROWSER=safari URL='http://127.0.0.1:5185/Ironfell/?demo=gallery' bun run latency-measure.ts
 BROWSER=native MODES=baseline,adaptive LAYOUTS=solo,panels bun run latency-measure.ts   # after native:ui + cargo build -p iron-native
 ../../../scripts/latency/summarize.py ../../../.agents/latency/measure/*.json
 ```
@@ -3608,7 +3557,7 @@ latency conclusion is claimed yet. Details: the standalone project's README.
 With a WebGL2 build and a Vite server running, from this skill directory:
 
 ```sh
-URL='http://localhost:5186/Ironfell/?gfx=webgl2&demo&showcase=0&layout=default' bun run attachments.ts
+URL='http://localhost:5186/Ironfell/?gfx=webgl2&demo=scene&layout=default' bun run attachments.ts
 ```
 
 The fixture creates two ordinary paths and two empty controls, makes a main,
@@ -3688,8 +3637,8 @@ all passed on the branch rebased onto `a3880ee`.
 With Vite serving this checkout, run from `.claude/skills/run-iron`:
 
 ```sh
-URL=http://localhost:5187/Ironfell/?gfx=webgl2\&demo bun image-usability-check.ts
-DPR=2 URL=http://localhost:5187/Ironfell/?gfx=webgl2\&demo bun image-usability-check.ts
+URL=http://localhost:5187/Ironfell/?gfx=webgl2\&demo=gallery bun image-usability-check.ts
+DPR=2 URL=http://localhost:5187/Ironfell/?gfx=webgl2\&demo=gallery bun image-usability-check.ts
 ```
 
 Expected, at each DPR: `grab pill: stable hover and menu`, `SVG: 1568×784 PNG with text`,
@@ -3768,8 +3717,8 @@ and Selection colors sits below Effects and edits only the matching paints.
 building, serve this worktree on an isolated Vite port, then run:
 
 ```sh
-URL='http://localhost:5182/Ironfell/?gfx=webgl2&demo&showcase=0&layout=default' bun run .claude/skills/run-iron/transform-controls.ts
-DPR=2 URL='http://localhost:5182/Ironfell/?gfx=webgl2&demo&showcase=0&layout=default' bun run .claude/skills/run-iron/transform-controls.ts
+URL='http://localhost:5182/Ironfell/?gfx=webgl2&demo=scene&layout=default' bun run .claude/skills/run-iron/transform-controls.ts
+DPR=2 URL='http://localhost:5182/Ironfell/?gfx=webgl2&demo=scene&layout=default' bun run .claude/skills/run-iron/transform-controls.ts
 ```
 
 Expected, for each DPR:
@@ -3873,7 +3822,7 @@ bun .claude/skills/run-iron/chat-layout.ts
 DPR=2 bun .claude/skills/run-iron/chat-layout.ts
 ```
 
-`URL` overrides the URL; keep `?gfx=webgl2&demo` with the showcase enabled so
+`URL` overrides the URL; keep `?gfx=webgl2&demo=gallery` so
 Lesson exists. Each run takes about 6–10 s. Expected per DPR:
 `PASS chat layout DPR <1|2>: drag, keyboard bounds/reset, mode switching, compact spacing, light/dark; no page errors`.
 Captures are under `.agents/chat-layout/dpr<n>/`. The fast smoke expected output

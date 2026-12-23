@@ -7,8 +7,8 @@ import { execFileSync } from 'node:child_process';
 import { PageHost } from './page-host';
 
 const base = process.env.IRON_URL ?? 'http://localhost:5197/Ironfell/';
-const app = (query: string) => new URL('?' + query + '&showcase=0', base).href;
-const library = new URL('?showcase=0', base).href;
+const app = (query: string) => new URL('?' + query, base).href;
+const library = new URL('', base).href;
 const run = Date.now().toString(36);
 const [ana, bob] = [`ana${run}`, `bob${run}`];
 const password = 'correct horse battery';

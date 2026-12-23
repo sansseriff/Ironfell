@@ -4,7 +4,7 @@
 # `#` mentions; live values follow the document; a view block shows its
 # composition; the three layout modes; a model edit is marked for review and
 # reverts; a deleted target leaves a stale mention; markdown out.
-nav http://localhost:5173/Ironfell/?gfx=webgl2&demo&bevy=debuglog
+nav http://localhost:5173/Ironfell/?gfx=webgl2&demo=gallery&bevy=debuglog
 ready
 sleep 1000
 tab Lesson

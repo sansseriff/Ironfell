@@ -1,5 +1,7 @@
 # Model signals: one reactive graph, half of it in JavaScript
 
+**Superseded by [one graph](one-graph.md)**, 23 December 2026. The tests, measurements and council notes here stand.
+
 **Status:** a proposal, third draft, after two council rounds, 23 December 2026. Nothing is built in Iron. If accepted it replaces §3
 and §7 of [incremental models](incremental-models.md); the measurements and checks there stay. Work keys `MS-0` to `MS-6`. **The Rust half is recommended. The signals API waits for two tests (§6).**
 

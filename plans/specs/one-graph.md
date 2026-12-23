@@ -186,10 +186,36 @@ The line counts are where to stop and ask: past one by 300, or at the first seco
 - **`OG-2`,** if the doublet stays above 9 ms.
 - **`OG-3`,** if after two rounds of changes agents still get signals wrong clearly more often than `run()`. Then ask the user: the engine's side stands whatever the program's side looks like.
 
-## 8. Considered
+## 8. The open question: one graph in the literal sense
+
+The user asks why JavaScript needs a signals library at all. It could be a thin wrapper: `ui.derived(f)` makes a cell in the Rust graph whose program is the function `f`, and `D()` reads a Rust cell and records the link. One graph, one
+algorithm, every signal visible to the tracer and to agents, no batch, and no library.
+
+**The functions still have to run in JavaScript, so what matters is what a crossing costs.** Measured in Chrome:
+
+| | |
+|---|---:|
+| Rust calls a JavaScript function, same thread | 7 ns |
+| JavaScript calls Rust, same thread | 2 ns |
+| A round trip between two threads, waiting on shared memory | 5,000 ns |
+
+The doublet runs 268 functions a step. On one thread their crossings cost some hundredths of a millisecond. On two they would cost about 1.3 ms and more for each read. **So the choice is not about signals. It is about the thread.**
+
+| | A. A model is a cell, on its own thread (§1–3) | B. Each function is a cell, on the engine's thread |
+|---|---|---|
+| Speed | packing and waiting, about 0.4 ms, and the programs run slower there (3.4 against 2.6) | neither |
+| A program that never ends | its worker is replaced after 250 ms, and nothing else notices | the engine stops. Someone outside must notice, start it again, and restore the document |
+| What a program can reach | its own worker | the engine's memory and the document, unless shut off |
+| Slow programs | the picture stays live around them | every one holds the frame |
+| macOS, where the engine is native and JavaScript is in the web view | the same bytes to another process | needs a JavaScript engine inside the app (the system's own, with permission to compile) |
+| Values such as a ray trace | stay in JavaScript | stay in JavaScript, with a cell in Rust that only knows they changed |
+
+A middle way: the program looks the same in both, so **the thread can be decided later or for each model** (new code on its own thread until it has proved quick, then on the engine's). That is the reason to fix the API first. The plan is A, with B
+as what `OG-6` decides. Council is asked whether that is the right way round.
+
+## 9. Considered
 
 - **Taking Leptos's graph** (MIT). It took 2.8 ms on the first test, against 2.5 for Iron today: every cell has a lock, and a formula leaves and rejoins its inputs' lists on every run. Its ownership is worth copying: a scope that frees what it made.
 - **Marking and then asking, in Rust too,** as Svelte and Leptos do. It needs no heights, and it walks everything downstream on each change, including what an equal value would have spared. Rules that write many cells, and models that answer later, need an order anyway.
-- **Every JavaScript function as a cell in the Rust graph.** One graph in the literal sense, and a crossing for each function.
 - **A JavaScript engine compiled into Iron.** 40 to 150 times slower than the browser's without its compiler.
 - **A real web page as a component.** Still worth its own design, for work that needs no picking or overrides inside.

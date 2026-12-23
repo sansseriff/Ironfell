@@ -314,6 +314,10 @@ About +1,750 lines, of which 400 are tests and 300 the report. `IM-3` is the lar
 It adds about 750 lines and must remove about 350. `IM-1` and `IM-2` do not depend on it and help every
 page by themselves. If `IM-3` as a whole passes +600, stop and ask.
 
+**Order with the document-size work.** Start `IM-1` from master once that work's first PR has merged. It adds
+`Reactive::stale_inputs`, which finds sleeping inputs through a repeat's reads by item scope. `IM-2` and `IM-3a` must keep it
+right if they change what a repeat reads or how items become cells.
+
 ## 8. Considered, and not proposed
 
 - **Asking programs to return patches,** or to keep their old objects. It is easy to get wrong, silently.

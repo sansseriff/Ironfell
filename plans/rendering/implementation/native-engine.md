@@ -163,9 +163,43 @@ Full is back in range. Solo and panels retain a roughly one-frame lead
 over the DOM but exceed the earlier upper end by 0.3–1.2 ms. A trial with
 `IRON_NATIVE_PACING_MARGIN_MS=3` yielded 35.8/38.3 ms p50 in full. Discarded
 solo (missing rest trackers) and panels (pointer interference). Kept the
-existing adaptive default. The no-regression check remains open. Next
-repeat with the pointer free and compare against a same-machine control.
-Do not retire the control until this is resolved.
+existing adaptive default.
+
+### Same-machine comparison, 22 December
+
+Apple M5, macOS 27.3, same internal 60 Hz screen at 2× with other displays
+attached. Both packaged dev-opt Metal apps ran with adaptive pacing. Used
+iron_engine at 920bc650 and the main checkout's existing engine-bevy package
+from 13:41 local time. Its build dependencies confirm Bevy. The exact source
+revision of that package is unknown. Used the d100ad80 driver and its
+adaptive environment for Bevy. The comparison covers solo and panels only.
+No builds ran concurrently.
+
+Each default run had zero interference, a 16.67 ms median capture interval
+and all eight trackers centred on the pointer at rest. Times below are
+p50 / p90 in ms. N counts usable samples per tracker after excluding turns.
+Raw files are local under `.agents/latency/measure/native-adaptive-*`.
+
+| Engine and tag | Layout | N | Square | Ring | DOM canvas |
+|---|---|---:|---:|---:|---:|
+| iron_engine td10e | Solo | 192 | 35.99 / 36.84 | 38.09 / 39.36 | 52.16 / 53.88 |
+| engine-bevy td10Bevy | Solo | 193 | 35.85 / 50.66 | 38.17 / 50.66 | 51.90 / 54.35 |
+| iron_engine td10e | Panels | 192 | 35.89 / 36.77 | 38.00 / 39.28 | 51.83 / 53.85 |
+| engine-bevy td10Bevy | Panels | 192 | 35.98 / 40.81 | 37.35 / 41.47 | 52.71 / 57.73 |
+
+The iron_engine square p90 improved by 13.82 ms in solo and 4.04 ms in
+panels. Mean lag also fell for both engine trackers in both layouts.
+Medians were mixed. The solo square was 0.14 ms slower and the panels
+ring 0.65 ms slower. The solo square rounded to 36.0 ms, at the top of
+the historical first round and 0.1 ms above the all-tracker second round.
+One pair per layout cannot resolve such small differences reliably.
+
+A second 3 ms initial margin trial (td10f) gave square / ring p50s of
+35.92 / 38.32 ms in panels and 35.65 / 37.75 ms in full. Discarded solo
+after three interference flags. There is no consistent reason to change
+the 4 ms default. The strict no-regression check remains open. Next use
+alternating runs of both packages with the pointer free to check the
+spread across launches before retiring the control.
 
 ## TD-10.3 and TD-10.4 · Gates
 

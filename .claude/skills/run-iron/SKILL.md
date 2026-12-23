@@ -277,6 +277,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | packaged iron_engine workspace self-test (23 checks, including Metal and reload) | ~15–23 s |
 | iron_engine demo test, Apple M5 dev-opt Metal + Chrome 159 fast WebGPU | ~13 s native + ~11 s web |
 | iron_engine adaptive latency sweep (solo, panels, full) | ~44 s total, unlocked display, moves the mouse |
+| ⏱ packaged dev-opt adaptive comparison, Apple M5 (iron_engine solo and panels, three margin trials, Bevy solo and panels) | ~102 s for seven sweeps plus switching builds. Reserve two minutes with the pointer free. |
 | packaged native filming self-test (14 checks, warm) | ~4 s |
 | `validate-layers.py`, six native GPU readback controls | ~25 s when drawables are available |
 | five-second Metal HUD report, including startup/menu/countdown | ~15–30 s |
@@ -2046,7 +2047,9 @@ exclude OS and webview chrome.
 
 The following **moves the mouse** and uses screen recording and Accessibility.
 Check in first. Leave the main display unlocked and hands off. Discard any
-run flagged for interference. This measures screen capture lag.
+run flagged for interference. Also check that every tracker has samples
+and a zero `rest_offset_pt` in the JSON. Use distinct `TAG` values across
+runs. This measures screen capture lag.
 
 ```sh
 scripts/latency/build.sh

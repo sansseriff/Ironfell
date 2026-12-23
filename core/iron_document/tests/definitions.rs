@@ -109,7 +109,7 @@ fn a_definition_instantiates_into_an_entity_and_a_figure() {
     assert_eq!(specs[0].kind, ValueKind::Number);
     assert_eq!(specs[1].kind, ValueKind::Quantity);
     // The template itself evaluates with the defaults.
-    let template_rect = store.tree().children(definition::template_of(store.tree(), def, "free").unwrap())[0];
+    let template_rect = store.tree().children(definition::template_of(store.tree(), def, "free", iron_document::composition::Dims::Two).unwrap())[0];
     assert_eq!(resolved(&store, template_rect, "size.h"), Value::Number(120.0));
 
     let (entity, ops) = definition::instantiate(store.tree(), def, "free", "bar", &place(scene)).unwrap();

@@ -929,7 +929,7 @@ impl Planner<'_, '_> {
             };
             let names = Names { nodes: self.nodes.clone(), places: BTreeMap::new(), doc: Some(self.scratch.tree()) };
             let mut ops = Vec::new();
-            markup::emit(el, parent, order, &mut ids, &names, &mut ops).map_err(|e| one(self, verb, e))?;
+            markup::emit(el, parent, markup::space(self.scratch.tree(), parent, &made), order, &mut ids, &names, &mut ops).map_err(|e| one(self, verb, e))?;
             if let (Some(_), None, None, Some(Op::Create { id, .. })) = (el.attr("in"), el.attr("after"), el.attr("first"), ops.first()) {
                 appended.push((verb, Top::Node(*id)));
             }
@@ -1004,7 +1004,7 @@ impl Planner<'_, '_> {
                 let order = self.keys(parent, el.attr("after"), el.attr("first").is_some_and(|f| f != "false"), 1, &planned, &[]).map_err(|e| one(self, verb, e))?.remove(0);
                 let names = self.names();
                 let mut ops = Vec::new();
-                markup::emit(el, parent, order, &mut post_ids, &names, &mut ops).map_err(|e| one(self, verb, e))?;
+                markup::emit(el, parent, markup::space(self.scratch.tree(), parent, &post), order, &mut post_ids, &names, &mut ops).map_err(|e| one(self, verb, e))?;
                 post.extend(ops.into_iter().map(|op| (op, verb)));
             }
             let (ops, op_verb): (Vec<Op>, Vec<usize>) = post.into_iter().unzip();
@@ -1058,7 +1058,7 @@ impl Planner<'_, '_> {
             let text = raw.trim().strip_prefix("{=").and_then(|r| r.strip_suffix('}')).ok_or_else(|| one(self, verb, format!("{key}=\"{raw}\": a leaf that reads a place is a binding, {{= …}}")))?.trim().to_owned();
             let names = self.names();
             let text = markup::resolve(&text, &names).map_err(|e| one(self, verb, format!("{key}=\"{raw}\": {e}")))?;
-            let (kind, field) = markup::leaf(ty, &key).map_err(|e| one(self, verb, e))?;
+            let (kind, field) = markup::leaf(ty, &key, crate::composition::space(self.scratch.tree(), Some(id))).map_err(|e| one(self, verb, e))?;
             let path = LeafPath::new(kind, &field).map_err(|e| one(self, verb, format!("{key}: {e:?}")))?;
             let expr = crate::expr::Expr::parse(&text).map_err(|e| one(self, verb, format!("{key}=\"{raw}\": {e}")))?;
             later.push((Op::Set { id, path, slot: Slot::bound(expr) }, verb));
@@ -1125,9 +1125,10 @@ impl Planner<'_, '_> {
         let mut ops = Vec::new();
         let mut added: Vec<crate::facet::Facet> = Vec::new();
         let mut seen: Vec<(crate::facet::FacetKind, String, String)> = Vec::new();
+        let dims = crate::composition::space(doc, Some(id));
         for (orig, raw) in &pairs {
-            let k = if !orig.contains('.') && markup::leaf(ty, orig).is_err() && inputs.contains(orig) { format!("args.{orig}") } else { orig.clone() };
-            let (kind, field) = markup::leaf(ty, &k).map_err(|e| fail(self, "parse", e))?;
+            let k = if !orig.contains('.') && markup::leaf(ty, orig, dims).is_err() && inputs.contains(orig) { format!("args.{orig}") } else { orig.clone() };
+            let (kind, field) = markup::leaf(ty, &k, dims).map_err(|e| fail(self, "parse", e))?;
             if let Some((.., first)) = seen.iter().find(|(sk, sf, _)| *sk == kind && *sf == field) {
                 return Err(fail(self, "parse", format!("{first} and {k} name one leaf; give it once")));
             }
@@ -1288,6 +1289,8 @@ impl Planner<'_, '_> {
                     "entity" => (None, of_id),
                     other => return Err(f(self, format!("{of_raw} is a {other}, not a placed component"))),
                 };
+                let dims = crate::composition::space(doc, use_id);
+                let notation = use_id.and_then(|u| doc.get::<crate::facet::Use>(u)?.notation.constant()?.as_str()).unwrap_or("free");
                 let mut cur_def = crate::expand::linked_definition(doc, entity).ok_or_else(|| f(self, format!("{of_raw} is not a linked instance")))?;
                 let name_of = |n: NodeId| doc.get::<crate::facet::Name>(n).and_then(|x| x.text.constant()).and_then(|v| v.as_str().map(str::to_owned));
                 let (mut steps, mut is_ent, mut target_ty) = (Vec::new(), true, TypeId::lookup("entity").expect("registered"));
@@ -1295,7 +1298,7 @@ impl Planner<'_, '_> {
                     if let Some(&e) = doc.children(cur_def).iter().find(|&&c| doc.ty_of(c).is_some_and(|t| t.name() == "entity") && name_of(c).as_deref() == Some(seg)) {
                         steps.push(e);
                         cur_def = crate::expand::linked_definition(doc, e).ok_or_else(|| f(self, format!("child part {seg:?} is not a linked instance")))?;
-                    } else if let Some(n) = crate::definition::template_of(doc, cur_def, "free").and_then(|t| doc.descendants(t).into_iter().find(|&c| !c.is_expanded() && name_of(c).as_deref() == Some(seg))) {
+                    } else if let Some(n) = crate::definition::template_of(doc, cur_def, notation, dims).and_then(|t| doc.descendants(t).into_iter().find(|&c| !c.is_expanded() && name_of(c).as_deref() == Some(seg))) {
                         steps.push(n);
                         is_ent = false;
                         target_ty = doc.ty_of(n).expect("live");
@@ -1318,7 +1321,7 @@ impl Planner<'_, '_> {
                         let spec = inputs.iter().find(|i| i.name == p).ok_or_else(|| f(self, format!("part {part:?} has no input {p:?} (inputs: {})", inputs.iter().map(|i| i.name).collect::<Vec<_>>().join(", "))))?;
                         (format!("args.{p}"), spec.kind)
                     } else {
-                        let (fk, field) = markup::leaf(target_ty, k).map_err(|e| f(self, e))?;
+                        let (fk, field) = markup::leaf(target_ty, k, dims).map_err(|e| f(self, e))?;
                         (format!("{}.{field}", fk.name()), markup::kind_of(fk, &field))
                     };
                     let Slot::Const(val) = markup::slot(kind, raw, &names).map_err(|e| f(self, format!("{k}=\"{raw}\": {e}")))? else {
@@ -1648,7 +1651,7 @@ impl Planner<'_, '_> {
         let names = self.names();
         let mut leaves = Vec::new();
         for (k, raw) in markup::leaf_attrs(el, &["ids", "id"]) {
-            let (kind, field) = markup::leaf(group, &k)?;
+            let (kind, field) = markup::leaf(group, &k, crate::composition::space(self.scratch.tree(), Some(ids[0])))?;
             leaves.push((kind, field.clone(), markup::slot(markup::kind_of(kind, &field), &raw, &names).map_err(|e| format!("{k}=\"{raw}\": {e}"))?));
         }
         drop(names);

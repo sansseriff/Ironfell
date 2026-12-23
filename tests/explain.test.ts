@@ -33,7 +33,7 @@ const doc: Dto[] = [
   { id: '#6', type: 'group', name: 'wheels scene', page: '#1', leaves: { 'repeat.each': b("get(#5, 'scene', list())", []) } },
   { id: '#6/~wheel-2', type: 'group', page: '#1', owners: wheel('wheel-2') },
   { id: '#6/~wheel-2/7', type: 'mesh', name: 'solid', page: '#1', owners: wheel('wheel-2'), leaves: {
-    'transform3d.pos': b('#6.repeat.item.p3', [1, 0, 2]), 'fill.color': b('#6.repeat.item.fill', [1, 0, 0, 1]), 'mesh.asset': c('cylinder'),
+    'transform3d.x': b('#6.repeat.item.x3', 1), 'fill.color': b('#6.repeat.item.fill', [1, 0, 0, 1]), 'mesh.asset': c('cylinder'),
   } },
   // Live, but not among the model's scene items (the model has not answered since).
   { id: '#6/~wheel-5/7', type: 'mesh', name: 'solid', page: '#1', owners: wheel('wheel-5') },
@@ -80,7 +80,7 @@ describe('iron.explain', () => {
     expect(e.item).toEqual({ id: '#6/~wheel-2', group: '#6', key: 'wheel-2', kind: 'mesh3d', drag: false, present: true });
     expect(e.node).toEqual({ type: 'mesh', name: 'solid', composition: '#1' });
     expect(e.bindings.map((x) => [x.leaf, x.formula, x.value])).toEqual([
-      ['transform3d.pos', '#6.repeat.item.p3', '[1, 0, 2]'], ['fill.color', '#6.repeat.item.fill', '"#ff0000"'],
+      ['transform3d.x', '#6.repeat.item.x3', '1'], ['fill.color', '#6.repeat.item.fill', '"#ff0000"'],
     ]);
     expect(e.model?.keyLines).toEqual([{ line: 3, text: 'out.push(ui.cylinder({ key: `wheel-${i}`, pos: [i, 0, 2] }));' }]);
     expect(e.model?.dataKeys).toEqual(['scene', 'total']);

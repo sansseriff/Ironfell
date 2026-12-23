@@ -109,7 +109,9 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `bun .claude/skills/run-iron/retained-large.mjs` (set BASE and DPR=1 or 2) | ~20 s. Expect iron_engine PASS retained-large: a 3,000-shape page pans, zooms and drags without revisiting itself, with few passes and textures per frame, matches a full redraw pixel for pixel, and edits a flat page beside an image. |
 | `bun .claude/skills/run-iron/retained-light.mjs` (set BASE and DPR=1 or 2) | ~3 s per density on M5, iron_engine Chrome 159 WebGPU. Expect white 253, unlit [252,128,64], one row and 160 B per edit, and PASS after four comparisons with fresh panels. |
 | `cargo test -p iron-render-bench --target aarch64-apple-darwin forward -- --ignored --nocapture` | ~1 s warm, ~2 min cold on M5. Six iron_engine Metal tests including matte white at 250/255 linear and unchanged colour after translation. |
-| `bun .claude/skills/run-iron/retained-3d.mjs` (set BASE and DPR=1 or 2) | ~35 s. Expect PASS editing in 3D: the handles move, turn and scale, with undo and Esc; a frame on a 2D page is gone into, turned, zoomed and left; a 2D page stands in a 3D one, is drawn in panels, frames and agent pictures, and is edited there. |
+| `bun .claude/skills/run-iron/retained-placement.mjs` (set BASE and DPR=1 or 2) | ~5 s at each density. Expect PASS placement. Both panels change and match a newly built scene after each edit. Set WRITE_FIXTURE=1 only to regenerate parts3d.json through the SDK. |
+| ⏱ `bun .claude/skills/run-iron/placement-input.mjs <vectors-dir> <candidate-dir>` | ~3 minutes plus any wait for other builds and tests on Apple M5, iron_engine WebGPU, Chrome 159. For each revision run `bun run wasm` and `bunx vite build --outDir <dir>` (~17 s to bundle). After warmup run 12 alternating pairs per drag. Discard whole pairs on overlapping builds, native app or test Chrome. Exit 2 if any baseline sample lies outside ±6% of its median. Exit 1 if median paired graph ms/draw grows by over 5% on either drag. |
+| `bun .claude/skills/run-iron/retained-3d.mjs` (set BASE and DPR=1 or 2) | ~27 s. Expect PASS editing in 3D: the handles move, turn and scale, with undo and Esc; a frame on a 2D page is gone into, turned, zoomed and left; a 2D page stands in a 3D one, is drawn in panels, frames and agent pictures, and is edited there. |
 | `bun .claude/skills/run-iron/retained-edges.mjs` (set BASE and DPR=1 or 2) | ~8 s. Expect PASS edges: over 20 shades along 2D and 3D edges at rest and in agent pictures, the same for a small shape in motion, few for a large one, and no frames at rest. `cargo test -p iron_engine --target aarch64-apple-darwin --test edges` measures them against Vello on the GPU. |
 | `bun .claude/skills/run-iron/retained-boxes.mjs` (set BASE and DPR=1 or 2) | ~25 s. Expect PASS boxes: moves, blurs, clips, text, pans and embedded 3D views are drawn as boxes and match a full redraw to one sample, and still shapes are refined beside a moving one. |
 | `bun .claude/skills/run-iron/retained-planes.mjs` (set BASE and DPR=1 or 2) | ~15 s. Expect PASS planes: an image imported into a 3D page, in agent pictures and a 2D frame, cropped and shared without new uploads, see-through planes blended by depth, undone and reloaded. |
@@ -1034,7 +1036,7 @@ layout** lays it out again (see "Layouts per scope" below).
 
 `smoke.txt` is the default gate: engine startup, a real pointer drag, propagation
 to the bound shadow, undo/redo through the keyboard, atomic rejection of an invalid
-edit, canonical save/reload, one screenshot and no page errors. Its six `assert`
+edit, canonical save/reload including numeric torus placement, one screenshot and no page errors. Its six `assert`
 commands must print `assertion passed`; a false assertion exits nonzero. Observable
 results are polled with a five-second timeout instead of fixed post-command sleeps.
 
@@ -1163,7 +1165,7 @@ DEBUG src/document_bridge/render.rs:599 redraw (document): 2 of 16 nodes changed
 "<rect id=\"#1K\" name=\"bar\" x=\"780\" y=\"370\" y.bind=\"640 - #1J.port.signal * 300\" rot=\"0\" sx=\"1\" sy=\"1\" w=\"60\" h=\"270\" h.bind=\"#1J.port.signal * 300\" color=\"#3380e6ff\" fill.opacity=\"1\">"
 "<rect id=\"#1K\" name=\"bar\" x=\"730\" y=\"400\""
 "value=\"0.8\" color=\"#2a78d6ff\" color.bind=\"@accent\" track_color=\"#d5d2ccff\" track_color.bind=\"@slider-track\" thumb_color=\"#ffffffff\" thumb_color.bind=\"@slider-thumb\"/>"
-"<mesh id=\"#Q\" name=\"torus\" pos=\"0,1.5,0\" rot=\"0,4.88692,0\" scale=\"1,1,1\" asset=\"torus\" geometry=\"NaN\" image=\"none\" image_width=\"0\" image_height=\"0\" crop_left=\"0\" crop_top=\"0\" crop_right=\"1\" crop_bottom=\"1\" look=\"matte\" roughness=\"NaN\" metallic=\"NaN\"> <driven-by ref=\"#S\" rel=\"animates\" prop=\"transform3d.rot\"/>"
+"<mesh id=\"#Q\" name=\"torus\" x=\"0\" y=\"1.5\" z=\"0\" rx=\"0\" ry=\"4.88692\" rz=\"0\" sx=\"1\" sy=\"1\" sz=\"1\" asset=\"torus\" geometry=\"NaN\" image=\"none\" image_width=\"0\" image_height=\"0\" crop_left=\"0\" crop_top=\"0\" crop_right=\"1\" crop_bottom=\"1\" look=\"matte\" roughness=\"NaN\" metallic=\"NaN\"> <driven-by ref=\"#S\" rel=\"animates\" prop=\"transform3d.ry\"/>"
 {"ok":true,"version":9,"aliases":{"$n":"#5i"},"summary":"<applied version=\"9\">\n  <created alias=\"$n\" id=\"#5i\"/>\n</applied>"}
 "<edit-failed applied=\"none\" version=\"9\">\n  <error op=\"0\" verb=\"set #zz\" kind=\"unknown_node\">no node #zz</error>\n  <error op=\"1\" verb=\"set #N\" kind=\"cycle\">binding #N.radius.rx would depend on itself</error>\n</edit-failed>"
 "<rect id=\"#5i\" name=\"from-model\" x=\"300\" y=\"120\" rot=\"0\" sx=\"1\" sy=\"1\" w=\"80\" w.bind=\"#O.slider.value * 100\" h=\"40\" color=\"#22aa55ff\" fill.opacity=\"1\"/>"

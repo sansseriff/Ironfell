@@ -2,6 +2,7 @@
 
 22 December 2026 · `TD-1`…`TD-12`, for iron_engine on WebGPU. **The user approved
 `TD-6a`, `TD-1` and `TD-2` on 23 December. `TD-6a` is built and reviewed on `t3/engine-3d-build`.
+`TD-1` is built on `t3/engine-3d-placement` and awaits review.
 `TD-10` is under way in its own thread. The other steps wait for the user.** Read [3D components](../../specs/component-3d.md) for
 what is being built and the [source study](../research/engine-3d.md) for why. Written so
 another agent can build it without the conversation behind it.
@@ -64,6 +65,56 @@ the two failures now passing; an override of one axis; save, load, detach, make 
 instead of three vectors. The graph time of the heatsink and beam drags in
 `fourier-input.mjs`'s style must not grow by more than 5%; if it does, let the repeat
 template bind a triple in one step before going on.
+
+**TD-1 measurements · 23 December 2026.** iron_engine fast Wasm, WebGPU,
+headless Chrome 159.0.8154.113 on Apple M5, macOS 27.3. The
+[drag check](../../../.claude/skills/run-iron/placement-input.mjs) compares
+schema 28 with 29 at 1680 × 1000, 2×. Each drag has 48 pointer samples spaced
+32 ms apart. After warmup, alternate which build goes first. Times are median
+graph milliseconds per panel draw.
+
+| First six pairs per drag | Heatsink | Beam |
+|---|---:|---:|
+| Nine independent axes | 6.6492 → 6.6619 (+0.19%) | 10.5482 → 11.9916 (+13.68%) |
+| Group direct axes from each repeated item | 6.5610 → 6.4195 (−2.16%) | 10.6823 → 10.3197 (−3.39%) |
+
+The heatsink made 48–49 draws, 308 asks and 880–900 object rows per drag.
+The beam made 44–45 draws, 264 asks and 7,788 rows. The first beam result
+exceeded the 5% limit. When a repeated item publishes, the graph now evaluates
+its direct numeric pose fields together, preserving each axis's readers and
+change reports. Formulas and traced evaluations use the usual queue.
+
+A six-pair run of the finished build was inconclusive. The unchanged beam
+baseline ranged from 9.16 to 14.57 ms/draw (median 10.1886 vs 12.6502, +24.16%).
+The heatsink measured 7.8973 vs 7.7908 (−1.35%). Another build and native tests
+were active during follow-up. Stopped that run and excluded both runs.
+
+**Finished build, guarded run.** Set the criteria before running. Require 12
+clean pairs per drag and every vector sample within ±6% of its median. Discard
+a whole pair if a compiler, Cargo, the native app or another test Chrome overlaps.
+One beam pair overlapped Cargo and rustc and was repeated. The run took 4 min 41 s
+including the wait. Both passed the +5% gate. The gate uses the median of the
+12 candidate/baseline ratios, calculated before aggregating the two columns.
+
+| Drag | Vector median | Numeric median | Median paired change | Max baseline deviation | Draws / asks / object rows / instances per drag |
+|---|---:|---:|---:|---:|---|
+| Heatsink | 6.3802 | 6.3416 | −0.63% | 3.54% | 48–49 / 308 / 880–900 / 960–1,000 |
+| Beam | 10.2859 | 10.3426 | −0.25% | 4.58% | 44–45 / 264 / 7,788 / 8,319–8,496 |
+
+**Correctness.** All seven [component tests](../../../core/iron_document/tests/component3d.rs)
+passed, including rejection of schema 28 and dragging an input through a rotated
+parent. The [placement check](../../../.claude/skills/run-iron/retained-placement.mjs)
+opens two panels on the [fixture](../../../tests/fixtures/parts3d.json). Panels
+belong to the workspace. At 1× and 2× both panels changed and matched fresh scenes
+pixel for pixel after each edit. Each edit still processed 2,564 object rows and
+drew 5,128 instances. Moving a rack, recolouring one part, changing one named
+kernel shape and turning the rack wrote 40,960, 320, 3,168 and 40,960 bytes
+respectively. TD-2 must share rows across cameras and narrow those updates.
+The fast smoke, editor interactions, 3D editing, planes, lighting, edges, boxes
+and demos passed. The Bun suite still fails the same 17 preview tests as the
+baseline (357 passed, 9 skipped). Net +273 against +700.
+The native host still depends on the frozen Bevy engine and cannot build with
+schema 29. Merge TD-1 only after the native removal stack.
 
 ## TD-2 · A scene that keeps its parts
 

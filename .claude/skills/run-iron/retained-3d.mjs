@@ -31,8 +31,11 @@ try {
   /** One of a node's attributes, as numbers. */
   const read = async (node, key, or) => {
     const tag = (await view()).match(new RegExp(`<\\w+ id="${node}"[^>]*>`))[0];
-    const at = tag.match(new RegExp(` ${key}="([^"]*)"`));
-    return at ? at[1].split(",").map(Number) : or;
+    if (!["", "r", "s"].includes(key)) {
+      const at = tag.match(new RegExp(` ${key}="([^"]*)"`));
+      return at ? [Number(at[1])] : or;
+    }
+    return ["x", "y", "z"].map((axis, i) => Number(tag.match(new RegExp(` ${key}${axis}="([^"]*)"`))?.[1] ?? or?.[i] ?? (key === "s" ? 1 : 0)));
   };
   const selection = () => page.evaluate(() => window.__iron.selection());
   const box = (panel) => page.evaluate((panel) => {
@@ -89,37 +92,37 @@ try {
   // The page is framed round the cube, seen from above: up is up.
   const up = 112 * Math.cos(0.5743);
   await drag([mid[0], mid[1] - up], [mid[0], mid[1] - up - 60]);
-  let pos = await read(cube, "pos");
+  let pos = await read(cube, "");
   assert(pos[0] === 0 && pos[2] === 0 && pos[1] > 0.1, "the Y arrow moves along y: " + pos);
   await undo();
-  assert.deepEqual(await read(cube, "pos", [0, 0, 0]), [0, 0, 0]);
+  assert.deepEqual(await read(cube, "", [0, 0, 0]), [0, 0, 0]);
   await drag([mid[0], mid[1] - up], [mid[0], mid[1] - up - 60], { release: false });
   await page.keyboard.press("Escape");
   await page.mouse.up();
   await settle();
-  assert.deepEqual(await read(cube, "pos", [0, 0, 0]), [0, 0, 0], "Esc gives a move up");
+  assert.deepEqual(await read(cube, "", [0, 0, 0]), [0, 0, 0], "Esc gives a move up");
   console.log("ok select, move by an arrow, undo, Esc");
 
   // The outer ring turns about the line of sight, a quarter here.
   const r = 90 / Math.SQRT2;
   await drag([mid[0] + r, mid[1] - r], [mid[0] - r, mid[1] - r], { steps: 12, keys: ["Shift"] });
-  const turned = await read(cube, "rot");
+  const turned = await read(cube, "r");
   assert(turned.some((n) => Math.abs(n) > 0.5), "turned: " + turned);
-  assert.deepEqual(await read(cube, "pos", [0, 0, 0]), [0, 0, 0]);
+  assert.deepEqual(await read(cube, "", [0, 0, 0]), [0, 0, 0]);
   await undo();
   // The red block, along the cube's own x.
   await drag([mid[0] + 52, mid[1]], [mid[0] + 104, mid[1]]);
-  const grown = await read(cube, "scale");
+  const grown = await read(cube, "s");
   near(grown[0], 2, 0.1, "grown along x");
   assert(grown[1] === 1 && grown[2] === 1);
   await undo();
   // By its body: under the pointer, across the view.
   await drag([mid[0] - 120, mid[1] - 40], [mid[0] - 60, mid[1] - 40]);
-  pos = await read(cube, "pos");
+  pos = await read(cube, "");
   assert(pos[0] > 0.1 && Math.abs(pos[1]) < 1e-9 && Math.abs(pos[2]) < 1e-9, "carried: " + pos);
   await undo();
   await drag([mid[0] - 120, mid[1] - 40], [mid[0] - 119, mid[1] - 40]);
-  assert.deepEqual(await read(cube, "pos", [0, 0, 0]), [0, 0, 0], "a click moves nothing");
+  assert.deepEqual(await read(cube, "", [0, 0, 0]), [0, 0, 0], "a click moves nothing");
   console.log("ok turn, scale, carry");
 
   // Beside everything: a drag turns the view, a click lets go.
@@ -170,7 +173,7 @@ try {
   // A 2D page standing in the room.
   await edit(`<composition id="$k" name="card" dims="2d"><rect name="paper" x="0" y="0" w="300" h="200" color="#ffffff"/><rect name="dot" x="40" y="40" w="60" h="60" color="#ff0000"/><rect name="leaf" x="200" y="100" w="60" h="60" color="#00cc00"/></composition>`);
   const [card, dot, leaf] = [await id("composition", "card"), await id("rect", "dot"), await id("rect", "leaf")];
-  await edit(`<embed in="${room}" name="board" source="${card}" pos="-1.5,1,1.2"/>`);
+  await edit(`<embed in="${room}" name="board" source="${card}" x="-1.5" y="1" z="1.2"/>`);
   const board = await id("embed", "board");
   await settle(500);
   await shot("plane");
@@ -232,7 +235,7 @@ try {
   await click(green.at);
   assert.deepEqual(await selection(), [board]);
   await drag(green.at, [green.at[0] + 40, green.at[1]]);
-  const moved = await read(board, "pos");
+  const moved = await read(board, "");
   assert(moved[0] > -1.45 && Math.abs(moved[1] - 1) < 1e-6, "the plane is carried: " + moved);
   await undo();
   console.log("ok a plane is gone into, edited, left and carried");

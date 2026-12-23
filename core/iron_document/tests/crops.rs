@@ -71,13 +71,13 @@ fn photos() -> Photos {
     let mut store = Store::new();
     let names = apply(&mut store, &format!(r#"
         <model name="model"/>
-        <composition id="$c" name="world" dims="2d"/>
+        <composition id="$c" name="world" dims="3d"/>
         <library name="library"><definition id="$d" name="photo">
           <port_spec id="$left" name="left" kind="value" dir="in" signal="0" datatype="number"/>
-          <template notation="free"><mesh id="$m" name="image" mesh.asset="image" mesh.image="{HASH}" mesh.image_width="40" mesh.image_height="20"/></template>
+          <template dims="3d" notation="free"><mesh id="$m" name="image" mesh.asset="image" mesh.image="{HASH}" mesh.image_width="40" mesh.image_height="20"/></template>
         </definition></library>"#));
     let (def, comp, mesh, port) = (names["$d"], names["$c"], names["$m"], names["$left"]);
-    apply(&mut store, &format!(r#"<place def="{def}" in="{comp}" x="0" y="0"/><place def="{def}" in="{comp}" x="5" y="0"/>"#));
+    apply(&mut store, &format!(r#"<place def="{def}" in="{comp}" position="0 0 0"/><place def="{def}" in="{comp}" position="5 0 0"/>"#));
     let doc = store.tree();
     let uses = doc.children(comp).iter().copied().filter(|&id| !id.is_expanded() && doc.live(id).is_some_and(|n| n.ty.name() == "use")).collect();
     Photos { store, def, mesh, port, uses }
@@ -175,12 +175,12 @@ fn a_nested_instance_crop_is_one_outer_override_and_validates_after_expansion() 
     let comp = p.store.tree().live(p.uses[0]).unwrap().parent.unwrap();
     let names = apply(&mut p.store, &format!(r#"<definition in="{library}" id="$frame" name="frame">
           <entity id="$ie" name="inner" instance.def="{}" instance.mode="linked" args.left="0"/>
-          <template notation="free"><use id="$iu" name="iu" notation="free"/></template>
+          <template dims="3d" notation="free"><use id="$iu" name="iu" notation="free"/></template>
         </definition>"#, p.def));
     let (frame, ie, iu) = (names["$frame"], names["$ie"], names["$iu"]);
     let rel = p.store.authored().next_relation_id();
     p.store.apply(tx("figure", vec![Op::Link { rel: Relation { id: rel, from: iu, to: ie, rel: RelKind::Figures, data: BTreeMap::new() } }])).unwrap();
-    apply(&mut p.store, &format!(r#"<place def="{frame}" in="{comp}" x="0" y="9"/>"#));
+    apply(&mut p.store, &format!(r#"<place def="{frame}" in="{comp}" position="0 9 0"/>"#));
     let doc = p.store.tree();
     let outer = *doc.children(comp).iter().filter(|&&id| !id.is_expanded() && doc.live(id).is_some_and(|n| n.ty.name() == "use")).last().unwrap();
     let nested = NodeId::from_path(&[outer, iu, p.mesh]).unwrap();

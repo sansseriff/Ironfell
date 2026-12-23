@@ -436,7 +436,9 @@ fn want_use(doc: Tree<'_>, u: NodeId, sized: bool, entity: Option<NodeId>, def: 
     if !out.enter(u) {
         return;
     }
-    let Some(template) = definition::template_of(doc, def, notation) else { return };
+    use crate::composition::Dims;
+    let three = out.nodes.iter().find(|w| w.id == u).map_or_else(|| doc.has(u, FacetKind::Transform3d), |w| w.facets.iter().any(|f| f.kind() == FacetKind::Transform3d));
+    let Some(template) = definition::template_of(doc, def, notation, if three { Dims::Three } else { Dims::Two }) else { return };
     let inside: BTreeSet<NodeId> = doc.descendants(template).into_iter().filter(|d| !d.is_expanded()).collect();
     let follow = |leaf: Leaf| -> Leaf {
         if leaf.node == template {

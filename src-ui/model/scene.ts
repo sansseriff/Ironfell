@@ -116,7 +116,7 @@ export interface SceneRecord {
   fill: string; stroke: string; sw: number; dash: string; op: number;
   text: string; tx: number; ty: number; size: number; weight: number; family: string; tcolor: string;
   /** 3D: position, rotation (radians), scale, colour, primitive; null geometry means no custom buffers. */
-  p3?: [number, number, number]; r3?: [number, number, number]; s3?: [number, number, number]; shape?: string; look?: 'matte' | 'glass' | 'unlit'; geometry?: Geometry | { surface: Geometry | null; clip: Clip } | null;
+  x3?: number; y3?: number; z3?: number; rx3?: number; ry3?: number; rz3?: number; sx3?: number; sy3?: number; sz3?: number; shape?: string; look?: 'matte' | 'glass' | 'unlit'; geometry?: Geometry | { surface: Geometry | null; clip: Clip } | null;
   /** 3D: roughness and metallic, 0..1; null keeps the look's own. */
   rough?: number | null; metal?: number | null;
   drag?: Record<string, unknown>;
@@ -529,8 +529,10 @@ export function normaliseScene(scene: unknown, inputs: string[], actions?: Recor
             rec.geometry = { surface: rec.geometry, clip };
           }
           rec.shape = m.shape === 'box' || m.shape === 'plane' ? 'cube' : m.shape;
-          rec.p3 = v3(m.pos, 0); rec.r3 = v3(m.rot, 0); rec.s3 = v3(m.scale, 1);
-          if (m.shape === 'plane') rec.s3 = [rec.s3[0], Math.min(rec.s3[1], 0.001), rec.s3[2]];
+          [rec.x3, rec.y3, rec.z3] = v3(m.pos, 0);
+          [rec.rx3, rec.ry3, rec.rz3] = v3(m.rot, 0);
+          [rec.sx3, rec.sy3, rec.sz3] = v3(m.scale, 1);
+          if (m.shape === 'plane') rec.sy3 = Math.min(rec.sy3, 0.001);
           // The 3D template draws no separate opacity: it goes in the colour's alpha.
           rec.fill = fade(colour(m.color, '#b0b0b0ff'), n((m as { opacity?: number }).opacity, 1));
           if (m.glass && m.unlit) throw new Error(`${where}: choose glass or unlit`);
@@ -543,7 +545,7 @@ export function normaliseScene(scene: unknown, inputs: string[], actions?: Recor
             return v;
           };
           rec.rough = unit('roughness'); rec.metal = unit('metallic');
-          rec.x = rec.p3[0]; rec.y = rec.p3[1];
+          rec.x = rec.x3; rec.y = rec.y3;
           break;
         }
         default:

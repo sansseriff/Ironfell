@@ -182,7 +182,7 @@ peek applied "link"
 # The model view lists the entity with both figures.
 eval (async () => { const v = await __iron.view({fidelity:'full', relation:'model'}); return v.match(/<entity[^>]*name="box"[\s\S]*?<\/entity>/)?.[0]; })()
 # The composition view names the entity with of=.
-eval (async () => { const v = await __iron.view({fidelity:'full', relation:{composition:'#P'}}); return v.match(/<mesh[^>]*>/)?.[0].replace(/ pos=.* asset/, ' … asset'); })()
+eval (async () => { const v = await __iron.view({fidelity:'full', relation:{composition:'#P'}}); return v.match(/<mesh[^>]*>/)?.[0].replace(/ x=.* asset/, ' … asset'); })()
 # Hovering either picture highlights both: the box outline in the scene and
 # the torus's box in the assembly panel.
 pclick viewer 300 720

@@ -23,10 +23,28 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 
 /// Whether a composition is drawn as 2D vector content or as a 3D scene.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Dims {
     Two,
     Three,
+}
+
+impl Dims {
+    pub(crate) fn name(self) -> &'static str {
+        match self { Self::Two => "2d", Self::Three => "3d" }
+    }
+    pub(crate) fn transform(self) -> crate::FacetKind {
+        match self { Self::Two => crate::FacetKind::Transform2d, Self::Three => crate::FacetKind::Transform3d }
+    }
+}
+
+/// Pictures are validated against this space before expansion.
+pub(crate) fn space(doc: Tree<'_>, mut at: Option<NodeId>) -> Dims {
+    while let Some(id) = at {
+        if let Some(d) = dims(doc, id) { return d; }
+        at = doc.live(id).and_then(|n| n.parent);
+    }
+    Dims::Two
 }
 
 /// The composition `id` is drawn in: itself or its nearest composition
@@ -51,8 +69,9 @@ pub fn compositions(doc: Tree<'_>) -> Vec<NodeId> {
 }
 
 pub fn dims(doc: Tree<'_>, composition: NodeId) -> Option<Dims> {
-    let c = doc.get::<Composition>(composition)?;
-    Some(match c.dims.constant().and_then(|v| v.as_str()) {
+    let d = doc.get::<Composition>(composition).map(|c| &c.dims)
+        .or_else(|| doc.get::<crate::facet::Template>(composition).map(|t| &t.dims))?;
+    Some(match d.constant().and_then(|v| v.as_str()) {
         Some("3d") => Dims::Three,
         _ => Dims::Two,
     })
@@ -841,7 +860,10 @@ pub fn embedded_in(doc: Tree<'_>, pages: &[NodeId]) -> std::collections::HashSet
 /// show the one the embed is in. A named camera must be a camera of the
 /// embedded composition.
 pub fn validate_embed(doc: Tree<'_>, embed: NodeId) -> Result<(), String> {
-    let home = composition_of(doc, embed).ok_or_else(|| format!("embed {embed} is not inside a composition"))?;
+    let home = composition_of(doc, embed);
+    if home.is_none() && !crate::expand::in_library(doc, embed) {
+        return Err(format!("embed {embed} is not inside a composition"));
+    }
     let of = match doc.get::<crate::facet::Embed>(embed).and_then(|e| e.source.constant()) {
         Some(crate::value::Value::Ref(c)) => *c,
         _ => return Err(format!("embed {embed}: embed.source must name a composition")),
@@ -850,7 +872,7 @@ pub fn validate_embed(doc: Tree<'_>, embed: NodeId) -> Result<(), String> {
         return Err(format!("embed {embed}: {of} is not a live composition"));
     }
     // Walk what `of` shows, transitively; reaching `home` is a loop.
-    if reaches_composition(doc, of, home) {
+    if let Some(home) = home && reaches_composition(doc, of, home) {
         return Err(format!("embed {embed}: {of} already shows {home}, directly or through its embeds; embedding it in {home} would loop"));
     }
     if let Some(cam) = doc.get::<crate::facet::EmbedCamera>(embed).and_then(|e| e.camera.constant()) {

@@ -1,4 +1,4 @@
-{"schema": 28, "next_ids": {"0": 1330}, "next_rels": {"0": 114}, "version": 2,
+{"schema": 29, "next_ids": {"0": 1330}, "next_rels": {"0": 114}, "version": 2,
  "nodes": {
   "#1": {"order":"a0","parent":null,"ty":"composition"},
   "#M": {"order":"a1","parent":"#1","ty":"rect"},
@@ -2854,12 +2854,12 @@
    "#LR": {"rot":0.0,"sx":1.0,"sy":1.0,"x":272.0,"y":152.0}
   },
   "transform3d": {
-   "#Q": {"pos":[0.0,1.5,0.0],"rot":[0.0,0.0,0.0],"scale":[1.0,1.0,1.0]},
-   "#u": {"pos":[1.3,2.6,-0.6],"rot":[0.0,-0.5,0.0],"scale":[1.0,1.0,1.0]},
-   "#4A": {"pos":[0.0,1.2,0.0],"rot":[0.0,0.0,-1.5707963267948966],"scale":[1.2,3.0,1.2]},
-   "#4B": {"pos":{"bind":"[1, 0, 0] * (1.3 - #4G.slider.value * 2.2) + [0, 1.2, 0]"},"rot":[0.0,0.0,-1.5707963267948966],"scale":[1.16,0.12,1.16]},
-   "#4C": {"pos":{"bind":"#4B.transform3d.pos + [0.9, 0, 0]"},"rot":[0.0,0.0,0.0],"scale":[1.7,0.12,0.12]},
-   "#4D": {"pos":[0.75,3.59,3.7],"rot":[-0.574,0.0,0.0],"scale":[1.0,1.0,1.0]}
+   "#Q": {"x":0.0,"y":1.5,"z":0.0,"rx":0.0,"ry":0.0,"rz":0.0,"sx":1.0,"sy":1.0,"sz":1.0},
+   "#u": {"x":1.3,"y":2.6,"z":-0.6,"rx":0.0,"ry":-0.5,"rz":0.0,"sx":1.0,"sy":1.0,"sz":1.0},
+   "#4A": {"x":0.0,"y":1.2,"z":0.0,"rx":0.0,"ry":0.0,"rz":-1.5707963267948966,"sx":1.2,"sy":3.0,"sz":1.2},
+   "#4B": {"x":{"bind":"1.3 - #4G.slider.value * 2.2"},"y":1.2,"z":0.0,"rx":0.0,"ry":0.0,"rz":-1.5707963267948966,"sx":1.16,"sy":0.12,"sz":1.16},
+   "#4C": {"x":{"bind":"#4B.transform3d.x + 0.9"},"y":{"bind":"#4B.transform3d.y"},"z":{"bind":"#4B.transform3d.z"},"rx":0.0,"ry":0.0,"rz":0.0,"sx":1.7,"sy":0.12,"sz":0.12},
+   "#4D": {"x":0.75,"y":3.59,"z":3.7,"rx":-0.574,"ry":0.0,"rz":0.0,"sx":1.0,"sy":1.0,"sz":1.0}
   },
   "size": {
    "#M": {"h":80.0,"w":80.0},
@@ -4676,13 +4676,13 @@
    "#CE": {"start":0.0}
   },
   "clip": {
-   "#S": {"prop":"transform3d.rot"},
+   "#S": {"prop":"transform3d.ry"},
    "#T": {"prop":"transform2d.x"},
    "#CE": {"prop":"slider.value"}
   },
   "key": {
-   "#5L": {"easing":{"enum":"ease_in_out"},"span":{"num":"NaN"},"t":0.0,"value":[0.0,0.0,0.0]},
-   "#5M": {"easing":{"enum":"linear"},"span":{"num":"NaN"},"t":3.0,"value":[0.0,6.283185307179586,0.0]},
+   "#5L": {"easing":{"enum":"ease_in_out"},"span":{"num":"NaN"},"t":0.0,"value":0.0},
+   "#5M": {"easing":{"enum":"linear"},"span":{"num":"NaN"},"t":3.0,"value":6.283185307179586},
    "#5N": {"easing":{"enum":"linear"},"span":{"num":"NaN"},"t":0.0,"value":500.0},
    "#5O": {"easing":{"enum":"linear"},"span":{"num":"NaN"},"t":2.0,"value":700.0},
    "#CF": {"easing":{"enum":"linear"},"span":{"num":"NaN"},"t":0.0,"value":0.0},
@@ -4836,29 +4836,29 @@
    "#K7": {"notation":"schematic"}
   },
   "template": {
-   "#y": {"notation":"free"},
-   "#1m": {"notation":"cartoon"},
-   "#1n": {"notation":"schematic"},
-   "#1t": {"notation":"cartoon"},
-   "#1u": {"notation":"schematic"},
-   "#1x": {"notation":"cartoon"},
-   "#1y": {"notation":"schematic"},
-   "#38": {"notation":"cartoon"},
-   "#3J": {"notation":"cartoon"},
-   "#3P": {"notation":"cartoon"},
-   "#4g": {"notation":"cartoon"},
-   "#4p": {"notation":"cartoon"},
-   "#4z": {"notation":"cartoon"},
-   "#8R": {"notation":"free"},
-   "#Gi": {"notation":"free"},
-   "#Gx": {"notation":"free"},
-   "#HE": {"notation":"free"},
-   "#HW": {"notation":"free"},
-   "#Hm": {"notation":"schematic"},
-   "#I2": {"notation":"schematic"},
-   "#IM": {"notation":"schematic"},
-   "#IV": {"notation":"schematic"},
-   "#Jq": {"notation":"schematic"}
+   "#y": {"notation":"free","dims":{"enum":"2d"}},
+   "#1m": {"notation":"cartoon","dims":{"enum":"2d"}},
+   "#1n": {"notation":"schematic","dims":{"enum":"2d"}},
+   "#1t": {"notation":"cartoon","dims":{"enum":"2d"}},
+   "#1u": {"notation":"schematic","dims":{"enum":"2d"}},
+   "#1x": {"notation":"cartoon","dims":{"enum":"2d"}},
+   "#1y": {"notation":"schematic","dims":{"enum":"2d"}},
+   "#38": {"notation":"cartoon","dims":{"enum":"2d"}},
+   "#3J": {"notation":"cartoon","dims":{"enum":"2d"}},
+   "#3P": {"notation":"cartoon","dims":{"enum":"2d"}},
+   "#4g": {"notation":"cartoon","dims":{"enum":"2d"}},
+   "#4p": {"notation":"cartoon","dims":{"enum":"2d"}},
+   "#4z": {"notation":"cartoon","dims":{"enum":"2d"}},
+   "#8R": {"notation":"free","dims":{"enum":"2d"}},
+   "#Gi": {"notation":"free","dims":{"enum":"2d"}},
+   "#Gx": {"notation":"free","dims":{"enum":"2d"}},
+   "#HE": {"notation":"free","dims":{"enum":"2d"}},
+   "#HW": {"notation":"free","dims":{"enum":"2d"}},
+   "#Hm": {"notation":"schematic","dims":{"enum":"2d"}},
+   "#I2": {"notation":"schematic","dims":{"enum":"2d"}},
+   "#IM": {"notation":"schematic","dims":{"enum":"2d"}},
+   "#IV": {"notation":"schematic","dims":{"enum":"2d"}},
+   "#Jq": {"notation":"schematic","dims":{"enum":"2d"}}
   },
   "import": {
    "#6y": {"source":"std:plot","version":"1"},
@@ -4931,7 +4931,7 @@
    "#4x": {"across":0.0,"connector":"","datatype":"","dir":{"enum":"in"},"gender":{"enum":"any"},"group":"","kind":"optical_power","show":{"enum":"auto"},"signal":{"q":[0.0,"W"]},"through":0.0},
    "#4y": {"across":0.0,"connector":"","datatype":"","dir":{"enum":"in"},"gender":{"enum":"any"},"group":"","kind":"value","show":{"enum":"auto"},"signal":{"q":[0.02,"W"]},"through":0.0},
    "#6z": {"across":0.0,"connector":"","datatype":"series","dir":{"enum":"in"},"gender":{"enum":"any"},"group":"Data","kind":"value","show":{"enum":"pin"},"signal":{"ser":[[0.0,0.25,0.5,0.75,1.0,1.25,1.5,1.75,2.0,2.25,2.5,2.75,3.0,3.25,3.5,3.75,4.0,4.25,4.5,4.75,5.0,5.25,5.5,5.75,6.0,6.25,6.5,6.75,7.0,7.25,7.5,7.75,8.0,8.25,8.5,8.75,9.0,9.25,9.5,9.75,10.0],""]},"through":0.0},
-   "#70": {"across":0.0,"connector":"","datatype":"series","dir":{"enum":"in"},"gender":{"enum":"any"},"group":"Data","kind":"value","show":{"enum":"pin"},"signal":{"ser":[[0.0,0.30373591260877675,0.5475953047966606,0.7124096172476398,0.788894718781072,0.7776569899337605,0.6881902831541621,0.5370620712754023,0.34555090329079907,0.13702829322499951,-0.06562366632424375,-0.24229903733410313,-0.3774540710718614,-0.46125806855163254,-0.49005215726951645,-0.4661350628109074,-0.396961765299273,-0.2938926258101869,-0.1706633139044982,-0.04175812844547702,0.07913822100255291,0.18045996544934179,0.2537380045860618,0.29416882164488245,0.300755475970278,0.2760470183514113,0.22554111629762041,0.15684285391136576,0.07868868735408886,-0.00005208380586692441,-0.07129436884343508,-0.12848710257942791,-0.1671352816122037,-0.18506266374769423,-0.1824130220880661,-0.16141470571218977,-0.125955039264916,-0.0810260565358325,-0.032110331267410884,0.015424766915096326,0.05686342493562173],""]},"through":0.0},
+   "#70": {"across":0.0,"connector":"","datatype":"series","dir":{"enum":"in"},"gender":{"enum":"any"},"group":"Data","kind":"value","show":{"enum":"pin"},"signal":{"ser":[[0.0,0.30373591260877675,0.5475953047966606,0.7124096172476398,0.788894718781072,0.7776569899337605,0.6881902831541621,0.5370620712754023,0.34555090329079907,0.13702829322499951,-0.06562366632424375,-0.24229903733410313,-0.3774540710718614,-0.46125806855163254,-0.49005215726951645,-0.4661350628109074,-0.396961765299273,-0.2938926258101869,-0.1706633139044982,-0.04175812844547702,0.07913822100255291,0.18045996544934179,0.2537380045860618,0.29416882164488245,0.300755475970278,0.2760470183514113,0.22554111629762041,0.15684285391136576,0.07868868735408886,-5.208380586692441e-05,-0.07129436884343508,-0.12848710257942791,-0.1671352816122037,-0.18506266374769423,-0.1824130220880661,-0.16141470571218977,-0.125955039264916,-0.0810260565358325,-0.032110331267410884,0.015424766915096326,0.05686342493562173],""]},"through":0.0},
    "#71": {"across":0.0,"connector":"","datatype":"fn(1) | auto","dir":{"enum":"in"},"gender":{"enum":"any"},"group":"Data","kind":"value","show":{"enum":"pin"},"signal":{"num":"NaN"},"through":0.0},
    "#72": {"across":0.0,"connector":"","datatype":"choice(line|smooth|dashed|scatter|area|bars|line+markers)","dir":{"enum":"in"},"gender":{"enum":"any"},"group":"Look","kind":"value","show":{"enum":"auto"},"signal":{"enum":"line"},"through":0.0},
    "#73": {"across":0.0,"connector":"","datatype":"like(xs) | auto","dir":{"enum":"in"},"gender":{"enum":"any"},"group":"Axes","kind":"value","show":{"enum":"auto"},"signal":{"num":"NaN"},"through":0.0},
@@ -4990,7 +4990,7 @@
    "#IK": {"across":{"q":[0.0,"V"]},"connector":"","datatype":"","dir":{"enum":"both"},"gender":{"enum":"any"},"group":"","kind":"electrical","show":{"enum":"auto"},"signal":0.0,"through":{"q":[0.0,"A"]}},
    "#IS": {"across":0.0,"connector":"","datatype":"","dir":{"enum":"in"},"gender":{"enum":"any"},"group":"","kind":"value","show":{"enum":"auto"},"signal":"P?","through":0.0},
    "#IT": {"across":{"q":[0.0,"V"]},"connector":"","datatype":"","dir":{"enum":"both"},"gender":{"enum":"any"},"group":"","kind":"electrical","show":{"enum":"auto"},"signal":0.0,"through":{"q":[0.0,"A"]}},
-   "#Jk": {"across":0.0,"connector":"","datatype":"","dir":{"enum":"in"},"gender":{"enum":"any"},"group":"","kind":"value","show":{"enum":"auto"},"signal":{"q":[1.0000000000000001e-7,"F"]},"through":0.0},
+   "#Jk": {"across":0.0,"connector":"","datatype":"","dir":{"enum":"in"},"gender":{"enum":"any"},"group":"","kind":"value","show":{"enum":"auto"},"signal":{"q":[1.0000000000000001e-07,"F"]},"through":0.0},
    "#Jl": {"across":0.0,"connector":"","datatype":"","dir":{"enum":"in"},"gender":{"enum":"any"},"group":"","kind":"value","show":{"enum":"auto"},"signal":"C?","through":0.0},
    "#Jm": {"across":{"q":[0.0,"V"]},"connector":"","datatype":"","dir":{"enum":"both"},"gender":{"enum":"any"},"group":"","kind":"electrical","show":{"enum":"auto"},"signal":0.0,"through":{"q":[0.0,"A"]}},
    "#Jn": {"across":{"q":[0.0,"V"]},"connector":"","datatype":"","dir":{"enum":"both"},"gender":{"enum":"any"},"group":"","kind":"electrical","show":{"enum":"auto"},"signal":0.0,"through":{"q":[0.0,"A"]}}

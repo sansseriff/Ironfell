@@ -1,6 +1,6 @@
 //! The camera a 3D page is seen by, and the handles drawn over it.
 use glam::{DAffine3, DMat4, DVec3};
-use iron_document::{Actor, NodeId, Op, Store, TransactionInput, Value};
+use iron_document::{Actor, NodeId, Op, Store, TransactionInput};
 use kurbo::{Affine, Point};
 #[allow(dead_code)]
 #[path = "../gizmo.rs"]
@@ -30,10 +30,7 @@ fn look(page: NodeId, from: DVec3, to_camera: Affine) -> Stage {
     Stage::new("v".into(), page, None, eye, clip, [800, 600], to_camera).unwrap()
 }
 fn vec3(doc: &Store, id: NodeId, key: &str) -> DVec3 {
-    match doc.resolved(id, key.parse().unwrap()) {
-        Some(Value::Vec3(v)) => DVec3::from_array(v),
-        other => panic!("{key}: {other:?}"),
-    }
+    DVec3::from_array(["x","y","z"].map(|a| doc.resolved(id, format!("transform3d.{key}{a}").parse().unwrap()).unwrap().as_f64().unwrap()))
 }
 /// Hold `part` at `from` and let go at `to`.
 fn pull(doc: &mut Store, s: &Stage, ids: &[NodeId], from: Point, to: Point, shift: bool) -> Part {
@@ -97,26 +94,26 @@ fn each_handle_changes_its_own_number() {
         let axis = DVec3::AXES[i];
         let part = pull(&mut doc, &s, &[m], on(axis * 112.), on(axis * 170.), false);
         assert_eq!(part, Part::Move(i));
-        close(vec3(&doc, m, "transform3d.pos"), axis * 58. * unit);
+        close(vec3(&doc, m, ""), axis * 58. * unit);
         doc.undo(0).unwrap();
         let part = pull(&mut doc, &s, &[m], on(axis * 52.), on(axis * 104.), false);
         assert_eq!(part, Part::Scale(i));
-        close(vec3(&doc, m, "transform3d.scale"), DVec3::ONE + axis);
+        close(vec3(&doc, m, "s"), DVec3::ONE + axis);
         doc.undo(0).unwrap();
         let across = (DVec3::ONE - axis) * 27.;
         let part = pull(&mut doc, &s, &[m], on(across), on(across * 2.), false);
         assert_eq!(part, Part::Slide(i));
-        close(vec3(&doc, m, "transform3d.pos"), across * unit);
+        close(vec3(&doc, m, ""), across * unit);
         doc.undo(0).unwrap();
         // The near half of a ring: from between the other axes, a little on.
         let (u, v) = (DVec3::AXES[(i + 1) % 3], DVec3::AXES[(i + 2) % 3]);
         let at = |a: f64| on((u * a.cos() + v * a.sin()) * 75.);
         let part = pull(&mut doc, &s, &[m], at(0.6), at(1.0), false);
         assert_eq!(part, Part::Turn(i));
-        close(vec3(&doc, m, "transform3d.rot"), axis * 0.4);
+        close(vec3(&doc, m, "r"), axis * 0.4);
         doc.undo(0).unwrap();
         pull(&mut doc, &s, &[m], at(0.6), at(1.0), true);
-        close(vec3(&doc, m, "transform3d.rot"), axis * (30f64).to_radians());
+        close(vec3(&doc, m, "r"), axis * (30f64).to_radians());
         doc.undo(0).unwrap();
     }
     let middle = on(DVec3::ZERO);
@@ -133,7 +130,7 @@ fn each_handle_changes_its_own_number() {
 
 #[test]
 fn an_edge_on_ring_and_several_nodes_still_turn() {
-    let (mut doc, id) = scene(r#"<mesh id="$a" asset="cube" pos="-1,0,0"/><mesh id="$b" asset="cube" pos="1,0,0"/>"#);
+    let (mut doc, id) = scene(r#"<mesh id="$a" asset="cube" x="-1" y="0" z="0"/><mesh id="$b" asset="cube" x="1" y="0" z="0"/>"#);
     let (page, ids) = (id("$c"), [id("$a"), id("$b")]);
     let s = look(page, DVec3::Z, Affine::IDENTITY);
     let middle = s.project(DVec3::ZERO).unwrap();
@@ -145,21 +142,21 @@ fn an_edge_on_ring_and_several_nodes_still_turn() {
         d.update(&mut doc, at(-0.7 - k as f64 * std::f64::consts::PI / 18.), false);
     }
     doc.commit_gesture("t", Actor::Human, 0).unwrap().unwrap();
-    close(vec3(&doc, ids[1], "transform3d.pos"), DVec3::Y);
-    close(vec3(&doc, ids[0], "transform3d.pos"), -DVec3::Y);
+    close(vec3(&doc, ids[1], ""), DVec3::Y);
+    close(vec3(&doc, ids[0], ""), -DVec3::Y);
     doc.undo(0).unwrap();
     // The Y ring is a line across: a radius along it is a radian.
     let mut d = Drag::part(&doc, &s, &ids[1..], Part::Turn(1), middle, 1.).unwrap();
     doc.begin_gesture(&ids);
     d.update(&mut doc, middle + kurbo::Vec2::new(75., 0.), false);
     doc.commit_gesture("t", Actor::Human, 0).unwrap().unwrap();
-    assert!(vec3(&doc, ids[1], "transform3d.rot").distance(DVec3::Y) < 0.02);
+    assert!(vec3(&doc, ids[1], "r").distance(DVec3::Y) < 0.02);
 }
 
 #[test]
 fn a_held_body_stays_under_the_pointer() {
     let (mut doc, id) = scene(
-        r#"<mesh id="$m" asset="cube" pos="1,0.2,0" rot="0,0.7,0" scale="2,2,2"/>"#,
+        r#"<mesh id="$m" asset="cube" x="1" y="0.2" z="0" rx="0" ry="0.7" rz="0" sx="2" sy="2" sz="2"/>"#,
     );
     let m = id("$m");
     let s = look(id("$c"), ISO, Affine::IDENTITY);
@@ -185,4 +182,21 @@ fn a_box_is_twelve_edges_and_a_sheet_four() {
     let count = |half| stage::edges(&s, &DAffine3::IDENTITY, DVec3::ZERO, half).segments().count();
     assert_eq!(count(DVec3::ONE), 12);
     assert_eq!(count(DVec3::new(1., 1., 0.)), 4);
+}
+
+#[test]
+fn world_y_arrow_drives_the_local_x_input_under_a_quarter_turn() {
+    let (mut doc, id) = scene(r#"<let id="$d" value="0"/><group rz="1.5707963267948966">
+        <mesh id="$m" asset="cube" x="{= $d}" y="{= $d * $d}"/>
+    </group>"#);
+    let (m, d) = (id("$m"), id("$d"));
+    let s = look(id("$c"), ISO, Affine::IDENTITY);
+    assert!(Gizmo::on(&doc, &s, &[], 1.).is_none());
+    let unit = s.pixel(DVec3::ZERO).unwrap();
+    let on = |px| s.project(DVec3::Y * unit * px).unwrap();
+    assert_eq!(pull(&mut doc, &s, &[m], on(112.), on(170.), false), Part::Move(1));
+    let read = |doc: &Store| doc.resolved(d, "let.value".parse().unwrap()).unwrap().as_f64().unwrap();
+    assert!((read(&doc) - 58. * unit).abs() < 1e-8);
+    doc.undo(0).unwrap().unwrap();
+    assert_eq!(read(&doc), 0.);
 }

@@ -511,7 +511,7 @@ pub(crate) fn check_created(doc: Tree<'_>, index: usize, op: &Op, stamp: Version
     }
     let comps: Vec<Facet> = doc.facets_of(*id).cloned().collect();
     check_facet_bindings(doc, &cx, *id, &comps)?;
-    check_entity(doc, &cx, *id)
+    check_node(doc, &cx, *id)
 }
 
 fn check_path_form(doc: Tree<'_>, cx: &Ctx, path: NodeId) -> Result<(), ApplyError> {
@@ -526,22 +526,49 @@ fn check_path_form(doc: Tree<'_>, cx: &Ctx, path: NodeId) -> Result<(), ApplyErr
     Ok(())
 }
 
-/// An entity's instance and params must agree with its definition; checked
-/// whenever either is created, set, or added (ECM §4.3).
-fn check_entity(doc: Tree<'_>, cx: &Ctx, id: NodeId) -> Result<(), ApplyError> {
+/// Validate spatial placement, entity arguments and embed references.
+fn check_node(doc: Tree<'_>, cx: &Ctx, id: NodeId) -> Result<(), ApplyError> {
+    check_space(doc, cx, id)?;
     match doc.live(id).map(|n| n.ty.name()) {
+        Some("composition" | "template") => {
+            for child in doc.descendants(id) { check_space(doc, cx, child)?; }
+        }
         Some("entity") => crate::definition::validate_entity(doc, id).map_err(|e| cx.err(ErrorKind::BadInstance, e))?,
-        Some("embed") => check_embeds(doc, cx, id)?,
+        Some("embed") => crate::composition::validate_embed(doc, id).map_err(|e| cx.err(ErrorKind::Cycle, e))?,
         _ => {}
     }
     Ok(())
 }
 
-/// Every embed at or under `id` must name a live composition other than its
-/// own, without a cycle (ECM §7.4); checked on create, set, add and
-/// reparent, since a move can close a loop too.
-fn check_embeds(doc: Tree<'_>, cx: &Ctx, id: NodeId) -> Result<(), ApplyError> {
+pub(crate) fn check_document_spaces(doc: &crate::document::Document) -> Result<(), String> {
+    let cx = Ctx { index: 0, stamp: doc.version() };
+    for n in doc.raw_nodes().values().filter(|n| n.is_live()) {
+        check_space(Tree::authored_only(doc), &cx, n.id).map_err(|e| e.message)?;
+    }
+    Ok(())
+}
+
+fn check_space(doc: Tree<'_>, cx: &Ctx, id: NodeId) -> Result<(), ApplyError> {
+    let Some(n) = doc.live(id) else { return Ok(()) };
+    let two = doc.has(id, FacetKind::Transform2d);
+    let three = doc.has(id, FacetKind::Transform3d);
+    if !two && !three {
+        if matches!(n.ty.name(), "use" | "embed") {
+            return Err(cx.err(ErrorKind::FacetRequired, format!("{} needs a transform", n.ty)));
+        }
+        return Ok(());
+    }
+    let dims = crate::composition::space(doc, n.parent);
+    if two && three || !doc.has(id, dims.transform()) {
+        return Err(cx.err(ErrorKind::BadInstance, format!("{} {id} has the wrong transform for a {} space", n.ty, dims.name())));
+    }
+    Ok(())
+}
+
+/// A move can change every descendant's space or close an embed loop.
+fn check_subtree(doc: Tree<'_>, cx: &Ctx, id: NodeId) -> Result<(), ApplyError> {
     for n in std::iter::once(id).chain(doc.descendants(id)) {
+        check_space(doc, cx, n)?;
         if doc.live(n).is_some_and(|x| x.ty.name() == "embed") {
             crate::composition::validate_embed(doc, n).map_err(|e| cx.err(ErrorKind::Cycle, e))?;
         }
@@ -579,7 +606,10 @@ fn reparent(
     order: &OrderKey,
 ) -> Result<Vec<Op>, ApplyError> {
     let n = live(Tree::of(docs), cx, id)?;
-    let (old_parent, old_order, ty) = (n.parent, n.order.clone(), n.ty);
+    // A child in a slot has a derived parent in the view. The inverse
+    // must restore its authored parent, even after the slot disappears.
+    let old_parent = docs.authored.live(id).expect("live authored node").parent;
+    let (old_order, ty) = (n.order.clone(), n.ty);
     if let Some(p) = parent {
         if p == id {
             return Err(cx.err(ErrorKind::Cycle, format!("{id} cannot be its own parent")));
@@ -591,7 +621,7 @@ fn reparent(
     check_parent(Tree::of(docs), cx, id, parent, ty)?;
     docs.set_parent(id, parent, order.clone());
     // A refused op leaves the document as it was.
-    if let Err(e) = check_embeds(Tree::of(docs), cx, id) {
+    if let Err(e) = check_subtree(Tree::of(docs), cx, id) {
         docs.set_parent(id, old_parent, old_order);
         return Err(e);
     }
@@ -697,8 +727,8 @@ fn set(
             )
         })?
         .map_err(|e| cx.err(ErrorKind::TypeMismatch, e.to_string()))?;
-    if matches!(path.facet, FacetKind::Args | FacetKind::Instance | FacetKind::Embed | FacetKind::EmbedCamera)
-        && let Err(e) = check_entity(Tree::of(docs), cx, id)
+    if (matches!(path.facet, FacetKind::Args | FacetKind::Instance | FacetKind::Embed | FacetKind::EmbedCamera) || path.field == "dims")
+        && let Err(e) = check_node(Tree::of(docs), cx, id)
     {
         // A refused op leaves the document as it was.
         let _ = docs.set_leaf(id, path, old);
@@ -740,7 +770,7 @@ fn catch_up_args(docs: &mut Docs, cx: &Ctx, id: NodeId, field: &str, slot: &Slot
     args.insert(field, slot.clone());
     docs.remove_facet(id, FacetKind::Args);
     docs.insert_facet(id, crate::facet::LeafStruct::wrap(args));
-    if let Err(e) = check_entity(Tree::of(docs), cx, id) {
+    if let Err(e) = check_node(Tree::of(docs), cx, id) {
         docs.remove_facet(id, FacetKind::Args);
         docs.insert_facet(id, crate::facet::LeafStruct::wrap(old));
         return Err(e);
@@ -779,7 +809,7 @@ fn add_comp(
         docs.remove_facet(id, kind);
     }
     docs.insert_facet(id, comp.clone());
-    let checked = check_facet_bindings(Tree::of(docs), cx, id, std::slice::from_ref(comp)).and_then(|_| check_entity(Tree::of(docs), cx, id));
+    let checked = check_facet_bindings(Tree::of(docs), cx, id, std::slice::from_ref(comp)).and_then(|_| check_node(Tree::of(docs), cx, id));
     if let Err(e) = checked {
         // A refused op leaves the document as it was.
         docs.remove_facet(id, kind);
@@ -801,7 +831,7 @@ fn remove_comp(
     kind: FacetKind,
 ) -> Result<Vec<Op>, ApplyError> {
     let n = live(Tree::of(docs), cx, id)?;
-    if n.ty.spec().requires(kind) {
+    if n.ty.spec().requires(kind) || matches!(n.ty.name(), "use" | "embed") && matches!(kind, FacetKind::Transform2d | FacetKind::Transform3d) {
         return Err(cx.err(
             ErrorKind::FacetRequired,
             format!("{} requires {}", n.ty, kind.name()),

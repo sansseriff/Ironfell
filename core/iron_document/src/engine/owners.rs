@@ -837,7 +837,12 @@ fn want_use(
     if !out.enter(u) {
         return;
     }
-    let Some(t) = cache.picture(doc, def, notation) else { return };
+    let three = match out.locate_in_plan(u) {
+        Some((v, i)) => v.has_at(i, FacetKind::Transform3d),
+        None => doc.has(u, FacetKind::Transform3d),
+    };
+    use crate::composition::Dims;
+    let Some(t) = cache.picture(doc, def, notation, if three { Dims::Three } else { Dims::Two }) else { return };
     let limit = out.admit_template(u, &t);
     let env = Arc::new(Env {
         owner: u,

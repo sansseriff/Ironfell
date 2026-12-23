@@ -257,7 +257,7 @@ impl Builder<'_> {
         if group.attr("name").is_none() {
             group.attrs.push(("name".into(), default_name.into()));
         }
-        let mut facets = markup::facets(&group, ty("group"), self.names)?;
+        let mut facets = markup::facets(&group, ty("group"), self.names, crate::composition::Dims::Two)?;
         if !facets
             .iter()
             .any(|facet| facet.kind() == FacetKind::Transform2d)
@@ -328,7 +328,7 @@ impl Builder<'_> {
             ],
             ..El::default()
         };
-        let mut facets = markup::facets(&el, ty("path"), self.names)?;
+        let mut facets = markup::facets(&el, ty("path"), self.names, crate::composition::Dims::Two)?;
         let shape = facets
             .iter_mut()
             .find(|f| matches!(f, Facet::PathShape(_)))

@@ -243,7 +243,7 @@ fn template_box(store: &dyn Reads, u: NodeId) -> Option<[f64; 2]> {
     let doc = store.tree();
     let def = crate::expand::main_definition(doc, u).or_else(|| crate::expand::use_entity(doc, u).and_then(|e| crate::expand::linked_definition(doc, e)))?;
     let notation = doc.get::<crate::facet::Use>(u).and_then(|x| x.notation.constant()).and_then(|v| v.as_str()).unwrap_or("free").to_owned();
-    let t = crate::definition::template_of(doc, def, &notation)?;
+    let t = crate::definition::template_of(doc, def, &notation, crate::composition::space(doc, Some(u)))?;
     let constant = |leaf: &str| if doc.leaf(t, path(leaf)).is_some() { store.constant(t, path(leaf)).and_then(|v| v.as_f64()) } else { None };
     Some([constant("size.w")?, constant("size.h")?])
 }
@@ -684,7 +684,7 @@ pub(crate) fn constrained_of(store: &dyn Reads, uses: &[NodeId]) -> BTreeMap<Lea
         let def = crate::expand::main_definition(doc, u).or_else(|| crate::expand::use_entity(doc, u).and_then(|e| crate::expand::linked_definition(doc, e)));
         let Some(def) = def else { continue };
         let notation = doc.get::<crate::facet::Use>(u).and_then(|x| x.notation.constant()).and_then(|v| v.as_str()).unwrap_or("free").to_owned();
-        let Some(t) = crate::definition::template_of(doc, def, &notation) else { continue };
+        let Some(t) = crate::definition::template_of(doc, def, &notation, crate::composition::space(doc, Some(u))) else { continue };
         let constant = |id: NodeId, leaf: &str| if doc.leaf(id, path(leaf)).is_some() { store.constant(id, path(leaf)).and_then(|v| v.as_f64()) } else { None };
         let (Some(w0), Some(h0)) = (constant(t, "size.w"), constant(t, "size.h")) else { continue };
         let (w, h) = (num(store, u, "size.w", w0), num(store, u, "size.h", h0));
@@ -870,7 +870,7 @@ pub(crate) fn pinned_parts_of(doc: DocTree<'_>, u: NodeId) -> BTreeSet<NodeId> {
         let def = crate::expand::main_definition(doc, u).or_else(|| crate::expand::use_entity(doc, u).and_then(|e| crate::expand::linked_definition(doc, e)));
         let Some(def) = def else { return out };
         let notation = doc.get::<crate::facet::Use>(u).and_then(|x| x.notation.constant()).and_then(|v| v.as_str()).unwrap_or("free").to_owned();
-        let Some(t) = crate::definition::template_of(doc, def, &notation) else { return out };
+        let Some(t) = crate::definition::template_of(doc, def, &notation, crate::composition::space(doc, Some(u))) else { return out };
         for &part in doc.children(t).iter() {
             if doc.has(part, FacetKind::Constraints)
                 && let Some(copy) = NodeId::expanded(u, part)

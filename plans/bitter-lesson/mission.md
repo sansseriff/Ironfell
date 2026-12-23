@@ -42,7 +42,7 @@ tasks when a paid rerun is approved.
 | 🟡 M1 · Connected workspaces | Local multiplayer, recovery and server contract review | 🔴 Accounts merge deferred. Resolve migrations and data disposition before deployment, then verify two devices. |
 | 🟡 **M2 · Agent authoring** | Trial A edit, presentation checks and independent diagnosis on one fault and one control, AF-48 guarded source workspace and native coax baseline | 🟡 Trace duplicate cutaway work and hidden-view demand. 🔴 Matched AF-48 cost comparison. 🔴 Four more faults, reference PDF and E3 repeat. |
 | 🟡 M3 · Assets and scale | Image references, archives and lazy image demand | 🔴 Round-trip a nested component offline and measure partial loading. |
-| 🟡 M4 · Creative freedom | Six design fixes and first blind comparison (web won 8/8) | 🔴 First 3D test: change jacket colour without rebuilding the cable. In parallel test 900 px reflow. |
+| 🟡 M4 · Creative freedom | Six design fixes, first blind comparison (web won 8/8) and TD-1 placement | 🟡 Review TD-1, then verify retained updates in TD-2. 🔴 Change jacket colour without rebuilding the cable in TD-4. In parallel test 900 px reflow. |
 | 🟡 M5 · Interaction | Reversible 2D gestures, clocks and code models | 🔴 Drive one assembly three ways and run E. |
 | 🟡 M6 · Long-lived projects | Local libraries, history and scripted baseline | 🔴 Real handoffs in C and pinned publishing after M3 and M1. |
 | 🟢 Native agents · NA-1–7 | PR 20 merged and packaged workspace verified | 🔴 Real registry installation and live provider reruns on master. |
@@ -349,15 +349,17 @@ WebGL2 for 3D, chose a simple three.js look and started the native app (`TD-10`)
 23 December the user approved `TD-6a`, `TD-1` and `TD-2`, in that order.
 [TD-6a results](../rendering/implementation/engine-3d-roadmap.md#td-6--the-default-look-lights-and-shadows)
 on iron_engine WebGPU, Chrome 159 and Apple M5 show sRGB 253 for a lit white
-face and exact unlit colour at both densities. After review, measure the graph
-cost of numeric placement on the heatsink and beam before continuing TD-1.
+face and exact unlit colour at both densities. [TD-1](../rendering/implementation/engine-3d-roadmap.md#td-1--3d-placement)
+adds numeric placement, nested templates, slots, independent overrides and reversible
+input drags. On the same iron_engine setup both 3D panels matched a fresh scene at
+1× and 2× after each of four edits. The heatsink and beam passed the 5% graph
+time limit over 12 clean pairs each. The engine still visited 2,564 object rows per
+edit. After review, TD-2 must share the scene across panels and update only affected
+parts. Verify transformed picking in TD-3 and the cable check below in TD-4.
 
 🔴 Build on [3D components](../specs/component-3d.md) and the M2 trace.
-Iron already supports named outputs. [Placement](../../src/iron_document/src/compose.rs)
-still rejects a component in a 3D page. Support nested 3D groups, placements,
-slots and kernel-backed templates. Verify world transforms, picking, stable
-part identity and independent overrides on two instances. Use M3's authored
-definitions and asset references. Local placement can precede online publishing.
+Use M3's authored definitions and asset references. Local placement can precede
+online publishing.
 
 Separate shape, material and motion. Give cable, jacket, shield, dielectric
 and core stable identities. Pass immutable geometry through typed ports and

@@ -64,7 +64,7 @@ fn desk() -> (Store, NodeId) {
     // 60 ticks in the template, as the app's `meters` bench has.
     let doc = store.tree();
     let def = standard::find(doc, "meter").unwrap();
-    let template = definition::template_of(doc, def, "free").unwrap();
+    let template = definition::template_of(doc, def, "free", iron_document::composition::Dims::Two).unwrap();
     let last = doc.children(template).iter().filter_map(|&k| doc.live(k)).map(|x| x.order.clone()).max();
     let tick_ids = doc.next_ids(60);
     let mut prev = last;
@@ -120,7 +120,7 @@ fn expanded_instances_cost() {
         let tick = {
             let doc = store.tree();
             let def = standard::find(doc, "meter").unwrap();
-            let template = definition::template_of(doc, def, "free").unwrap();
+            let template = definition::template_of(doc, def, "free", iron_document::composition::Dims::Two).unwrap();
             *doc.children(template).iter().filter(|c| !c.is_expanded()).last().unwrap()
         };
         let mut def_times = Vec::new();

@@ -60,6 +60,6 @@ test('arrow copies share packet columns and keep distinct keys and poses', () =>
     [],
   );
   expect(scene[1].key).toBe('b');
-  expect(scene[1].p3).toEqual([3, 2, 1]);
+  expect([scene[1].x3, scene[1].y3, scene[1].z3]).toEqual([3, 2, 1]);
   expect(packAnswer({ data: {}, scene }, undefined, true, columns).payload.__ironColumns.streams).toHaveLength(3);
 });

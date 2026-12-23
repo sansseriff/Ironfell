@@ -1,5 +1,5 @@
 //! The model's component verbs (component-model.md §5, ECM §5): place an
-//! instance of a definition in any 2D composition, picture an entity it
+//! instance of a definition in a 2D or 3D composition, picture an entity it
 //! already has in another one, and make a component from a selection, as
 //! one transaction. The `<circuit>` markup does the same for schematic parts
 //! (`parts::circuit_ops`); these are its counterpart outside schematics.
@@ -8,6 +8,7 @@
 //! <make-component of="#a #b" name="pump" id="$pump"/>
 //! <place def="$pump" in="#bench" x="300" y="80" name="P1" id="$p1" rate="2"/>
 //! <place entity="$p1" in="#overview" x="40" y="40"/>
+//! <place entity="$p1" in="#room" position="4,2,0" rotation="0,0.4,0"/>
 //! <place def="std:laser" in="#bench" x="40" y="200" power="5 mW"/>
 //! ```
 //!
@@ -114,23 +115,11 @@ fn name_of(doc: Tree<'_>, id: NodeId) -> Option<String> {
     doc.get::<Name>(id)?.text.constant()?.as_str().map(str::to_owned)
 }
 
-/// The notations `def` has templates for.
-fn notations(doc: Tree<'_>, def: NodeId) -> Vec<String> {
-    doc.children(def)
-        .iter()
-        .filter_map(|&c| doc.get::<crate::facet::Template>(c)?.notation.constant()?.as_str().map(str::to_owned))
-        .collect()
-}
-
-/// The last authored child's order key under `parent`.
 /// Another picture of `entity` on `page` at `at` (`EN-21`, the Inspector's
 /// "Show on this page"): `<place entity=… in=…>` for a person. The page's
 /// notation picks the template. Answers the ops and the new picture.
 pub fn picture_ops(doc: Tree<'_>, entity: NodeId, page: NodeId, at: [f64; 2]) -> Result<(Vec<Op>, NodeId), String> {
     let comp = composition::composition_of(doc, page).filter(|&c| c == page).ok_or_else(|| format!("{page} is not a page"))?;
-    if composition::dims(doc, comp) == Some(Dims::Three) {
-        return Err("A component's picture cannot be placed in a 3D page yet".into());
-    }
     crate::expand::linked_definition(doc, entity).ok_or("Only an instance of a definition can be pictured again; this entity has no definition")?;
     let notation = doc.get::<Composition>(comp).and_then(|c| c.notation.constant()).and_then(|v| v.as_str()).unwrap_or("free").to_owned();
     let mut ops = definition::place_figures(doc, entity, &notation, Some(page), last(doc, page)).map_err(|e| format!("{e}: this page's notation is {notation}"))?;
@@ -141,6 +130,10 @@ pub fn picture_ops(doc: Tree<'_>, entity: NodeId, page: NodeId, at: [f64; 2]) ->
         {
             picture.get_or_insert(*id);
             for f in facets.iter_mut() {
+                if let Facet::Transform3d(tr) = f {
+                    tr.x = Slot::Const(Value::Number(at[0]));
+                    tr.y = Slot::Const(Value::Number(at[1]));
+                }
                 if let Facet::Transform2d(tr) = f {
                     tr.x = Slot::Const(Value::Number(at[0]));
                     tr.y = Slot::Const(Value::Number(at[1]));
@@ -151,6 +144,7 @@ pub fn picture_ops(doc: Tree<'_>, entity: NodeId, page: NodeId, at: [f64; 2]) ->
     Ok((ops, picture.ok_or("the definition's template made no picture")?))
 }
 
+/// The last authored child's order key under `parent`.
 fn last(doc: Tree<'_>, parent: NodeId) -> Option<crate::order::OrderKey> {
     doc.children(parent).iter().filter(|c| !c.is_expanded()).filter_map(|&c| doc.live(c)).map(|n| n.order.clone()).max()
 }
@@ -209,13 +203,13 @@ fn place(store: &crate::StoreCore, el: &El, aliases: &BTreeMap<String, Named>) -
         if raw.starts_with('#') || raw.starts_with('$') { node(doc, raw, aliases, |n| Some(n.picture), "picture")? } else { crate::parts::sheet_named(doc, raw)? }
     };
     let comp = composition::composition_of(doc, parent).ok_or_else(|| format!("{parent} is not in a composition"))?;
-    if composition::dims(doc, comp) == Some(Dims::Three) {
-        return Err(format!(
-            "{comp} is a 3D composition; a component's picture cannot be placed in 3D yet. Picture the entity with a mesh in it and join them with <link-figures>"
-        ));
-    }
     let comp_notation = doc.get::<Composition>(comp).and_then(|c| c.notation.constant()).and_then(|v| v.as_str()).unwrap_or("free").to_owned();
     let notation = el.attr("notation").map_or(comp_notation, str::to_owned);
+    let three = composition::dims(doc, comp) == Some(Dims::Three);
+    let triples = [("position", ["x", "y", "z"]), ("rotation", ["rx", "ry", "rz"]), ("scale", ["sx", "sy", "sz"])];
+    if three && ["x", "y", "rot"].iter().any(|k| el.attr(k).is_some()) {
+        return Err("use position, rotation and scale triples to place in 3D".into());
+    }
     let (x, y, rot) = (el.num("x")?, el.num("y")?, el.num("rot")?.to_radians());
 
     let mut ops = Vec::new();
@@ -283,14 +277,6 @@ fn place(store: &crate::StoreCore, el: &El, aliases: &BTreeMap<String, Named>) -
         };
         (None, def)
     };
-    if definition::template_of(Tree::authored_only(&scratch), def, &notation).is_none() {
-        let have = notations(Tree::authored_only(&scratch), def);
-        return Err(format!(
-            "{def} has no template for notation {notation:?} (it has {}); write notation=\"…\" to use one of those, or create a template with that notation in the definition first",
-            if have.is_empty() { "none".to_owned() } else { have.join(", ") }
-        ));
-    }
-
     let fresh = existing.is_none();
     let (entity, inst) = if let Some(entity) = existing {
         // Nothing is pushed on this branch, so the store's own tree reads
@@ -335,6 +321,19 @@ fn place(store: &crate::StoreCore, el: &El, aliases: &BTreeMap<String, Named>) -
                 tr.x = Slot::Const(Value::Number(x));
                 tr.y = Slot::Const(Value::Number(y));
                 tr.rot = Slot::Const(Value::Number(rot));
+            }
+            if let Facet::Transform3d(_) = f {
+                for (key, axes) in triples {
+                    let Some(raw) = el.attr(key) else { continue };
+                    let triple = crate::markup::slot(ValueKind::Vec3, raw, &Default::default());
+                    let Ok(Slot::Const(Value::Vec3(values))) = triple else {
+                        return Err(format!("{key} needs three numbers"));
+                    };
+                    for (axis, v) in axes.into_iter().zip(values) {
+                        if !v.is_finite() { return Err(format!("{key} needs finite numbers")); }
+                        f.set(axis, Slot::Const(Value::Number(v))).expect("axis");
+                    }
+                }
             }
             if let Facet::Size(s) = f {
                 sized = true;
@@ -384,7 +383,7 @@ fn place(store: &crate::StoreCore, el: &El, aliases: &BTreeMap<String, Named>) -
     let inputs = definition::inputs_of(Tree::authored_only(&scratch), def)?;
     let mut sets = Vec::new();
     for (k, v) in &el.attrs {
-        if PLACE_ATTRS.contains(&k.as_str()) || k.starts_with("layout_item.") || k == "slot.name" || (matches!(k.as_str(), "w" | "h") && !input_names.contains(&k.as_str())) {
+        if PLACE_ATTRS.contains(&k.as_str()) || (three && triples.iter().any(|(name, _)| name == k)) || k.starts_with("layout_item.") || k == "slot.name" || (matches!(k.as_str(), "w" | "h") && !input_names.contains(&k.as_str())) {
             continue;
         }
         let name = k.strip_prefix("args.").unwrap_or(k);

@@ -50,7 +50,7 @@ use FacetKind as K;
 static TYPES: &[TypeSpec] = &[
     TypeSpec {
         name: "group",
-        facets: &[(K::Name, false), (K::Transform2d, false),
+        facets: &[(K::Name, false), (K::Transform2d, false), (K::Transform3d, false),
  (K::Constraints, false), (K::Axis, false), (K::Track, false), (K::Appearance, false),
             (K::Blur, false),
             (K::Mask, false), (K::GroupClip, false), (K::Host, false), (K::Layout, false), (K::Size, false), (K::LayoutItem, false), (K::Slot, false), (K::Affords, false), (K::Interaction, false), (K::ContextOf, false), (K::Repeat, false), (K::Item, false), (K::When, false), (K::Selection, false)],
@@ -215,14 +215,16 @@ static TYPES: &[TypeSpec] = &[
     },
     TypeSpec {
         name: "mesh",
-        facets: &[(K::Transform3d, true), (K::Mesh, true), (K::Fill, false), (K::Name, false)],
+        facets: &[(K::Transform3d, true), (K::Mesh, true), (K::Fill, false), (K::Name, false),
+            (K::Slot, false), (K::Affords, false), (K::Interaction, false), (K::ContextOf, false)],
         default_host: Host::Canvas,
         children: ChildPolicy::None,
     },
     // A line through points in 3D (bitter-lesson BL-6): a ray bundle's rays.
     TypeSpec {
         name: "line3",
-        facets: &[(K::Transform3d, true), (K::Line3, true), (K::Fill, false), (K::Name, false)],
+        facets: &[(K::Transform3d, true), (K::Line3, true), (K::Fill, false), (K::Name, false),
+            (K::Slot, false), (K::Affords, false), (K::Interaction, false), (K::ContextOf, false)],
         default_host: Host::Canvas,
         children: ChildPolicy::None,
     },
@@ -469,7 +471,8 @@ static TYPES: &[TypeSpec] = &[
     // A view into a 3D composition, for embeds that name it.
     TypeSpec {
         name: "camera",
-        facets: &[(K::Transform3d, true), (K::Camera, true), (K::Name, false)],
+        facets: &[(K::Transform3d, true), (K::Camera, true), (K::Name, false),
+            (K::Slot, false), (K::Affords, false), (K::Interaction, false), (K::ContextOf, false)],
         default_host: Host::Canvas,
         children: ChildPolicy::None,
     },
@@ -477,7 +480,7 @@ static TYPES: &[TypeSpec] = &[
     // with an `anchor`, where a port sits on a picture.
     TypeSpec {
         name: "empty",
-        facets: &[(K::Transform2d, true), (K::Axis, false), (K::Anchor, false), (K::Name, false), (K::Affords, false), (K::Interaction, false), (K::ContextOf, false)],
+        facets: &[(K::Transform2d, false), (K::Transform3d, false), (K::Axis, false), (K::Anchor, false), (K::Name, false), (K::Affords, false), (K::Interaction, false), (K::ContextOf, false)],
         default_host: Host::Canvas,
         children: ChildPolicy::Any,
     },
@@ -485,7 +488,7 @@ static TYPES: &[TypeSpec] = &[
     // whose children are its definition's template, expanded, never stored.
     TypeSpec {
         name: "use",
-        facets: &[(K::Use, true), (K::Transform2d, true),
+        facets: &[(K::Use, true), (K::Transform2d, false), (K::Transform3d, false),
  (K::Constraints, false), (K::Name, false), (K::Appearance, false),
             (K::Blur, false),
             (K::Mask, false), (K::Instance, false), (K::LayoutItem, false), (K::Slot, false), (K::Affords, false), (K::Interaction, false), (K::ContextOf, false), (K::Size, false)],

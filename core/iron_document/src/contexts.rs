@@ -450,7 +450,7 @@ impl Library {
         let template = crate::expand::reference_template(doc, id).or_else(|| crate::expand::main_template(doc, id)).or_else(|| {
             let notation = doc.get::<crate::facet::Use>(id)?.notation.constant()?.as_str()?;
             let def = crate::expand::linked_definition(doc, crate::expand::use_entity(doc, id)?)?;
-            crate::definition::template_of(doc, def, notation)
+            crate::definition::template_of(doc, def, notation, crate::composition::space(doc, Some(id)))
         });
         let context = doc.get::<crate::facet::ContextOf>(id).or_else(|| template.and_then(|t| doc.get::<crate::facet::ContextOf>(t)));
         if let Some(name) = context.and_then(|c| c.name.constant().and_then(|v| v.as_str()).map(str::to_owned)).filter(|n| !n.is_empty()) {

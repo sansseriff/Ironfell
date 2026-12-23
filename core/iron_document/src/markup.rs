@@ -15,6 +15,7 @@
 //! element builder without parsing XML.
 
 use crate::Tree;
+use crate::composition::Dims;
 use crate::expr::Expr;
 use crate::facet::{Facet, FacetKind};
 use crate::id::NodeId;
@@ -82,7 +83,7 @@ pub(crate) fn build(els: &[El], parent: Option<NodeId>, order: OrderKey, first: 
     let mut ids = ids.into_iter();
     let mut order = order;
     for el in els {
-        emit(el, parent, order.clone(), &mut ids, &names, &mut built.ops)?;
+        emit(el, parent, Dims::Two, order.clone(), &mut ids, &names, &mut built.ops)?;
         order = OrderKey::after(&order);
     }
     built.roots = built.ops.iter().filter_map(|op| match op {
@@ -113,24 +114,46 @@ pub(crate) fn number(els: &[El], next: &mut u64, named: &mut BTreeMap<String, (N
 
 /// The ops creating `el` (its id the next of `ids`) under `parent` at
 /// `order`, then its children.
-pub(crate) fn emit(el: &El, parent: Option<NodeId>, order: OrderKey, ids: &mut std::vec::IntoIter<NodeId>, names: &Names, out: &mut Vec<Op>) -> Result<(), String> {
+pub(crate) fn emit(el: &El, parent: Option<NodeId>, dims: Dims, order: OrderKey, ids: &mut std::vec::IntoIter<NodeId>, names: &Names, out: &mut Vec<Op>) -> Result<(), String> {
     let id = ids.next().expect("numbered");
     let ty = TypeId::lookup(&el.name).expect("numbered");
     if !el.text.trim().is_empty() {
         return Err(format!("<{}>: text between its tags is not read; give it as an attribute (a <text>'s content=\"…\")", el.name));
     }
-    let facets = facets(el, ty, names).map_err(|e| format!("<{}{}>: {e}", el.name, el.attr("name").map(|n| format!(" name=\"{n}\"")).unwrap_or_default()))?;
+    let facets = facets(el, ty, names, dims).map_err(|e| format!("<{}{}>: {e}", el.name, el.attr("name").map(|n| format!(" name=\"{n}\"")).unwrap_or_default()))?;
+    let dims = declared(&facets).unwrap_or(dims);
     out.push(Op::Create { id, ty, parent, order, facets });
     let mut child = OrderKey::first();
     for c in &el.children {
-        emit(c, Some(id), child.clone(), ids, names, out)?;
+        emit(c, Some(id), dims, child.clone(), ids, names, out)?;
         child = OrderKey::after(&child);
     }
     Ok(())
 }
 
+fn declared(facets: &[Facet]) -> Option<Dims> {
+    let d = facets.iter().find_map(|f| match f {
+        Facet::Template(t) => Some(&t.dims),
+        Facet::Composition(c) => Some(&c.dims),
+        _ => None,
+    })?;
+    Some(if d.constant().and_then(Value::as_str) == Some("3d") { Dims::Three } else { Dims::Two })
+}
+
+// A parent may itself be planned by an earlier verb of the same edit.
+pub(crate) fn space(doc: Tree<'_>, mut parent: Option<NodeId>, planned: &[(Op, usize)]) -> Dims {
+    for _ in 0..planned.len() {
+        let Some(id) = parent else { break };
+        if doc.is_live(id) { break; }
+        let Some((Op::Create { facets, parent: p, .. }, _)) = planned.iter().rev().find(|(op, _)| matches!(op, Op::Create { id: n, .. } if *n == id)) else { break };
+        if let Some(d) = declared(facets) { return d; }
+        parent = *p;
+    }
+    crate::composition::space(doc, parent)
+}
+
 /// The facet and field attribute `attr` names on a node of type `ty`.
-pub(crate) fn leaf(ty: TypeId, attr: &str) -> Result<(FacetKind, String), String> {
+pub(crate) fn leaf(ty: TypeId, attr: &str, dims: Dims) -> Result<(FacetKind, String), String> {
     if attr == "name" {
         return Ok((FacetKind::Name, "text".into()));
     }
@@ -150,6 +173,9 @@ pub(crate) fn leaf(ty: TypeId, attr: &str) -> Result<(FacetKind, String), String
         if k.fields().iter().any(|(n, _)| *n == attr) && !found.contains(&k) {
             found.push(k);
         }
+    }
+    if found.contains(&FacetKind::Transform2d) && found.contains(&FacetKind::Transform3d) {
+        return Ok((dims.transform(), attr.to_owned()));
     }
     match found.as_slice() {
         [] => {}
@@ -196,7 +222,7 @@ fn or_list(items: &[String]) -> String {
 /// The attribute name the view prints for `kind`'s `field` on a `ty`: the
 /// bare name when writing it back means that leaf, else `kind.field`.
 pub(crate) fn attr_name(ty: TypeId, kind: FacetKind, field: &str) -> String {
-    match leaf(ty, field) {
+    match leaf(ty, field, if kind == FacetKind::Transform3d { Dims::Three } else { Dims::Two }) {
         Ok((k, _)) if k == kind => field.to_owned(),
         _ => format!("{}.{field}", kind.name()),
     }
@@ -227,13 +253,13 @@ pub(crate) fn leaf_attrs<'a>(el: &'a El, skip: &[&str]) -> Vec<(String, std::bor
 
 /// A node's facets: those its attributes name, then its type's required
 /// ones it lacks, at their defaults.
-pub(crate) fn facets(el: &El, ty: TypeId, names: &Names) -> Result<Vec<Facet>, String> {
+pub(crate) fn facets(el: &El, ty: TypeId, names: &Names, dims: Dims) -> Result<Vec<Facet>, String> {
     let mut out: Vec<Facet> = Vec::new();
     let mut seen: Vec<(FacetKind, String, String)> = Vec::new();
     for (attr, raw) in leaf_attrs(el, &["id", "in", "after", "first"]) {
         // One leaf, one value: `x` and `transform2d.x` together are refused.
         let named = attr.strip_prefix("__defer:").map(|l| l.strip_suffix(".bind").unwrap_or(l)).unwrap_or(&attr);
-        let (kind, field) = leaf(ty, named)?;
+        let (kind, field) = leaf(ty, named, dims)?;
         let shown = named.to_owned();
         if let Some((.., first)) = seen.iter().find(|(k, f, _)| *k == kind && *f == field) {
             return Err(format!("{first} and {shown} name one leaf; give it once"));
@@ -241,13 +267,13 @@ pub(crate) fn facets(el: &El, ty: TypeId, names: &Names) -> Result<Vec<Facet>, S
         seen.push((kind, field, shown));
         // A leaf written later (edit.rs): its facet, at its default.
         if let Some(later) = attr.strip_prefix("__defer:") {
-            let (kind, _) = leaf(ty, later.strip_suffix(".bind").unwrap_or(later))?;
+            let (kind, _) = leaf(ty, later.strip_suffix(".bind").unwrap_or(later), dims)?;
             if !out.iter().any(|f| f.kind() == kind) {
                 out.push(kind.default_facet());
             }
             continue;
         }
-        let (kind, field) = leaf(ty, &attr)?;
+        let (kind, field) = leaf(ty, &attr, dims)?;
         if !out.iter().any(|f| f.kind() == kind) {
             out.push(kind.default_facet());
         }
@@ -267,6 +293,9 @@ pub(crate) fn facets(el: &El, ty: TypeId, names: &Names) -> Result<Vec<Facet>, S
         && let Some(Value::Str(s)) = p.signal.constant()
     {
         p.signal = Slot::Const(Value::Enum(s.clone()));
+    }
+    if matches!(ty.name(), "use" | "empty" | "embed") && !out.iter().any(|f| matches!(f, Facet::Transform2d(_) | Facet::Transform3d(_))) {
+        out.push(dims.transform().default_facet());
     }
     for (kind, required) in ty.spec().facets {
         if *required && !out.iter().any(|f| f.kind() == *kind) {

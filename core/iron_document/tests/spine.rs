@@ -1,7 +1,7 @@
 //! The tests plans/specs/document-spine.md §14 asks for: inverses restore, replay
 //! equals snapshot, atomicity, structural validation, and view elision.
 
-use iron_document::facet::{Fill, Name, Size, Timing, Transform2d, Transform3d};
+use iron_document::facet::{Fill, Name, Size, Timing, Transform2d};
 use iron_document::*;
 use std::collections::BTreeMap;
 
@@ -69,14 +69,14 @@ struct Scene {
     rect: NodeId,
     circle: NodeId,
     inner: NodeId,
-    mesh: NodeId,
+    label: NodeId,
 }
 
-/// group { rect, circle, inner_group { mesh } }
+/// group { rect, circle, inner_group { label } }
 fn scene() -> Scene {
     let mut store = Store::new();
     let ids = store.authored().next_ids(6);
-    let (page, group, rect, circle, inner, mesh) = (ids[0], ids[1], ids[2], ids[3], ids[4], ids[5]);
+    let (page, group, rect, circle, inner, label) = (ids[0], ids[1], ids[2], ids[3], ids[4], ids[5]);
     let k0 = OrderKey::first();
     let k1 = OrderKey::after(&k0);
     let k2 = OrderKey::after(&k1);
@@ -123,13 +123,13 @@ fn scene() -> Scene {
                     facets: vec![],
                 },
                 Op::Create {
-                    id: mesh,
-                    ty: ty("mesh"),
+                    id: label,
+                    ty: ty("text"),
                     parent: Some(inner),
                     order: k0,
                     facets: vec![
-                        Transform3d::default().wrap(),
-                        facet::Mesh::default().wrap(),
+                        Transform2d::default().wrap(),
+                        facet::Text::default().wrap(), facet::Font::default().wrap(),
                     ],
                 },
             ],
@@ -143,7 +143,7 @@ fn scene() -> Scene {
         rect,
         circle,
         inner,
-        mesh,
+        label,
     }
 }
 
@@ -168,7 +168,7 @@ fn every_op_kind_inverts_exactly() {
         rect,
         circle,
         inner,
-        mesh,
+        label,
         ..
     } = s;
     let mut store = s.store;
@@ -191,7 +191,7 @@ fn every_op_kind_inverts_exactly() {
             ],
         ))
         .unwrap();
-    let rel = relation(&store, clip, mesh);
+    let rel = relation(&store, clip, label);
     store
         .apply(tx("link", vec![Op::Link { rel: rel.clone() }]))
         .unwrap();
@@ -211,7 +211,7 @@ fn every_op_kind_inverts_exactly() {
         ),
         ("delete leaf", vec![Op::Delete { id: rect }]),
         ("delete subtree", vec![Op::Delete { id: group }]),
-        ("delete relation target", vec![Op::Delete { id: mesh }]),
+        ("delete relation target", vec![Op::Delete { id: label }]),
         (
             "reparent",
             vec![Op::Reparent {
@@ -326,7 +326,7 @@ fn every_op_kind_inverts_exactly() {
 fn replay_of_log_equals_snapshot_and_load_roundtrips() {
     let s = scene();
     let Scene {
-        group, rect, mesh, ..
+        group, rect, label, ..
     } = s;
     let mut store = s.store;
     store
@@ -340,7 +340,7 @@ fn replay_of_log_equals_snapshot_and_load_roundtrips() {
         ))
         .unwrap();
     store
-        .apply(tx("delete", vec![Op::Delete { id: mesh }]))
+        .apply(tx("delete", vec![Op::Delete { id: label }]))
         .unwrap();
     store.undo(0).unwrap().unwrap();
     let extra = store.authored().next_id();
@@ -467,7 +467,7 @@ fn structural_rules() {
         group,
         inner,
         rect,
-        mesh,
+        label,
         ..
     } = s;
     let mut store = s.store;
@@ -487,14 +487,14 @@ fn structural_rules() {
 
     // Tombstoned targets are rejected loudly, and the message says when.
     store
-        .apply(tx("delete", vec![Op::Delete { id: mesh }]))
+        .apply(tx("delete", vec![Op::Delete { id: label }]))
         .unwrap();
     let e = store
         .apply(tx(
             "touch dead",
             vec![Op::Set {
-                id: mesh,
-                path: path("mesh.asset"),
+                id: label,
+                path: path("text.content"),
                 slot: Slot::Const(Value::Str("cube".into())),
             }],
         ))
@@ -638,7 +638,7 @@ fn views_mark_elision_and_summary_is_stable_under_hidden_edits() {
         ),
         "{full}"
     );
-    assert!(full.contains("<mesh id=\"#6\" pos=\"0,0,0\""), "{full}");
+    assert!(full.contains("<text id=\"#6\" x=\"0\""), "{full}");
     assert!(!full.contains("elided"));
 
     // Depth limit: the inner group is shown but its child is not, and that is marked.
@@ -653,7 +653,7 @@ fn views_mark_elision_and_summary_is_stable_under_hidden_edits() {
         shallow.contains("<group id=\"#5\" children=\"1\" elided/>"),
         "{shallow}"
     );
-    assert!(!shallow.contains("<mesh"));
+    assert!(!shallow.contains("<text"));
 
     // Skeleton has no leaves.
     let skel = store
@@ -686,8 +686,8 @@ fn views_mark_elision_and_summary_is_stable_under_hidden_edits() {
     };
     let summary = store.view(&q).unwrap();
     assert!(summary.contains("children=\"21\" elided>"), "{summary}");
-    // Two samples: the mesh that was already there, then the first rect.
-    assert_eq!(summary.matches("<mesh").count(), 1, "{summary}");
+    // Two samples: the label that was already there, then the first rect.
+    assert_eq!(summary.matches("<text").count(), 1, "{summary}");
     assert_eq!(summary.matches("<rect").count(), 1, "{summary}");
     let hidden = *store.tree().children(inner).last().unwrap();
     store

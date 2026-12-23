@@ -1,3 +1,4 @@
+import { packAnswer } from '../src-ui/runtime/columns';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ModelLoader, type QueryRequest } from '../src-ui/runtime/model_loader';
@@ -218,14 +219,14 @@ test('a release in the same batch as the last move, or passed by later requests,
 }));
 
 test('restarting midway preserves linked inputs and batch boundaries', () => withRunner(async (loader, workers) => {
-  const linked = { ...code('#3', 3), links: [{ node: '#1', field: 'x', path: ['n'] }] };
+  const linked = { ...code('#3', 3), links: [{ node: '#1', field: 'x', path: ['n'] }, { node: '#1', field: 'y', path: ['samples'] }] };
   loader.request([code('#1', 1), code('#2', 2), linked]);
   loader.request([code('#4', 4)]);
   const w = workers[0], batch = w.sent[0];
-  w.onmessage?.({ data: { batch, result: { node: '#1', ok: true, payload: { data: { n: 42 } } } } });
+  w.onmessage?.({ data: { batch, result: { node: '#1', ok: true, payload: packAnswer({ data: { n: 42, samples: new Uint32Array([1,2]) }, scene: [] }).payload } } });
   w.onmessage?.({ data: { batch, started: '#2' } });
   (w as any).onerror({ preventDefault() {}, message: 'failed' });
   assert.equal(workers[1].posted.length, 2);
-  assert.deepEqual((workers[1].posted[0] as QueryRequest[])[0].input, { x: 42 });
+  assert.deepEqual((workers[1].posted[0] as QueryRequest[])[0].input, { x: 42, y: [1,2] });
   assert.deepEqual(linked.input, {});
 }));

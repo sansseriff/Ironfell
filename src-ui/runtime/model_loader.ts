@@ -12,6 +12,7 @@
  * Model data never crosses the UI thread.
  */
 
+import { linkedData } from './columns';
 import { ANSWER_BYTES, COUNTER_INDEX, canWait, counter, drain, type Answer } from './answer_buffer';
 import { now, record, tracing, type TraceEvent } from './model_trace';
 
@@ -46,6 +47,8 @@ class CodeRunner {
   private next = 0;
   /** Each batch's jobs not answered yet, in order. */
   private batches = new Map<number, QueryRequest[]>();
+  /** References only. Expand linked fields only if a restart actually happens. */
+  private retrySources = new WeakMap<QueryRequest, Map<string, unknown>>();
   /** The newest request per node: older answers are dropped. */
   private newest = new Map<string, number>();
   /** The job running now, and its deadline. */
@@ -114,12 +117,11 @@ class CodeRunner {
     }
     const [job] = jobs.splice(i, 1);
     // On a restart the remaining jobs lose the worker's in-batch data.
-    // Mirror its substitutions in the retry inputs before forgetting a job.
-    if (result.ok) for (const next of jobs) for (const link of next.links ?? []) {
-      if (link.node !== result.node) continue;
-      let value = (result.payload as { data?: unknown })?.data;
-      for (const key of link.path) value = value && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined;
-      next.input = { ...next.input as object, [link.field]: value };
+    if (result.ok) for (const next of jobs) {
+      if (!next.links?.some(link => link.node === result.node)) continue;
+      let sources = this.retrySources.get(next);
+      if (!sources) this.retrySources.set(next, sources = new Map());
+      sources.set(result.node, result.payload);
     }
     if (!jobs.length) this.batches.delete(batch);
     if (!this.batches.size) this.stopTimer();
@@ -211,8 +213,15 @@ class CodeRunner {
       for (const job of jobs) {
         if (!this.wanted(job)) continue;
         const why = failed(job, id);
-        if (why === null) retry.push(job);
-        else this.deliver(id, job, false, why);
+        if (why !== null) {
+          this.deliver(id, job, false, why);
+          continue;
+        }
+        const sources = this.retrySources.get(job);
+        for (const link of job.links ?? []) if (sources?.has(link.node)) {
+          job.input = { ...job.input as object, [link.field]: linkedData(sources.get(link.node), link.path) };
+        }
+        retry.push(job);
       }
       if (retry.length) again.push(retry);
     }

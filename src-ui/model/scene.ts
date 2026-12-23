@@ -44,7 +44,7 @@ export interface Interactive {
 
 type Paint = { fill?: string; stroke?: string; strokeWidth?: number; strokeDasharray?: string; opacity?: number };
 
-type Geometry = { positions: ArrayLike<number>; indices: ArrayLike<number>; normals?: ArrayLike<number>; colors?: ArrayLike<number> };
+type Geometry = { positions: ArrayLike<number>; indices: ArrayLike<number>; normals?: ArrayLike<number>; colors?: ArrayLike<number>; uvs?: ArrayLike<number> };
 
 import { INDEXED_MESH_LIMITS, INDEXED_MESH_SHAPE } from '../runtime/protocol.generated';
 const MESH_SHAPES = ['box', 'cylinder', 'sphere', 'plane', 'torus', INDEXED_MESH_SHAPE] as const;
@@ -53,30 +53,37 @@ export type MeshShape = (typeof MESH_SHAPES)[number];
 const isNumericBuffer = (data: unknown): data is ArrayLike<number> =>
   Array.isArray(data) || (ArrayBuffer.isView(data) && !(data instanceof DataView) && !(data instanceof BigInt64Array) && !(data instanceof BigUint64Array));
 
-function indexedGeometry(source: Geometry | undefined, where: string) {
+function indexedGeometry(source: Geometry | undefined, where: string, cache: Map<ArrayLike<number>, Float32Array | Uint32Array>) {
   if (!source || typeof source !== 'object' || Array.isArray(source)) {
     throw new Error(`${where}: indexed mesh requires geometry { positions, indices }`);
   }
-  function read(name: keyof Geometry, min: number, max: number, stride: number) {
+  function read(name: keyof Geometry, min: number, max: number, stride: number, count = 0) {
     const data = source![name];
     if (!isNumericBuffer(data)) throw new Error(`${where}: geometry.${name} must be an array or numeric typed array`);
     if (!Number.isInteger(data.length) || data.length < min || data.length > max || data.length % stride)
       throw new Error(`${where}: invalid geometry.${name} length`);
-    const values = Array.from(data);
-    if (!values.every(value => Number.isFinite(value) && Number.isFinite(Math.fround(value)))) throw new Error(`${where}: invalid geometry.${name} value`);
+    const index = name === 'indices';
+    const cached = cache.get(data);
+    const same = cached && (cached instanceof Uint32Array) === index;
+    if (same && !index && name !== 'colors') return cached;
+    const values = same ? cached : index ? new Uint32Array(data.length) : new Float32Array(data.length);
+    for (let i = 0; i < data.length; i++) {
+      const x = data[i];
+      if (!Number.isFinite(x) || !Number.isFinite(Math.fround(x))) throw new Error(`${where}: invalid geometry.${name} value`);
+      if (index && (!Number.isInteger(x) || x < 0 || x >= count)) throw new Error(`${where}: invalid vertex index`);
+      if (name === 'colors' && (x < 0 || x > 1)) throw new Error(`${where}: colors must be in [0,1]`);
+      if (!same) values[i] = x;
+    }
+    cache.set(data, values);
     return values;
   }
   const positions = read('positions', INDEXED_MESH_LIMITS.minPositions, INDEXED_MESH_LIMITS.maxPositions, 3);
-  const indices = read('indices', INDEXED_MESH_LIMITS.minIndices, INDEXED_MESH_LIMITS.maxIndices, 3);
   const count = positions.length / 3;
-  if (indices.some(index => !Number.isInteger(index) || index < 0 || index >= count)) throw new Error(`${where}: invalid vertex index`);
+  const indices = read('indices', INDEXED_MESH_LIMITS.minIndices, INDEXED_MESH_LIMITS.maxIndices, 3, count);
   const result: Geometry = { positions, indices };
   if (source.normals !== undefined) result.normals = read('normals', positions.length, positions.length, 3);
-  if (source.colors !== undefined) {
-    const colors = read('colors', count * 4, count * 4, 4);
-    if (colors.some(value => value < 0 || value > 1)) throw new Error(`${where}: colors must be in [0,1]`);
-    result.colors = colors;
-  }
+  if (source.colors !== undefined) result.colors = read('colors', count * 4, count * 4, 4);
+  if (source.uvs !== undefined) result.uvs = read('uvs', count * 2, count * 2, 2);
   return result;
 }
 
@@ -320,8 +327,9 @@ export interface RasterRecord {
 /** A 3D line as its own repeat group draws it (BL-6): points x, y, z interleaved. */
 export interface LineRecord { id: string; key: string; points: number[]; color: string }
 
-export function normaliseScene(scene: unknown, inputs: string[], actions?: Record<string, unknown>, tokens?: Tokens): { pointXY?: Float32Array; scene: SceneRecord[]; rasters: RasterRecord[]; lines: LineRecord[]; warnings: string[] } {
+export function normaliseScene(scene: unknown, inputs: string[], actions?: Record<string, unknown>, tokens?: Tokens): { columns: Map<ArrayLike<number>, Float32Array | Uint32Array>; pointXY?: Float32Array; scene: SceneRecord[]; rasters: RasterRecord[]; lines: LineRecord[]; warnings: string[] } {
   const colour = (c: unknown, fallback: string) => hexColour(c, fallback, tokens);
+  const columns = new Map<ArrayLike<number>, Float32Array | Uint32Array>();
   const batches: SceneRecord[] = [];
   let pointFloats = 0;
   const out: SceneRecord[] = [];
@@ -331,7 +339,7 @@ export function normaliseScene(scene: unknown, inputs: string[], actions?: Recor
   const seen = new Set<string>();
   /** Item id -> key: two keys may not share an id (`itemId` shortens and hashes odd ones). */
   const ids = new Map<string, string>();
-  if (scene === undefined || scene === null) return { scene: out, rasters, lines, warnings };
+  if (scene === undefined || scene === null) return { columns, scene: out, rasters, lines, warnings };
   if (!Array.isArray(scene)) throw new Error('scene must be an array of items');
   const target = (t: DragTarget | undefined, where: string) => {
     if (!t || typeof t !== 'object' || typeof t.input !== 'string') throw new Error(`${where}: drag.drives must be ui.override(input, key, field) or ui.input(name)`);
@@ -504,7 +512,7 @@ export function normaliseScene(scene: unknown, inputs: string[], actions?: Recor
           const v3 = (v: unknown, d: number): [number, number, number] => (Array.isArray(v) ? [n(v[0], d), n(v[1], d), n(v[2], d)] : [d, d, d]);
           if (!MESH_SHAPES.includes(m.shape)) throw new Error(`${where}: shape must be box, cylinder, sphere, plane, torus or indexed`);
           if (m.shape !== INDEXED_MESH_SHAPE && m.geometry !== undefined) throw new Error(`${where}: geometry requires shape ${INDEXED_MESH_SHAPE}`);
-          rec.geometry = m.shape === INDEXED_MESH_SHAPE ? indexedGeometry(m.geometry, where) : null;
+          rec.geometry = m.shape === INDEXED_MESH_SHAPE ? indexedGeometry(m.geometry, where, columns) : null;
           rec.shape = m.shape === 'box' || m.shape === 'plane' ? 'cube' : m.shape;
           rec.p3 = v3(m.pos, 0); rec.r3 = v3(m.rot, 0); rec.s3 = v3(m.scale, 1);
           if (m.shape === 'plane') rec.s3 = [rec.s3[0], Math.min(rec.s3[1], 0.001), rec.s3[2]];
@@ -561,7 +569,7 @@ export function normaliseScene(scene: unknown, inputs: string[], actions?: Recor
   if (rasters.length > 64) throw new Error(`the scene has ${rasters.length} rasters; at most 64`);
   if (lines.length > 2000) throw new Error(`the scene has ${lines.length} 3D lines; at most 2000`);
   // Snapshot reusable model memory once, in painter order, after bounds.
-  if (!batches.length) return { scene: out, rasters, lines, warnings };
+  if (!batches.length) return { columns, scene: out, rasters, lines, warnings };
   const pointXY = new Float32Array(pointFloats);
   let offset = 0;
   for (const item of batches) {
@@ -570,5 +578,5 @@ export function normaliseScene(scene: unknown, inputs: string[], actions?: Recor
     offset += xy.length;
     Object.assign(item, { pointCount: xy.length / 2, d: '' });
   }
-  return { scene: out, rasters, lines, warnings, pointXY };
+  return { columns, scene: out, rasters, lines, warnings, pointXY };
 }

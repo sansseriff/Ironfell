@@ -347,6 +347,10 @@ and the [3D engine roadmap](../rendering/implementation/engine-3d-roadmap.md) (`
 cover this check (`TD-4`) and the rendering work below it. The user dropped
 WebGL2 for 3D, chose a simple three.js look and started the native app (`TD-10`). On
 23 December the user approved `TD-6a`, `TD-1` and `TD-2`, in that order.
+[TD-6a results](../rendering/implementation/engine-3d-roadmap.md#td-6--the-default-look-lights-and-shadows)
+on iron_engine WebGPU, Chrome 159 and Apple M5 show sRGB 253 for a lit white
+face and exact unlit colour at both densities. After review, measure the graph
+cost of numeric placement on the heatsink and beam before continuing TD-1.
 
 🔴 Build on [3D components](../specs/component-3d.md) and the M2 trace.
 Iron already supports named outputs. [Placement](../../src/iron_document/src/compose.rs)

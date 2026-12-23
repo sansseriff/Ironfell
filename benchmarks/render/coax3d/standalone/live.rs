@@ -83,7 +83,7 @@ impl Live {
         let mut old = std::mem::take(&mut self.layers).into_iter();
         self.source = None;
         self.camera = None;
-        self.layers = projection::project(doc, self.page)
+        self.layers = projection::project_page(doc, self.page, &mut Default::default())
             .into_iter()
             .map(|mut item| {
                 if item.embed
@@ -148,8 +148,8 @@ impl Live {
         self.dirty = false;
         rect
     }
-    pub fn camera(&self, doc: &Store, aspect: f32) -> [f32; 28] {
-        let mut out = [0.; 28];
+    pub fn camera(&self, doc: &Store, aspect: f32) -> forward::CameraData {
+        let mut out = forward::CameraData::default();
         if let Some(cam) = self.camera {
             let number = |key: &str, fallback| {
                 doc.resolved(cam, key.parse().unwrap())
@@ -167,7 +167,6 @@ impl Live {
             out[..16].copy_from_slice(&(p * world.inverse()).to_cols_array());
             out[16..19].copy_from_slice(&world.w_axis.truncate().to_array());
         }
-        out[20..].copy_from_slice(&[8., 9., 16., 7000000., -8., 9., -10., 2000000.]);
         out
     }
 }

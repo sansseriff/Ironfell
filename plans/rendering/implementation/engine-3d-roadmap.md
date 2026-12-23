@@ -1,7 +1,7 @@
 # 3D engine roadmap
 
 22 December 2026 · `TD-1`…`TD-12`, for iron_engine on WebGPU. **The user approved
-`TD-6a`, `TD-1` and `TD-2` on 23 December; they are being built on `t3/engine-3d-build`.
+`TD-6a`, `TD-1` and `TD-2` on 23 December. `TD-6a` is built on `t3/engine-3d-build` and awaits review.
 `TD-10` is under way in its own thread. The other steps wait for the user.** Read [3D components](../../specs/component-3d.md) for
 what is being built and the [source study](../research/engine-3d.md) for why. Written so
 another agent can build it without the conversation behind it.
@@ -151,7 +151,7 @@ slower.
 little customising. The two web pages that beat Iron in vq-1
 (`.agents/bench/vq-1/vq-three-*/arm-a/turn-2.html` in the main checkout) agree closely:
 
-| | Those three.js pages | Iron today |
+| | Those three.js pages | Iron before TD-6a |
 |---|---|---|
 | Fill | hemisphere light, white above and `#888888` below, strength 1.4–1.9 | a constant 8% of the base colour |
 | Main light | one directional light, 1.5–2.0; one page adds a second at 0.6 | two point lights that fade with distance |
@@ -172,6 +172,33 @@ metalness 0. **Deletes** the point lights, the constant and the curve.
 *Check:* a white matte face square to the key light is 0.97–1.0 of white and no authored
 colour is clipped; an unlit surface is unchanged. All demo 3D pages, light and dark, are
 captured before and after for the user to look at, beside the two three.js pictures.
+
+**TD-6a results · 23 December 2026.** iron_engine WebGPU, headless Chrome
+159.0.8154.113 on Apple M5, macOS 27.3. Compared with `7347a461`, using the
+unmerged demo and design stack together. The sky, ground, key and opposite
+fill have strengths 0.55, 0.1375, 0.47 and 0.15. The lower key keeps diffuse
+light below 1 even where the lights overlap. Reflections replace a fraction
+of the diffuse colour, scaling all three channels together at a bright peak.
+The camera uniform fell from 112 to 80 bytes. Matte roughness is 0.6,
+metalness stays zero and glass retains its own finish.
+
+* At 1× and 2×, `retained-light.mjs` (~3 s each) measured white facing the
+  key at sRGB 253 on all channels, up from 155. Authored #fc8040 drew as
+  [250,131,73] lit and [252,128,64] unlit. The unlit result was identical
+  before and after. Each colour or look edit wrote one object row (160 B).
+  White, tint, unlit and glass each matched a freshly opened scene pixel for
+  pixel. Selection, picture planes and 3D editing passed at both densities.
+* In the native iron_engine Metal pass on the same M5, linear white was
+  250/255 (0.980). [1,0.5,0.25] gave [250,126,64] with no channel clipped.
+  Moving the face and camera together by 256 units gave identical RGB.
+  All six forward tests and 108 native engine tests passed.
+* `retained-demo.mjs` (~25 s per theme) passed all seven pages. The four
+  3D views were captured in both themes before interaction at 1680×1000,
+  1×. No demo colours needed correction. The beam's discrete stress bands
+  and the lack of ground shadows remain visible. Fast smoke passed six
+  assertions. Bun still fails the same 17 preview tests as the baseline.
+* Net −2 Rust, TypeScript and WGSL lines excluding tests. Next after review,
+  measure the `TD-1` graph cost on the heatsink and beam against the 5% gate.
 
 **`TD-6b`, after `TD-2`.** The `light` node, up to eight per page, each with a pose, so a
 light in a component moves with it. A page with none keeps the default lights, whose key

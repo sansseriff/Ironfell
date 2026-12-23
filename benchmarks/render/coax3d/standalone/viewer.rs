@@ -73,7 +73,7 @@ impl Viewer {
         });
         doc.set_motion(true);
         let frame = Frame {
-            camera: [0.; 28],
+            camera: Default::default(),
             clear: Color::WHITE,
             draws: vec![],
             scalars: vec![],
@@ -114,6 +114,7 @@ impl Viewer {
             include_str!("../../../../core/render/convert.wgsl").to_owned(),
             "scaled",
             TextureFormat::Rgba8Unorm,
+            None,
         );
         let present = pipeline(
             &d,
@@ -125,6 +126,7 @@ impl Viewer {
             ),
             "fs",
             config.format,
+            None,
         );
         let group = d.create_bind_group(&BindGroupDescriptor {
             layout: &present.get_bind_group_layout(0),

@@ -7,7 +7,7 @@ pub(crate) mod lifecycle;
 mod workloads;
 pub(crate) mod validity;
 pub(crate) mod retained;
-use self::forward::{Draw, Forward, Frame, Geometry};
+use self::forward::{CameraData, Draw, Forward, Frame, Geometry};
 use super::{Convert, ExtractedViews, RetainedRenderer, Surround};
 use crate::bevy_app::scene3d::{EmbedCam, ScreenRect, ViewImage};
 use bevy::render::{
@@ -207,20 +207,11 @@ fn capture(
         .query_filtered::<(&mut Camera, &GlobalTransform, &RenderLayers, &ViewImage, &ScreenRect), With<EmbedCam>>(
         );
     let (mut cam, pose, layers, image, screen) = cams.single_mut(world).expect("one active coax embed");
-    let mut camera = [0.; 28];
+    let mut camera = CameraData::default();
     camera[..16].copy_from_slice(&(cam.clip_from_view() * pose.to_matrix().inverse()).to_cols_array());
     camera[16..19].copy_from_slice(&pose.translation().to_array());
     let (layers, image, size) = (layers.clone(), image.image.clone(), screen.size.to_array());
     cam.is_active = false;
-    let lights = world
-        .query::<(&PointLight, &GlobalTransform)>()
-        .iter(world)
-        .map(|(l, t)| t.translation().extend(l.intensity))
-        .collect::<Vec<_>>();
-    assert_eq!(lights.len(), 2);
-    for (dst, l) in camera[20..].chunks_exact_mut(4).zip(lights) {
-        dst.copy_from_slice(&l.to_array());
-    }
     let [r, g, b, a] = world
         .resource::<ClearColor>()
         .0

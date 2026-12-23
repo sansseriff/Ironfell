@@ -63,7 +63,7 @@ fn draw_from_doc(doc: &Store, id: NodeId) -> Option<Draw> {
         if unlit {
             0.5
         } else {
-            finish("mesh.roughness", 0.7)
+            finish("mesh.roughness", 0.6)
         },
         if unlit {
             0.
@@ -127,7 +127,7 @@ fn pipeline(
 // The coax pulse is a matte cylinder.
 fn pulse() -> Draw {
     let mut object = [0.; 40];
-    object[36..].copy_from_slice(&[0.7, 0., 0., 0.5]);
+    object[36..].copy_from_slice(&[0.6, 0., 0., 0.5]);
     Draw {
         object,
         double_sided: false,

@@ -150,7 +150,7 @@ export const SDK_ENTRIES: Record<string, (string | [number, number, number?])[]>
   "ui.mesh3d": ["mesh3d(p: Omit<Extract<SceneItem, { kind: 'mesh3d' }>, 'kind'>): SceneItem;",[34394,35166,2]],
   "ui.polyline3": ["polyline3(p: Omit<Extract<SceneItem, { kind: 'polyline3' }>, 'kind'>): SceneItem;",[35169,35347,2]],
 };
-export const SDK_SOURCE_HASH = "41191:63d1ea56e539dc05";
+export const SDK_SOURCE_HASH = "41191:22a8e08fa4203d28";
 export type Vec3 = [number, number, number];
 export interface CameraView { comp: string; camera: string; viewport: [number, number] }
 export interface MeshInfo { id: string; parent: string | null; asset: string; world: number[]; min: Vec3; max: Vec3 }

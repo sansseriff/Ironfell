@@ -1,6 +1,6 @@
 // Fixed inputs for the two hosts. One shared indexed solid, 768 individually
 // addressable occurrences. Coordinates are already in orthographic view space.
-use super::forward::{Draw, Frame, Geometry};
+use super::forward::{CameraData, Draw, Frame, Geometry};
 use std::rc::Rc;
 
 pub fn sequence(name: &str) -> Vec<Frame> {
@@ -24,7 +24,7 @@ pub fn sequence(name: &str) -> Vec<Frame> {
         .map(|tick| {
             let t = tick as f32 * std::f32::consts::TAU / 60.;
             let field = name == "field";
-            let mut camera = [0.; 28];
+            let mut camera = CameraData::default();
             for i in [0, 5, 10, 15] {
                 camera[i] = 1.;
             }

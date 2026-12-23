@@ -121,7 +121,7 @@ impl Test {
             .unwrap();
         let (d, q) = a.request_device(&default()).await.unwrap();
         surface.configure(&d, &surface.get_default_config(&a, 1600, 1000).unwrap());
-        let mut camera = [0.; 28];
+        let mut camera = CameraData::default();
         camera[..16].copy_from_slice(
             &(PerspectiveProjection {
                 fov: 0.8,

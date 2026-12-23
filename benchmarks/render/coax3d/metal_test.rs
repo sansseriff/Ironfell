@@ -305,3 +305,10 @@ fn forward_independent_bindings_and_shared_instances() {
         assert_eq!((cached.hits, cached.builds), (0, 4));
     }
 }
+
+#[test]
+#[ignore = "requires a GPU"]
+fn forward_pages_rebind_patch_and_retire() {
+    let g = futures_lite::future::block_on(Gpu::new());
+    check_forward_pages(&g.device, &g.queue, &g.view, [W, H], || g.pixels());
+}

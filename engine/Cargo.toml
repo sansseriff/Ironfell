@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [lib]
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]
 path = "lib.rs"
 
 [dependencies]
@@ -18,27 +18,31 @@ iron_sync = { path = "../core/iron_sync" }
 serde.workspace = true
 serde_json.workspace = true
 glam = "0.32"
-wgpu = { version = "30", default-features = false, features = ["std", "webgpu", "wgsl"] }
-wasm-bindgen = "0.2"
-wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["OffscreenCanvas","Performance","WorkerGlobalScope"] }
-console_error_panic_hook = "0.1"
+wgpu = { version = "30", default-features = false, features = ["std", "wgsl"] }
 bytemuck = "1"
 iron_text = { path = "../core/iron_text" }
 kurbo = "0.13.1"
 peniko = "0.6.1"
 lyon_tessellation = "1.0.23"
 log = "0.4"
-
-js-sys = "0.3"
 iron_svg = { path = "../core/iron_svg" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { version = "30", default-features = false, features = ["webgpu"] }
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["OffscreenCanvas","Performance","WorkerGlobalScope"] }
+console_error_panic_hook = "0.1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+wgpu = { version = "30", default-features = false, features = ["metal"] }
 
 [features]
 coax-probe = []
+mesh-bench = []
 
 [dev-dependencies]
 # The reference edges are measured against, and a GPU to draw ours with.
 vello_cpu = { version = "=0.1.0", default-features = false, features = ["std", "u8_pipeline"] }
 pollster = "0.4"
-[target.'cfg(target_os = "macos")'.dev-dependencies]
-wgpu = { version = "30", default-features = false, features = ["metal"] }

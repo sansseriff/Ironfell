@@ -49,7 +49,7 @@
     out.tabs = (window.__dock?.panels ?? []).map(p => ({ id: p.id, title: p.title, active: p.api.isActive, visible: p.api.isVisible }));
     check('viewer shows the main page', camera.ok && camera.composition === '#1', { camera, panels: out.panels, tabs: out.tabs });
     const panel = document.querySelector('[data-panel-id="viewer"]').getBoundingClientRect();
-    const canvas = document.getElementById('bevy-canvas');
+    const canvas = document.getElementById('engine-canvas');
     canvas.setPointerCapture = () => {}; // synthetic pointers have no capture to take
     const pointerAt = (type, p, button, buttons) => canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, button, buttons, clientX: p.x, clientY: p.y }));
     const toClient = (x, y) => ({ x: panel.x + panel.width / 2 + (x - camera.x) * camera.zoom, y: panel.y + panel.height / 2 + (y - camera.y) * camera.zoom });

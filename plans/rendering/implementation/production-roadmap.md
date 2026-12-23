@@ -1,8 +1,7 @@
 # Retained renderer implementation
 
-20 December 2026. Work in [engine](../../../engine/README.md). Keep
-[engine-bevy](../../../engine-bevy/README.md) frozen as a comparison and
-native host. Shared logic lives in core. Every performance result must name
+23 December 2026. Web and [native](native-engine.md) share
+[iron_engine](../../../engine/README.md). Shared logic lives in core. Every performance result must name
 the executable, entry point, document, backend, and capabilities exercised.
 
 3D work from 22 December 2026 is ordered in the [3D engine roadmap](engine-3d-roadmap.md)
@@ -246,7 +245,7 @@ COAX_FIXTURE. The [interaction test](../../../.claude/skills/run-iron/retained-i
 checks 633 → 505 nm, unchanged placement, linked pixels, undo, Escape, idle
 sleep, 2.60 s scrub, clip and key drags and column buttons. Three native
 controls tests passed, including a meter needle driving its bound pivot.
-Run `cargo test --target aarch64-apple-darwin -p iron_engine --test controls`
+Run `cargo test --target aarch64-apple-darwin -p iron_engine --lib`
 and `cargo test --target aarch64-apple-darwin -p iron-render-bench --bin iron-render-bench forward_pages_rebind_patch_and_retire -- --ignored`.
 The renderer passed 27 gallery tabs in both themes at light 1× and dark 2×,
 32 vq-1 comparisons (worst RGB MAE 0.695/255), emoji, stream and six smoke

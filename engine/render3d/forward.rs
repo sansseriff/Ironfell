@@ -837,30 +837,28 @@ fn attachment(d: &Device, target: &Texture, samples: u32, format: TextureFormat)
     .create_view(&Default::default())
 }
 
-// The native renderer harness includes this module directly.
+// Called by the native renderer harness, which owns GPU setup and readback.
 #[cfg(all(test, not(target_arch = "wasm32")))]
-#[test]
-#[ignore = "requires a GPU"]
-fn forward_pages_rebind_patch_and_retire() {
-    use crate::{Gpu, H, W};
-    let g = futures_lite::future::block_on(Gpu::new());
-    let mut p = Forward::new(&g.device, g.view.texture(), 1);
+pub(crate) fn check_forward_pages(
+    device: &Device, queue: &Queue, view: &TextureView, size: [u32; 2], pixels: impl Fn() -> Vec<u8>,
+) {
+    let mut p = Forward::new(device, view.texture(), 1);
     // Exercise the device limit without allocating hundreds of megabytes.
     p.page_len = 1025;
     let mut buffers = Buffers::default();
     let mut record = |p: &mut Forward, frame: &Frame, revision: Option<&Revision>| {
-        let mut enc = g.device.create_command_encoder(&Default::default());
+        let mut enc = device.create_command_encoder(&Default::default());
         let bytes = p.record_shared(
-            &g.device,
-            &g.queue,
+            device,
+            queue,
             &mut enc,
-            &g.view,
-            [W, H],
+            view,
+            size,
             frame,
             Some(&mut buffers),
             revision,
         );
-        g.queue.submit([enc.finish()]);
+        queue.submit([enc.finish()]);
         bytes
     };
     let mut run = |p: &mut Forward, frame: &Frame| record(p, frame, None);
@@ -904,8 +902,8 @@ fn forward_pages_rebind_patch_and_retire() {
     frame.scalars[1025] = 1.;
     assert_eq!(run(&mut p, &frame), 1026 * 164);
     let center = || {
-        let i = ((H / 2 * W + W / 2) * 4) as usize;
-        g.pixels()[i..i + 3].to_vec()
+        let i = ((size[1] / 2 * size[0] + size[0] / 2) * 4) as usize;
+        pixels()[i..i + 3].to_vec()
     };
     assert_eq!(center(), [255, 0, 0]);
     assert_eq!(run(&mut p, &frame), 0);
@@ -929,7 +927,7 @@ fn forward_pages_rebind_patch_and_retire() {
     assert_eq!(center(), pixel);
     // A second camera shares both meshes, but owns its uploads. Keep its
     // revision alive while the first camera removes the translucent mesh.
-    let mut sibling = Forward::new(&g.device, g.view.texture(), 1);
+    let mut sibling = Forward::new(device, view.texture(), 1);
     assert_eq!(run(&mut sibling, &frame), 80 + 1026 * 164);
     assert_eq!(center(), pixel);
     let old = Rc::downgrade(&sibling.slots[2]);
@@ -942,7 +940,7 @@ fn forward_pages_rebind_patch_and_retire() {
     assert_eq!(run(&mut p, &small), 164);
     assert_eq!(p.pages.len(), 1);
     assert_eq!(old.strong_count(), 1);
-    sibling.resize(&g.device, g.view.texture());
+    sibling.resize(device, view.texture());
     assert_eq!(run(&mut sibling, &frame), 0);
     assert_eq!(center(), pixel);
     // Two independent readers. Both see the initial state, only one consumes

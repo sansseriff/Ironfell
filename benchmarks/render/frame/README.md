@@ -1,5 +1,8 @@
 # Mixed playback frame profile · 18 December 2026
 
+Historical Bevy measurements. Use the source revision below for ECS
+instrumentation. TD-10.3 keeps the reports and offline analysis tools.
+
 Open [the interactive profile](../results/frame.html) in a browser. Click a
 bar to expand its children, or search the ranked list. The first view groups
 calls by parent and sorts siblings by cost. Horizontal position does not

@@ -1,10 +1,9 @@
-import type { Backend } from './backend_policy';
 import type { EngineRequest, EngineEvent } from './protocol.generated';
 export type UiRequest = (Exclude<EngineRequest, { ty: 'resize' }> |
   { ty: 'resize'; width: number; height: number; dpr: number } |
   // The artifact's bytes (transferred), or the module compiled ahead of time
   // on the scopes page (`prefetchWasm`; structured-cloned, not transferred).
-  { ty: 'wasmData'; backend: Backend; wasmData: ArrayBuffer | WebAssembly.Module; variantFlags: number } |
+  { ty: 'wasmData'; wasmData: ArrayBuffer | WebAssembly.Module } |
   { ty: 'init'; canvas: HTMLCanvasElement | OffscreenCanvas; devicePixelRatio: number; tick?: string; hold?: SharedArrayBuffer; tickBusy?: number; halfRate?: boolean }
 ) & { sessionId?: number };
 export type ReplyType = 'documentSaved' | 'documentLoaded' | 'documentView' | 'documentCall' | 'solveBench';

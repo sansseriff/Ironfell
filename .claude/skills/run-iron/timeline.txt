@@ -26,7 +26,7 @@ sleep 300
 # The slide's last key: the cursor says it trims, and a drag moves the key.
 pmove timeline 410 93
 sleep 300
-eval 'over the last key: cursor '+document.getElementById('bevy-canvas').dataset.cursor
+eval 'over the last key: cursor '+document.getElementById('engine-canvas').dataset.cursor
 pdrag timeline 410 93 460 93
 sleep 400
 eval (async()=>{const v=await __iron.view({fidelity:'full'});const c=v.slice(v.indexOf('name="slide"'));return 'keys after the drag: '+JSON.stringify([...c.slice(0,c.indexOf('</clip>')).matchAll(/<key[^>]* t="([^"]*)"/g)].map(m=>m[1]))})()
@@ -86,7 +86,7 @@ down
 pmove timeline 200 20
 pmove timeline 100 20
 sleep 300
-eval (async()=>{const c=document.getElementById('bevy-canvas');const p=document.querySelector('[data-timeline-column]').getBoundingClientRect();for(const x of [300,600,700])c.dispatchEvent(new PointerEvent('pointerrawupdate',{clientX:p.left+x,clientY:p.top+20,buttons:0,bubbles:true}));await new Promise(r=>setTimeout(r,400));return 'lost release: playhead at '+(await __iron.command({ op: 'clock_read' })).t})()
+eval (async()=>{const c=document.getElementById('engine-canvas');const p=document.querySelector('[data-timeline-column]').getBoundingClientRect();for(const x of [300,600,700])c.dispatchEvent(new PointerEvent('pointerrawupdate',{clientX:p.left+x,clientY:p.top+20,buttons:0,bubbles:true}));await new Promise(r=>setTimeout(r,400));return 'lost release: playhead at '+(await __iron.command({ op: 'clock_read' })).t})()
 up
 sleep 300
 logs applied

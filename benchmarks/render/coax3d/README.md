@@ -1,5 +1,11 @@
 # Coax 3D renderer probe
 
+**Historical probe.** TD-10.3 retired the Bevy adapter and scale matrix.
+The raw results remain here. Use `d100ad80` for the removed source or
+`b79ae720` for the earlier runners. The maintained controls are the
+[standalone viewer](standalone/viewer.rs), [Metal forward test](metal_test.rs),
+[shared workloads](workloads.rs) and [retained editor runs](retained-pan.md).
+
 This opt-in experiment uses the browser's WebGPU device and the app's existing
 sRGB camera texture. The [forward pass](forward.rs) depends only on wgpu,
 bytemuck and std. The [adapter](probe.rs) gets resolved geometry, camera,

@@ -24,7 +24,7 @@
   // views are open. Its canvas part is the session `latency` composition: a
   // yellow square dragged with the ordinary select tool (input → engine →
   // gesture → document → canvas), and a magenta ring the engine draws at its
-  // pointer (src/bevy_app/latency_view.rs). Over them, on the main thread, a
+  // pointer (engine/editor.rs). Over them, on the main thread, a
   // Canvas2D ring drawn in the pointer event, another drawn on the next
   // animation frame, and an SVG ring moved in the event. Grab the square at
   // its centre and every shape shares one centre while the pointer is

@@ -50,6 +50,12 @@ export async function writableOrgs(): Promise<Org[]> {
   return orgs.filter(o => o.role !== 'viewer').sort((a, b) => Number(b.personal) - Number(a.personal));
 }
 
+/** End this browser's session. Documents kept on this computer stay. */
+export async function signOut() {
+  const response = await fetch('/auth/logout', { method: 'POST' });
+  if (!response.ok) throw new Error(`Signing out failed (${response.status})`);
+}
+
 /** The site's sign-in page, which comes back to `next`. */
 export const signInUrl = (next = location.pathname + location.search) => `/login/?next=${encodeURIComponent(next)}`;
 

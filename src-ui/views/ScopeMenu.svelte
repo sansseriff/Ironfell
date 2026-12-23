@@ -14,13 +14,16 @@
   import Database from "@lucide/svelte/icons/database";
   import LayoutGrid from "@lucide/svelte/icons/layout-grid";
   import Upload from "@lucide/svelte/icons/upload";
+  import CircleUser from "@lucide/svelte/icons/circle-user";
+  import LogIn from "@lucide/svelte/icons/log-in";
+  import LogOut from "@lucide/svelte/icons/log-out";
   import { scopesUrl } from "../route";
   import { controllerManager } from "../controller-manager.svelte";
   import Button from "../lib/ui/Button.svelte";
   import IconButton from "../lib/ui/IconButton.svelte";
   import Select from "../lib/ui/Select.svelte";
   import TextInput from "../lib/ui/TextInput.svelte";
-  import { writableOrgs, type Org } from "../runtime/remote_scopes";
+  import { account, signInUrl, signOut, writableOrgs, type Org } from "../runtime/remote_scopes";
   import type { ScopeMeta } from "../runtime/scope_storage";
 
   import { dockState } from "./dock_state.svelte";
@@ -41,6 +44,8 @@
   let shareError = $state("");
   let joinId = $state("");
   let orgs: Org[] = $state([]);
+  /** Who is signed in: null for nobody, undefined where there are no accounts. */
+  let user: Awaited<ReturnType<typeof account>> = $state();
   let org = $state("");
   let copied = $state(false);
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
@@ -74,6 +79,7 @@
     if (!doc.scopes) return;
     scopes = await doc.scopes.list();
     storage = await doc.scopes.estimate();
+    user = await account();
     orgs = await writableOrgs().catch(() => []);
     if (!orgs.some((o) => o.id === org)) org = orgs[0]?.id ?? "";
   }
@@ -224,7 +230,9 @@
               {#if doc.scope.notice}
                 <p class="notice">{doc.scope.notice}</p>
               {/if}
-              {#if room === "cached" && current}
+              {#if room && user === null}
+                <Button variant="primary" class="take-over" onclick={() => location.assign(signInUrl())}><LogIn size={14} strokeWidth={1.75} />Sign in to sync</Button>
+              {:else if room === "cached" && current}
                 <Button variant="primary" class="take-over" disabled={busy} onclick={() => act(() => doc.scopes!.open(current!.id))}>Reconnect</Button>
               {:else if doc.scope.readOnly && !room}
                 <Button variant="primary" class="take-over" disabled={busy} onclick={() => act(() => doc.scopes!.takeOver())}>Open here instead</Button>
@@ -280,6 +288,29 @@
                 </div>
               {/each}
             </div>
+            {#if user}
+              <div class="account" data-account={user.username}>
+                <span class="account-name" title={user.username}>{user.username}</span>
+                <Button variant="outline" small disabled={busy} onclick={() => location.assign("/account/")} title="Your account, organisations and invitations" data-action="account"><CircleUser size={14} strokeWidth={1.75} />Account</Button>
+                <Button
+                  variant="outline"
+                  small
+                  disabled={busy}
+                  title="Close this scope and sign out. Documents on this computer stay."
+                  data-action="sign-out"
+                  onclick={() => act(async () => {
+                    await doc.scopes!.close();
+                    await signOut();
+                    location.href = scopesUrl();
+                  })}><LogOut size={14} strokeWidth={1.75} />Sign out</Button
+                >
+              </div>
+            {:else if user === null}
+              <div class="account">
+                <span class="account-name">Not signed in</span>
+                <Button variant="outline" small onclick={() => location.assign(signInUrl())} data-action="sign-in"><LogIn size={14} strokeWidth={1.75} />Sign in</Button>
+              </div>
+            {/if}
             {#if storage}
               <p class="storage">{bytes(storage.usage)} used of {bytes(storage.quota)} available to this site</p>
             {/if}
@@ -416,6 +447,21 @@
     background: var(--danger);
     color: var(--accent-fg);
     font-size: var(--text-sm);
+  }
+  .account {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px var(--panel-pad);
+    border-top: 1px solid var(--border);
+  }
+  .account-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--fg-muted);
   }
   .storage {
     margin: 0;

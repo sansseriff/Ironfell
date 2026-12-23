@@ -666,6 +666,11 @@ that does not answer in JSON has no accounts, so a static host looks as it alway
   has no name in it.
 - **A viewer** follows and cannot edit: `Store::set_viewing` refuses edits and undo, and still
   takes what is replayed. `freeze_writes` refuses both, so it cannot serve.
+- Sign out is in the scopes page's account menu and in the scope menu, which closes the document
+  first and refuses while edits are unsent. Copies on this computer stay.
+- When the session ends elsewhere, the document stops, says so and offers to sign in. The outbox
+  stays in the browser, and signing in as the same person sends it. A handshake refused for that
+  reason looks like a lost network to a browser, so each failed reconnect asks `/api/me`.
 - A changed role or a lost membership closes the connection, and the document stops. Opening it
   again uses the new role.
 

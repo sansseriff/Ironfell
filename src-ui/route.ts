@@ -6,8 +6,7 @@
  * `?scope=last`) is the app; no scope is the scopes page. The native build
  * routes the same way, its scopes in the webview's OPFS (WKWebView has it).
  * Pages that are not saved (`?demo`, the benchmarks, no usable OPFS) are
- * always the app, as before scopes had a page. Other parameters (`gfx`, `bevy`,
- * …) carry over between the pages.
+ * always the app, as before scopes had a page. Other parameters carry over between the pages.
  */
 import { opfsAvailable } from './runtime/scope_storage';
 
@@ -25,7 +24,7 @@ export type Page = 'scopes' | 'app';
 
 export function page(): Page {
   const q = new URLSearchParams(location.search);
-  if (!persistent() || q.get('latencyFilm') === '1') return 'app';
+  if (!persistent()) return 'app';
   return q.has('scope') || q.has('new') ? 'app' : 'scopes';
 }
 

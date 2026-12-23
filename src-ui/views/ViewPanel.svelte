@@ -1,5 +1,5 @@
 <script lang="ts">
-  // One view in a dock tab: its canvas part (a BevyPanel placeholder whose
+  // One view in a dock tab: its canvas part (a CanvasPanel placeholder whose
   // rectangle Rust draws into) and its HTML part, either or both. The canvas
   // part exists only while the tab is visible, so a hidden tab costs Rust
   // nothing; the HTML part stays mounted and keeps its state.
@@ -13,7 +13,7 @@
   // top right corner, over whichever half is there.
   import type { DockviewPanelApi } from "dockview-core";
   import { onDestroy, setContext } from "svelte";
-  import BevyPanel from "../lib/BevyPanel.svelte";
+  import CanvasPanel from "../lib/CanvasPanel.svelte";
   import CompositionSettings from "./html/CompositionSettings.svelte";
   import RenderInspector from "./html/RenderInspector.svelte";
   import MissingComposition from "./html/MissingComposition.svelte";
@@ -92,7 +92,7 @@
   <div class="view" class:hybrid={def.canvas && def.html} style:flex-basis={inspecting ? `${share! * 100}%` : "100%"}>
     {#if def.canvas && visible}
       <div class="canvas-part">
-        <BevyPanel {id} kind={def.canvas} composition={spec.source} />
+        <CanvasPanel {id} kind={def.canvas} composition={spec.source} />
       </div>
     {/if}
     {#if def.html}
@@ -110,7 +110,7 @@
     <div class="view hybrid inspector">
       {#if visible}
         <div class="canvas-part">
-          <BevyPanel id={inspectId} kind="composition" composition={`inspect:${id}`} />
+          <CanvasPanel id={inspectId} kind="composition" composition={`inspect:${id}`} />
         </div>
       {/if}
       <div class="html-part">

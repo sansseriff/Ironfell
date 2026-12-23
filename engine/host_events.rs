@@ -1,8 +1,6 @@
-//! Engine-owned outbound payloads. Each app has its own outbox, including when
-//! systems execute on worker threads. Hosts drain it on the engine owner thread.
-use bevy::prelude::Resource;
+//! Outbound wire records shared with the UI protocol generator.
+#![allow(dead_code)]
 use serde::Serialize;
-use std::sync::Mutex;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "ty", rename_all = "camelCase")]
@@ -30,7 +28,7 @@ pub enum EngineEvent {
     /// before taking `requests` (sent at the replacement, ahead of the new
     /// store's requests and of `StateChanged.reset`).
     Queries { requests: Vec<QueryRequest>, reset: bool },
-    /// Text editing on the canvas (`bevy_app::text_tool`): the draft and
+    /// Text editing on the canvas (`text`): the draft and
     /// its selection (UTF-16 offsets) for the host's hidden textarea, and
     /// the caret's top-left and height in window px, where the textarea
     /// goes so an IME's candidates appear by the text.
@@ -62,7 +60,7 @@ pub enum EngineEvent {
     /// timeline names its pieces: `band <key> …`), `stands_for` what it
     /// projects, if anything.
     Open { panel: String, node: String, name: String, stands_for: Option<String> },
-    /// The document's problems moved (`document_bridge::problems`): how many
+    /// The document's problems moved (`problems`): how many
     /// causes stand, and the compositions holding one, for a mark on their
     /// tabs. The list itself is read on request (`problems`).
     Problems { causes: u32, compositions: Vec<String> },
@@ -108,17 +106,4 @@ pub struct QueryRequest {
     /// A call to one of the model's actions (`BL-5`): `{name, args, preview}`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub action: Option<serde_json::Value>,
-}
-
-#[derive(Resource, Default)]
-pub struct HostEvents(Mutex<Vec<EngineEvent>>);
-
-impl HostEvents {
-    pub fn clipboard(&self,text:String) { self.push(EngineEvent::Clipboard { text }); }
-    pub fn cursor(&self,cursor:String) { self.push(EngineEvent::Cursor { cursor }); }
-    pub fn tool(&self,tool:String) { self.push(EngineEvent::Tool { tool }); }
-    pub fn convert_question(&self,question:String) { self.push(EngineEvent::ConvertQuestion { question: serde_json::from_str(&question).expect("engine conversion question is JSON") }); }
-    pub fn document_changed(&self,version:u32) { self.push(EngineEvent::DocumentChanged { version }); }
-    pub fn push(&self, event: EngineEvent) { self.0.lock().expect("engine outbox").push(event); }
-    pub fn drain(&self) -> Vec<EngineEvent> { std::mem::take(&mut *self.0.lock().expect("engine outbox")) }
 }

@@ -8,9 +8,11 @@ mod display_list;
 mod forward;
 mod heap;
 mod interaction;
-#[allow(dead_code, unexpected_cfgs)]
+#[allow(dead_code)]
 #[path = "../core/render/mesh.rs"]
 mod mesh;
+#[cfg(all(feature = "mesh-bench", not(target_arch = "wasm32")))]
+pub mod qualification;
 mod pen;
 mod photos;
 mod picture;
@@ -153,6 +155,16 @@ fn texture(d: &Device, [width, height]: [u32; 2], format: TextureFormat) -> Text
 
 #[path = "../core/answers.rs"]
 mod answers;
+mod protocol;
+#[cfg(any(test, debug_assertions))]
+mod document_replies;
+#[cfg(any(test, debug_assertions))]
+mod ui_replies;
+#[cfg(any(test, debug_assertions))]
+mod host_events;
+#[cfg(any(test, debug_assertions))]
+#[path = "reply_checks.generated.rs"]
+mod reply_checks;
 mod document;
 mod ops;
 mod panels;

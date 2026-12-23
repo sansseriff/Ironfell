@@ -17,10 +17,7 @@ export type TestAppId =
   | 'worker-webgpu-buffered-block-probe'
   | 'worker-webgpu-buffered-vello-cost-probe'
   | 'rust-winit-main'
-  | 'rust-bevy-main'
-  | 'rust-wgpu-worker'
-  | 'rust-bevy-worker'
-  | 'rust-bevy-vello-worker';
+  | 'rust-wgpu-worker';
 
 export type TrialPathId =
   | 'constant-horizontal'
@@ -182,10 +179,7 @@ export const APP_IDS: TestAppId[] = [
   'worker-webgpu-buffered-block-probe',
   'worker-webgpu-buffered-vello-cost-probe',
   'rust-winit-main',
-  'rust-bevy-main',
   'rust-wgpu-worker',
-  'rust-bevy-worker',
-  'rust-bevy-vello-worker',
 ];
 
 export const APP_DESCRIPTIONS: Record<TestAppId, string> = {
@@ -207,10 +201,7 @@ export const APP_DESCRIPTIONS: Record<TestAppId, string> = {
   'worker-webgpu-buffered-block-probe': 'TypeScript control: buffered worker WebGPU plus small per-frame worker blocking.',
   'worker-webgpu-buffered-vello-cost-probe': 'TypeScript control: buffered worker WebGPU plus heavier render cost and one render-stage delay.',
   'rust-winit-main': 'Compiled Rust/winit main-thread wasm app with a draggable shape.',
-  'rust-bevy-main': 'Compiled Rust/Bevy main-thread wasm app with a draggable shape.',
   'rust-wgpu-worker': 'Compiled Rust/wgpu worker wasm app using an OffscreenCanvas WebGPU surface.',
-  'rust-bevy-worker': 'Compiled Rust/Bevy worker wasm app with a stripped draggable shape.',
-  'rust-bevy-vello-worker': 'Compiled Rust/Bevy worker wasm app using bevy_vello for the draggable shape.',
 };
 
 export const PATH_IDS: TrialPathId[] = [

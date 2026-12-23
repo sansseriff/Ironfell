@@ -50,8 +50,6 @@ fn with<T>(id: u64, f: impl FnOnce(&mut Editor) -> T) -> T {
 pub fn init_retained_app_with_canvas(
     canvas: web_sys::OffscreenCanvas,
     dpr: f32,
-    _worker: bool,
-    _flags: u32,
 ) -> u64 {
     console_error_panic_hook::set_once();
     let id = NEXT.with(|n| n.replace(n.get() + 1));

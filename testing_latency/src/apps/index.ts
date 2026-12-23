@@ -68,10 +68,7 @@ export function createLatencyApp(id: TestAppId): LatencyTestApp {
         renderLagFrames: 1,
       });
     case 'rust-winit-main':
-    case 'rust-bevy-main':
     case 'rust-wgpu-worker':
-    case 'rust-bevy-worker':
-    case 'rust-bevy-vello-worker':
       return new RustWasmApp(id);
   }
 }

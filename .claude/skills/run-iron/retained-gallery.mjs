@@ -70,7 +70,7 @@ try {
       const camera = await cmd({ op: "view_camera", panel });
       if (source.startsWith("#") && camera.composition !== source) fail("wrong composition " + JSON.stringify(camera));
       row.dims = camera.dims;
-      const canvas = page.locator(`.bevy-panel[data-panel-id="${panel}"]`);
+      const canvas = page.locator(`.canvas-panel[data-panel-id="${panel}"]`);
       await canvas.waitFor({ state: "visible", timeout: 5000 });
       const clip = await canvas.boundingBox();
       if (!clip || clip.width < 300 || clip.height < 200) throw Error("missing canvas area");

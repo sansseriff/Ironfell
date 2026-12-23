@@ -1,7 +1,7 @@
 /**
  * The canvas cursors, Figma's: 256 px PNGs drawn for 8 device px per CSS px,
  * so a 32 px cursor sharp at any pixel ratio. The engine names a cursor
- * (`bevy_app::select::cursor_for`); this turns the name into CSS.
+ * (`engine/commands.rs`); this turns the name into CSS.
  *
  * Names: `default`, `grab`, `grabbing`, `pen`, `pen-add` (on a segment, to
  * add a point), `pen-close` (on the first point, to close), `pen-remove` (on

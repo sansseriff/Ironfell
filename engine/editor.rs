@@ -1161,6 +1161,13 @@ impl Editor {
         }
     }
     pub fn dispatch(&mut self, name: &str, args: &[Value]) -> Result<String, String> {
+        let reply = self.dispatch_inner(name, args)?;
+        #[cfg(debug_assertions)]
+        crate::reply_checks::validate(name, &reply)?;
+        Ok(reply)
+    }
+
+    fn dispatch_inner(&mut self, name: &str, args: &[Value]) -> Result<String, String> {
         if self.trace.is_some() {
             match (name, args) {
                 (

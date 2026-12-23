@@ -404,13 +404,13 @@ export class DocumentClient {
   async preview(request: import('./preview').PreviewRequest | import('./preview').PreviewBatchRequest): Promise<import('./preview').PreviewAnswer | import('./preview').PreviewBatchAnswer> {
     if (import.meta.env.MODE !== 'native' && !isNativeHost()) {
       const revision = this.documentLife.signal;
-      const [{ runPreview }, { chooseBackend }] = await Promise.all([import('./preview'), import('./backend_policy')]);
+      const { runPreview } = await import('./preview');
       // Unless told otherwise, a preview shows the theme the app shows.
       const shown = appTheme.dark ? 'dark' as const : 'light' as const;
       const themed = 'shots' in request && Array.isArray(request.shots)
         ? { ...request, shots: request.shots.map((s) => (s && typeof s === 'object' ? { ...s, theme: s.theme ?? shown } : s)) }
         : { ...request, theme: (request as import('./preview').PreviewRequest).theme ?? shown };
-      return runPreview(() => this.save(), await chooseBackend(), themed, undefined, hash => this.imageAssets.read(hash), revision);
+      return runPreview(() => this.save(), themed, undefined, hash => this.imageAssets.read(hash), revision);
     }
     const errors = [{ message: 'preview needs the browser engine' }];
     return 'shots' in request && request.shots !== undefined

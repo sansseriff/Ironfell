@@ -92,7 +92,7 @@ export function survey(): ApiFinding[] {
     summary: accent
       ? `std:slider draws its level in @${defaultToken} unless color is given: light ${accent.light} (${hueName(toRgb(accent.light)!)}), dark ${accent.dark} (${hueName(toRgb(accent.dark)!)})${defaultToken === "accent" ? ", the theme's accent, as a primary button is" : ""}. The hover highlight uses the same slider.color.`
       : `std:slider's default level colour ${defaultExpr} names no built-in token`,
-    evidence: { at: [...grep(`${STD}/slider.xml`, /slider\.color=/), ...(accent ? [{ file: PALETTE, line: accent.line, text: `("${accent.name}", "${accent.light}", "${accent.dark}")` }] : []), ...grep("core/iron_document/src/facet.rs", /color: Color = Slot::bound\(crate::expr::Expr::parse\("@/), ...grep("engine-bevy/src/bevy_app/select.rs", /leaf\("slider\.color"\)/)], default: defaultExpr },
+    evidence: { at: [...grep(`${STD}/slider.xml`, /slider\.color=/), ...(accent ? [{ file: PALETTE, line: accent.line, text: `("${accent.name}", "${accent.light}", "${accent.dark}")` }] : []), ...grep("core/iron_document/src/facet.rs", /color: Color = Slot::bound\(crate::expr::Expr::parse\("@/), ...grep("engine/projection.rs", /color\("slider\.color"\)/)], default: defaultExpr },
   });
   const sliderExamples = [...examples, idiomText].filter((e) => /std:slider/.test(e));
   const showsColour = sliderExamples.some((e) => /std:slider[^;]*\bcolor\s*:/.test(e));

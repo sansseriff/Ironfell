@@ -51,7 +51,7 @@ import type { ClientRequest, RequestPayload, UiRequest, UiEvent } from './protoc
 import { lastCopied } from './clipboard';
 import { controlState, runCommand, type MenuItem } from './commands.svelte';
 import { documentArguments, type DocumentCommand, type ReplyOf } from './protocol.generated';
-import { account, signInUrl } from './remote_scopes';
+import { account, sharedSchema, signInUrl } from './remote_scopes';
 import { Scopes, webLocks, type ScopeState } from './scopes';
 import { OpfsScopeStorage } from './scope_storage';
 import { checkImages, packScopeFile, unpackScopeFile } from './scope_archive';
@@ -86,13 +86,13 @@ export interface OpenedDocument { key: string; saved: string | null }
 
 const PAGE_LAYOUT_KEY = 'iron.workspace.v9';
 
+const OTHER_VERSION = 'It was saved by a different version of Iron, and this version cannot read it. The saved copy has not been changed.';
+
 /** Why a document did not open, for a person: another version's format is
  *  the one reason that needs more than the error's own words. */
 function openProblem(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
-  return /schema \d+ is not supported/.test(text)
-    ? 'It was saved by a different version of Iron, and this version cannot read it. The saved copy has not been changed.'
-    : text;
+  return /schema \d+ is not supported/.test(text) ? OTHER_VERSION : text;
 }
 
 export class DocumentClient {
@@ -549,7 +549,13 @@ export class DocumentClient {
           this.openProblem = openProblem(error);
           throw error;
         }
-        return who ? 'missing' as const : 'signed out' as const;
+        if (!who) return 'signed out' as const;
+        // The socket only says that joining failed; the document says why.
+        const id = (wanted as { open: string }).open;
+        const schema = await sharedSchema(id).catch(() => undefined);
+        if (schema === null) return 'missing' as const;
+        this.openProblem = schema !== undefined && schema !== (await this.scopes!.info()).schema ? OTHER_VERSION : openProblem(error);
+        throw error;
       });
       if (r === 'signed out') { location.replace(signInUrl()); return; }
       if (r === 'missing') location.replace(scopesUrl());

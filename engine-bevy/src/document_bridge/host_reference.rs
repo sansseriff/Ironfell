@@ -263,7 +263,7 @@ fn path(s: &str) -> iron_document::LeafPath {
 #[test]
 fn host_reference_follows_the_smoke() {
     let mut host = Host::new();
-    let text = template_snapshot("demo").unwrap();
+    let text = super::GALLERY;
     host.world.resource_mut::<PendingLoad>().0 = Some(Store::load(&text).unwrap());
     host.frame("load the demo");
     let square = host.doc_named("square");

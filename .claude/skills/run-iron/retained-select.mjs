@@ -10,7 +10,7 @@ try {
   const errors=[];
   page.on("pageerror",e=>errors.push(String(e)));
   page.on("console",m=>{if(/panicked at|GPUValidationError/.test(m.text()))errors.push(m.text())});
-  await page.goto((process.env.BASE||"http://localhost:5379/Ironfell/")+"?new=empty&showcase=0");
+  await page.goto((process.env.BASE||"http://localhost:5379/Ironfell/")+"?new=empty");
   await page.waitForFunction(()=>window.__documentOpened&&window.__iron?.engine==="retained");
   const wait=(ms=140)=>page.waitForTimeout(ms);
   await wait(900);

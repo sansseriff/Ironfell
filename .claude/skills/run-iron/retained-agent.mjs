@@ -13,7 +13,7 @@ try {
   page.on("pageerror", (e) => errors.push(String(e)));
   page.on("console", (m) => { if (/panicked at|GPUValidationError/.test(m.text())) errors.push(m.text()); });
   if (process.env.SHOW_FAILED) page.on("requestfailed", (r) => console.log("failed", r.url()));
-  await page.goto((process.env.BASE || "http://localhost:5379/Ironfell/") + "?demo&showcase=0");
+  await page.goto((process.env.BASE || "http://localhost:5379/Ironfell/") + "?demo=scene");
   await page.waitForFunction(() => window.__documentOpened && window.__iron?.engine === "retained");
   const wait = (ms = 200) => page.waitForTimeout(ms);
   await wait(1000);

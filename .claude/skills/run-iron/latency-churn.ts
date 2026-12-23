@@ -12,7 +12,7 @@
  */
 import { launchChrome } from './latency-chrome';
 
-const url = process.env.URL ?? 'http://127.0.0.1:5185/Ironfell/?demo';
+const url = process.env.URL ?? 'http://127.0.0.1:5185/Ironfell/?demo=gallery';
 const { context, close } = await launchChrome();
 try {
   const page = context.pages()[0] ?? await context.newPage();

@@ -11,7 +11,7 @@
  * PROVIDER=codex|claude (default codex)   MODEL=<id> (default: the runtime's)
  * FIXTURE=1   the scripted runtime (tests/fixtures/fake-agent-runtime.ts), no model usage
  * TURN_MINUTES=10   per-turn limit; the turn is stopped and the run ends there
- * APP_PATH='/Ironfell/?gfx=webgl2&demo'   page path and query on the probe's own server
+ * APP_PATH='/Ironfell/?gfx=webgl2&demo=gallery'   page path and query on the probe's own server
  * RUNTIME=worker|main   HEADED=1 to watch   SIZE=1600x1000
  *
  * A prompt line `@image <path>` attaches that image (PNG, JPEG, SVG, HEIC…) to the
@@ -48,7 +48,7 @@ if (!['codex', 'claude'].includes(provider)) throw new Error('PROVIDER must be c
 const fixture = process.env.FIXTURE === '1';
 const model = process.env.MODEL || undefined;
 const turnMs = Number(process.env.TURN_MINUTES ?? 10) * 60_000;
-const appPath = process.env.APP_PATH ?? '/Ironfell/?gfx=webgl2&demo';
+const appPath = process.env.APP_PATH ?? '/Ironfell/?gfx=webgl2&demo=gallery';
 const runtimeMode = process.env.RUNTIME ?? 'worker';
 const [width, height] = (process.env.SIZE ?? '1600x1000').split('x').map(Number);
 

@@ -20,7 +20,7 @@ try {
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   page.on("console", (m) => /panicked|GPUValidation/i.test(m.text()) && errors.push(m.text()));
-  await page.goto((process.env.BASE || "http://localhost:5173/Ironfell/") + "?new=empty&showcase=0");
+  await page.goto((process.env.BASE || "http://localhost:5173/Ironfell/") + "?new=empty");
   await page.waitForFunction(() => window.__documentOpened && window.__iron?.engine === "retained");
   await page.waitForTimeout(500);
   const edit = async (xml) => {

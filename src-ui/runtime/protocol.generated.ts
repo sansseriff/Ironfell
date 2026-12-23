@@ -7,7 +7,7 @@ export type DocumentCommand =
   | { op: 'room_exchange'; id: string; client: number; frames: (string)[] }
   | { op: 'scope_open'; id: string; snapshot: string; log: (string)[]; read_only: boolean }
   | { op: 'scope_assign'; id: string }
-  | { op: 'scope_template'; kind: string }
+  | { op: 'scope_template' }
   | { op: 'narrative_list' }
   | { op: 'narrative_read'; source: string }
   | { op: 'narrative_edit'; source: string; edits: string; label: string; actor: string }
@@ -51,8 +51,6 @@ export type DocumentCommand =
   | { op: 'scope_freeze'; id: string; client: number | null }
   | { op: 'clear_peers'; id: string; client: number }
   | { op: 'view_context'; panel: string }
-  | { op: 'demo' }
-  | { op: 'showcase' }
   | { op: 'contexts' }
   | { op: 'picture'; source: string; region: (number)[] | null; density: number | null; panel: string | null }
   | { op: 'picture_poll'; ticket: number; cancel: boolean }
@@ -128,7 +126,7 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'room_exchange': return { fn: command.op, args: [command.id, command.client, command.frames] };
     case 'scope_open': return { fn: command.op, args: [command.id, command.snapshot, command.log, command.read_only] };
     case 'scope_assign': return { fn: command.op, args: [command.id] };
-    case 'scope_template': return { fn: command.op, args: [command.kind] };
+    case 'scope_template': return { fn: command.op, args: [] };
     case 'narrative_list': return { fn: command.op, args: [] };
     case 'narrative_read': return { fn: command.op, args: [command.source] };
     case 'narrative_edit': return { fn: command.op, args: [command.source, command.edits, command.label, command.actor] };
@@ -172,8 +170,6 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'scope_freeze': return { fn: command.op, args: [command.id, command.client] };
     case 'clear_peers': return { fn: command.op, args: [command.id, command.client] };
     case 'view_context': return { fn: command.op, args: [command.panel] };
-    case 'demo': return { fn: command.op, args: [] };
-    case 'showcase': return { fn: command.op, args: [] };
     case 'contexts': return { fn: command.op, args: [] };
     case 'picture': return { fn: command.op, args: [command.source, command.region, command.density, command.panel] };
     case 'picture_poll': return { fn: command.op, args: [command.ticket, command.cancel] };
@@ -369,10 +365,9 @@ export type LayoutReport = { overlapCount: number; clippedCount: number; pastEdg
 export type SpatialHit = { id: string; bounds: [number, number, number, number]; sceneItem?: string };
 export type BuildInfo = { profile: string; opt: string; simd: boolean; fast: boolean; gfx: string };
 export type FrameStats = { t: number; views: Record<string, number>; tick_fps: number | null; canvas: [number, number] | null; build: BuildInfo };
-export type Composition = { id: string; name: string | null; dims: string; session: boolean };
+export type Composition = { id: string; name: string | null; dims: string; session: boolean; embedded: boolean };
 export type PictureAsset = { ok: boolean; hash: string; width: number; height: number };
 export type ImportedImage = { ok: boolean; id: string };
-export type Demo = { ok: boolean; already?: boolean };
 export type Undone = { ok: boolean; version: number; models: (string)[] };
 export type Success = { ok: boolean };
 export type Svg = { ok: boolean; svg: string; cuts?: (string)[] };
@@ -563,8 +558,6 @@ export interface DocumentReplies {
   scope_freeze: Frozen;
   clear_peers: Clear;
   view_context: unknown;
-  demo: Demo & { error?: string; ok?: boolean };
-  showcase: unknown;
   contexts: unknown;
   picture: PictureTicket;
   picture_poll: PictureResult;

@@ -44,7 +44,7 @@
   import { narrativeMode, type NarrativeMode as Mode } from '../../chat/conversation';
   import Select from "../../lib/ui/Select.svelte";
   import { controllerManager } from "../../controller-manager.svelte";
-  import type { ViewSpec } from "../views";
+  import { titleOf, type ViewSpec } from "../views";
   import { showComposition } from "../workspace";
   import { NarrativeEditor, type CursorInfo, type MentionQuery } from "../../narrative/editor";
 
@@ -162,6 +162,7 @@
         showComposition(show);
         if (focus) void doc.command({ op: "focus", node: focus });
       },
+      viewName: (show) => titleOf(doc.compositions.find((c) => c.id === show)?.name ?? show),
     }, source);
     e.onStatus = (s) => {
       status = s;

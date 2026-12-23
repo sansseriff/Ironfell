@@ -7,7 +7,7 @@
  * routes the same way, its scopes in the webview's OPFS (WKWebView has it).
  * Pages that are not saved (`?demo`, the benchmarks, no usable OPFS) are
  * always the app, as before scopes had a page. Other parameters (`gfx`, `bevy`,
- * `showcase`, …) carry over between the pages.
+ * …) carry over between the pages.
  */
 import { opfsAvailable } from './runtime/scope_storage';
 

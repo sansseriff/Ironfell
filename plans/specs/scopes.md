@@ -434,6 +434,8 @@ the app's. Built with it, also asked for: making and naming compositions from th
   `demo` and `showcase` when a new demo scope is wanted), or on an unsaved page the demo,
   `stress`/`meters` and the showcase; a settings restart reopens the scope or loads what
   it carried.
+  Since 2026-12-22 the demo is a document the shell loads (`src-ui/demo/`), so the `demo`
+  and `showcase` calls and the boot's `prepare` are gone.
 - **`workspace.json`** beside each scope (`ScopeStorage.writeWorkspace`, read with the
   scope; Duplicate and the scopes page's duplicate copy it). `Scopes.onOpened` fires
   once the engine holds the document (after `installed`), for every open, new scope

@@ -142,6 +142,8 @@ struct State {
 pub struct Queries {
     states: crate::work::Counted<BTreeMap<NodeId, State>, { crate::work::QUERIES }>,
     seq: u64,
+    /// The actions called and not answered yet, by sequence number.
+    acting: std::collections::BTreeSet<u64>,
     /// The queries to visit at the next advance: an input changed, an
     /// answer arrived, or the document's structure changed (DS-2: a query
     /// at rest is not visited each frame).
@@ -281,8 +283,16 @@ impl Queries {
     /// `None` when it has asked nothing yet.
     pub fn act(&mut self, n: NodeId, action: Action) -> Option<Request> {
         let mut r = self.ask_again(n)?;
+        // A stroke's move sets nothing.
+        if !action.preview {
+            self.acting.insert(r.seq);
+        }
         r.action = Some(action);
         Some(r)
+    }
+
+    pub fn take_action(&mut self, seq: u64) -> bool {
+        self.acting.remove(&seq)
     }
 
     /// The queries the next advance visits.

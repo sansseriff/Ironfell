@@ -24,7 +24,7 @@ if (flag("print")) {
   process.exit(0);
 }
 
-const url = process.env.URL ?? "http://localhost:5173/Ironfell/?gfx=webgl2&new=empty&showcase=0";
+const url = process.env.URL ?? "http://localhost:5173/Ironfell/?gfx=webgl2&new=empty";
 const host = opt("host");
 const shotPath = opt("shot") ?? "/tmp/optical-workbench.png";
 

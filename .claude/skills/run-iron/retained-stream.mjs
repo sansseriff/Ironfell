@@ -7,7 +7,7 @@ try {
   const errors=[];
   page.on("pageerror", e=>errors.push(String(e)));
   page.on("console", m=>{if(/panicked at|GPUValidationError|uncaptured error/i.test(m.text())) errors.push(m.text())});
-  await page.goto((process.env.BASE||"http://localhost:5173/Ironfell/")+"?new=empty&showcase=0");
+  await page.goto((process.env.BASE||"http://localhost:5173/Ironfell/")+"?new=empty");
   await page.waitForFunction(()=>window.__documentOpened && window.__iron?.scope().current && window.__iron.engine==="retained");
   const run=async code=>{
     const result=await page.evaluate(code=>window.__iron.code.run(code),code);

@@ -43,6 +43,8 @@ export interface ScopeEngine {
   /** A typed scope/room document command, its JSON reply parsed. */
   command<C extends ScopeCommand>(command: C): Promise<ScopeReply<C>>;
   save(): Promise<string>;
+  /** The demo's document. */
+  demo(): Promise<string>;
   installed?(): Promise<void>;
 }
 
@@ -271,13 +273,10 @@ export class Scopes {
 
   /**
    * Open what the page's URL names (`route.ts`): a stored scope, a new one
-   * (`demo`: let `prepare` finish the demo the engine opened, and make a
-   * scope of it; `empty`: the empty template), or the last scope (with
-   * none, a new demo). `'opened'` means the document now comes from
-   * storage, so the caller adds nothing to it; `'missing'` that the scope
-   * named does not exist (nothing was opened).
+   * (the demo, or empty), or the last scope (with none, a new demo).
+   * `'missing'`: the scope named does not exist (nothing was opened).
    */
-  boot(prepare: () => Promise<void>, target: { file: File } | { open: string } | { create: 'empty' | 'demo' } | { last: true } = { last: true }): Promise<'opened' | 'created' | 'missing'> {
+  boot(target: { file: File } | { open: string } | { create: 'empty' | 'demo' } | { last: true } = { last: true }): Promise<'opened' | 'created' | 'missing'> {
     return this.serial(async () => {
       this.paused = false;
       if ('file' in target) {
@@ -286,13 +285,7 @@ export class Scopes {
         return 'created' as const;
       }
       if ('create' in target) {
-        if (target.create === 'empty') {
-          const { snapshot } = await this.engine.command({ op: 'scope_template', kind: 'empty' });
-          await this.adopt(snapshot, 'Untitled');
-        } else {
-          await prepare();
-          await this.createFromOpen('Demo');
-        }
+        await this.adoptNew(target.create);
         return 'created' as const;
       }
       const id = 'open' in target ? target.open : await this.storage.last();
@@ -310,8 +303,7 @@ export class Scopes {
         }
         return 'missing' as const;
       }
-      await prepare();
-      await this.createFromOpen('Demo');
+      await this.adoptNew('demo');
       return 'created' as const;
     });
   }
@@ -414,12 +406,14 @@ export class Scopes {
     return this.storage.estimate();
   }
 
-  /** A new scope from a template (`scope_template`): `empty` or `demo`. */
-  create(kind: 'empty' | 'demo', name = kind === 'demo' ? 'Demo' : 'Untitled'): Promise<void> {
-    return this.serial(async () => {
-      const { snapshot } = await this.engine.command({ op: 'scope_template', kind });
-      await this.adopt(snapshot, name);
-    });
+  /** A new scope: an empty one, or the demo. */
+  create(kind: 'empty' | 'demo', name?: string): Promise<void> {
+    return this.serial(() => this.adoptNew(kind, name));
+  }
+
+  private async adoptNew(kind: 'empty' | 'demo', name = kind === 'demo' ? 'Demo' : 'Untitled') {
+    const text = kind === 'demo' ? await this.engine.demo() : (await this.engine.command({ op: 'scope_template' })).snapshot;
+    await this.adopt(text, name);
   }
 
   /** Switch to a stored scope: the open one is written and compacted first. */
@@ -522,8 +516,7 @@ export class Scopes {
       if (stored) {
         await this.openStored(stored);
       } else {
-        const { snapshot } = await this.engine.command({ op: 'scope_template', kind: 'empty' });
-        await this.adopt(snapshot, 'Untitled');
+        await this.adoptNew('empty');
       }
     });
   }
@@ -717,28 +710,6 @@ export class Scopes {
     if (workspace && lockOwned) await this.storage.writeWorkspace(id, workspace);
     this.emit();
     await this.opened(meta, workspace);
-  }
-
-  private async createFromOpen(name: string) {
-    const id = newScopeId();
-    await this.engine.command({ op: 'scope_assign', id });
-    const snapshot = await this.engine.save();
-    const version = snapshotVersion(snapshot);
-    const now = Date.now();
-    const meta: ScopeMeta = { id, name, created: now, modified: now };
-    await this.storage.create(meta, snapshot, version);
-    const release = await this.acquire(id);
-    const lockOwned = this.locks === null || release !== null;
-    if (lockOwned) await this.storage.setLast(id);
-    this.release = release;
-    this.generation++;
-    this.engineAccess = 'unconfirmed';
-    this.current = meta;
-    this.notice = lockOwned ? '' : 'Open in another tab: changes here are not saved.';
-    this.persisted = version;
-    this.logCount = this.logBytes = 0;
-    this.emit();
-    await this.opened(meta, null);
   }
 
   /** The engine's feed, until it has nothing newer. */

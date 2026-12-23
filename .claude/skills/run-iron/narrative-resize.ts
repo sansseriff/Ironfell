@@ -6,7 +6,7 @@ const page = await browser.newPage({ viewport: { width: 1680, height: 1000 } });
 const errors: string[] = [];
 page.on('pageerror', e => errors.push(String(e)));
 try {
-  await page.goto(process.env.URL ?? 'http://localhost:5173/Ironfell/?gfx=webgl2&demo');
+  await page.goto(process.env.URL ?? 'http://localhost:5173/Ironfell/?gfx=webgl2&demo=gallery');
   await page.waitForFunction(() => (window as any).__narrative?.get('lesson')?.status().blocks > 1, { timeout: 30000 });
   const active = () => page.evaluate(() => (window as any).__dock.getPanel('viewer').group.activePanel.id);
   await page.evaluate(() => (window as any).__dock.getPanel('viewer').api.setActive());

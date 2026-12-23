@@ -25,7 +25,7 @@ const browserName = process.env.BROWSER ?? 'chrome';
 const runtimes = (process.env.RUNTIMES ?? 'worker,main').split(',');
 const layouts = (process.env.LAYOUTS ?? 'solo,panels').split(',');
 const repeat = Number(process.env.REPEAT ?? 1);
-const base = process.env.URL ?? 'http://127.0.0.1:5185/Ironfell/?demo';
+const base = process.env.URL ?? 'http://127.0.0.1:5185/Ironfell/?demo=gallery';
 const probeArgs = (process.env.PROBE_ARGS ?? '').split(' ').filter(Boolean);
 const tag = process.env.TAG ? `-${process.env.TAG}` : '';
 

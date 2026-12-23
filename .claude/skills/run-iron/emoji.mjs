@@ -60,7 +60,7 @@ try {
           ).href,
         });
       });
-  await page.goto(base + "?demo&showcase=0&gfx=" + gfx);
+  await page.goto(base + "?demo=scene&gfx=" + gfx);
   await page.waitForFunction(
     () =>
       window.__iron &&

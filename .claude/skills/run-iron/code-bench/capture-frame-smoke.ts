@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { PageHost } from './page-host';
 import { decodePng } from './png';
 
-const url = process.env.IRON_URL ?? 'http://localhost:5197/Ironfell/?gfx=webgl2&new=empty&showcase=0';
+const url = process.env.IRON_URL ?? 'http://localhost:5197/Ironfell/?gfx=webgl2&new=empty';
 for (const dpr of [1, 2]) {
   const host = await PageHost.launch({ size: '1300x900@' + dpr });
   try {

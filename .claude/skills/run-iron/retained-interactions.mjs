@@ -28,7 +28,7 @@ try {
     await page.mouse.up();
     await page.waitForTimeout(200);
   };
-  await page.goto(base+"?demo&showcase=0");
+  await page.goto(base+"?demo=scene");
   await page.waitForSelector("[data-timeline-column] [data-key=next]");
   assert.equal(await page.evaluate(()=>window.__iron.engine),"retained");
   const timeline=await rect("timeline");
@@ -59,7 +59,7 @@ try {
   await page.close();
   page=await open();
   observe();
-  await page.goto(base+"?demo");
+  await page.goto(base+"?demo=gallery");
   await page.waitForFunction(()=>window.__dock?.getPanel("pulses") && window.__iron?.engine==="retained");
   const activate=async id=>{
     await page.evaluate(id=>window.__dock.getPanel(id).api.setActive(),id);

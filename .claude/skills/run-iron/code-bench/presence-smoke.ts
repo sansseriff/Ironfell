@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { decodePng } from './png';
 import { PageHost } from './page-host';
 
-const url = process.env.IRON_URL ?? 'http://localhost:5197/Ironfell/?gfx=webgl2&new=empty&showcase=0';
+const url = process.env.IRON_URL ?? 'http://localhost:5197/Ironfell/?gfx=webgl2&new=empty';
 const [leader, follower] = await Promise.all(['1440x980@1', '1280x890@2'].map(size => PageHost.launch({ size })));
 const layer = '[data-panel-id="viewer"]';
 const camera = (host: PageHost) => host.eval('return await __iron.command({ op: "view_camera", panel: "viewer" })') as Promise<{x:number;y:number;zoom:number;composition:string}>;

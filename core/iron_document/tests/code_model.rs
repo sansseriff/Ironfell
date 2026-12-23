@@ -536,3 +536,62 @@ fn frame_trace_limits_rows_and_keeps_late_model_requests() {
     assert!(rows.iter().any(|r| r.contains("read pitch") && r.ends_with("equal")), "{rows:?}");
     assert!(rows.last().unwrap().starts_with("query solver "), "{rows:?}");
 }
+
+/// A model on a clock asks again every frame, so its action's answer is
+/// always superseded: the scene it draws is stale, what it set is not.
+#[test]
+fn an_action_is_known_as_one_though_later_requests_pass_it() {
+    let mut store = Store::new();
+    edit(&mut store, SCENE).unwrap();
+    let (m, pitch) = (named(&store, "solver"), named(&store, "pitch"));
+    let due = store.advance_queries(0.0);
+    let empty = || Ok(query::from_plain(&serde_json::json!({ "scene": [] })));
+    assert!(store.resolve_query(m, due[0].seq, empty()));
+    store.advance_queries(0.1);
+    store.call_action(m, "pause", serde_json::json!({}), false).unwrap();
+    let act = store.take_action_requests()[0].seq;
+    store.apply(TransactionInput { label: "pitch".into(), actor: Actor::Human, ts: 0, idempotency_key: None, ops: vec![Op::Set { id: pitch, path: path("let.value"), slot: Slot::Const(Value::Number(2.0)) }], exact: false }).unwrap();
+    let next = store.advance_queries(0.3);
+    assert!(!store.take_action(next[0].seq), "asked by its input, not by a person");
+    assert!(store.resolve_query(m, next[0].seq, empty()));
+    assert!(store.take_action(act), "the person's action, late");
+    assert!(!store.resolve_query(m, act, empty()), "its drawing is stale");
+    assert!(!store.take_action(act), "answered once");
+}
+
+/// A solid that a code model draws in a 3D scene slides along the axis its
+/// drag names, `scale` input units to one of the scene's.
+#[test]
+fn a_drawn_solid_s_drag_writes_its_input_by_how_far_it_moves() {
+    let mut store = Store::new();
+    edit(&mut store, r##"<edit>
+      <composition id="$c" name="C" dims="3d"/>
+      <let in="$c" id="$a" name="a" value="1.5"/>
+      <code_model in="$c" id="$m" name="beam" model="code:js" source="run()" debounce="0" input="{= record(a: $a)}"/>
+      <group in="$c" id="$s" name="beam scene" repeat.each="{= get($m, 'scene', list())}" repeat.max="50">
+        <group name="shape"/>
+      </group>
+    </edit>"##).unwrap();
+    let (m, s, a) = (named(&store, "beam"), named(&store, "beam scene"), named(&store, "a"));
+    let due = store.advance_queries(0.0);
+    let answer = serde_json::json!({ "scene": [
+        { "id": "arrow", "x": 0.0, "drag": { "input": "a", "key": "", "fx": "v", "fy": "", "vx": 1.5, "scale": 2.0, "minx": 0.2, "maxx": 2.0, "snapx": [1.0] } },
+        { "id": "wall", "x": 0.0 },
+    ]});
+    assert!(store.resolve_query(m, due[0].seq, Ok(query::from_plain(&answer))));
+    store.advance_queries(0.1);
+    let shapes: Vec<NodeId> = store.tree().children(s).iter().copied().filter(|k| k.is_expanded()).map(|k| store.tree().children(k)[0]).collect();
+    assert!(store.solid_drag(shapes[0], "y").is_none(), "one axis only");
+    assert!(store.solid_drag(shapes[1], "x").is_none(), "no drag");
+    let mut e = store.solid_drag(shapes[0], "x").unwrap();
+    e.near = 0.01;
+    let now = |st: &Store| st.resolved(a, path("let.value")).and_then(|v| v.as_f64()).unwrap();
+    store.begin_gesture(&[e.source.node]);
+    for (by, value) in [(0.1, 1.7), (-0.2, 1.1), (-0.246, 1.0), (-5.0, 0.2), (5.0, 2.0)] {
+        store.preview_entry(&e, by).unwrap();
+        assert!((now(&store) - value).abs() < 1e-9, "{by}: {} is not {value}", now(&store));
+    }
+    store.commit_gesture("set a", Actor::Human, 0).unwrap().unwrap();
+    store.undo(0).unwrap().unwrap();
+    assert_eq!(now(&store), 1.5, "one undo step");
+}

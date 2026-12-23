@@ -16,7 +16,7 @@ try {
       delete headers["cross-origin-embedder-policy"];
       await route.fulfill({response,headers});
     });
-    await p.goto((process.env.BASE||"http://localhost:5173/Ironfell/")+"?demo&runtime="+runtime+"&frameHold="+(hold==="busy"?"off&workerTickBusy=26":hold));
+    await p.goto((process.env.BASE||"http://localhost:5173/Ironfell/")+"?demo=gallery&runtime="+runtime+"&frameHold="+(hold==="busy"?"off&workerTickBusy=26":hold));
     assert.equal(await p.evaluate(()=>crossOriginIsolated),hold!=="unisolated");
     await p.waitForFunction(()=>window.__documentOpened && window.__iron?.protocolState().version>0 && window.__dock?.getPanel("refraction")&&window.__iron?.engine==="retained");
     await p.evaluate(()=>window.__dock.getPanel("refraction").api.setActive());

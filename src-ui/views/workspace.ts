@@ -100,10 +100,15 @@ async function addDocumentViews(api: DockviewApi) {
   const doc = controllerManager.docClient;
   const shown = new Set(api.panels.map(specOf).filter((v): v is ViewSpec => !!v).map((v) => `${v.notation}:${v.source}`));
   const viewer = api.getPanel('viewer') ? { referencePanel: 'viewer', direction: 'within' } : undefined;
-  for (const c of doc.compositions) {
-    if (c.session || c.name === 'main') continue;
+  // Every page gets a tab. A 3D scene that a page frames is reached through
+  // that frame, or the add-view menu.
+  const pages = doc.compositions.filter((c) => !c.session && !(c.embedded && c.dims === '3d'));
+  let first: string | undefined;
+  for (const c of pages) {
+    if (c.name === 'main') continue;
     if (shown.has(`composition:${c.id}`) || (c.name && shown.has(`composition:${c.name}`))) continue;
-    addCompositionView(api, c, viewer, true);
+    const id = addCompositionView(api, c, viewer, true);
+    first ??= id;
   }
   let narratives: { id: string; name: string }[] = [];
   try {
@@ -130,7 +135,13 @@ async function addDocumentViews(api: DockviewApi) {
     front = false;
   }
   // Main stays the focused view; the narrative is only its group's front tab.
-  api.getPanel('viewer')?.api.setActive();
+  // A document with no page named `main` opens on its first page instead.
+  const main = api.getPanel('viewer');
+  const page = first ? api.getPanel(first) : undefined;
+  if (main && page && !doc.compositions.some((c) => c.name === 'main')) {
+    page.api.setActive();
+    api.removePanel(main);
+  } else main?.api.setActive();
 }
 
 /** Tab titles follow their compositions' names. */

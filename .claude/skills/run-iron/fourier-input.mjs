@@ -10,7 +10,7 @@ try {
   const p=await b.newPage({viewport:{width:2560,height:1440},deviceScaleFactor:2});
   const errors=[];
   p.on("pageerror",e=>errors.push(String(e)));
-  await p.goto(new URL("?demo&runtime=worker",process.env.BASE||"http://localhost:5379/Ironfell/").href);
+  await p.goto(new URL("?demo=gallery&runtime=worker",process.env.BASE||"http://localhost:5379/Ironfell/").href);
   await p.waitForFunction(()=>window.__documentOpened && window.__iron?.protocolState().version>0 && window.__dock?.getPanel("fourier")&&window.__iron?.engine==="retained");
   await p.evaluate(()=>window.__dock.getPanel("fourier").api.setActive());
   await p.waitForTimeout(1200);

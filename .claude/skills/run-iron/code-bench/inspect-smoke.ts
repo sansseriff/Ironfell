@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 const host = await PageHost.launch();
 try {
-  await host.goto(process.env.IRON_URL ?? 'http://localhost:5173/Ironfell/?gfx=webgl2&new=empty&showcase=0', 'window.__iron?.code');
+  await host.goto(process.env.IRON_URL ?? 'http://localhost:5173/Ironfell/?gfx=webgl2&new=empty', 'window.__iron?.code');
   await host.page.waitForFunction('window.__documentOpened !== undefined', null, { timeout: 20000 });
   const script = `
     const before = await iron.index();

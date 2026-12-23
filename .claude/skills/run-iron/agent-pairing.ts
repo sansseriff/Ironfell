@@ -4,8 +4,8 @@ import { randomBytes } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { createAgentBridge } from '../../../scripts/agent-bridge/server';
 
-const url = process.env.URL ?? 'http://127.0.0.1:5175/Ironfell/?gfx=webgl2&demo';
-if (!new URL(url).searchParams.has('demo')) throw new Error('Pairing tests require an ephemeral ?demo URL');
+const url = process.env.URL ?? 'http://127.0.0.1:5175/Ironfell/?gfx=webgl2&demo=gallery';
+if (!new URL(url).searchParams.has('demo')) throw new Error('Pairing tests require an ephemeral ?demo=gallery URL');
 let token = randomBytes(24).toString('hex');
 let calls = 0;
 function makeBridge() {

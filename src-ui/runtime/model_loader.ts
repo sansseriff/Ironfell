@@ -30,7 +30,8 @@ const START_TIMEOUT_MS = 10_000;
  * one sandboxed worker. Each frame's code requests go as **one** batch
  * (bitter-lesson `BL-4`), upstream first with their links, so a chain of
  * models answers in one round trip. The worker answers each model as it
- * finishes; a newer batch for a node supersedes an older one. A model that
+ * finishes; a newer request for a node supersedes an older one, except an
+ * action's: what it sets is the person's. A model that
  * overruns is stopped by replacing the worker: it alone fails, named, and
  * the models still waiting are sent again to the new worker.
  *
@@ -45,7 +46,7 @@ class CodeRunner {
   private next = 0;
   /** Each batch's jobs not answered yet, in order. */
   private batches = new Map<number, QueryRequest[]>();
-  /** The newest batch per node: older answers are dropped. */
+  /** The newest request per node: older answers are dropped. */
   private newest = new Map<string, number>();
   /** The job running now, and its deadline. */
   private running: { batch: number; node: string } | null = null;
@@ -134,10 +135,10 @@ class CodeRunner {
   }
 
   private deliver(batch: number, job: QueryRequest, ok: boolean, payload: unknown) {
-    const dropped = this.newest.get(job.node) !== batch;
+    const dropped = !this.wanted(job);
     if (tracing()) record({ k: 'deliver', t: now(), batch, node: job.node, seq: job.seq, dropped, collected: !dropped && !!this.sink });
     if (dropped) return;
-    this.newest.delete(job.node);
+    if (this.newest.get(job.node) === job.seq) this.newest.delete(job.node);
     if (this.sink) this.sink.push([job.node, job.seq, ok, payload]);
     else if (tracing()) {
       const t = now();
@@ -146,9 +147,16 @@ class CodeRunner {
     } else this.answer(job.node, job.seq, ok, payload);
   }
 
+  /** Whether a job's answer is still wanted: its node's newest, or a
+   *  person's action, whose `set` counts however many requests passed it (a
+   *  stroke's last move and its release go in one batch). */
+  private wanted(job: QueryRequest): boolean {
+    return this.newest.get(job.node) === job.seq || (!!job.action && !job.action.preview);
+  }
+
   /** Jobs whose answer is still wanted. */
   private waiting(): boolean {
-    for (const [id, jobs] of this.batches) for (const j of jobs) if (this.newest.get(j.node) === id) return true;
+    for (const jobs of this.batches.values()) for (const j of jobs) if (this.wanted(j)) return true;
     return false;
   }
 
@@ -192,7 +200,7 @@ class CodeRunner {
     const again: QueryRequest[] = [];
     for (const [id, jobs] of this.batches) {
       for (const job of jobs) {
-        if (this.newest.get(job.node) !== id) continue;
+        if (!this.wanted(job)) continue;
         const why = failed(job, id);
         if (why === null) again.push(job);
         else this.deliver(id, job, false, why);
@@ -205,7 +213,7 @@ class CodeRunner {
   run(jobs: QueryRequest[]) {
     if (!jobs.length) return;
     const id = ++this.next;
-    for (const j of jobs) this.newest.set(j.node, id);
+    for (const j of jobs) this.newest.set(j.node, j.seq);
     try {
       const worker = this.spawn();
       const trace = tracing();

@@ -5,7 +5,7 @@
 # saves its own (`workspace.json`). New composition (the "+" menu's dialog),
 # rename by double-clicking the tab, delete from its context menu, and a view
 # whose composition this scope lacks.
-nav http://localhost:5173/Ironfell/?gfx=webgl2&showcase=0&demo&bevy=debuglog
+nav http://localhost:5173/Ironfell/?gfx=webgl2&demo=scene&bevy=debuglog
 ready
 logs applied
 eval "demo page: " + __dock.panels.map(p => p.id).join(' ')

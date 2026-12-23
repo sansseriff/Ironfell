@@ -3,7 +3,7 @@
  * (plans/rendering/latency-view.md §7): headed Chrome, the probe drives the OS
  * pointer while CDP tracing runs. Hands off the mouse.
  *
- *   URL='http://127.0.0.1:5185/Ironfell/?demo&latency=solo&runtime=worker' NAME=solo bun run latency-trace.ts
+ *   URL='http://127.0.0.1:5185/Ironfell/?demo=gallery&latency=solo&runtime=worker' NAME=solo bun run latency-trace.ts
  *
  * Writes .agents/latency/trace/<NAME>.json (Chrome trace format) and the
  * probe's JSON beside it.

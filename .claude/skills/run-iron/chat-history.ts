@@ -34,7 +34,7 @@ async function ready() {
       try {
         const id = new URLSearchParams(location.search).get('scope');
         if (!id || (window as any).__iron?.scope?.().current?.id !== id) return false;
-        return /name="main"/.test(await (window as any).__iron.view({ fidelity: 'skeleton' }));
+        return /name="heatsink"/.test(await (window as any).__iron.view({ fidelity: 'skeleton' }));
       } catch { return false; }
     }).catch(() => false);
     if (open) break;

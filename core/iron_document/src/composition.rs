@@ -831,6 +831,11 @@ pub fn embeds_in(doc: Tree<'_>, composition: NodeId) -> Vec<NodeId> {
     out
 }
 
+/// The compositions that a frame in one of `pages` shows.
+pub fn embedded_in(doc: Tree<'_>, pages: &[NodeId]) -> std::collections::HashSet<NodeId> {
+    pages.iter().flat_map(|&p| embeds_in_unsorted(doc, p)).filter_map(|e| embedded(doc, e)).collect()
+}
+
 /// An embed must sit inside a composition, name a live composition, and not
 /// close a loop: the composition it shows must not, through its own embeds,
 /// show the one the embed is in. A named camera must be a camera of the

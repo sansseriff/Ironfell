@@ -36,7 +36,7 @@ try {
   const errors: string[] = [];
   page.on('pageerror', e => errors.push(String(e)));
   await page.addInitScript(mode => localStorage.setItem('iron.settings.v1', JSON.stringify({ runtime: mode })), mode);
-  await page.goto(`${base}?gfx=${backend}&demo&showcase=0`);
+  await page.goto(`${base}?gfx=${backend}&demo=scene`);
   await page.waitForFunction(() => !!(window as any).__iron, undefined, { timeout: 30000 });
   await page.waitForSelector('.loading', { state: 'detached', timeout: 30000 });
 

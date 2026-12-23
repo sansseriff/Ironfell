@@ -3,7 +3,7 @@
 #[test]
 fn a_hidden_lorenz_page_holds_still() {
     use iron_document::{Interest, Store, composition, narrative};
-    let text = super::demo::template_snapshot("demo").unwrap();
+    let text = super::GALLERY;
     let mut store = Store::load(&text).unwrap();
     let (main, lorenz, x) = {
         let doc = store.tree();
@@ -42,7 +42,8 @@ fn new_composition_in(kind: &str, all: bool) -> (iron_document::Store, iron_docu
     // of the demo template.
     let text = match std::env::var("DOC") {
         Ok(path) if kind == "demo" => std::fs::read_to_string(path).unwrap(),
-        _ => super::demo::template_snapshot(kind).unwrap(),
+        _ if kind == "demo" => super::GALLERY.to_owned(),
+        _ => iron_document::starter(),
     };
     let mut store = Store::load(&text).unwrap();
     let (comp, rect) = {
@@ -183,7 +184,7 @@ fn drag_in_a_new_composition_time() {
 #[ignore]
 fn lorenz_frames_time() {
     use iron_document::{Interest, Store, composition, narrative};
-    let mut store = Store::load(&super::demo::template_snapshot("demo").unwrap()).unwrap();
+    let mut store = Store::load(super::GALLERY).unwrap();
     let lorenz = {
         let doc = store.tree();
         composition::compositions(doc).into_iter().find(|&c| narrative::name(doc, c) == "lorenz").unwrap()
@@ -218,7 +219,7 @@ fn lorenz_frames_time() {
 #[ignore]
 fn tick_change_time() {
     use iron_document::{Interest, Store, Value, composition, narrative};
-    let mut store = Store::load(&super::demo::template_snapshot("demo").unwrap()).unwrap();
+    let mut store = Store::load(super::GALLERY).unwrap();
     let (lorenz, rho) = {
         let doc = store.tree();
         let lorenz = composition::compositions(doc).into_iter().find(|&c| narrative::name(doc, c) == "lorenz").unwrap();
@@ -267,24 +268,11 @@ fn document_scaling_time() {
     let frames: usize = std::env::var("FRAMES").ok().and_then(|f| f.parse().ok()).unwrap_or(200);
     let tx = |label: &str, ops: Vec<Op>| TransactionInput { label: label.into(), actor: Actor::Human, ts: 0, idempotency_key: None, ops, exact: false };
     for extra in sizes {
-        let mut store = Store::load(&super::demo::template_snapshot("demo").unwrap()).unwrap();
-        // Another copy of the gallery's nine pages, as new pages.
-        let whole = std::env::var_os("WHOLE").is_some();
+        let mut store = Store::load(super::GALLERY).unwrap();
         for _ in 0..extra {
-            if whole {
-                // Every composition of the demo again (the scaling test's twins).
-                for c in iron_document::composition::compositions(store.tree()).into_iter().filter(|c| !c.is_session()) {
-                    crate::document_bridge::scaling::twin(&mut store, c);
-                }
-                continue;
-            }
-            for src in super::demo::GALLERY {
-                let model = {
-                    let doc = store.tree();
-                    doc.nodes_of_type(iron_document::TypeId::lookup("model").unwrap()).find(|&t| doc.is_live(t)).unwrap()
-                };
-                let (more, _) = iron_document::edit::transaction(&store, &src.replace("#MODEL", &model.to_string()), "gallery", Actor::System).unwrap();
-                store.apply(more).unwrap();
+            // Every composition again (the scaling test's twins).
+            for c in iron_document::composition::compositions(store.tree()).into_iter().filter(|c| !c.is_session()) {
+                crate::document_bridge::scaling::twin(&mut store, c);
             }
         }
         let plan = iron_document::edit::plan(
@@ -355,13 +343,13 @@ fn document_scaling_time() {
 }
 
 /// Baseline (reactive-engine handoff §4.1, task 1): loading the demo
-/// document, the demo scene and the showcase as a first visit gets.
+/// document and the gallery.
 /// Ignored; run with
 ///   cargo test -p ironfell --lib --features native --release --target aarch64-apple-darwin load_demo -- --ignored --nocapture
 #[test]
 #[ignore]
 fn load_demo_time() {
-    let text = super::demo::template_snapshot("demo").unwrap();
+    let text = super::GALLERY;
     let mut times = Vec::new();
     let mut nodes = 0;
     for _ in 0..9 {
@@ -383,7 +371,7 @@ fn load_demo_time() {
 #[test]
 #[ignore]
 fn playback_time() {
-    let text = super::demo::template_snapshot("demo").unwrap();
+    let text = super::GALLERY;
     let mut store = iron_document::Store::load(&text).unwrap();
     if std::env::var_os("FOURIER_CLIP").is_some() {
         let v = store.view(&iron_document::ViewQuery { connections: Vec::new(), relation: iron_document::ViewRelation::Tree, scope: None, fidelity: iron_document::Fidelity::Full, depth: None, expand: vec![], omit_defaults: false }).unwrap();

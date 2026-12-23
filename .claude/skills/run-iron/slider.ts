@@ -13,7 +13,7 @@ const wait=()=>page.waitForTimeout(220);
 const save=()=>page.evaluate(async()=>JSON.parse(await (window as any).__iron.save()));
 const call = (command: import('../../../src-ui/runtime/protocol.generated').DocumentCommand) => page.evaluate(c => (window as any).__iron.command(c), command);
 try {
- await page.goto(process.env.URL ?? 'http://localhost:5173/Ironfell/?gfx=webgl2&demo&showcase=0&layout=default');
+ await page.goto(process.env.URL ?? 'http://localhost:5173/Ironfell/?gfx=webgl2&demo=scene&layout=default');
  await page.waitForSelector('.loading',{state:'detached',timeout:60000});
  await page.waitForFunction(async()=>{try{return (await (window as any).__iron.view({fidelity:'full'})).includes('name="square"')}catch{return false}},undefined,{timeout:60000});
  await page.waitForFunction(()=>(globalThis as any).__documentOpened!==undefined,undefined,{timeout:60000}); await wait();

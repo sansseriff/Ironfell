@@ -156,7 +156,7 @@ With the app running locally, run the fast smoke from the repo root:
 ```sh
 cd .claude/skills/run-iron
 GPU=1 SIZE=1680x1000@1 bun run drive.ts < smoke.txt
-URL='http://localhost:5173/Ironfell/?gfx=webgl2&demo&showcase=0&layout=default' bun run attachments.ts
+URL='http://localhost:5173/Ironfell/?gfx=webgl2&demo=scene&layout=default' bun run attachments.ts
 ```
 
 The default smoke checks startup, dragging, bindings, undo/redo, rejected edits and

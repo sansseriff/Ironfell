@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { PageHost } from "./page-host";
 import { decodePng } from "./png";
 
-const URL = process.env.IRON_URL ?? "http://localhost:5196/Ironfell/?gfx=webgl2&new=empty&showcase=0";
+const URL = process.env.IRON_URL ?? "http://localhost:5196/Ironfell/?gfx=webgl2&new=empty";
 const KNOWN_BOOT_ERR = /ERR_CONNECTION_REFUSED|Engine message failed theme.*engine is not attached/s;
 const W = 320, H = 240;
 

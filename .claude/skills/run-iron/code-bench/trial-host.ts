@@ -18,7 +18,7 @@ const save = async (name: string) => {
 try {
   // This is a local document. Leave Vite's reload socket disconnected for the trial.
   await host.page.routeWebSocket(/.*/, () => {});
-  await host.goto(process.env.IRON_URL ?? 'http://localhost:5197/Ironfell/?gfx=webgl2&new=empty&showcase=0', 'window.__iron?.code');
+  await host.goto(process.env.IRON_URL ?? 'http://localhost:5197/Ironfell/?gfx=webgl2&new=empty', 'window.__iron?.code');
   await host.page.waitForFunction('!!window.__documentOpened && !!window.__iron.scope().current');
   await host.ironStudy();
   const initial = await Bun.file(seed).text();

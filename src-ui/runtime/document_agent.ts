@@ -1,3 +1,4 @@
+import { demoDocument } from '../demo';
 import { makeCodeTools } from '../model/code-tools';
 import { chooseBackend } from './backend_policy';
 import { DetachedEngine } from './detached_engine';
@@ -21,6 +22,7 @@ export async function runInDocument(id: string, script: string, token?: string) 
   const scopes = new Scopes({
     command: command => engine.command(command),
     save,
+    demo: demoDocument,
     installed: () => engine.until(async () => !(await engine.command({ op: 'scope_log', since: Number.MAX_SAFE_INTEGER })).pending),
   }, storage, webLocks());
   const subscriptions = new QuerySubscriptions(c => engine.call(c), interest => engine.post({ ty: 'setUiInterest', ...interest }));

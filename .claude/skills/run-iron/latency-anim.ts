@@ -19,7 +19,7 @@ import { launchChrome } from './latency-chrome';
 
 const out = process.env.OUT ?? '../../../.agents/latency/anim';
 mkdirSync(out, { recursive: true });
-const base = process.env.URL ?? 'http://127.0.0.1:5185/Ironfell/?demo';
+const base = process.env.URL ?? 'http://127.0.0.1:5185/Ironfell/?demo=gallery';
 const cases = (process.env.CASES ?? 'off,on,always').split(',');
 const repeat = Number(process.env.REPEAT ?? 2);
 const rate = Number(process.env.RATE ?? 4);

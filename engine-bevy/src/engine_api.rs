@@ -394,12 +394,10 @@ pub fn scope_open(app: &mut WorkerApp, id: String, snapshot: String, log: Vec<St
 }
 
 /// A new scope's starting document (the scope menu's New, scopes.md §6), as
-/// snapshot text, built in a fresh store so the open document is untouched:
-/// `"empty"` holds a `main` 2D composition, a library and a model; `"demo"`
-/// is the demo scene with the contexts showcase. `{"snapshot"}`.
-pub fn scope_template(_app: &mut WorkerApp, kind: String) -> Result<String, String> {
-    let snapshot = crate::document_bridge::template_snapshot(&kind)?;
-    Ok(serde_json::json!({"snapshot": snapshot}).to_string())
+/// snapshot text, built in a fresh store so the open document is untouched.
+/// `{"snapshot"}`.
+pub fn scope_template(_app: &mut WorkerApp) -> Result<String, String> {
+    Ok(serde_json::json!({"snapshot": iron_document::starter()}).to_string())
 }
 
 /// Name the current document's scope (`""`: none), as creating a scope from
@@ -1410,45 +1408,6 @@ pub fn document_view_context(app: &mut WorkerApp, panel: String) -> String {
         }))
     };
     run().unwrap_or_else(|error| serde_json::json!({"ok": false, "error": error})).to_string()
-}
-
-/// Fill the open document with the demo scene (`document_bridge::
-/// demo_scene`), one transaction: what a page showing the demo (`?demo`, a
-/// benchmark, the native build) opens with. The engine starts empty; a
-/// stored scope is never preceded by the demo. A document that already
-/// holds anything is left alone (`already`): the native engine keeps its
-/// document across webview reloads, and the demo never lands on top of one.
-pub fn document_demo(app: &mut WorkerApp) -> String {
-    let mut run = || -> Result<serde_json::Value, String> {
-        let mut store = app.world_mut().get_resource_mut::<crate::document_bridge::DocumentStore>().ok_or("document bridge not installed")?;
-        if store.0.tree().live_nodes().any(|n| !n.id.is_session()) {
-            return Ok(serde_json::json!({"ok": true, "already": true}));
-        }
-        let tx = crate::document_bridge::demo_scene(&store.0);
-        let applied = store.0.apply(tx).map_err(|es| es.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))?;
-        Ok(serde_json::json!({"ok": true, "version": applied.version.0}))
-    };
-    let result = run();
-    if let Some(mut activity) = app.world_mut().get_resource_mut::<ActivityControl>() { activity.remaining_frames = 10; }
-    result.unwrap_or_else(|error| serde_json::json!({"ok": false, "error": error})).to_string()
-}
-
-/// Add the contexts showcase (`document_bridge::demo::showcase`): the
-/// gallery, outline, data and circuit compositions, one transaction.
-pub fn document_showcase(app: &mut WorkerApp) -> String {
-    let mut run = || -> Result<serde_json::Value, String> {
-        let mut store = app.world_mut().get_resource_mut::<crate::document_bridge::DocumentStore>().ok_or("document bridge not installed")?;
-        let doc = store.0.tree();
-        if iron_document::composition::compositions(doc).iter().any(|&c| doc.get::<iron_document::facet::Name>(c).and_then(|n| n.text.constant().and_then(|v| v.as_str().map(str::to_owned))).as_deref() == Some("circuit")) {
-            return Ok(serde_json::json!({"ok": true, "already": true}));
-        }
-        let tx = crate::document_bridge::showcase(&store.0)?;
-        let applied = store.0.apply(tx).map_err(|es| es.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))?;
-        Ok(serde_json::json!({"ok": true, "version": applied.version.0}))
-    };
-    let result = run();
-    if let Some(mut activity) = app.world_mut().get_resource_mut::<ActivityControl>() { activity.remaining_frames = 10; }
-    result.unwrap_or_else(|error| serde_json::json!({"ok": false, "error": error})).to_string()
 }
 
 /// The built-in contexts (`std:*`) in their markup: how things behave
@@ -3985,7 +3944,9 @@ pub fn document_compositions(app: &mut WorkerApp) -> String {
         return "[]".into();
     };
     let doc = store.0.tree();
-    let list: Vec<serde_json::Value> = composition::compositions(doc)
+    let all = composition::compositions(doc);
+    let inside = composition::embedded_in(doc, &all);
+    let list: Vec<serde_json::Value> = all
         .into_iter()
         .map(|c| {
             let name = doc.get::<iron_document::facet::Name>(c).and_then(|n| n.text.constant().and_then(|v| v.as_str().map(str::to_owned)));
@@ -3993,7 +3954,7 @@ pub fn document_compositions(app: &mut WorkerApp) -> String {
                 Some(Dims::Three) => "3d",
                 _ => "2d",
             };
-            serde_json::json!({"id": c.to_string(), "name": name, "dims": dims, "session": c.is_session()})
+            serde_json::json!({"id": c.to_string(), "name": name, "dims": dims, "session": c.is_session(), "embedded": inside.contains(&c)})
         })
         .collect();
     serde_json::Value::Array(list).to_string()

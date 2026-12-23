@@ -1,4 +1,4 @@
-"""Compare two demo-shots.ts trees. Run with Python 3 and Pillow."""
+"""Compare two folders of page screenshots (`<variant>/<page>.png`). Run with Python 3 and Pillow."""
 from argparse import ArgumentParser
 from csv import writer
 from pathlib import Path

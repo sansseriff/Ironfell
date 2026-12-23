@@ -39,7 +39,7 @@ const EFFORT = arg("--effort", "high");
 const STAMP = arg("--resume") ? "" : new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
 const OUT = arg("--resume") ? resolve(arg("--resume")) : join(ROOT, ".agents/bench", STAMP, TASK);
 const WORK = join("/tmp/iron-bench", OUT.split("/").slice(-2).join("-"));
-const IRON_URL = process.env.IRON_URL ?? "http://localhost:5173/Ironfell/?gfx=webgl2&new=empty&showcase=0";
+const IRON_URL = process.env.IRON_URL ?? "http://localhost:5173/Ironfell/?gfx=webgl2&new=empty";
 const TURN_MS = Number(process.env.TURN_MINUTES ?? 20) * 60_000;
 const [first, last] = arg("--steps", `0-${TASKS[TASK].length - 1}`).split("-").map(Number);
 

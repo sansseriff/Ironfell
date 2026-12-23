@@ -38,7 +38,7 @@ fn bad_markup_says_what_is_wrong() {
     let err = |s: &str| contexts::parse(s).unwrap_err();
     assert_eq!(err(r#"<context name="k"><rule match="all" affords.wobble="move"/></context>"#), "unknown field affords.wobble (affords.select, affords.enter, affords.edit, affords.grips, affords.drag, affords.drives, affords.activate, affords.step, affords.axis, affords.delete, affords.cursor, affords.selection)");
     assert!(err(r#"<context name="k"><rule match="all" sound.x="1"/></context>"#).starts_with("unknown domain in sound.x"));
-    assert_eq!(err(r#"<context name="k"><rule match="all" affords.select="maybe"/></context>"#), "affords.select=\"maybe\": expected one of none, target, through, closed, window, inert");
+    assert_eq!(err(r#"<context name="k"><rule match="all" affords.select="maybe"/></context>"#), "affords.select=\"maybe\": expected one of none, target, through, closed, window, inert, open");
     assert_eq!(err(r#"<context name="k"><rule match="type:widget" affords.select="none"/></context>"#), "unknown node type widget");
     assert_eq!(err(r#"<context name="k"><rule match="nearby"/></context>"#), "match=\"nearby\": unknown word nearby (all, self, children, view, type:<t>, state:<s>)");
     assert_eq!(err(r#"<context name="k">"#), "<context name=\"k\"> is not closed");

@@ -11,7 +11,7 @@ const wait=()=>page.waitForTimeout(600);
 const call = (command: import('../../../src-ui/runtime/protocol.generated').DocumentCommand) => page.evaluate(c => (window as any).__iron.command(c), command);
 const save=()=>page.evaluate(async()=>JSON.parse(await (window as any).__iron.save()));
 try {
-await page.goto(process.env.URL??'http://localhost:5186/Ironfell/?gfx=webgl2&demo&showcase=0&layout=default');
+await page.goto(process.env.URL??'http://localhost:5186/Ironfell/?gfx=webgl2&demo=scene&layout=default');
 const deadline=Date.now()+180000;
 while(!await page.evaluate(async()=>{try{return (await (window as any).__iron.view({fidelity:'full'})).includes('name="square"');}catch{return false;}})) {assert(Date.now()<deadline,'engine did not become ready');await page.waitForTimeout(100);}
 const r=await page.evaluate(()=>(window as any).__iron.edit(`<edit>

@@ -21,7 +21,7 @@ async function choose(name: string, value: string) {
   await wait();
 }
 try {
-  await page.goto(process.env.URL ?? 'http://localhost:5187/Ironfell/?gfx=webgl2&demo&showcase=0&layout=default');
+  await page.goto(process.env.URL ?? 'http://localhost:5187/Ironfell/?gfx=webgl2&demo=scene&layout=default');
   await page.waitForFunction(async () => !!(window as any).__iron && (await (window as any).__iron.view({ fidelity: 'full' })).includes('name="controls"'), { timeout: 180000 });
   await page.locator('.loading').waitFor({ state: 'detached' });
   await page.waitForTimeout(1000); // Workspace open finishes after the first document read.

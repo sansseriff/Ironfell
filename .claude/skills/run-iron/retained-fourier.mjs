@@ -18,7 +18,7 @@ try {
     const p = await browser.newPage({viewport:{width:1800,height:1120},deviceScaleFactor:dpr});
     const errors = [];
     p.on("pageerror", e=>errors.push(String(e)));
-    await p.goto(new URL("?demo&runtime=worker",process.env.BASE || "http://localhost:5379/Ironfell/").href);
+    await p.goto(new URL("?demo=gallery&runtime=worker",process.env.BASE || "http://localhost:5379/Ironfell/").href);
     await p.waitForFunction(()=>window.__documentOpened && window.__iron?.protocolState().version>0 && window.__dock?.getPanel("fourier") && window.__iron?.engine==="retained");
     await p.evaluate(show=>{
       window.__dock.getPanel("fourier").api.setActive();

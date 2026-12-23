@@ -9,7 +9,7 @@ for (const runtime of ['worker', 'main']) {
   const host = await PageHost.launch();
   try {
     await host.page.route('http://127.0.0.1:4318/**', route => route.fulfill({ json: {} }));
-    const url = new URL(process.env.IRON_URL ?? 'http://localhost:5173/Ironfell/?gfx=webgl2&new=empty&showcase=0');
+    const url = new URL(process.env.IRON_URL ?? 'http://localhost:5173/Ironfell/?gfx=webgl2&new=empty');
     url.searchParams.set('runtime', runtime);
     await host.goto(url.href, 'window.__iron?.code');
     await host.page.waitForFunction('window.__documentOpened !== undefined');

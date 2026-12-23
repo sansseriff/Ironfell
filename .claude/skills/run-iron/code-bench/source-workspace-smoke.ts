@@ -14,7 +14,7 @@ try {
   host.page.on('requestfailed', request => {
     if (request.url() === 'http://127.0.0.1:4319/pair' && request.failure()?.errorText === 'net::ERR_CONNECTION_REFUSED') refusedPairings++;
   });
-  await host.goto(process.env.IRON_URL ?? 'http://localhost:5197/Ironfell/?gfx=webgl2&new=empty&showcase=0', 'window.__iron?.code');
+  await host.goto(process.env.IRON_URL ?? 'http://localhost:5197/Ironfell/?gfx=webgl2&new=empty', 'window.__iron?.code');
   await host.page.waitForFunction('!!window.__documentOpened && !!window.__iron.scope().current');
   const run = async (script: string) => {
     const r = await host.eval(`return await __iron.code.run(${JSON.stringify(script)})`) as any;

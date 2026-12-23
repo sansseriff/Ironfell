@@ -6,7 +6,7 @@ try {
   const p = await browser.newPage({viewport:{width:1800,height:1120}, deviceScaleFactor:Number(process.env.DPR||1)});
   const errors = [];
   p.on("pageerror", e => errors.push(String(e)));
-  await p.goto((process.env.BASE||"http://localhost:5379/Ironfell/")+"?demo&runtime=worker");
+  await p.goto((process.env.BASE||"http://localhost:5379/Ironfell/")+"?demo=gallery&runtime=worker");
   await p.waitForFunction(()=>window.__documentOpened && window.__dock?.getPanel("oscillator") && window.__iron?.engine==="retained");
   await p.evaluate(()=>window.__dock.getPanel("oscillator").api.setActive());
   await p.waitForTimeout(1500);

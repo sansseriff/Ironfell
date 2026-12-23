@@ -51,7 +51,7 @@ const MODEL = arg("--model", "claude-opus-5-5");
 const EFFORT = arg("--effort", "high");
 const MAX_TURNS = Number(arg("--max-turns", "80"));
 const ONLY = arg("--variant");
-const URL = arg("--url", "http://localhost:5197/Ironfell/?gfx=webgl2&new=empty&showcase=0");
+const URL = arg("--url", "http://localhost:5197/Ironfell/?gfx=webgl2&new=empty");
 const PORT = Number(arg("--port", "5367"));
 const STAMP = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
 const OUT = resolve(ROOT, arg("--out", `.agents/bench/bench-a-${AGENT === "claude" ? ARM : AGENT}-${STAMP}`));

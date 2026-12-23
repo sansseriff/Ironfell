@@ -59,7 +59,7 @@
       }
       await doc.refreshCompositions();
       open = false;
-      onCreated({ id: r.made, name: trimmed, dims: args.dims, session: false });
+      onCreated({ id: r.made, name: trimmed, dims: args.dims, session: false, embedded: false });
     } catch (err) {
       error = String(err);
     } finally {

@@ -15,8 +15,9 @@ import { inflateSync } from "node:zlib";
 // `debuglog` in an override's `bevy=` list (`?bevy=views,debuglog`): the
 // event lines the expected outputs include (`applied …`, `redraw (…)`,
 // `solve:`, drag locks) are DEBUG and off without it.
-// `showcase=0`: no contexts showcase, so scripts' ids follow the demo scene's.
-const DEFAULT_URL = process.env.URL ?? "http://localhost:5173/Ironfell/?showcase=0&demo";
+// `demo=scene`: the small fixed scene the scripts' ids belong to
+// (tests/fixtures/scene.json), not the demo people see.
+const DEFAULT_URL = process.env.URL ?? "http://localhost:5173/Ironfell/?demo=scene";
 // A script's `nav <url>` names :5173; with `URL` set (a worktree's own Vite),
 // it goes to the same path and query on URL's host instead.
 function navTarget(raw: string | undefined): string {

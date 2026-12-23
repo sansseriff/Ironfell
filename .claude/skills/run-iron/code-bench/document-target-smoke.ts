@@ -4,7 +4,7 @@ import { PageHost } from './page-host';
 const host = await PageHost.launch();
 try {
   await host.page.route('http://127.0.0.1:4318/**', route => route.fulfill({ json: {} }));
-  await host.goto(process.env.IRON_URL ?? 'http://localhost:5173/Ironfell/?gfx=webgl2&new=empty&showcase=0', 'window.__iron?.code');
+  await host.goto(process.env.IRON_URL ?? 'http://localhost:5173/Ironfell/?gfx=webgl2&new=empty', 'window.__iron?.code');
   await host.page.waitForFunction('window.__documentOpened !== undefined');
   const result = await host.eval(`
     const api = __iron, identity = () => api.command({op:'version'});

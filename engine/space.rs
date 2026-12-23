@@ -42,6 +42,46 @@ pub fn standing(tree: iron_document::Tree<'_>, page: NodeId, out: &mut Vec<(Node
     }
 }
 
+/// Dragging a solid that a code model draws: it follows the pointer along the
+/// axes its drag names, and the model draws it where the values say.
+pub(super) struct Slide {
+    stage: Stage,
+    along: Vec<(DVec3, iron_document::handle::Entry)>,
+    from: DVec3,
+    pub moved: bool,
+}
+
+impl Slide {
+    fn of(doc: &mut Store, stage: &Stage, id: NodeId, from: DVec3) -> Option<Self> {
+        let scene = doc.tree().parent_of(doc.tree().parent_of(id)?)?;
+        let turn = stage::pose(doc, scene).matrix3;
+        let along: Vec<_> = [("x", turn.x_axis), ("y", turn.y_axis)]
+            .into_iter()
+            .filter_map(|(k, axis)| Some((axis, doc.solid_drag(id, k)?)))
+            .collect();
+        (!along.is_empty()).then(|| Self { stage: stage.clone(), along, from, moved: false })
+    }
+    fn ids(&self) -> Vec<NodeId> {
+        self.along.iter().map(|(_, e)| e.source.node).collect()
+    }
+    fn update(&mut self, doc: &mut Store, at: Point, dpr: f64) {
+        let ray = self.stage.ray(at);
+        let near = self.stage.pixel(self.from).unwrap_or(0.) * 6. * dpr;
+        // Two axes make a plane, one a rail.
+        let on = match self.along[..] {
+            [(x, _), (y, _)] => ray.meets(self.from, x.cross(y)).map(|p| p - self.from),
+            _ => None,
+        };
+        for (axis, e) in &mut self.along {
+            let by = on.map(|p| p.dot(*axis) / axis.length_squared()).or_else(|| ray.nearest(self.from, *axis));
+            e.near = near / axis.length();
+            if let Some(Err(why)) = by.map(|by| doc.preview_entry(e, by)) {
+                log::warn!("cannot drag: {why}");
+            }
+        }
+    }
+}
+
 /// How much of its page a plane shows: its frame, or what is there.
 pub fn region(doc: &Store, boxes: &boxes::Boxes, embed: NodeId) -> Rect {
     let r = select::own(doc, boxes, embed).unwrap_or_default().abs();
@@ -67,6 +107,7 @@ impl View {
             dpr,
             policy: Values::default(),
             rest: Default::default(),
+            fit: crate::web_ffi::Fit::No,
         }
     }
     pub fn fit(&mut self, region: Rect, density: f64) {
@@ -209,15 +250,20 @@ impl Editor {
         let Some(gpu) = &mut self.gpu else { return };
         let (doc, space) = (&self.doc, &mut self.space);
         let select = self.drawing.tool == Tool::Select;
+        // A frame whose context calls it open takes a press inside.
+        let ready = |id: NodeId| {
+            let chain = contexts::chain_of(doc.tree(), id);
+            !chain.is_empty() && doc.resolver().values(&chain, chain.len() - 1).is(Field::SELECT, "open")
+        };
         for _ in 0..16 {
             let v = &self.views[i];
             let at = v.local(self.pointer);
-            let open = |id: NodeId, way: &[NodeId]| deep || path.starts_with(way) && path.get(way.len()) == Some(&id);
+            let open = |id: NodeId, way: &[NodeId]| deep || ready(id) || path.starts_with(way) && path.get(way.len()) == Some(&id);
             let stage = if composition::dims(doc.tree(), v.page) == Some(Dims::Three) {
                 gpu.stage(doc, v, None)
             } else {
                 // Nothing further in is open, so what is under it can wait.
-                if !deep && path.len() <= space.way.len() {
+                if !deep && path.len() <= space.way.len() && !composition::embeds_in(doc.tree(), v.page).into_iter().any(ready) {
                     return;
                 }
                 let hit = gpu.hit(doc, v, v.world(self.pointer)).filter(|h| h.embed && select);
@@ -343,12 +389,23 @@ impl Editor {
             self.go_into(id);
             return;
         }
+        // A model's solid slides along the axis its drag names.
+        if !frozen
+            && let Some(at) = self.space.under.map(|u| u.1)
+            && let Some(slide) = Slide::of(&mut self.doc, &stage, id, at)
+        {
+            self.gesture = Some((panel, Gesture::Slide(slide)));
+            self.changed = true;
+            return;
+        }
         let click = self.pick(id);
         let mut ids = if frozen { vec![] } else { self.movers(Some(id)) };
         ids.retain(|&n| gizmo::stands(&self.doc, n));
         let on = self.space.under.map(|u| u.1).filter(|_| !ids.is_empty());
+        // What cannot be moved turns the view, as empty space does.
         let Some(on) = on else {
             self.click(click);
+            self.gesture = Some((panel, Gesture::Orbit(stage.frame, false)));
             return;
         };
         let ground = self.modifiers & 2 != 0;
@@ -374,6 +431,20 @@ impl Editor {
                 let at = self.views[i].local(self.pointer);
                 if at.is_finite() {
                     d.update(&mut self.doc, at, self.modifiers & 1 != 0);
+                }
+                self.changed = true;
+            }
+            (Gesture::Slide(s), Some(i)) if far || s.moved => {
+                if !s.moved {
+                    self.doc.begin_gesture(&s.ids());
+                    if unkeyed {
+                        self.doc.unkeyed_gesture();
+                    }
+                    s.moved = true;
+                }
+                let at = self.views[i].local(self.pointer);
+                if at.is_finite() {
+                    s.update(&mut self.doc, at, self.dpr);
                 }
                 self.changed = true;
             }
@@ -421,11 +492,10 @@ impl Editor {
             }
         }
     }
-    /// Whether a frame's view can turn: one that looks through a camera of the
-    /// page cannot. Gives it an orbit if it has none.
+    /// Whether a frame's view can turn. Gives it an orbit if it has none.
     fn turns(&mut self, embed: NodeId) -> bool {
         let tree = self.doc.tree();
-        if self.doc.writes_frozen() || composition::embed_camera(tree, embed).is_some() {
+        if self.doc.writes_frozen() {
             return false;
         }
         if tree.has(embed, iron_document::FacetKind::Orbit) {
@@ -446,6 +516,10 @@ impl Editor {
         let Some((embed, panel)) = self.space.stage.as_ref().and_then(|s| Some((s.frame?, s.view.clone()))) else {
             return false;
         };
+        // Over a frame nobody has pressed in, the wheel is the page's.
+        if self.space.entered.as_ref().is_none_or(|e| !e.1.contains(&embed)) {
+            return false;
+        }
         if self.turns(embed) {
             if self.gesture.is_none() {
                 self.doc.begin_gesture(&[embed]);
@@ -475,10 +549,17 @@ impl Editor {
     }
     pub(super) fn finish_orbit(&mut self, frame: Option<NodeId>, moved: bool, cancel: bool) {
         match (moved, cancel) {
-            (false, false) if self.modifiers & 1 == 0 => self.select(vec![]),
+            (false, false) if self.modifiers & 1 == 0 && self.space.under.is_none() => self.select(vec![]),
             (true, true) if frame.is_some() => self.doc.cancel_gesture(),
             (true, false) if frame.is_some() => self.commit_held("orbit", "orbit".into()),
             _ => {}
+        }
+    }
+    pub(super) fn finish_slide(&mut self, s: Slide, cancel: bool) {
+        match (s.moved, cancel) {
+            (false, _) => {}
+            (true, true) => self.doc.cancel_gesture(),
+            (true, false) => self.commit_held("drag", select::label(self.doc.tree(), "set", &s.ids())),
         }
     }
     fn commit_held(&mut self, id: &str, label: String) {

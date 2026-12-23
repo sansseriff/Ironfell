@@ -16,7 +16,7 @@ const wait=()=>page.waitForTimeout(180);
 const undo=async()=>{await page.evaluate(()=>(window as any).__iron.undo());await wait();};
 const content=(d:any)=>JSON.stringify([d.nodes,d.facets,d.relations]);
 try {
-  await page.goto(process.env.URL ?? 'http://localhost:5182/Ironfell/?gfx=webgl2&demo&showcase=0&layout=default');
+  await page.goto(process.env.URL ?? 'http://localhost:5182/Ironfell/?gfx=webgl2&demo=scene&layout=default');
   await page.waitForSelector('.loading',{state:'detached',timeout:60000});
   await until(async()=>{try{return (await page.evaluate(()=>(window as any).__iron.view({fidelity:'full'}))).includes('name="square"');}catch{return false;}});
   const r=await page.evaluate(()=>(window as any).__iron.edit(`<edit>

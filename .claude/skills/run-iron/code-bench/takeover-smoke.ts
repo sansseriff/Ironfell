@@ -8,7 +8,6 @@ const run = (body: string) => a.evaluate("(async () => {" + body + "})()");
 const b = await a.context().newPage();
 const url = new URL(process.env.IRON_URL ?? 'http://localhost:5198/Ironfell/?gfx=webgl2');
 url.searchParams.set('new', 'demo');
-url.searchParams.set('showcase', '0');
 const ready = '!!window.__documentOpened && !!window.__iron?.scope().current';
 try {
   await a.goto(url.href);

@@ -45,6 +45,8 @@ export interface NarrativeHost {
   redo(): void;
   probe(node: string, action: 'hover' | 'unhover' | 'select'): void;
   showView(show: string, focus: string): void;
+  /** What a view block calls the composition `show` names by id or name. */
+  viewName(show: string): string;
 }
 
 /** The `#…` being typed, for the mention menu: replace `from..to`. */
@@ -91,7 +93,7 @@ export class NarrativeEditor {
   private version = 0;
   private error = '';
 
-  constructor(mount: HTMLElement, private host: NarrativeHost, public source: string) {
+  constructor(mount: HTMLElement, readonly host: NarrativeHost, public source: string) {
     const editor = this;
     const state = EditorState.create({
       doc: schema.nodes.doc.create(null, [schema.nodes.paragraph.create()]),
@@ -475,7 +477,7 @@ class ViewBlockView implements NodeView {
     const { show, focus } = this.node.attrs;
     this.dom.dataset.show = show;
     this.dom.dataset.focus = focus;
-    this.label.textContent = `Show ${show || '(no composition)'}${focus ? ` at ${focus}` : ''}`;
+    this.label.textContent = `Show ${show ? this.editor.host.viewName(show) : '(no composition)'}${focus ? ` at ${focus}` : ''}`;
   }
   destroy() {
     void unmount(this.chevron);

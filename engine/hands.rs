@@ -268,7 +268,8 @@ impl Editor {
             self.gesture,
             Some((_, Gesture::Drag(_) | Gesture::Transform(..) | Gesture::Grip(_) | Gesture::Ends(_)))
         ) || matches!(&self.gesture, Some((_, Gesture::Space(d, _))) if d.moved)
-            || matches!(self.gesture, Some((_, Gesture::Orbit(Some(_), true))));
+            || matches!(self.gesture, Some((_, Gesture::Orbit(Some(_), true))))
+            || matches!(&self.gesture, Some((_, Gesture::Slide(s))) if s.moved);
         if writes && self.doc.active_gesture().is_none() {
             if let Some((_, Gesture::Drag(d))) = self.gesture.take() {
                 for h in &d.handles {

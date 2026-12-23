@@ -14,7 +14,7 @@ try {
     const path = new URL(r.url()).pathname;
     if (path.endsWith("/ironfell_bg.wasm") && r.headers()["content-type"]?.includes("application/wasm")) wasm.push(path);
   });
-  await page.goto((process.env.BASE || "http://localhost:5173/Ironfell/") + "?demo&showcase=0");
+  await page.goto((process.env.BASE || "http://localhost:5173/Ironfell/") + "?demo=scene");
   await page.waitForFunction(() => window.__iron?.protocolState().version > 0 && window.__dock);
   const cmd = c => page.evaluate(c => window.__iron.command(c), c);
   const waitView = (panel, visible) => page.waitForFunction(async ([panel, visible]) =>

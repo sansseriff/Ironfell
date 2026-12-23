@@ -3,7 +3,7 @@ import { PageHost } from './page-host';
 
 const host = await PageHost.launch({ size: '1200x800@1' });
 try {
-  await host.goto(process.env.IRON_URL ?? 'http://localhost:5196/Ironfell/?gfx=webgl2&new=empty&showcase=0', 'window.__iron?.code');
+  await host.goto(process.env.IRON_URL ?? 'http://localhost:5196/Ironfell/?gfx=webgl2&new=empty', 'window.__iron?.code');
   await host.page.waitForFunction(() => (globalThis as any).__documentOpened !== undefined);
   assert.deepEqual(host.errors.filter(error => error.includes('Engine message failed theme')), []);
   const run = async (script: string) => {

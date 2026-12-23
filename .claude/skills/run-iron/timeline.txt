@@ -6,7 +6,7 @@
 # Canvas layout (document px from the panel's top-left): label_w 160, ruler
 # 56 tall, time t at x 160 + t*100; the square's x row at y 126-148, its
 # slide bar from 210 to 410 (keys at 0.5 s and 2.5 s).
-nav http://localhost:5173/Ironfell/?gfx=webgl2&demo&bevy=debuglog
+nav http://localhost:5173/Ironfell/?gfx=webgl2&demo=gallery&bevy=debuglog
 ready
 sleep 1000
 # No smart guides: a drag's y would snap to a neighbour's edge.

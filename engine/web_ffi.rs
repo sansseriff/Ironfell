@@ -15,7 +15,8 @@ mod rooms;
 pub(crate) mod space;
 use iron_document::composition::{self, Dims};
 use iron_document::contexts::{self, Field, Focus, Values};
-use kurbo::{Affine, Point, Rect, Shape};
+use commands::ZOOM;
+use kurbo::{Affine, Point, Rect, Shape, Vec2};
 use std::{cell::RefCell, collections::BTreeMap};
 use tools::{Drawing, Tool};
 
@@ -49,6 +50,19 @@ pub struct View {
     pub policy: Values,
     /// What a pan has yet to move, under half a pixel.
     pub rest: kurbo::Vec2,
+    pub fit: Fit,
+}
+
+/// Whether a view keeps its whole page in sight. A page larger than its view
+/// opens fitted, never magnified, and stays so as the panel is resized until
+/// someone presses, scrolls or zooms in it.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Fit {
+    No,
+    /// Since this time (ms): the page's code models are still answering, so
+    /// its size may change.
+    Settling(f64),
+    To(Rect),
 }
 
 pub struct Editor {
@@ -65,6 +79,8 @@ pub struct Editor {
     ahead: f64,
     start: f64,
     specs: BTreeMap<String, (String, [u32; 4])>,
+    /// Where the views now hidden were looking, by panel and page.
+    pub(crate) left: BTreeMap<(String, NodeId), (Affine, f64)>,
     observed: BTreeMap<NodeId, iron_document::ObserverId>,
     pointer: Point,
     drawing: Drawing,
@@ -232,6 +248,7 @@ enum Gesture {
     Orbit(Option<NodeId>, bool),
     /// Moving, turning or scaling in a 3D page.
     Space(Box<crate::gizmo::Drag>, Click),
+    Slide(space::Slide),
     Transform(transform::Grip, Option<NodeId>),
     Drag(MoveDrag),
     Marquee(select::Marquee),
@@ -331,6 +348,7 @@ impl Editor {
             ahead: 0.,
             start: now_ms(),
             specs: BTreeMap::new(),
+            left: BTreeMap::new(),
             observed: BTreeMap::new(),
             pointer: Point::ZERO,
             drawing: Drawing::default(),
@@ -406,11 +424,14 @@ impl Editor {
             let mut v = if let Some(i) = old.iter().position(|v| v.id == *id && v.page == page) {
                 old.swap_remove(i)
             } else {
+                let left = self.left.remove(&(id.clone(), page));
+                let full = !page.is_session() && composition::dims(tree, page) == Some(Dims::Two) && !tree.children(page).is_empty();
                 View {
                     id: id.clone(),
                     page,
                     rect: *rect,
-                    transform: Affine::scale(self.dpr),
+                    transform: left.map_or(Affine::scale(self.dpr), |(m, dpr)| Affine::scale(self.dpr / dpr) * m),
+                    fit: if left.is_none() && full { Fit::Settling(now_ms()) } else { Fit::No },
                     orbit: [0.; 2],
                     plane: None,
                     region: Rect::ZERO,
@@ -424,6 +445,10 @@ impl Editor {
             v.dpr = self.dpr;
             v.rect = *rect;
             self.views.push(v);
+        }
+        // A fitted page is fitted again when it is next shown.
+        for v in old.iter().filter(|v| v.plane.is_none() && v.fit == Fit::No) {
+            self.left.insert((v.id.clone(), v.page), (v.transform, v.dpr));
         }
         self.stand(old);
         let tree = self.doc.tree();
@@ -445,6 +470,35 @@ impl Editor {
                     zoom: 1.,
                 })
             });
+        }
+    }
+    fn fit_views(&mut self) {
+        let Some(gpu) = &self.gpu else { return };
+        // Drawn, with nothing left to answer or to draw.
+        let still = !self.changed && self.doc.pending_queries().is_empty();
+        for v in &mut self.views {
+            let page = match v.fit {
+                Fit::No => continue,
+                Fit::To(r) => Some(r),
+                Fit::Settling(_) => gpu.extent(v.page),
+            };
+            let Some(r) = page.filter(|r| r.area() > 0.) else { continue };
+            if matches!(v.fit, Fit::Settling(since) if still || now_ms() - since > 2000.) {
+                v.fit = Fit::To(r);
+            }
+            let (w, h) = (v.rect[2] as f64, v.rect[3] as f64);
+            let z = (w / r.width()).min(h / r.height()).min(v.dpr).max(ZOOM.0 * v.dpr);
+            // A page that fits as it is stays where it is.
+            let at = if z == v.dpr { Vec2::ZERO } else { Point::new(w / 2., h / 2.).to_vec2() - r.center().to_vec2() * z };
+            let to = Affine::translate((at.x.round(), at.y.round())) * Affine::scale(z);
+            self.changed |= to != v.transform;
+            v.transform = to;
+        }
+    }
+    /// The view under the pointer is the person's to place from now on.
+    fn unfit(&mut self) {
+        if let Some(i) = self.panel_at() {
+            self.views[i].fit = Fit::No;
         }
     }
     fn view_focus(&self, v: &View) -> Focus {
@@ -610,7 +664,7 @@ impl Editor {
                 return self.space.hot.map(|_| "grab".into());
             }
             match &self.gesture {
-                Some((_, Gesture::Space(..) | Gesture::Orbit(..))) => return Some("grabbing".into()),
+                Some((_, Gesture::Space(..) | Gesture::Orbit(..) | Gesture::Slide(_))) => return Some("grabbing".into()),
                 Some((_, Gesture::Transform(g, ..))) => return Some(g.cursor().into()),
                 Some((_, Gesture::Pan | Gesture::Drag(..))) => return Some("grabbing".into()),
                 Some((_, Gesture::Ends(e))) => return Some(e.cursor().into()),
@@ -778,6 +832,7 @@ impl Editor {
         if structure {
             self.sync_views();
         }
+        self.fit_views();
         if structure
             || authored
             || self.announced != self.selection
@@ -1536,7 +1591,7 @@ impl Editor {
         if matches!(self.gesture, Some((_, Gesture::Link(_)))) {
             self.draw_link();
         }
-        if matches!(self.gesture, Some((_, Gesture::Orbit(..) | Gesture::Space(..)))) {
+        if matches!(self.gesture, Some((_, Gesture::Orbit(..) | Gesture::Space(..) | Gesture::Slide(_)))) {
             self.drag_space(delta);
             return;
         }
@@ -1572,6 +1627,7 @@ impl Editor {
             | Gesture::Link(_)
             | Gesture::Library(_)
             | Gesture::Orbit(..)
+            | Gesture::Slide(_)
             | Gesture::Space(..) => {}
             Gesture::Plug(p) => p.drag(&mut self.doc, v, v.world(at)),
             Gesture::Control(drive, into_page, start) => drive.update(
@@ -1713,6 +1769,7 @@ impl Editor {
             return;
         }
         self.aim();
+        self.unfit();
         // A press in the edited text moves its caret. Any other ends the edit
         // and then means what it would have.
         if !pan && self.text.is_some() {
@@ -2183,6 +2240,7 @@ impl Editor {
             Gesture::Library(_) => ("place", None, None),
             Gesture::Pan => ("pan", None, None),
             Gesture::Orbit(..) => ("orbit", None, None),
+            Gesture::Slide(_) => ("drag", None, None),
             Gesture::Space(d, _) => (d.part.map_or("move", |p| p.verb()), d.ids().first().copied(), None),
             Gesture::Transform(..) => ("transform", self.selection.first().copied(), None),
             Gesture::Marquee(_) => ("marquee", None, None),
@@ -2354,6 +2412,7 @@ impl Editor {
             Gesture::Control(drive, _, _) => {
                 drive.finish(&mut self.doc, cancel, js_sys::Date::now() as u64)
             }
+            Gesture::Slide(s) => self.finish_slide(s, cancel),
             Gesture::Space(drag, click) => self.finish_space(*drag, click, cancel),
             Gesture::Orbit(frame, moved) => self.finish_orbit(frame, moved, cancel),
             Gesture::Pan => {
@@ -2505,6 +2564,7 @@ impl Editor {
                     }
                     MouseWheel { dy, mode, .. } if self.turn(dy as f64 * if mode == 0 { 1. } else { 16. }) => {}
                     MouseWheel { dx, dy, mode } => {
+                        self.unfit();
                         let over = self.views.iter().position(|v| v.contains(self.pointer));
                         // The panel moves, whatever stands in it. A crop is of
                         // what is right under the pointer.

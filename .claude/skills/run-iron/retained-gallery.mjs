@@ -10,7 +10,7 @@ const dpr = Number(process.env.DPR || 1);
 const scheme = process.env.SCHEME || "light";
 const dir = join(process.env.SHOT_ROOT || ".agents/retained-gallery", `${scheme}-${dpr}x`);
 mkdirSync(dir, { recursive: true });
-const url = new URL("?demo", process.env.BASE || "http://localhost:5173/Ironfell/");
+const url = new URL("?demo=gallery", process.env.BASE || "http://localhost:5173/Ironfell/");
 const expected = [
   "Main", "Scene", "Assembly", "Card", "Pendulum", "Controls", "Optics", "Schematic",
   "Thermal", "Cylinder", "Piston", "Components", "Outline", "Data", "Circuit",

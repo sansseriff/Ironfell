@@ -4,7 +4,7 @@
  * the document (layout boxes, spatial bounds, the commit's layout report) and
  * from pixels (iron.capture PNGs), in the light and the dark theme.
  *
- *   IRON_URL="http://localhost:5197/Ironfell/?gfx=webgl2&new=empty&showcase=0" \
+ *   IRON_URL="http://localhost:5197/Ironfell/?gfx=webgl2&new=empty" \
  *     bun .claude/skills/run-iron/code-bench/design-probes/design-smoke.ts [--strict]
  *
  * Env: DPR (1 default; 2 for the 2× check), OUT (default .agents/bench/design-probes/<stamp>@<dpr>).
@@ -24,7 +24,7 @@ import {
   type Box, type Finding, type RGB, type Verdict,
 } from "./measure";
 
-const URL = process.env.IRON_URL ?? "http://localhost:5197/Ironfell/?gfx=webgl2&new=empty&showcase=0";
+const URL = process.env.IRON_URL ?? "http://localhost:5197/Ironfell/?gfx=webgl2&new=empty";
 const DPR = Number(process.env.DPR ?? 1);
 const OUT = process.env.OUT ?? join(ROOT, ".agents/bench/design-probes", `${new Date().toISOString().replace(/[:.]/g, "-")}@${DPR}`);
 const STRICT = process.argv.includes("--strict");

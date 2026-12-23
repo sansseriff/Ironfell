@@ -40,7 +40,7 @@ const timed = <T>(promise: Promise<T>, label: string, ms = 15_000): Promise<T> =
   ]).finally(() => clearTimeout(timer));
 };
 
-const url = process.env.IRON_URL ?? 'http://localhost:5197/Ironfell/?gfx=webgl2&new=empty&showcase=0';
+const url = process.env.IRON_URL ?? 'http://localhost:5197/Ironfell/?gfx=webgl2&new=empty';
 const [first, second] = await Promise.all([PageHost.launch(), PageHost.launch()]);
 
 /**

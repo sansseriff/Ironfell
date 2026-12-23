@@ -9,7 +9,7 @@
 //   bun run .claude/skills/run-iron/kernel-latency.ts        (URL= for another server)
 import { PageHost } from "./code-bench/page-host";
 
-const url = process.env.URL ?? "http://localhost:5173/Ironfell/?gfx=webgl2&new=empty&showcase=0";
+const url = process.env.URL ?? "http://localhost:5173/Ironfell/?gfx=webgl2&new=empty";
 const h = await PageHost.launch({ url, size: "1600x1000@1" });
 const run = async (src: string) => {
   const r = (await h.eval(`return await window.__iron.code.run(${JSON.stringify(src)})`)) as any;

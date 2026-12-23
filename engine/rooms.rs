@@ -272,6 +272,7 @@ impl Editor {
             let by = middle(v).to_vec2() - at.to_vec2() * scale;
             v.transform = Affine::translate(by.round()) * Affine::scale(scale);
             v.rest = Default::default();
+            v.fit = crate::web_ffi::Fit::No;
             self.changed = true;
             self.hover_dirty = true;
         }

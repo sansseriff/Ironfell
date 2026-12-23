@@ -1172,16 +1172,18 @@ impl Panels {
         self.worlds.get(&page).map(|w| &w.models)
     }
 
+    /// The topmost item a press at `point` reaches. A fixed one shadows
+    /// nothing: whatever can be dragged under it takes the press.
     pub fn hit(&self, doc: &Store, view: &View, point: kurbo::Point) -> Option<Hit> {
         let page = view.page;
         let reach = 5. * view.reach();
         let page = self.pages.get(&page)?;
         let at = point;
-        page.items
+        let mut under = page.items
             .iter()
             .enumerate()
             .rev()
-            .find(|&(i, (item, list))| {
+            .filter(|&(i, (item, list))| {
                 let moved = page.moved(i);
                 let point = moved.inverse() * at;
                 use kurbo::Shape as _;
@@ -1205,12 +1207,19 @@ impl Panels {
                     })
                     && interaction::pickable(doc, item.id)
                     && (!path || path_hit(list.cmds(), item.world.inverse() * point, screen, reach))
-            })
-            .map(|(i, (item, _))| Hit {
-                id: item.id,
-                embed: item.embed,
-                world: page.world(i),
-            })
+            });
+        let top = under.next()?;
+        let below = if drags::fixed(doc, top.1.0.id) {
+            under.find(|(_, (item, _))| !item.embed && !drags::fixed(doc, item.id))
+        } else {
+            None
+        };
+        let (i, (item, _)) = below.unwrap_or(top);
+        Some(Hit {
+            id: item.id,
+            embed: item.embed,
+            world: page.world(i),
+        })
     }
 
     pub async fn new(canvas: web_sys::OffscreenCanvas) -> Result<Self, JsValue> {
@@ -1259,6 +1268,12 @@ impl Panels {
             d,
             q,
         })
+    }
+
+    /// The box around everything a page draws.
+    pub fn extent(&self, page: NodeId) -> Option<Rect> {
+        let p = self.pages.get(&page)?;
+        (0..p.items.len()).map(|i| p.world(i).transform_rect_bbox(p.items[i].0.bounds)).filter(|r| r.is_finite()).reduce(|a, b| a.union(b))
     }
 
     /// Where a page draws `id`, or the embeds that show its composition.
@@ -1998,14 +2013,24 @@ fn lens(
     size: [u32; 2],
 ) -> Lens {
     let aspect = size[0] as f32 / size[1] as f32;
+    let param = |key, default| embed.map_or(default, |id| number(doc, id, key, default));
     let (eye, fov, near) = if let Some(id) = cam {
+        // A frame's orbit turns it from where the camera stands, about what
+        // it looks at.
+        let eye = pose(doc, id);
+        let (from, back) = (eye.w_axis.truncate(), eye.z_axis.truncate().normalize_or(Vec3::Z));
+        let far = (from - (lo + hi) * 0.5).dot(back).max(0.01);
+        let about = from - back * far;
+        let up = back.y.clamp(-1., 1.).asin();
+        let tilt = (up + param("orbit.pitch", PITCH) - PITCH).clamp(up.min(-1.5), up.max(1.5)) - up;
+        let turn = Mat4::from_rotation_y(param("orbit.yaw", 0.)) * Mat4::from_axis_angle(eye.x_axis.truncate().normalize_or(Vec3::X), -tilt);
+        let closer = far * (1. / param("orbit.zoom", 1.).clamp(0.05, 50.) - 1.);
         (
-            pose(doc, id),
+            Mat4::from_translation(about) * turn * Mat4::from_translation(back * closer - about) * eye,
             number(doc, id, "camera.fov", 0.8).clamp(0.01, 3.13),
             number(doc, id, "camera.near", 0.1).max(0.0001),
         )
     } else {
-        let param = |key, default| embed.map_or(default, |id| number(doc, id, key, default));
         let turned = if embed.is_none() { view.orbit } else { [0.; 2] };
         let yaw = param("orbit.yaw", 0.) + turned[0];
         let pitch = (param("orbit.pitch", PITCH) + turned[1]).clamp(-1.5, 1.5);

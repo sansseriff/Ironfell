@@ -16,7 +16,7 @@ try {
     const path = new URL(r.url()).pathname;
     if (path.endsWith("/ironfell_bg.wasm") && r.headers()["content-type"]?.includes("application/wasm")) wasm.push(path);
   });
-  await page.goto((process.env.BASE || "http://localhost:5173/Ironfell/") + "?demo&showcase=0");
+  await page.goto((process.env.BASE || "http://localhost:5173/Ironfell/") + "?demo=scene");
   await page.waitForFunction(() => window.__iron?.protocolState().version > 0 && window.__dock);
   const cmd = c => page.evaluate(c => window.__iron.command(c), c);
   const camera = panel => cmd({ op: "view_camera", panel });
@@ -60,8 +60,9 @@ try {
   assert.equal(right.dims, "3d");
   const startPan = await counters();
   const leftPixels = () => settled(page).then(() => page.screenshot({clip:{x:360,y:90,width:450,height:550}}));
-  const fresh = await leftPixels();
   await page.mouse.move(500, 280);
+  await page.waitForTimeout(200);
+  const fresh = await leftPixels();
   await page.mouse.wheel(30, 40);
   await page.waitForTimeout(200);
   assert.notEqual(left.x, (await camera("viewer")).x);
@@ -119,7 +120,7 @@ try {
     if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + ".coax.png" });
     console.log("PASS live Coax document replacement and continued draws");
   }
-  await page.goto((process.env.BASE || "http://localhost:5173/Ironfell/") + "?new=empty&showcase=0");
+  await page.goto((process.env.BASE || "http://localhost:5173/Ironfell/") + "?new=empty");
   await page.waitForFunction(() => window.__iron?.code && window.__documentOpened && window.__iron.scope().current);
   const result = await page.evaluate(() => window.__iron.code.run(`
     const page = (await iron.index()).compositions.find(c => c.dims === '2d').id;

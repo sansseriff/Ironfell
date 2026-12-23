@@ -1,7 +1,7 @@
 /**
  * Latency view checks (plans/rendering/latency-view.md), in a real Chrome.
  *
- *   URL=http://127.0.0.1:5185/Ironfell/?demo bun run latency-view.ts
+ *   URL=http://127.0.0.1:5185/Ironfell/?demo=gallery bun run latency-view.ts
  *
  * Per runtime (worker, main) and layout (solo, panels): the view opens from
  * `?latency=`, the square sits at the view's centre, every tracker is centred
@@ -22,7 +22,7 @@ const browser = await chromium.launch({
   headless: !headed,
   args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--no-sandbox', '--enable-unsafe-webgpu'],
 });
-const base = new URL(process.env.URL ?? 'http://127.0.0.1:5185/Ironfell/?demo');
+const base = new URL(process.env.URL ?? 'http://127.0.0.1:5185/Ironfell/?demo=gallery');
 if (!headed && !base.searchParams.has('gfx')) base.searchParams.set('gfx', 'webgl2');
 
 // The trackers' colours (LatencyView.svelte TRACKERS) and hue windows.

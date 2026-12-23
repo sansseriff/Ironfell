@@ -31,7 +31,7 @@
  * most 250 ms of interaction in late mode, and at most 15% of early frames
  * out of sync (plans/rendering/worker-frame-hold.md §6i).
  *
- * Settings: URL (default http://localhost:5185/Ironfell/?demo), INTERACTIONS
+ * Settings: URL (default http://localhost:5185/Ironfell/?demo=gallery), INTERACTIONS
  * (per scenario, default 6), INTERACT_MS (default 1500), WORKER_BUSY (default
  * 14), ONLY / SKIP (comma lists of scenario names), STEPS (workout and
  * screens steps to run), PARAMS (URL parameters for every load), TRACE_MAX=1
@@ -44,7 +44,7 @@ import { join } from 'node:path';
 import type { BrowserContext, Page, CDPSession } from 'playwright-core';
 import { launchChrome, powerState } from './latency-chrome';
 
-const base = process.env.URL ?? 'http://localhost:5185/Ironfell/?demo';
+const base = process.env.URL ?? 'http://localhost:5185/Ironfell/?demo=gallery';
 const interactions = Number(process.env.INTERACTIONS ?? 6);
 const interactMs = Number(process.env.INTERACT_MS ?? 1500);
 const busy = Number(process.env.WORKER_BUSY ?? 14);

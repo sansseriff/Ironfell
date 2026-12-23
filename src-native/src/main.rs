@@ -606,7 +606,7 @@ fn main() {
                 native.navigate(url)?;
             }
             // Open a page directly, for screenshots and manual checks:
-            // `IRON_NATIVE_START_QUERY='demo&showcase'` is the unsaved demo.
+            // `IRON_NATIVE_START_QUERY='demo'` is the unsaved demo.
             if let Ok(query) = std::env::var("IRON_NATIVE_START_QUERY") {
                 let mut url = native.url()?;
                 url.set_query(Some(&query));

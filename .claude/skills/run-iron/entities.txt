@@ -1,5 +1,5 @@
 # Entities and the Inspector's entity edits (EN-21), on the gallery's Pulses
-# page, so run with the showcase: URL='http://localhost:5173/Ironfell/?gfx=webgl2&demo&bevy=debuglog'.
+# page, so run on the gallery: URL='http://localhost:5173/Ironfell/?gfx=webgl2&demo=gallery&bevy=debuglog'.
 # Delete the signal fiber (its picture and three wires go with it), connect the
 # laser to the dial from Connect… (only ports on the same page, outputs
 # first), rename the laser by double-click, and read Over time.

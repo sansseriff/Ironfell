@@ -26,7 +26,7 @@ try {
   page.on("pageerror", (e) => errors.push(String(e)));
   page.on("console", (m) => /panicked|GPUValidation/i.test(m.text()) && errors.push(m.text()));
   for (const flat of [true, false]) {
-    await page.goto(base + "?new=empty&showcase=0");
+    await page.goto(base + "?new=empty");
     await page.waitForFunction(() => window.__documentOpened && window.__iron?.engine === "retained");
     await page.waitForTimeout(500);
     const r = await page.locator('[data-panel-id="viewer"]').boundingBox();

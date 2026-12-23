@@ -175,7 +175,8 @@ pub struct Stroke {
 }
 
 impl Stroke {
-    pub fn begin(doc: &mut Store, hit: NodeId, at: Point, mods: u8) -> Option<Self> {
+    /// The model, the action and the key a drag of `hit` would call.
+    pub fn of(doc: &Store, hit: NodeId) -> Option<(NodeId, String, String)> {
         let tree = doc.tree();
         let chain = contexts::chain_of(tree, hit);
         let item = |n: NodeId| doc.resolved(n, "item.value".parse().unwrap());
@@ -184,13 +185,16 @@ impl Stroke {
         if chain.iter().any(writes) {
             return None;
         }
-        let (model, action, key) = chain.iter().rev().find_map(|&n| {
+        chain.iter().rev().find_map(|&n| {
             let value = item(n)?;
             let action = value.field("drag")?.field("action")?.as_str()?.to_owned();
             let key = value.field("key").and_then(Value::as_str).unwrap_or_default().to_owned();
             let scene = tree.parent_of(n)?;
             Some((iron_document::handle::model_of_scene(tree, doc.reactive(), scene)?, action, key))
-        })?;
+        })
+    }
+    pub fn begin(doc: &mut Store, hit: NodeId, at: Point, mods: u8) -> Option<Self> {
+        let (model, action, key) = Self::of(doc, hit)?;
         let stroke = Self {
             model,
             action,
@@ -247,4 +251,13 @@ mod tests {
         let a = args("end", key, start, &path, 0);
         assert_eq!((&a["points"], &a["delta"]), (&json!(path), &json!([19.75, 5.5])));
     }
+}
+
+/// Whether no drag moves `hit`: a repeat's copy that its list places and that
+/// answers no stroke, such as a code model's label.
+pub fn fixed(doc: &Store, hit: NodeId) -> bool {
+    hit.repeat_item().is_some()
+        && ["transform2d.x", "transform2d.y"].iter().all(|p| doc.handle(hit, p.parse().unwrap()).is_locked())
+        && doc.listens_for(hit, "drag").is_none()
+        && Stroke::of(doc, hit).is_none()
 }

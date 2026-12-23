@@ -709,7 +709,7 @@ fn growing(sizes: &[&Vec<(&'static str, Work)>; 3], i: usize) -> Vec<(&'static s
 fn trace_one_count() {
     let (Ok(count), Ok(name)) = (std::env::var("WORK_TRACE"), std::env::var("WORK_OP")) else { return };
     let copies: usize = std::env::var("COPIES").ok().and_then(|c| c.parse().ok()).unwrap_or(1);
-    let snapshot = super::demo::template_snapshot("demo").unwrap();
+    let snapshot = super::GALLERY;
     let mut c = fixture(&snapshot, copies, 0);
     let o = operations().into_iter().find(|o| o.name == name).expect("an operation of that name");
     (o.setup)(&mut c);
@@ -733,7 +733,7 @@ fn trace_one_count() {
 
 #[test]
 fn work_does_not_grow_with_the_hidden_document() {
-    let snapshot = super::demo::template_snapshot("demo").unwrap();
+    let snapshot = super::GALLERY;
     let sizes = [(0, 0), (1, 0), (2, 0), (0, 400), (0, 800)];
     let runs: Vec<(BTreeMap<&'static str, usize>, Vec<(&'static str, Work)>)> = std::thread::scope(|s| {
         let snapshot = &snapshot;

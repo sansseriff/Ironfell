@@ -43,6 +43,7 @@
  * adds it), `?stress=` or `?meters=`, the native build, or no OPFS. Then the
  * demo opens unsaved, as before scopes.
  */
+import { demoDocument } from '../demo';
 import { QuerySubscriptions } from './query_subscriptions';
 import { CaptureFonts } from './capture_fonts';
 import { PendingRequests } from './pending_requests';
@@ -76,7 +77,8 @@ export type Tool = 'select' | 'pen' | 'rect' | 'ellipse' | 'text' | 'port' | 'em
 
 /** A composition root of the document, or of the session (the timeline,
  *  Stats, the library's), as `compositions` lists them. */
-export interface CompositionEntry { id: string; name: string | null; dims: string; session: boolean }
+/** `embedded`: another of the document's compositions shows it in a frame. */
+export interface CompositionEntry { id: string; name: string | null; dims: string; session: boolean; embedded: boolean }
 
 /** What the dock shows views of: a stored scope (its id and saved layout),
  *  or an unsaved page (`page`, its layout in browser storage). */
@@ -149,7 +151,7 @@ export class DocumentClient {
    *  Settings dialog) carries over on an unsaved page. */
   private carried: string | null = null;
   /** Whether the page has made its first document (the boot: a scope, or
-   *  the demo with `?stress=`, `?meters=` and the showcase). */
+   *  the demo with `?stress=` and `?meters=`). */
   private booted = false;
   /** Whether this session's engine has been given its document. */
   private sessionStarted = false;
@@ -166,7 +168,7 @@ export class DocumentClient {
   /** The open scope, kept durable; null on an ephemeral page. One per page,
    *  across engine restarts. */
   readonly scopes: Scopes | null = persistent()
-    ? new Scopes({ command: command => this.command(command), save: () => this.save(), installed: () => this.settled() }, new OpfsScopeStorage(), webLocks())
+    ? new Scopes({ command: command => this.command(command), save: () => this.save(), demo: demoDocument, installed: () => this.settled() }, new OpfsScopeStorage(), webLocks())
     : null;
   /** Content-addressed image asset storage, remote sync, and engine hydration. */
   readonly imageAssets = new ImageAssetLoader({
@@ -285,8 +287,6 @@ export class DocumentClient {
       viewContext: (panel: string) => this.command({ op: 'view_context', panel: panel }),
       // Schematics (plans/specs/schematic.md): a sheet's netlist.
       netlist: (sheet: string) => this.command({ op: 'netlist', sheet: sheet }),
-      // The showcase's tabs (added at start unless `?showcase=0`).
-      showcase: () => this.command({ op: 'showcase' }),
       timings: (reset = false) => this.command({ op: 'timings', reset: reset }),
       // Raster tiles for cold chunks (render-cache.md §5); off draws live.
       raster: (enabled = true, budgetMb = 0) => this.command({ op: 'raster', enabled: enabled, budget_mb: budgetMb }),
@@ -496,24 +496,20 @@ export class DocumentClient {
 
   /** Give a new engine its document, which starts empty (no demo precedes
    *  a scope). The first time on a page: the scope the URL names, or on an
-   *  unsaved page the demo, the benchmarks' compositions and the showcase.
+   *  unsaved page the demo and the benchmarks' compositions.
    *  After a settings restart: the scope reopened from storage, or what
    *  the old engine held (`carryOver`). */
   private async startDocument() {
     const first = !this.booted;
     this.booted = true;
     const q = new URLSearchParams(location.search);
-    // The showcase (plans/specs/demo.md): the gallery's science pages and
-    // the outline, data and circuit compositions. `?showcase=0` leaves it out
-    // (the driver does, so its scripts' ids stay those after the demo scene).
     // An engine that already holds a document (the native engine across a
-    // webview reload) keeps it: `demo` answers `already`, and so does the
-    // showcase, so neither lands on top of it.
+    // webview reload) keeps it.
     const demo = async () => {
-      const r = await this.command({ op: 'demo' });
-      if (!r.ok) throw new Error(r.error ?? 'the demo was refused');
-      if (!r.already && q.get('showcase') !== '0') await this.command({ op: 'showcase' });
-      return !r.already;
+      if ((await this.refreshCompositions()).some(c => !c.session)) return false;
+      await this.load(await demoDocument());
+      await this.settled();
+      return true;
     };
     if (this.scopes) {
       if (!first) return this.scopes.reopen();
@@ -524,16 +520,16 @@ export class DocumentClient {
       // rewrites the address to the open scope.
       const file = takeOpeningFile();
       if (file) {
-        try { await this.scopes.boot(async () => {}, { file }); return; }
+        try { await this.scopes.boot({ file }); return; }
         catch (error) {
-          await this.scopes.boot(async () => { await demo(); }, { create: 'empty' });
+          await this.scopes.boot({ create: 'empty' });
           this.error = String(error);
           return;
         }
       }
       const exporting = q.has('export');
       const wanted = target();
-      const r = await this.scopes.boot(async () => { await demo(); }, wanted).catch(async error => {
+      const r = await this.scopes.boot(wanted).catch(async error => {
         // A shared document's address, for someone who may not open it.
         const who = 'open' in wanted && !this.scopes!.active ? await account() : undefined;
         if (who === undefined) throw error;
@@ -573,8 +569,7 @@ export class DocumentClient {
     await this.refreshCompositions();
     this.openedDocument = opened;
     void this.imageAssets.sync();
-    // For drivers (run-iron's `ready`): the document, with the showcase
-    // that follows the demo, is in.
+    // For drivers (run-iron's `ready`): the document is in.
     (globalThis as any).__documentOpened = opened.key;
     for (const watcher of this.openedWatchers) watcher(opened);
   }

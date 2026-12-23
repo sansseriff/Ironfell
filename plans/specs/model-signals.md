@@ -1,7 +1,7 @@
 # Model signals: one reactive graph, half of it in JavaScript
 
-**Status:** a proposal, second draft after council, 23 December 2026. Nothing is built in Iron. If accepted it replaces §3
-and §7 of [incremental models](incremental-models.md); the measurements and checks there stay. Work keys `MS-0` to `MS-5`.
+**Status:** a proposal, third draft, after two council rounds, 23 December 2026. Nothing is built in Iron. If accepted it replaces §3
+and §7 of [incremental models](incremental-models.md); the measurements and checks there stay. Work keys `MS-0` to `MS-5`. **The Rust half is recommended. The signals API waits for two tests (§6).**
 
 **Goal, in the user's words:** "performance comparable to plain html/javascript".
 
@@ -17,17 +17,22 @@ Two halves, joined by one **batch of writes**. They can be built and judged apar
 
 ### 2.1 The Rust half: writes go straight to the leaves
 
-A batch says `create`, `remove`, `order` and `set(item, leaf, value)`. A new producer publishes the values with
+A batch says `create`, `remove`, `order`, `set(item, leaf, value)` (a field that went is an explicit unset) and `output(name, value)`. A new producer publishes the values with
 `Reactive::publish_delta`, onto the drawn nodes. No formula runs to carry a finished value to the screen.
 
 - **The repeat stays** as the owner of a scene's keys, item scopes, order, `repeat.omit`, entering and leaving. The batch feeds its keys. Two views of one
   model keep separate picks and overrides.
 - **A small cold record per item** keeps what is not drawn: key, name, `meta` and `drag`. Picking, drags and agents read it there.
-- **A person's override wins.** Overrides are stored constants, and today a producer's value hides a constant (`read_with`). So a leaf with an
-  override makes the model's value wait beneath it, kept up to date, and dragging such a leaf is allowed (`handle_in` locks it today). Removing the
-  override shows the newest model value.
+- **The template's bindings go.** 34 of the demo's 42 repeats that draw a model's scene hold two paths and a text bound to `repeat.item.*`, and a bound leaf keeps a producer
+  waiting (`offer`). In their place the scene group names its model, and each kind of shape has one drawn node whose leaves the batch drives. A template an agent has
+  edited keeps its own formulas, over the item's values. **This changes the file format:** the schema is bumped, the demo is regenerated, and documents saved before stop loading.
+- **Named outputs are published** as leaves of their own, for the readers outside a scene: 17 bindings in the demo, among them the heatsink's and coax's mesh geometry and
+  the Ising history plots. Those readers create demand, as the visible page does.
+- **A person's override wins.** An override and a template's default both reach the graph as a constant, and a producer's value hides a constant today
+  (`read_with`). So the store keeps the set of overridden leaves as it makes copies, and `offer` and `handle_in` ask it. The model's value waits beneath, kept
+  up to date. Removing the override shows the newest one.
 - **Values are checked and typed on arrival** (paths, colours, columns), which formulas do today in `as_leaf_kind`.
-- **The file is unchanged:** source, inputs, omissions, overrides. Never the shapes.
+- **The file holds** source, inputs, omissions and overrides, as now. Never the shapes.
 
 ### 2.2 The JavaScript half: a program is wired once
 
@@ -61,9 +66,11 @@ defineModel(({ rx, D, field }, ui) => {
   what changed.
 - The engine's next message names the last batch it applied. On a gap, JavaScript sends its present state in full. It holds that state already, so
   nothing is run again and no action or step is repeated.
+- **A dependent model's batch names the batches it used,** and waits for them. Otherwise B's new picture could appear with A's old one, when A's batch is late or refused.
+- **The last batch has nothing after it to show a gap,** so a batch not acknowledged within a frame or two is asked for again. An action's writes are separate and applied exactly once.
 - A program that throws sends nothing for that model. What it had not sent stays marked unsent.
 - A worker is replaced after 250 ms, as now. The program that hung is set aside before the others are wired again. `ui.state` is lost, as state is today.
-- A model runs only while something shows it: demand comes from the visible page, since no formula reads the answer any more.
+- A model runs only while something wants it: a visible page that draws it, or a reader of an output.
 - **A formula between two models** needs a second trip in the frame. It is bounded as now, and the cost report names it. A cycle is an error.
 - The native host carries the same bytes. Its JSON mailbox cannot, and needs a binary path.
 
@@ -81,59 +88,64 @@ shapes over 78 steps equalled what today's programs give, order included. (The f
 | Signals, all on one thread, as a web page would | 2.6 / 3.2 | 0.2 / 0.3 | 0.7 / 0.8 | **3.4 / 4.1** |
 | Signals, with the optics corrected (below) | 2.4 / 3.3 | 0.4 / 0.6 | 1.0 / 1.3 | **3.7 / 5.0** |
 
-**One of N shapes moves,** JavaScript only, hot loop, ms:
+**One of N shapes moves,** JavaScript only, hot loop, with the same encoding on each side, ms:
 
-| | 50 | 800 | 3,200 |
-|---|---:|---:|---:|
-| Signals | 0.002 | 0.002 | 0.004 |
-| Today: build and normalise, before any packing | 0.07 | 0.96 | 4.0 |
+| N, moving | Signals | `run()`, normalise, compare |
+|---|---:|---:|
+| 50, 1 | 0.003 | 0.07 |
+| 800, 1 | 0.001 | 0.8 |
+| 3,200, 1 | 0.005 | 3.2 |
+| 800, 800 | 1.1 | 1.1 |
 
-With 800 of 800 moving, signals take 1.3 and today's way 1.0.
+The council tried a stronger rival, comparing raw entries first and normalising only those that differ: 0.1 at 800 and 0.6 at 3,200. It is safe only for entries without arrays.
 
 **The Rust half,** in Iron's own store, compiled to WebAssembly, at frame pace: 186 writes, a fifth of them outlines sent as text, take **0.2 ms among 235
-shapes and 0.3 among 3,200**. Formulas, repeats and queries take 3.5 today. It leaves out the override check, the repeat's keys and drawing.
+shapes and 0.3 among 3,200**. Formulas, repeats and queries take 3.5 today. It leaves out decoding the batch, meshes, text, the override
+check, the repeat's keys and drawing. The page above skips the plain 3D boxes and all shadows.
 
 **What this says:**
 
 - **The Rust half holds most of the gain,** and it needs no change to any program.
 - **On the doublet, signals and comparing tie.** Everything on that page changes. Signals win where little does, and the more so the larger the scene.
+  The demos have at most 301 items, where that is worth about 0.1 to 0.3 ms.
 - **The doublet's program does 18 times more work than it needs.** `#84` traces 127 rays for each of 51 colours through a lens that is the same all round. Seven
   weighted rays give the same picture: no drawn value differed in 228 steps. That saves about 1 ms here, and would on a web page too.
 
 ## 4. What it can and cannot buy
 
-The doublet, ms per drawn frame. The first column is measured, the others are estimates that add up:
+The doublet, ms per drawn frame. The first line is measured, the others are ranges that add up. (The council corrected an earlier, rosier table.)
 
-| | Now | Rust half | and the optics corrected | and drawing | and panels |
-|---|---:|---:|---:|---:|---:|
-| Programs, and preparing shapes | 2.6 | 2.6 | 1.7 | 1.7 | 1.7 |
-| Requests, packing, unpacking | 3.4 | 0.3 | 0.3 | 0.3 | 0.3 |
-| Formulas, repeats, queries | 3.5 | 0.3 | 0.3 | 0.3 | 0.3 |
-| Drawing | 2.9 | 2.9 | 2.9 | 1.5 | 1.5 |
-| Panels and the rest | 1.4 | 1.4 | 1.4 | 1.4 | 0.7 |
-| **In all** | **13.7** | **7.5** | **6.6** | **5.2** | **4.5** |
+| After | Total | Why |
+|---|---:|---|
+| Now | 13.7 | |
+| The Rust half | 8.0–8.5 | requests, packing, formulas and repeats fall from 6.9 to about 1.5, comparing and decoding included |
+| The optics corrected | 7.1–7.6 | |
+| Drawing | 5.7–6.8 | from 2.9 to 1.5–2.1 |
+| Panels | 5.1–6.5 | their reads are 0.7 today |
 
-The same page without Iron takes about 4.3 now (3.4 to apply, and about 1 of style, layout and paint) and about 3.4 with the optics corrected. So **near parity is in reach, within
-about 1 ms, and only if drawing and panels are part of the plan.** Neither API reaches it alone.
+The same page without Iron takes about 4.3, and about 3.4 with the optics corrected. So the plan **more than halves the cost and ends within about 2 to 3 ms of a plain page,** not level with it. Every
+page then holds 60 Hz with room. What is left is Iron's own drawing, and the optics.
 
 ## 5. Building it
 
 | Step | What | Done when | Net lines |
 |---|---|---|---:|
-| `MS-0` | `IM-0`'s checks, a single-frame trace, and the page of §3 as a control | They run, and record today's failures | +450 |
-| `MS-1` | The batch and the Rust half (§2.1, 2.3), web and native. Today's programs feed it, compared in the worker for now. Requests carry only what changed. The old answer path goes | Doublet at most 8 ms. 3,200 shapes, 1 moving: the engine at most 1 ms more than for 50. The random history test, with late and lost batches, throws, restarts, omissions, overrides, undo, hide and show, equals a fresh page every time | +500 |
-| `MS-2` | Drawing: kept glyph triangles, circles and rounded rectangles as instances, reused buffers | Doublet's drawing at most 1.6 ms, pixels equal | +400 |
-| `MS-3` | **A test of the API with fresh agents,** before it is built in: the same unfamiliar tasks in both styles | §6 | 0 |
-| `MS-4` | The JavaScript half. 43 demo models, the library, plots and the prompt move to it. `run() → scene` and the comparing go | One API. Every demo's drag at least as fast as after `MS-2` | +300 |
-| `MS-5` | The cost report in `iron.verify()`, worked examples, the optics corrected | As in `IM-5` | +300 |
+| `MS-0` | `IM-0`'s checks, a trace of single frames from input to present, §3's page as a control with the same optics, and the optics corrected in the demo | They run, and record today's failures | +450 |
+| `MS-1a` | The Rust half on the web, on a branch: batch, outputs, templates, overrides, recovery. Today's programs feed it, compared in the worker | Doublet at most 8.5 ms with the old optics, **and** beam, heatsink, filter, solar and Ising each at least a third below today. 3,200 shapes, 1 moving: the engine at most 1 ms more than for 50. The random history test passes: late, lost and last batches, an upstream failure, throws, restarts, swapped keys, removed fields, omissions, overrides, undo, hide and show | +600 |
+| `MS-1b` | Native takes the same bytes. The old answer path, `PointPackets` and `reconcile_links` go | The same tests on native. Nothing of the old path left | −100 |
+| `MS-2` | Drawing: kept glyph triangles, circles and rounded rectangles as instances, reused buffers. The beam's layout (1.4 ms) | Doublet's drawing at most 2.1 ms, beam's layout at most 0.5, pixels equal | +400 |
+| `MS-3` | The two tests that decide the signals API | §6 | 0 |
+| `MS-4` | If they pass: signals become the one API. 43 demo models, the library, plots and the prompt move. `run() → scene` and the comparing go | One API. No demo's drag slower | +300 |
+| `MS-5` | The cost report in `iron.verify()`, worked examples | As in `IM-5` | +300 |
 
-The panels' reads belong to the document-size work. The line counts are guesses to stop at, not estimates to trust: at 1.4 times a step's figure, stop and ask.
+The panels' reads belong to the document-size work. The line counts are guesses: past a step's figure by 200 lines, or on the first sign of a second copy of the truth, stop and ask.
 
 ## 6. What would stop it
 
-- **All of it,** if `MS-1` cannot bring the doublet under 9 ms.
-- **The signals API,** if fresh agents get it right at the first try clearly less often than `run()` (by more than one task in ten), or leave a value that silently does not update.
-  `MS-1` and `MS-2` stand either way, and `run()` with comparing stays as the one API.
+- **All of it,** if `MS-1a` leaves the doublet above 9 ms. Between 8.5 and 9, stop and ask.
+- **The signals API** needs both of these. (a) *Agents:* 30 unfamiliar tasks in each style, checked by moving every input and comparing with a fresh start. Signals must be right at
+  the first try about as often, with no value that silently stays old. (b) *Worth:* a gain of at least 1 ms on two real pages, or a scene of a size the user wants and `run()`
+  cannot hold at 60 Hz. The doublet will not show it, so the pages must be chosen first. Otherwise `run()` with comparing stays as the one API.
 
 ## 7. Considered
 
@@ -147,3 +159,7 @@ The panels' reads belong to the document-size work. The line counts are guesses 
 GPT Astra 6.3 and Claude Opus 5.6, high effort. Gemini Neon 4 was asked for and is not available here. Round 1 (`96e54ea9`): both said *go with changes*, 6/10. They found that a model's value would have hidden
 a person's override, that dropping the repeat would have broken picks and drags, that numbered batches alone would have lost values, and that the draft had not
 compared itself with `run()` and a comparison. All are changed above.
+
+Round 2 (`cc449b65`): both *go with changes*, 7/10. They found that outputs were missing from the batch, that the templates' own bindings would have blocked every direct write (and that removing them changes the file), that
+a last lost batch and a refused upstream one were not covered, that the forecast was 0.5 to 1 ms too low, and that an API test with a few tasks proves nothing. The test's own code also missed swapped keys, removed fields and recovery after a
+throw. All are answered above. The members differ on one thing: Opus would build the signals API only for a measured gain, Astra asks for gains in sparse and dense pages alike. §6 takes both. There was no third round.

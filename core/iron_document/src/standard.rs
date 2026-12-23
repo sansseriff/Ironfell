@@ -51,6 +51,8 @@ pub const ENTRIES: &[Entry] = &[
     Entry { key: "energy", name: "Energy meter", about: "optical energy received since it started", example: "tx.place('std:energy', col);" },
     Entry { key: "plot", name: "Plot", about: "axes, pan and zoom over data columns; place open Recharts-style children (std:plot_area, std:plot_line, std:plot_axis, std:plot_legend, std:plot_grid) inside it, or pass xs/ys directly",
         example: "const plot = tx.place('std:plot', col, { width: 520, height: 320, inputs: { data: model.out(), xKey: 'f', x_scale: 'log', title: 'Bode Magnitude', y_label: 'dB' } });\ntx.place('std:plot_area', plot, { inputs: { low: 'magA', high: 'magB', fill: '@series-1', opacity: 0.2 } });\ntx.place('std:plot_line', plot, { inputs: { dataKey: 'magA', stroke: '@series-1' } });\ntx.place('std:plot_line', plot, { inputs: { dataKey: 'magB', stroke: '@series-2', strokeDasharray: '6 3' } });\ntx.place('std:plot_axis', plot, { inputs: { axis: 'y', at: -3, label: '-3 dB' } });\ntx.place('std:plot_legend', plot, { inputs: { entries: [{ label: 'Cascade A', color: '@series-1' }, { label: 'Cascade B', color: '@series-2', style: 'dashed' }] } });" },
+    Entry { key: "plot_panel", name: "Plot panel", about: "one fixed plot area with linked limits, live series and reference lines. Stack adjacent panels on the same x range.",
+        example: "tx.place('std:plot_panel', col, { width: 300, height: 140, inputs: { xs: model.out('time'), ys: model.out('energy'), x_min: 0, x_max: 400, y_min: -2, y_max: 0, x_label: 'sweep' } });" },
     Entry { key: "plot_line", name: "Plot Line", about: "line series child inside std:plot naming a y column (`dataKey`) of the plot's data",
         example: "tx.place('std:plot_line', plot, { inputs: { dataKey: 'magA', stroke: '@series-1', strokeWidth: 2 } });" },
     Entry { key: "plot_area", name: "Plot Area", about: "fill-between range band child inside std:plot (`low` to `high` columns, or baseline 0)",
@@ -121,6 +123,7 @@ pub(crate) fn kernel(name: &str) -> Option<&'static str> {
     Some(match name {
         "plot" => concat!(include_str!("std/plot_space.js"), include_str!("std/plot.js")),
         "plot_axes" => concat!(include_str!("std/plot_space.js"), include_str!("std/plot_axes.js")),
+        "plot_panel" => include_str!("std/plot_panel.js"),
         "plot_layer" => include_str!("std/plot_layer.js"),
         _ => return None,
     })
@@ -509,6 +512,7 @@ struct Baked {
 pub fn kernel_preview(key: &str) -> Option<&'static str> {
     match key {
         "plot" => Some(include_str!("std/plot.preview.json")),
+        "plot_panel" => Some(include_str!("std/plot_panel.preview.json")),
         _ => None,
     }
 }

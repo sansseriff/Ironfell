@@ -101,6 +101,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 
 | step | typical time |
 |---|---|
+| `bun .claude/skills/run-iron/fps.mjs` (set BASE, headed macOS Chrome at 2×) | ~30 s. Run alone after builds finish. Expect eight iron_engine drag windows, a moving rim and one linked answer per upstream job. ORBITS=1 measures four orbits instead. |
 | ⏱ `bun .claude/skills/run-iron/retained-fourier.mjs` (set BASE) | ~75 s. Expect ten iron_engine windows in .agents/fourier. Both cursor modes require zero requests and full projections after warmup. |
 | ⏱ `bun .claude/skills/run-iron/fourier-input.mjs` (set BASE) | ~20 s. iron_engine 5K drags. Time requires zero requests and projections, harmonics requests models and splices keyed rows without page projection. |
 | `bun .claude/skills/run-iron/retained-images.mjs` (BASE and DPR=1 or 2, macOS sips for HEIC) | ~15 s. Expect iron_engine crop and texture reuse, binary archive opened in clean scope, editable SVG import, PNG, JPEG, HEIC and hash-only reload passed. |
@@ -128,7 +129,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `bun .claude/skills/run-iron/points.mjs` (BASE defaults to port 5379) | ~18 s. Expect the point cloud and gauge to move 80 px, zero dots after clear and matching pixels on reload. Set GFX=webgl2 or MAIN=1 for other hosts. Both pan and zoom must match fresh renders. PROBE=1 checks WebGPU uploads and same-frame changes on a coax-probe build. |
 | ⏱ `REACTIVE=1` five-launch coax matrix with 1.1 s windows | ~5 min. Expect 95 windows and no pinned-image mismatches. |
 | ⏱ `benchmarks/render/qualification/browser.py` from root | ~2 minutes per density including both browser APIs and six smoke assertions per API. Expect empty failure lists, matching camera steps and visible tiles. |
-| `bun .claude/skills/run-iron/retained-demo.mjs` (`BASE=… SCHEME=dark DPR=2 OUT=<dir>`): the demo as a visitor meets it | ~25 s; expect ten `<page> <parameter> <before> -> <after>` lines, then `ok`. `OUT` keeps a screenshot of each page |
+| `bun .claude/skills/run-iron/retained-demo.mjs` (`BASE=… SCHEME=dark DPR=2 OUT=<dir>`): the demo as a visitor meets it | ~27 s including preview and Escape checks on the lens and solar peak. Expect ten `<page> <parameter> <before> -> <after>` lines, then `ok`. `OUT` keeps a screenshot of each page |
 | `bun .claude/skills/run-iron/code-bench/visibility-smoke.ts` (Vite 5197) | ~3 s; expect `PASS: look-at projection, occlusion evidence, generated identity and rendered front mesh` |
 | `bun .claude/skills/run-iron/code-bench/bench-a/run-a.ts --agent dry` (Vite on 5197) | ~77 s, free grading controls. Expect 9 ok and zero MISMATCH. Review visual evidence separately. |
 | `bun .claude/skills/run-iron/code-bench/batch-edit-smoke.ts` (Vite on 5197) | ~3 s. Expect `PASS: stale source rejected atomically, preview isolated, two models and a parameter edited together, one undo restored sources and geometry` |
@@ -145,7 +146,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `bun code-bench/scene-views-smoke.ts` (WebGL2, set IRON_URL for the local port) | ~5 s. Expect `PASS: transformed views, Unicode deletion and undo, mixed-model ownership and hits`. Also checks nested spatial hits and SDK discovery in Chrome. |
 | `bun code-bench/inspect-smoke.ts` (WebGL2, set IRON_URL for the local port) | ~5 s. Expect `PASS: plan, camera, outline, generated mesh, raycast, explain, param edit, stale guard and indexed triangle` and `PASS: placed slider commit waits for both external models`. |
 | `IRON_URL="http://localhost:5197/Ironfell/?gfx=webgl2&new=empty" bun .claude/skills/run-iron/code-bench/preview-shots-smoke.ts` | ~6 s. Expect `PASS: scope switch cancels preview during worker startup` and `PASS: tx.preview shots: opposing lookAt cameras, 2D region/density mapping, bad middle shots isolated, one worker per preview, live and tx isolation` plus pixel counts. |
-| `bun .claude/skills/run-iron/code-bench/account-smoke.ts` (a server with accounts at IRON_ROOM_URL; IRON_SERVER its binary, with DATABASE_URL) | ~15 s; expect `PASS accounts`: two devices on one account, refused to others, a viewer, a role change, a removal. The server allows 10 sign-ups an address in 15 minutes: restart it to run this often. |
+| `bun .claude/skills/run-iron/code-bench/account-smoke.ts` (a server with accounts at IRON_ROOM_URL; IRON_SERVER its binary, with DATABASE_URL) | ~15 s; expect `PASS accounts`: two devices on one account, refused to others, a viewer, a role change, a removal, a session ended elsewhere, signing out. Behind Vite's proxy, start the server with `IRON_PUBLIC_URL` set to the Vite origin. The server allows 10 sign-ups an address in 15 minutes: restart it to run this often. |
 | `bun .claude/skills/run-iron/code-bench/presence-smoke.ts` (same room setup) | ~7 s; expect `PASS: 1x/2x room cursors, selection, follow, Escape and departure without document or undo changes` |
 | `bun .claude/skills/run-iron/code-bench/room-smoke.ts` (disposable sync server, Vite on 5197; scopes §10.6) | ~4 s; expect `PASS: bidirectional sync, concurrent writes, snapshot agreement, remote-safe undo, lost ack and offline reconnect exactly once, local recovery, delayed join guard` |
 | `bun .claude/skills/run-iron/code-bench/room-recovery-smoke.ts` (same setup) | ~10 s. Expect one reconnect and one push for each malformed or gap frame, then journal refusal stops writes. |
@@ -2829,49 +2830,44 @@ redo, the feed's gap) by `tests/scopes.rs` in `iron_document`.
 
 ### The scope menu (2026-11-03)
 
-Phase 3: the button at the left of the top-left tab bar (the open scope's
-name; `[data-scope-menu]`) opens a popover with the name, editable in place
-(Enter or blur), **New** (an empty `main` composition), **New demo**,
-**Duplicate**, **Import…** (a `.json`, as a new scope), **Export** (a download
-named after the scope), the stored scopes newest first with sizes (click to
-open; the bin asks once, then deletes; deleting the open scope opens the most
-recent other, or a new empty one), and the site's storage use. A read-only tab
-shows "Open here instead". On an ephemeral page (`&demo`) it says the page is
-not saved. The same actions are `__iron.scopes.{list, create(kind, name),
-open(id), rename(name), duplicate(), remove(id), exportText(),
-importText(text, name), takeOver()}`; `scope_template(kind)` builds a new
-scope's document in a fresh store.
+Revised 2026-12-22 (scopes.md §6). In the top-left tab bar: home
+(`[data-action=all-scopes]`, back to the scopes page) and the open scope's name
+(`[data-scope-menu]`), a menu of Rename, Duplicate, Export, New, New demo, Import…
+and, for a local scope, Delete…. A badge (`[data-scope-status]`) shows only when
+offline, signed out or read-only, and `[data-room-state]` always carries the state.
+In the top-right tab bar: an avatar per other person (`[data-presence-peer]`, click
+to follow) and Share (`[data-share-menu]`, then `[data-action=publish]` or
+`copy-link`). At the foot of the left rail: you (`[data-account]`, Sign out).
+On an ephemeral page (`&demo`) there is only "Unsaved demo". The same actions are
+`__iron.scopes.{list, create(kind, name), open(id), rename(name), duplicate(),
+remove(id), exportText(), importText(text, name), takeOver()}`; `scope_template(kind)`
+builds a new scope's document in a fresh store.
 
-`scope-menu.txt` drives each action, through the menu for New, delete and
-rename, and the driver API for the rest. Expected, minus `nav`, `ready`,
+`scope-menu.txt` (`GPU=1`, on the default engine) drives New, Rename, home and Delete
+through the controls and the rest through the driver. Expected, minus `nav`, `ready`,
 `clicked`, `screenshot` and `sleep` lines:
 
 ```
 "opened Demo, marked"
-"menu lists [\"Demo\"]"
+"menu offers [\"Rename\",\"Duplicate\",\"Export\",\"New\",\"New demo\",\"Import…\",\"Delete…\"]"
 "New: Untitled, empty main composition"
 "renamed; stored [\"Notes\",\"Demo\"]"
 "opened Demo, marker back: true"
 "duplicated: Demo copy, new id true, marker true"
-"exported Demo copy (schema 10), imported as Imported"
+"exported Demo copy (?), imported as Imported"
 "deleted Notes; stored [\"Demo\",\"Demo copy\",\"Imported\"]"
-"open: Imported; menu marks Imported; name field Imported"
-"first click asks: Delete?"
-"deleted the open one; menu closed: true; now Demo copy; stored [\"Demo\",\"Demo copy\"]"
-"renamed in the menu: Lab bench; trigger shows Lab bench"
-"reload opens Lab bench; stored [\"Demo\",\"Lab bench\"]"
-"scopes page lists [\"Lab bench\",\"Demo\"]; none held true; engine loaded false"
+"field had Imported; renamed in the menu: Lab bench; trigger shows Lab bench"
+"reload opens Lab bench; stored [\"Demo\",\"Demo copy\",\"Lab bench\"]"
+"scopes page lists [\"Lab bench\",\"Demo copy\",\"Demo\"]; none held true; engine loaded false"
+"opened Lab bench"
+"deleted; scopes page lists [\"Demo copy\",\"Demo\"]"
 (no page errors)
 ```
 
-The menu's **All scopes** (`[data-action=all-scopes]`) writes and compacts the
-open scope, gives its lock back and goes to the scopes page. The page itself:
-New, New demo and Import at the top; each scope a row (click to open) with a
-menu for Open, Rename (in place), Duplicate, Export .json and Delete… (a
-confirmation dialog; refused while another tab has it open, which the row
-says). New and an Export whose log needs replaying open the app to do it.
-
-The menu shifts the top-left group's tabs right; the smoke is unchanged by it.
+The scopes page: New, New demo and Import at the top; each scope a row (click to
+open) with a menu for Open, Rename (in place), Duplicate, Export .json and Delete… (a
+confirmation dialog; refused while another tab has it open, which the row says). New
+and an Export whose log needs replaying open the app to do it.
 
 ## Layouts per scope and New composition (2026-11-04)
 

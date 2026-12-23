@@ -3005,6 +3005,9 @@ fn object(doc: &Store, id: NodeId, model: &Model) -> Option<(Vec3, Vec3, Draw)> 
     let mut object = [0.; 40];
     object[..16].copy_from_slice(&world.to_cols_array());
     object[16..32].copy_from_slice(&normal.to_cols_array());
+    // A direction has w=0. The unused last column carries the world half-space.
+    let plane = model.shape.plane.map_or(glam::Vec4::W, |p| normal * p);
+    object[28..32].copy_from_slice(&plane.to_array());
     let [r, g, b, a] = get(doc, id, "fill.color")
         .and_then(|v| v.as_color())
         .unwrap_or(if ty == "line3" {
@@ -3074,6 +3077,7 @@ impl World {
         }
         let mut models = HashMap::new();
         let mut prototypes = HashSet::new();
+        let mut copies = crate::solids::Copies::default();
         let mut entries = Vec::new();
         for id in tree.descendants(page).into_iter().rev() {
             let Some(node) = tree.live(id) else { continue };
@@ -3102,7 +3106,7 @@ impl World {
             let old = previous.remove(&id);
             let read = match region {
                 Some(r) => sheet(*r, old),
-                None => Model::read(doc, id, ty, old, &mut primitives),
+                None => Model::read(doc, id, ty, old, &mut primitives, &mut copies),
             };
             let Ok(model) = read
                 .inspect_err(|e| log::debug!("{id} is not drawn: {e}"))
@@ -3110,7 +3114,13 @@ impl World {
                 continue;
             };
             if let Some((lo, hi, draw)) = object(doc, id, &model) {
+                let cap = model.shape.cap.as_ref().map(|cap| {
+                    let mut object = draw.object;
+                    object[28..32].copy_from_slice(&glam::Vec4::W.to_array());
+                    Draw { geometry: cap.geometry.clone(), object, double_sided: true, picture: None }
+                });
                 entries.push((id, lo, hi, draw));
+                if let Some(cap) = cap { entries.push((id, lo, hi, cap)); }
             }
             models.insert(id, model);
         }
@@ -3122,7 +3132,7 @@ impl World {
             if let Some(hash) = &models[&id].photo {
                 waiting.push((frame.draws.len(), hash.clone()));
             }
-            slots.insert(id, frame.draws.len());
+            slots.entry(id).or_insert(frame.draws.len());
             bounds.push((lo, hi));
             frame.draws.push(draw);
         }
@@ -3225,6 +3235,7 @@ impl World {
             }
             if let Some(&i) = self.slots.get(&l.node) {
                 if matches!(l.path.facet, F::Mesh | F::Line3)
+                    || self.models[&l.node].shape.cap.is_some()
                     || (l.path.facet == F::Transform3d && !doc.tree().children(l.node).is_empty())
                 {
                     rebuild = true;

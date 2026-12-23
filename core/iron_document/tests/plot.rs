@@ -421,10 +421,9 @@ fn open_plot_children_draw_area_band_lines_axis_grid_and_legend() {
 /// BL-3 follow-up 5: the library's plot preview draws its curve from a kept
 /// kernel answer (`std/plot.preview.json`), which must be the kernel's
 /// answer for the preview's inputs. `IRON_WRITE_PREVIEW=1` rewrites it.
-#[test]
-fn the_library_preview_keeps_the_kernel_s_current_answer() {
+fn preview_answer(key: &str) -> serde_json::Value {
     use std::io::Write;
-    let (mut store, u, mut due) = standard::preview_store("plot").expect("the plot places");
+    let (mut store, u, mut due) = standard::preview_store(key).expect("the plot places");
     let inside = store.tree().descendants(u);
     let mut answer = serde_json::json!({});
     for round in 1..=2 {
@@ -442,15 +441,30 @@ fn the_library_preview_keeps_the_kernel_s_current_answer() {
         }
         due = store.advance_queries(round as f64);
     }
+    let kept: serde_json::Value = serde_json::from_str(standard::kernel_preview(key).unwrap()).unwrap();
+    if std::env::var_os("IRON_WRITE_PREVIEW").is_some() {
+        let file = format!("{}/src/std/{key}.preview.json", env!("CARGO_MANIFEST_DIR"));
+        std::fs::write(file, serde_json::to_string(&answer).unwrap() + "\n").unwrap();
+    } else {
+        assert_eq!(kept, answer, "{key}.preview.json is stale: rerun this test with IRON_WRITE_PREVIEW=1");
+    }
+    answer
+}
+
+#[test]
+fn the_panel_preview_draws_the_sample_series() {
+    let answer = preview_answer("plot_panel");
+    let rows = answer["panel"]["scene"].as_array().unwrap();
+    assert_eq!(rows.last().unwrap()["key"], "samples");
+    assert_eq!(rows.last().unwrap()["d"].as_array().unwrap().len(), 10);
+}
+
+#[test]
+fn the_library_preview_keeps_the_kernel_s_current_answer() {
+    let answer = preview_answer("plot");
     assert!(answer["series"]["data"]["paths"].is_array());
     assert!(answer["axes"]["data"]["xTicks"].is_array());
-    let kept: serde_json::Value = serde_json::from_str(standard::kernel_preview("plot").unwrap()).unwrap();
-    if std::env::var_os("IRON_WRITE_PREVIEW").is_some() {
-        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/src/std/plot.preview.json");
-        std::fs::write(file, serde_json::to_string(&answer).unwrap() + "\n").unwrap();
-        return;
-    }
-    assert_eq!(kept, answer, "plot.preview.json is stale: rerun this test with IRON_WRITE_PREVIEW=1");
+    if std::env::var_os("IRON_WRITE_PREVIEW").is_some() { return; }
     // The library's card draws the curve.
     let mut lib = Store::new();
     let first = lib.authored().next_session_ids(1)[0];

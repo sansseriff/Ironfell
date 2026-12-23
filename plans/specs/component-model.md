@@ -1,6 +1,6 @@
 # The component model
 
-**Status:** Approved 2026-10-18. Phases 0–4 done 2026-10-18 (with anchors, §4.2; plugging and mates, §4.3; nested overrides, §5.3); phase 6 done 2026-10-24; phase 7 (the model's component verbs) done 2026-11-06; phase 5 open. 3D pictures: [`component-3d.md`](component-3d.md), proposed.
+**Status:** Approved 2026-10-18. Phases 0–4 done 2026-10-18 (with anchors, §4.2; plugging and mates, §4.3; nested overrides, §5.3); phase 6 done 2026-10-24; phase 7 (the model's component verbs) done 2026-11-06; phase 5 open. 3D pictures: [`component-3d.md`](component-3d.md), designed 2026-12-22, not built.
 **Scope:** Reusable components: what a component is, what the document stores for a
 placed one, how its insides are derived, its interface, overrides, scope, libraries,
 the views a model reads, and the render analysis the component boundary makes possible.

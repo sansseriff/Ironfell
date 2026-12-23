@@ -1,9 +1,11 @@
-import { scopePath } from './remote_scopes';
+import { account, scopePath } from './remote_scopes';
 import type { ScopeEngine, ScopeState } from './scopes';
 import type { RoomOutbox, ScopeStorage } from './scope_storage';
 
 /** Bytes queued on the socket above which presence frames are skipped. */
 const PRESENCE_BACKLOG = 64 * 1024;
+
+const SIGNED_OUT = 'You are signed out. Sign in to sync again. Edits not sent yet are kept in this browser.';
 
 type Connection = { socket: WebSocket; frames: string[]; heartbeat: ReturnType<typeof setInterval> };
 
@@ -77,7 +79,7 @@ export class LiveRoom {
         const fail = () => reject(new Error('Room connection failed'));
         deadline.addEventListener('abort', fail, { once: true });
         socket.onclose = event => {
-          if (event.code === 1008 && this.client) this.stop();
+          if (event.code === 1008 && this.client) this.refused();
           fail();
         };
         socket.onmessage = event => {
@@ -87,7 +89,7 @@ export class LiveRoom {
       });
       const response = await fetch(scopePath(scope), { signal: deadline, headers: this.token ? { Authorization: 'Bearer ' + this.token } : {}, redirect: 'error', cache: 'no-store' });
       if (!response.ok) {
-        if (this.client && [401, 403, 404, 409].includes(response.status)) this.stop();
+        if (this.client && [401, 403, 404, 409].includes(response.status)) this.refused();
         throw new ScopeDownloadError(response.status);
       }
       const body = await response.text();
@@ -113,7 +115,7 @@ export class LiveRoom {
         else this.onReinstall?.();
         socket.onclose = event => {
           if (this.connection?.socket !== socket) return;
-          if (event.code === 1008) this.stop();
+          if (event.code === 1008) this.refused();
           else this.disconnected();
         };
         socket.onmessage = event => {
@@ -245,9 +247,24 @@ export class LiveRoom {
     if (this.retry || this.candidate) return;
     this.retry = setTimeout(() => {
       this.retry = undefined;
-      void this.connect().catch(() => this.disconnected());
+      void this.connect().catch(async () => {
+        if (await this.signedOut()) this.stop(SIGNED_OUT);
+        else this.disconnected();
+      });
     }, this.delay);
     this.delay = Math.min(30000, this.delay * 2);
+  }
+
+  /** The server will not have this connection. Stop, and if that is because
+   *  the session ended, say what brings the document back. */
+  private refused() {
+    this.stop();
+    void this.signedOut().then(out => { if (out && !this.closed) this.notify(SIGNED_OUT); });
+  }
+
+  /** A browser cannot tell a refused handshake from a lost network, so ask. */
+  private async signedOut() {
+    return !this.token && await account() === null;
   }
 
   stop(notice?: string) {

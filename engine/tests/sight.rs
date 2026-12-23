@@ -158,3 +158,57 @@ fn the_tree_finds_what_trying_every_triangle_does() {
     assert!(found > 200, "{found}");
     assert!(shape.half().cmpgt(Vec3::ZERO).all());
 }
+
+#[test]
+fn a_section_discards_only_the_removed_hits_and_picks_the_cap_as_its_owner() {
+    let (mut doc, id) = scene(r#"<mesh id="$m" asset="indexed" pos="10,0,0" scale="1,1,2"/>"#);
+    let at = |z: f64| [1., 0., z, 3., 0., z, 1., 2., z];
+    let surface = sheet([at(1.), at(-1.)].concat(), (0..6).map(f64::from).collect());
+    let ray = json!({"ray":{"origin":[11.5,0.5,5],"direction":[0,0,-1]}});
+    let mut solids = sight::Solids::default();
+    for (cap, z, triangle) in [(false, -2., 1), (true, 0., 2)] {
+        let mut fields = vec![("plane", Value::series(vec![0.,0.,-1.,0.], Dim::NONE))];
+        if cap { fields.push(("cap", sheet(at(0.).to_vec(), vec![0.,1.,2.]))); }
+        let value = Value::record("record", [("surface", surface.clone()), ("clip", Value::record("record", fields))]);
+        apply(&mut doc, vec![Op::Set { id: id("$m"), path: "mesh.geometry".parse().unwrap(), slot: Slot::Const(value) }]);
+        let hits = solids.ask(&doc, id("$c"), &ray, None).unwrap();
+        assert_eq!(hits[0]["id"], json!(id("$m")));
+        assert_eq!(hits[0]["triangle"], json!(triangle));
+        assert!(near(&hits[0]["point"], &[11.5,0.5,z]));
+    }
+}
+
+#[test]
+fn out_of_order_sections_hold_the_last_matched_revision() {
+    let (mut doc, id) = scene(r#"<mesh id="$m" asset="indexed"/>"#);
+    let mut shapes = std::collections::HashMap::new();
+    let mut model: Option<solids::Model> = None;
+    for (body, cut, expected) in [(1,1,1), (1,2,1), (2,2,2), (3,2,2), (3,3,3)] {
+        let data = iron_document::query::from_plain(&json!({
+            "surface":{"revision":body,"positions":[0,0,0, 1,0,0, 0,1,0], "indices":[0,1,2]},
+            "clip":{"revision":cut,"plane":[1,0,0,cut]}
+        }));
+        apply(&mut doc, vec![Op::Set { id: id("$m"), path: "mesh.geometry".parse().unwrap(), slot: Slot::Const(data) }]);
+        let prior = model.as_ref().map(|m| m.shape.geometry.clone());
+        let next = solids::Model::read(&doc, id("$m"), "mesh", model, &mut shapes, &mut Default::default()).unwrap();
+        assert_eq!(next.shape.plane.unwrap().w, expected as f32);
+        if let Some(old) = prior { assert!(std::rc::Rc::ptr_eq(&old, &next.shape.geometry)); }
+        model = Some(next);
+    }
+}
+
+#[test]
+fn shared_columns_keep_distinct_picks_and_one_geometry() {
+    let (mut doc,id) = scene(r#"<mesh id="$a" asset="indexed"/><mesh id="$b" asset="indexed" pos="3,0,0"/>"#);
+    let triangle = sheet(vec![0.,0.,0., 1.,0.,0., 0.,1.,0.],vec![0.,1.,2.]);
+    apply(&mut doc, ["$a","$b"].map(|name| Op::Set {
+        id: id(name), path: "mesh.geometry".parse().unwrap(), slot: Slot::Const(triangle.clone())
+    }).to_vec());
+    let mut copies = solids::Copies::default();
+    let mut read = |name| solids::Model::read(&doc,id(name),"mesh",None,&mut Default::default(), &mut copies).unwrap();
+    assert!(std::rc::Rc::ptr_eq(&read("$a").shape,&read("$b").shape));
+    for (x,name) in [(0.2,"$a"),(3.2,"$b")] {
+        let hits = ask(&doc,id("$c"),json!({"ray":{"origin":[x,0.2,1],"direction":[0,0,-1]}})).unwrap();
+        assert_eq!(hits[0]["id"],json!(id(name)));
+    }
+}

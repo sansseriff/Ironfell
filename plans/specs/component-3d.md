@@ -1,62 +1,227 @@
-# Components in 3D compositions
+# Components in 3D
 
-**Status:** Proposed 2026-11-06, not built; waiting on the user's go-ahead. Amends
-[`component-model.md`](component-model.md) §5.1 (what a `use` stores) and the
-registry. The agent verbs it would extend, `<place>` and `<make-component>`, are built
-(component-model.md §14, phase 7).
+**Status:** Designed 2026-12-22 for iron_engine. The build waits for the user's
+go-ahead. Replaces the proposal of 2026-11-06. The build order and checks are the
+[3D engine roadmap](../rendering/implementation/engine-3d-roadmap.md) (`TD-1`…`TD-12`);
+the reasons behind the renderer are in the [source study](../rendering/research/engine-3d.md).
+Geometry transport, sections and shape helpers belong to
+[kernel geometry](kernel-geometry.md), which this design builds on.
 
-## 1. What is missing (verified 2026-11-06 against `f84579d`)
+## 1. The goal
 
-- A `use` requires `transform2d` and cannot carry `transform3d`
-  (`registry.rs`), so `definition::instantiate` and `place_figures` always make a 2D
-  picture. `compose.rs` refuses a 3D `in` and points the model at `<link-figures>`.
-- `group` has no `transform3d` either. A 3D composition today is a flat set of
-  `mesh`, `camera` and `embed` nodes; the demo's assembly hangs meshes off groups
-  whose 3D transform is the identity.
-- Expansion (`expand.rs`) is dimension-agnostic: it copies a template's subtree
-  under the `use`, whatever the node types. `geom::world_affine3` already composes
-  every ancestor's `transform3d`. So the expansion and the transform math work as soon
-  as a `use` can hold a 3D placement.
-- The only 3D picture of an entity today is a plain mesh joined to it with
-  `<link-figures>` (the demo's torus). It does not follow the definition.
+A 3D component should be what a 2D one is: defined once, placed many times, with typed
+ports, slots, contexts, per-copy overrides, parts you can point at, and drags that set
+its inputs. Its shape, its material and its motion must update separately, so that
+recolouring a cable's jacket never rebuilds the cable.
 
-## 2. Proposal
+Code computes shapes. The document owns what they are called, where they stand and
+what they are connected to.
 
-1. **A `use` is placed by its composition's dimensions**, as an `embed` is: both
-   `transform2d` and `transform3d` become optional on `use`, and a `use` in a 3D
-   composition has `transform3d`. Validation refuses a `use` with the wrong one for its
-   composition (and one with neither). `group` gains an optional `transform3d`, so a
-   template can hold a hierarchy.
-2. **A template for 3D is a template with a 3D notation** (`notation="3d"` by
-   convention, the composition's notation deciding as in 2D). Its children are meshes
-   and groups. `template_of` is unchanged.
-3. **Instantiation picks the transform**: `use_ops` takes the composition's dims and
-   writes `transform3d` (pos, rot, scale) for 3D. `<place>` in a 3D composition takes
-   `x y z`, or `pos="x,y,z"`, and `rot` as Euler radians, as `transform3d` does.
-4. **Materialisation**: check that `document_bridge::materialize` spawns expanded
-   meshes (compound ids `#u/7`) under a `use` and reads their world transform through
-   the `use`. Selecting a derived mesh selects its `use` (the select tool's chain, as in
-   2D).
-5. **Ports and anchors** stay 2D (`empty` with `anchor` is 2D only). A 3D picture
-   carries no anchors in this phase; connections are drawn in 2D compositions.
+## 2. What already works, and what does not
 
-## 3. Phases and exits
+A throwaway test on 2026-12-22 gave `use` and `group` an optional `transform3d` in
+`registry.rs` and changed nothing else. In `iron_document`:
 
-- **3D-1, registry and placement.** Items 1 and 3. *Exit:* `tests/compose.rs` places
-  one definition, with a `free` and a `3d` template, in a 2D and a 3D composition, as one
-  transaction; the 3D picture's mesh has the world transform of `use` ∘ template mesh;
-  save and load keep it; undo removes both.
-- **3D-2, drawn.** Item 4. *Exit:* the Assembly tab shows an instance's mesh moving
-  when its `use`'s `transform3d.pos` is set; an edit to the definition's 3D template
-  reaches every instance; the smoke passes.
-- **3D-3, the agent.** The manifest documents 3D `<place>`; a fixture puts one
-  component in a 2D and a 3D composition.
+| Checked | Result |
+|---|---|
+| Two instances of a definition whose template has a group, meshes and a slot | Expand with correct world poses |
+| A component inside a component, turned 90° | Correct world poses, ids `#N/L/9` |
+| Moving and recolouring one copy's part | Becomes overrides. The other copy is unchanged |
+| A part's colour bound to an input | An edit writes the input |
+| **A part's position bound to an input** | Follows, but **cannot be dragged**: `Locked, bound non-linearly` |
+| **A mesh placed in a slot** | **Refused**: `mesh` does not allow `slot`. Works once allowed |
 
-## 4. Open questions
+So expansion, nesting and overrides need no new mechanism. The gaps are:
 
-1. Should a 3D `use` take a uniform `scale` only, as a component's picture, or the
-   full `transform3d`?
-2. Does `make-component` from meshes in a 3D composition make a `3d` template and a
-   main there, as from 2D shapes (component-authoring.md §2)? That needs a 3D main.
-3. Whether a template should declare its dims, rather than infer them from its
-   children's types.
+1. `use` requires `transform2d`; `group` and `empty` have no 3D placement; `compose.rs`,
+   `picture_ops` and `use_ops` refuse 3D or write 2D.
+2. `transform3d` stores three vectors. Drags, the constraint solver and per-axis
+   overrides all work on numbers.
+3. `mesh`, `line3` and `camera` allow no slot, context or interaction facets.
+4. SDK components always make a 2D template (`defineComponent` writes
+   `notation: 'free'` and 2D scene parts).
+5. In the engine, moving anything with children rebuilds the page's scene.
+
+## 3. Placement
+
+**`transform3d` becomes nine numbers:** `x y z`, `rx ry rz` (Euler XYZ, radians, as
+now), `sx sy sz`. This follows `transform2d`. Every number can then be bound, dragged
+back to an input, overridden, keyed on the timeline and solved by a mate. `pos`, `rot`
+and `scale` are deleted; the schema goes to 29. The SDK keeps `position`, `rotation`
+and `scale` triples as its way to write three numbers at once.
+
+**A node's space** is 2D or 3D, taken from its nearest `composition` or `template`:
+
+* `composition.dims`, as now, and a new **`template.dims`** (`2d` by default).
+* `use`, `group`, `empty` and `embed` may carry either transform. Validation refuses the
+  one that does not match the space, and refuses a `use` or `embed` with neither.
+* `mesh`, `line3`, `camera` and `light` are refused in a 2D space. 2D shapes are refused
+  in a 3D space; put them on a page and embed it.
+* A bare `x` in markup or SDK props means the transform of the node's space.
+
+**A template is found by notation and dims.** A definition can hold a 2D `free` picture
+and a 3D `free` picture. Placing it in a page picks the one that fits, so no one has to
+invent a `3d` notation. If there is none, the error names what the definition has.
+
+**A 3D `use` takes the full transform,** including uneven and negative scale. Meshes
+already do, and a mirrored part is a normal thing to want. The engine must draw a
+mirrored part with flipped winding, which it does not today.
+
+**Making a component from 3D parts** works as in 2D: the parts move into a new 3D
+template and a main takes their place. The main stands at the mean of the parts'
+origins, where the move handles already stand, so nothing moves on screen.
+
+## 4. Shape, material and motion
+
+Each is a separate facet, so the change report already tells them apart.
+
+| Concern | Facet | A change costs |
+|---|---|---|
+| Shape | `mesh.asset` or `mesh.geometry` | New buffers for that shape only |
+| Material | `fill` (colour, opacity) and a new **`material`** | One material row |
+| Surface data | `raster` on a mesh | One small texture |
+| Motion | `transform3d` | One pose row per part below |
+
+**`material`** holds `look` (`lit`, `glass`, `unlit`), `roughness`, `metallic` and
+`emissive`. These leave `mesh`, where they shared a facet with the geometry. `matte` is
+renamed `lit`, since a metallic matte surface makes no sense.
+
+**`raster` on a mesh is its colour map.** The facet exists: values, columns and rows, a
+palette or colormap, and a range. On a mesh it is sampled at the geometry's `uvs` and
+multiplies `fill.color`. The document then holds the *temperatures* along the jacket, not
+baked colours, so they can be read, linked to a plot and recoloured. It gains `image` (an
+asset) and `smooth` (blend between cells; on by default for a mesh). Image planes become
+a `plane` mesh with an image raster, and the `mesh.image*` and `mesh.crop*` leaves go.
+
+**Opacity and section inherit; nothing else does.** `appearance.opacity` on a `group` or
+`use` multiplies the parts below it. At zero they are neither drawn nor picked, which is
+how a part is hidden per copy.
+
+**`section`** on a `group`, `use` or `mesh` cuts everything below it: `axis` (`x y z`),
+`at` (a number, so a drag can move it), `flip`. The plane is in that node's own frame;
+turn a group to tilt it. The engine resolves it to world space once per part, and picks
+use the same plane. The nearest section wins. A second enclosing one is reported as a
+problem on the node, not ignored silently.
+
+## 5. Kernel-backed templates
+
+A kernel belongs to the definition. It **returns named geometry and values as data**, and
+the template's authored meshes bind to them. Authored parts keep stable ids that can be
+selected, overridden and connected. Use a kernel's keyed scene (`ui.mesh3d`) for parts
+whose *number* depends on the data, such as arrows.
+
+```js
+const cable = tx.defineComponent('coax', {
+  dims: '3d',
+  inputs: { metal: 'brass', cut: 0.4, temperature: [], hot: 80 },
+  slots: ['cold end'],
+  build(c) {
+    // Reads only what changes the shape. Temperature is not an input here.
+    const shape = c.kernel({ name: 'shape', draw: false, inputs: { metal: c.in('metal') }, source: `
+      function run({ metal }, ui) {
+        const r = metal === 'brass' ? 1 : 0.865;
+        return { data: {
+          jacket: ui.tube({ inner: r * 0.86, outer: r, from: -7, to: 7 }),  // with uvs: u along x
+          core:   ui.tube({ inner: 0, outer: r * 0.2, from: -7, to: 7 }) } };
+      }` });
+    const body = c.group(c.root, { name: 'body', section: { axis: 'z', at: c.in('cut') } });
+    c.mesh(body, { name: 'jacket', geometry: shape.out('jacket'),
+      raster: { values: c.in('temperature'), palette: ['#fdeee3', '#f47230', '#6e2205'], lo: 4, hi: 80 } });
+    c.mesh(body, { name: 'core', geometry: shape.out('core'), color: '@copper', metallic: 0.4 });
+    c.mesh(c.root, { name: 'handle', asset: 'sphere', z: c.in('cut'), scale: 0.3, drag: true });
+    c.slot(c.root, 'cold end');
+  },
+});
+tx.place(cable, page, { position: [0, 2, 0], inputs: { temperature: thermal.out('T') } });
+```
+
+Rules this relies on:
+
+* **Typed arrays travel from any named output,** not only from scene items, and an
+  output equal to the last one keeps its identity ([kernel geometry](kernel-geometry.md),
+  agreed 2026-12-22). A kernel that re-runs and returns the same shape then costs nothing
+  downstream.
+* **Equal geometry is stored once per document,** across nodes and instances. New columns
+  are looked up by a 128-bit hash, then compared, in a weak table. Two cables with the
+  same metal share buffers and pick trees.
+* **A stateless kernel is remembered by source and inputs, not by node,** so ten equal
+  instances run it once.
+* **A `draw: false` kernel gets no theme colours.** Today every kernel's input holds all
+  the tokens, so switching the theme re-runs geometry.
+
+## 6. Ports, slots and contexts
+
+* **Ports** are unchanged. They belong to the entity, so a schematic, a chart and a 3D
+  picture of one entity already share them.
+* **Slots** work as in 2D. A child of a `use` names a slot and stands in that slot
+  group's frame. `mesh`, `line3`, `light` and `camera` gain the `slot` facet.
+* **Contexts** use `std:3d` and the document's own rules. The same four node types gain
+  `affords`, `interaction` and `context`, so a part can declare what a press does and
+  can light up while hovered.
+* **A 2D page inside a component** is an `embed` in the 3D template, as on a page.
+* **Anchors, plugs and mates in 3D** are [ports in 3D](ports-3d.md), built as `TD-9`. This
+  design only fixes what they stand on: numeric transforms, and frames as derived numbers.
+
+## 7. Pointing, selecting and dragging
+
+A part's identity is its expanded id, `#use/part` or `#use/scene~key/solid`, from the
+document to the draw slot and back. It survives a re-run of the kernel, because nothing
+uses positions in a list.
+
+**Selecting** follows the context rules already used on 3D pages: a press selects the
+outermost `use`, a double click goes into it, and Ctrl or Command reaches the part.
+A selected `use` shows one box around its parts, in its own frame.
+
+**Dragging** a pressed part:
+
+1. Find the nearest node, from the part up to its `use`, whose context or `affords` gives
+   it a `drag`.
+2. With `drag: point`, its bound `x`, `y` and `z` are the directions it can go. One makes
+   a rail, two a plane, three the view's plane. The pointer's place becomes numbers, and
+   each number is inverted onto the input it reads, through as many components as it
+   takes. With `drag: ring; drives: transform3d.rz` it turns instead.
+3. With no `drag`, the press moves the whole `use`, as in 2D.
+
+This generalises `space.rs`'s `Slide`, which does the same for kernel items along x and y,
+and replaces it. Kernel items gain a `z` axis. Every drag previews live, Escape cancels
+it, and it is one undo.
+
+**The handles** (`gizmo.rs`) work on a `use` unchanged. On a part, an unlocked number gets
+its handle and writes the input or an override. A locked one gets none.
+
+## 8. Overrides
+
+As in 2D: any constant leaf of a part, keyed by the definition's own ids, strongest from
+the outermost copy. Numeric transforms make them per axis, so moving a part along x in
+one copy leaves its y and z following the definition. Geometry can be overridden with
+another constant or asset. Bindings cannot reach into an instance; add an input instead.
+
+## 9. Lights inside components
+
+A new `light` node (`kind` `sun`, `point` or `spot`; colour, intensity, range, cone,
+`shadow`) stands anywhere a mesh can, so a lamp can be a component whose switch is a
+port. Its details and the page's environment are `TD-6b` and `TD-7`. Tables of thousands of
+moving copies are not `use`s; they are [systems](systems.md).
+
+## 10. The agent and the SDK
+
+* `<place>` and `tx.place` take `position`, `rotation` and `scale` in a 3D page, and the
+  refusal that points at `<link-figures>` goes. `picture_ops` ("Show on this page") too.
+* `defineComponent` takes `dims`, and its builder gets `mesh`, `line3`, `light` and
+  `group`. `createCodeModel` in a 3D page stops writing a 2D transform on its group.
+* `iron.scene3d`, `pick` and `raycast` name the instance and the part of each solid.
+* One worked example, the cable above, replaces the monolithic coax kernel in the demo.
+
+## 11. The earlier open questions, settled
+
+| Question | Answer |
+|---|---|
+| Uniform scale only, or the full transform? | The full transform (§3) |
+| Does make-component from meshes make a 3D template and a main? | Yes, at the mean of their origins (§3) |
+| Should a template declare its dims? | Yes, `template.dims` (§3) |
+| Can a `use` in 3D have ports drawn on it? | Later, with anchors (`TD-9`) |
+
+## 12. Not in this design
+
+Skinning, morph targets, solid booleans, CAD mates found from geometry, variants, and
+constraints between 3D parts before `TD-9`. Publishing and pinned updates are M3 and M6.

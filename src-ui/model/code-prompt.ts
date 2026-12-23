@@ -284,7 +284,8 @@ interface Tx {
   // 'drag: none; edit: none' for selectable fixed artwork. 'select: none' still allows control input.
   // 3D starter: const page = tx.createComposition('Stage','3d'); tx.set(page,{ground:'shadow'}); tx.createNode(page,'mesh',{asset:'cube',fill:'#128fd8'});
   // Default key casts shadows. Replace key and fill with up to 8 lights, e.g. tx.createNode(page,'light',{kind:'spot',position:[2,4,3],rotation:iron.lookAt([2,4,3],[0,0,0]),color:'#fff1dc',intensity:18,range:12,cone:.6,shadow:true}).
-  // Local -Z, cone half-angle in radians. One sun or spot can cast shadows. Point lights cannot. Hide with visible:false.
+  // Local -Z, cone half-angle in radians. One sun or spot can cast shadows. Point lights cannot.
+  // Bind visible for a lamp switch. All lights hidden leaves only sky and ground fill. Removing the last light (including via when) restores the default key and fill.
   createNode(parent: NodeRef, type: string, props?: Record<string, unknown>): Ref;
   set(id: NodeRef, props: Record<string, unknown>): void;   // a placed part: its inputs and box by name, set(part, { level: 47, width: 300 })
   delete(id: NodeRef): void;                  // deletes the subtree (a person's annotation, a code model…)

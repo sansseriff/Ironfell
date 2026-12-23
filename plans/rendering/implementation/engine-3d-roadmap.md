@@ -439,8 +439,13 @@ per panel at 1×, none at 2×. Reversing triangle diagonals can round a
 filtered edge differently. That comparison allows one level in up to
 16 pixels. Every retained versus fresh comparison remains exact.
 
-On that same iron_engine setup `retained-shadows` checks 27 states at
-each density. Moving the lamp wrote one 480-byte uniform and drew one
+On that same iron_engine setup `retained-shadows` checks 31 states at
+each density. With the ground enabled, hiding the only lamp matched zero
+intensity pixel for pixel. Both left only sky and ground fill, with no
+shadow pass or map. Undo restored the lit scene and its ground shadow.
+Deleting the last lamp restored the default key and fill. The document
+test also checked that an empty repeat or inactive `when` restores them.
+Moving the lamp wrote one 480-byte uniform and drew one
 shadow pass. Dragging the lowest part did both once per pointer sample.
 Undo restored the prior height. Turning casting off for a part and undoing
 it each redrew the map once. Moving an annotation or glass within the page
@@ -469,12 +474,12 @@ filter differed, by one level in 14 pixels as in TD-2. Both hosts made
 all 60 random edits with seed 1 at each density against a fresh scene,
 the four lighting comparisons and all six smoke assertions.
 
-The document and engine suites passed 998 Rust tests with 12 ignored,
+The document and engine suites passed 999 Rust tests with 12 ignored,
 seven targeted Metal tests passed separately and the app passed 12 tests.
 Bun passed 375 with nine skipped. Fast Wasm, the coax probe, JS WebGPU
 replay, dependency check, agent and native builds and Svelte checks
 passed with 11 Svelte warnings. Production Rust, TypeScript and WGSL
-grew by 375 lines against a budget of 450.
+grew by 379 lines against a budget of 450.
 
 ## TD-7 · Reflections, exposure and Blender's AgX
 

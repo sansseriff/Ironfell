@@ -23,15 +23,19 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 
 /// The renderer and the problems list use the same document order and limits.
-pub fn lights(store: &crate::Store, page: NodeId, mut report: impl FnMut(NodeId, &'static str)) -> Vec<(NodeId, bool)> {
+/// Only a page without light nodes gets the default rig (`None`).
+/// An empty list means every lamp on the page is switched off.
+pub fn lights(store: &crate::Store, page: NodeId, mut report: impl FnMut(NodeId, &'static str)) -> Option<Vec<(NodeId, bool)>> {
     let tree = store.tree();
     let mut ids = tree.nodes_with_in(page, crate::FacetKind::Light);
+    ids.retain(|&id| !crate::expand::in_repeat_template(tree, id));
+    if ids.is_empty() { return None; }
     ids.sort_by_cached_key(|&id| tree.order_path(id));
     let mut lights = vec![];
     let mut taken = false;
     for id in ids {
         let field = |key: &str| store.resolved(id, key.parse().unwrap());
-        if crate::expand::in_repeat_template(tree, id) || field("light.visible") == Some(crate::Value::Bool(false)) { continue; }
+        if field("light.visible") == Some(crate::Value::Bool(false)) { continue; }
         if lights.len() == 8 {
             report(id, "omitted, the page already has eight lights");
             continue;
@@ -47,7 +51,7 @@ pub fn lights(store: &crate::Store, page: NodeId, mut report: impl FnMut(NodeId,
         taken |= shadow;
         lights.push((id, shadow));
     }
-    lights
+    Some(lights)
 }
 
 /// Whether a composition is drawn as 2D vector content or as a 3D scene.

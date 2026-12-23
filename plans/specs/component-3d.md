@@ -211,8 +211,11 @@ another constant or asset. Bindings cannot reach into an instance; add an input 
 
 Schema 30 adds `light` with the same transform and slot as a camera. In a lamp
 component, bind `visible` to its switch. iron_engine takes up to eight visible
-lights in document order. With none, the default key and fill return. The sky
-and ground fill stay in either case. The problems list names omitted lights,
+lights in document order. Switching every light off leaves only sky and
+ground fill, with no shadow map or ground shadow. The default key and fill
+return only when the page contains no light nodes outside `repeat` and `when` templates.
+A `when` group that removes the last lamp therefore restores the defaults.
+The problems list names omitted lights,
 extra shadow requests and requests for point shadows.
 
 * `kind` defaults to `sun`. Sun and spot shine along local −Z. Use

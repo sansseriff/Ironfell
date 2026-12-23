@@ -323,7 +323,7 @@ fn lights_in_components_share_the_page_limits_in_document_order() {
     at(&s, first, [10., 1., 0.]);
     let extra = (3..=9).map(|i| format!(r#"<light id="$l{i}" in="{room}" name="lamp{i}" kind="point"/>"#)).collect::<String>();
     let ninth = edit(&mut s, &extra)["$l9"];
-    let lights = |s: &Store| composition::lights(s, room, |_,_| {});
+    let lights = |s: &Store| composition::lights(s, room, |_,_| {}).unwrap();
     let problems = |s: &Store| s.problems().into_iter().filter(|p| p.kind == "light").collect::<Vec<_>>();
     assert_eq!(lights(&s).len(), 8);
     assert_eq!(lights(&s)[..2], [(first,true), (second,false)]);
@@ -336,4 +336,26 @@ fn lights_in_components_share_the_page_limits_in_document_order() {
     assert_eq!(lights(&s)[7], (ninth, false));
     assert!(problems(&s).is_empty());
     assert_eq!(lights(&Store::load(&s.save()).unwrap()), lights(&s));
+}
+
+#[test]
+fn hidden_lamps_suppress_defaults_but_uninstantiated_templates_do_not() {
+    let mut s = Store::new();
+    let ids = edit(&mut s, r#"
+        <composition id="$room" name="room" dims="3d">
+          <group id="$switch" when="false"><light visible="false"/></group>
+          <group id="$row" repeat.count="0"><light visible="false"/></group>
+        </composition>"#);
+    let lights = |s: &Store| composition::lights(s, ids["$room"], |_, _| {});
+    assert_eq!(lights(&s), None);
+    for (name, field, on, off) in [
+        ("$switch", "when.is", "true", "false"),
+        ("$row", "repeat.count", "2", "0"),
+    ] {
+        let id = ids[name];
+        edit(&mut s, &format!(r#"<set id="{id}" {field}="{on}"/>"#));
+        assert_eq!(lights(&s), Some(vec![]));
+        edit(&mut s, &format!(r#"<set id="{id}" {field}="{off}"/>"#));
+        assert_eq!(lights(&s), None);
+    }
 }

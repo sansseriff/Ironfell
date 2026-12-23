@@ -390,7 +390,6 @@ impl CameraPass {
         self.camera_data.clear();
         self.camera_data.extend_from_slice(&frame.camera);
         let mut bytes = self.camera.write(q, &mut self.camera_data);
-        if buffers.lights.count == 0. { buffers.lights = default_lights(); }
         let count = buffers.order.len();
         if self.packed && count != self.page_len {
             // The packed probe indexes one table by vertex number.
@@ -801,7 +800,8 @@ impl Forward {
         Self::with_vertex(d, target, samples, "vs")
     }
     pub fn with_vertex(d: &Device, target: &Texture, samples: u32, entry: &str) -> Self {
-        Self(CameraPass::with_vertex(d, target, samples, entry), Buffers::default())
+        let buffers = Buffers { lights: default_lights(), ..Default::default() };
+        Self(CameraPass::with_vertex(d, target, samples, entry), buffers)
     }
     pub fn record(
         &mut self,
@@ -851,7 +851,7 @@ fn attachment(d: &Device, target: &Texture, samples: u32, format: TextureFormat)
 pub(crate) fn check_forward_pages(
     device: &Device, queue: &Queue, view: &TextureView, size: [u32; 2], pixels: impl Fn() -> Vec<u8>,
 ) {
-    let mut page = Buffers::default();
+    let mut page = Buffers { lights: default_lights(), ..Default::default() };
     let mut a = CameraPass::new(device, view.texture(), 1);
     let mut b = CameraPass::new(device, view.texture(), 1);
     a.page_len = 2;

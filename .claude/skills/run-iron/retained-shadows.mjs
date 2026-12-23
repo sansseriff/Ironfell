@@ -48,7 +48,8 @@ try {
     await page.waitForTimeout(name.startsWith("glass-floor") ? 780 : 360);
     await settled(page);
     const b=await page.locator('[data-panel-id="room"]').boundingBox();
-    return page.screenshot({clip:{x:b.x+5,y:b.y+40,width:b.width-10,height:b.height-100},
+    // Keep the floating toolbar and its CSS shadow out of the scene comparison.
+    return page.screenshot({clip:{x:b.x+6,y:b.y+40,width:b.width-12,height:b.height-140},
       path:process.env.OUT && process.env.OUT+"/"+name+".png"});
   };
   const set = (id,attrs)=>()=>edit(`<set id="${id}" ${attrs}/>`);
@@ -84,8 +85,18 @@ try {
   await check("sun",set(light,'kind="sun" intensity=".6" rx="-.8"'),0,1,0);
   await check("sun-shadow",set(light,'shadow="true"'),1,1,1,false);
   await check("turn-sun",set(light,'ry=".6"'),1,1,1);
-  await check("hide",set(light,'visible="false"'),1,1,1);
   await check("floor",set(room,'ground="shadow"'),0,1,1);
+  const undo=()=>page.keyboard.press("ControlOrMeta+z");
+  const lit=prev;
+  await check("zero",set(light,'intensity="0"'),0,1,0);
+  const sky=prev;
+  await check("undo-zero",undo,1,1,1);
+  assert.ok(prev.equals(lit),"undo intensity restores light and ground shadow");
+  await check("hide",set(light,'visible="false"'),0,1,0);
+  assert.ok(prev.equals(sky),"hiding the last lamp must match zero intensity");
+  await check("undo-hide",undo,1,1,1);
+  assert.ok(prev.equals(lit),"undo hide restores light and ground shadow");
+  await check("delete-last",()=>edit(`<delete id="${light}"/>`),1,1,1);
   const b=await page.locator('[data-panel-id="room"]').boundingBox();
   const x=b.x+b.width/2, y=b.y+b.height/2;
   await page.mouse.click(x,y);
@@ -114,7 +125,6 @@ try {
   await check("undo",()=>page.keyboard.press("ControlOrMeta+z"),1,1,1,null);
   assert.equal(await height(),0);
   const {$tag:tag}=await check("add-detail",()=>edit(`<mesh id="$tag" in="${room}" asset="cube" sx=".2" sy=".2" sz=".2"/>`),1,0,1,null);
-  const undo=()=>page.keyboard.press("ControlOrMeta+z");
   await check("toggle",set(tag,'cast_shadow="false"'),1,0,1,null);
   await check("undo-toggle",undo,1,0,1,null);
   await check("disable",set(tag,'cast_shadow="false"'),1,0,1,null);

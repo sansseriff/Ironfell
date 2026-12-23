@@ -299,9 +299,8 @@ impl Scene {
     // projection so orbit, zoom and a second panel cannot move the texels.
     fn lighting(&mut self, doc: &Store, page: NodeId) {
         let mut data = forward::default_lights();
-        let lights = composition::lights(doc, page, |_, _| {});
         let mut caster = Some(0);
-        if !lights.is_empty() {
+        if let Some(lights) = composition::lights(doc, page, |_, _| {}) {
             caster = None;
             data.count = lights.len() as f32;
             for (i, (id, shadow)) in lights.into_iter().enumerate() {

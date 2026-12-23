@@ -28,8 +28,16 @@ use std::collections::{BTreeMap, BTreeSet};
 /// A 2D affine map, kurbo's coefficient order: `x' = a·x + c·y + e`,
 /// `y' = b·x + d·y + f`. In Bevy's `Affine3A` terms `(a, b)` is `x_axis`,
 /// `(c, d)` is `y_axis`, and `(e, f)` the translation.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub struct Affine2(pub [f64; 6]);
+
+/// A place that is no number equals itself, as a `Value` does: a mark off a
+/// log scale is not one that moves every frame.
+impl PartialEq for Affine2 {
+    fn eq(&self, other: &Self) -> bool {
+        crate::value::same_floats(&self.0, &other.0)
+    }
+}
 
 impl Affine2 {
     pub const IDENTITY: Affine2 = Affine2([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);

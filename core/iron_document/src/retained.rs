@@ -51,8 +51,7 @@ impl PartialEq for Series {
     fn eq(&self, other: &Self) -> bool {
         self.dots == other.dots
             && self.placement == other.placement
-            && Arc::ptr_eq(&self.x, &other.x)
-            && Arc::ptr_eq(&self.y, &other.y)
+            && [(&self.x, &other.x), (&self.y, &other.y)].iter().all(|(a, b)| Arc::ptr_eq(a, b) || crate::value::same_floats(a, b))
     }
 }
 

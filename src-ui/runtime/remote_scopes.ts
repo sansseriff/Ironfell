@@ -41,6 +41,15 @@ export async function sharedScopes(token?: string): Promise<SharedScope[]> {
   return list;
 }
 
+/** The format of a shared document this account may open; null when there is
+ *  no such document for it. The server hands it over without reading it. */
+export async function sharedSchema(id: string): Promise<number | null> {
+  const response = await fetch(scopePath(id), { cache: 'no-store' });
+  if ([400, 403, 404].includes(response.status)) return null;
+  if (!response.ok) throw new Error(`The shared document did not load (${response.status})`);
+  return (await response.json()).snapshot.schema;
+}
+
 /** Someone connected to a document now, by their connection's number. */
 export type Person = { client: number; username: string; name: string };
 

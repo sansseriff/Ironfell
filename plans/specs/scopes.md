@@ -668,6 +668,7 @@ that does not answer in JSON has no accounts, so a static host looks as it alway
   Without access it goes to the scopes page.
 - A document kept on this computer that does not open (another version's format, a damaged file)
   says why in a dialog, which leads back to the scopes page. The stored copy is left alone.
+  A shared document this version cannot read says the same on a computer that never opened it.
 - Publish shares with the person's own place or an organisation they may write to. The name goes
   along (`?name=`), and renaming a shared document renames it for everyone (`PATCH`). A snapshot
   has no name in it.

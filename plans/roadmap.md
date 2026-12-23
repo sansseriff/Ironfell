@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [Demo library audit](specs/demo-library.md) | 2026-12-22 · Reviewed seven iron_engine pages and recorded the same-script drag comparison. Try a draggable readout on the standard slider first. |
 | [Fixed plot panels](specs/plot.md#fixed-panels-and-annotated-plots) | 2026-12-22 · iron_engine uses shared plot layers across all seven demos and two linked live panels in Ising. Next audit the remaining hand-built components. |
 | [Shape helpers](specs/kernel-geometry.md#shape-helpers-in-iron_engine) | 2026-12-22 · iron_engine shares indexed copies and separates coax and heatsink color updates from the shape. Next move the hand-built plots into the library. |
 | [Sections](specs/kernel-geometry.md#sections-in-iron_engine) | 2026-12-22 · iron_engine clips a retained solid on the GPU. The heatsink samples temperature on a filled section. Next reuse geometry across copies. |

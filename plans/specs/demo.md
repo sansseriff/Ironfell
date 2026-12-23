@@ -6,6 +6,8 @@ What a first visit (`?demo`, or a new scope from the demo) shows. It is an ordin
 document, `src-ui/demo/demo.json`, loaded only when a page wants it (`src-ui/demo/index.ts`).
 No engine code knows about it.
 
+See the [library audit and final drag comparison](demo-library.md) for the seven pages after the geometry and plot work.
+
 ## 1. Pages
 
 | Page | Shows | Drag |

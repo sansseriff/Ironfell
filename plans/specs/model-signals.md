@@ -1,7 +1,7 @@
 # Model signals: one reactive graph, half of it in JavaScript
 
 **Status:** a proposal, third draft, after two council rounds, 23 December 2026. Nothing is built in Iron. If accepted it replaces §3
-and §7 of [incremental models](incremental-models.md); the measurements and checks there stay. Work keys `MS-0` to `MS-5`. **The Rust half is recommended. The signals API waits for two tests (§6).**
+and §7 of [incremental models](incremental-models.md); the measurements and checks there stay. Work keys `MS-0` to `MS-6`. **The Rust half is recommended. The signals API waits for two tests (§6).**
 
 **Goal, in the user's words:** "performance comparable to plain html/javascript".
 
@@ -124,7 +124,23 @@ The doublet, ms per drawn frame. The first line is measured, the others are rang
 | Panels | 5.1–6.5 | their reads are 0.7 today |
 
 The same page without Iron takes about 4.3, and about 3.4 with the optics corrected. So the plan **more than halves the cost and ends within about 2 to 3 ms of a plain page,** not level with it. Every
-page then holds 60 Hz with room. What is left is Iron's own drawing, and the optics.
+page then holds 60 Hz with room. The gap is
+roughly 1 ms for a separate thread, comparing, packing and decoding, 0.3 for the writes, up to 0.5 more drawing, and up to 1 for open panels and the editor.
+
+### What stays in the graph, and how fast it is
+
+The graph is not bypassed. Model values are published **into** it, and formulas, layout, overrides, themes, undo and agents read them there. What goes is
+the formulas that only copy: `x = item.x`, about 14 for each shape.
+
+Those copies are slow for two separate reasons:
+
+1. **Too many run.** Of 1,615 on the doublet, 175 had a changed input. This plan removes them.
+2. **Each costs about 1.7 µs, and about an eighth of that is the formula.** On the doublet a third of the time is searching and editing sorted trees, and the rest is scheduling, ordering, hashing, allocating
+   and comparing. **This plan does not fix that.** Ordinary formulas pay it too. In a scratch build of the store in WebAssembly, a value that 100 formulas read takes 0.4 ms at frame pace and
+   one that 1,000 read takes 2.6 (0.06 and 0.7 in a hot loop).
+
+So the graph needs a step of its own, `MS-6`: cells numbered once and kept in arrays, with their order remembered between changes, in place of trees keyed by node and path and an order worked out for
+each change. How much it saves is not known until a prototype is measured. Target: 1,000 formulas on one slider in under 1 ms at frame pace.
 
 ## 5. Building it
 
@@ -137,6 +153,7 @@ page then holds 60 Hz with room. What is left is Iron's own drawing, and the opt
 | `MS-3` | The two tests that decide the signals API | §6 | 0 |
 | `MS-4` | If they pass: signals become the one API. 43 demo models, the library, plots and the prompt move. `run() → scene` and the comparing go | One API. No demo's drag slower | +300 |
 | `MS-5` | The cost report in `iron.verify()`, worked examples | As in `IM-5` | +300 |
+| `MS-6` | The graph's own speed (§4). A prototype first, then a decision. It does not depend on the others | 1,000 formulas reading one value: under 1 ms at frame pace (from 2.6). The differential tests pass | set after the prototype |
 
 The panels' reads belong to the document-size work. The line counts are guesses: past a step's figure by 200 lines, or on the first sign of a second copy of the truth, stop and ask.
 

@@ -47,6 +47,7 @@ impl Editor {
         self.reset_input();
         self.doc = next;
         self.selection.clear();
+        self.room = None;
         self.renew_instance();
     }
 
@@ -56,10 +57,10 @@ impl Editor {
             | "library_list" | "workspace_strip" | "contexts" | "narrative_list" | "tokens" | "problems" => 0,
             "load" | "scope_assign" | "scope_template" | "scope_log" | "edit_plan" | "edit_math_sources" | "index" | "view" | "agent_undo" | "inspect" | "inspect_nodes"
             | "connections" | "library_describe" | "settled" | "doc_tree" | "doc_find" | "doc_changes" | "colors" | "image_assets" | "image_demand"
-            | "composition_info" | "counterparts" | "spatial_query" => 1,
+            | "composition_info" | "counterparts" | "spatial_query" | "room_open" | "follow_peer" => 1,
             "scope_freeze" | "edit_plan_math" | "tx_apply" | "tx_plan" | "layers" | "select" | "inspect_patch" | "leaf_json" | "set_run_mode"
-            | "scene_views" | "to_path" => 2,
-            "apply" | "inspect_set" | "inspect_bind" | "component" | "inspect_list" => 3,
+            | "scene_views" | "to_path" | "clear_peers" => 2,
+            "apply" | "inspect_set" | "inspect_bind" | "component" | "inspect_list" | "room_exchange" => 3,
             "scope_open" => 4,
             "inspect_scrub" => 6,
             _ => return Err(format!("unknown document operation: {name}")),
@@ -81,6 +82,12 @@ impl Editor {
                 "message":"Document replaced. Reopen the intended document before editing."}]})
             .to_string());
         }
+        // A late failure of one connection must not fence the next.
+        if name == "scope_freeze"
+            && let Some(client) = arg::<Option<u32>>(args, 1)?
+        {
+            self.is_live(s(0)?, client)?;
+        }
         let store = &mut self.doc;
         let version = store.authored().version().0;
         let scope = store.scope();
@@ -96,9 +103,6 @@ impl Editor {
                 json!({"scope":scope}).to_string()
             }
             "scope_freeze" => {
-                if arg::<Option<u32>>(args, 1)?.is_some() {
-                    return Err("room replaced".into());
-                }
                 if scope != Some(scope_id(s(0)?)?) {
                     return Err("document replaced".into());
                 }
@@ -107,6 +111,18 @@ impl Editor {
                 json!({"frozen":true}).to_string()
             }
             "scope_open" => self.scope_open(s(0)?, s(1)?, arg(args, 2)?, arg(args, 3)?)?,
+            "room_open" => {
+                let (store, live, reply) = self.room_open(args[0].clone())?;
+                self.install_document(store);
+                self.room = Some(live);
+                reply.to_string()
+            }
+            "room_exchange" => self.room_exchange(s(0)?, arg(args, 1)?, arg(args, 2)?)?.to_string(),
+            "follow_peer" => self.follow_peer(arg(args, 0)?).to_string(),
+            "clear_peers" => {
+                self.clear_peers(s(0)?, arg(args, 1)?);
+                "{}".into()
+            }
             "scope_template" => json!({"snapshot":demo::template_snapshot(s(0)?)?}).to_string(),
             "scope_log" => scope_log(store, arg(args, 0)?, self.reset)?,
             "load" => {

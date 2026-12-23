@@ -175,7 +175,10 @@ export class Scopes {
           throw new Error('Joining would replace a local document. Duplicate it before joining.');
       }
       const now = Date.now();
+      // The name and what this account may do with it are the server's.
+      const shared = (await this.remote(token).list().catch(() => [])).find(s => s.id === id);
       const meta: ScopeMeta = { ...(stored?.meta ?? { id, name: id, created: now }), modified: now, remote: true };
+      if (shared) meta.name = shared.name;
       const room = new LiveRoom(this.engine, this.storage, work => this.serial(work), notice => {
         if (this.room !== room) return;
         // A failed exchange or stop fences immediately. Only an installed engine
@@ -202,7 +205,7 @@ export class Scopes {
         this.generation++;
         this.engineAccess = 'unconfirmed';
         this.emit();
-      });
+      }, shared?.role === 'viewer');
       const prior = this.current;
       const priorGen = this.generation;
       const hadLock = same && this.release === release;
@@ -445,6 +448,7 @@ export class Scopes {
     return this.serial(async () => {
       const trimmed = name.trim();
       if (!this.current || !this.isWritable() || !trimmed || trimmed === this.current.name) return;
+      if (this.current.remote) await this.remote(this.token).rename(this.current.id, trimmed);
       this.current = { ...this.current, name: trimmed, modified: Date.now() };
       await this.storage.writeMeta(this.current);
       this.emit();

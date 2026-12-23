@@ -74,7 +74,6 @@ Still answered "unknown document operation", or refused:
 
 | Area | Operations |
 |---|---|
-| Rooms | room_open, room_exchange, follow_peer, clear_peers |
 | Producers and diagnostics | producer, signals, meters, stress, engine_log, engine_log_clear, latency, render_inspector, render_inspector_options, spatial, timings |
 
 3D questions (iron.scene3d, raycast, pick, project, unproject and visibility) are answered since

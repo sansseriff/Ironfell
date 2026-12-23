@@ -530,6 +530,8 @@ const CATCH_UP_ROUNDS: usize = 4;
 pub struct StoreCore {
     /// Session-only. A failed replica cannot accept edits until replaced.
     writes_frozen: bool,
+    /// Session-only. It follows others' edits and takes none of its own.
+    viewing: bool,
     /// The authored document plus lean lexical virtual views (`EN-13`).
     docs: tree::Docs,
     /// Recorded-read owners and shared template cache (`EN-13`).
@@ -800,6 +802,7 @@ impl StoreCore {
             full_views: self.full_views,
             history: History { horizon: DEFAULT_HORIZON, ..Default::default() },
             writes_frozen: false,
+            viewing: false,
             recent_keys: VecDeque::new(),
             reactive,
             times: self.times.clone(),
@@ -983,6 +986,7 @@ impl StoreCore {
                 ..Default::default()
             },
             writes_frozen: false,
+            viewing: false,
             recent_keys: VecDeque::new(),
             reactive: graph::Reactive::default(),
             times: BTreeMap::new(),
@@ -6342,7 +6346,12 @@ impl StoreCore {
             ops: tx.replay_ops(),
             exact: false,
         };
-        let Run { tx: mut applied, mut expanded, mut full_inverse, problems, shared: _, rollback, edited_copy_leaves, copy_drivers } = self.run(input, true)?;
+        let Run { tx: mut applied, mut expanded, mut full_inverse, problems, shared: _, rollback, edited_copy_leaves, copy_drivers } = {
+            let viewing = std::mem::take(&mut self.viewing);
+            let run = self.run(input, true);
+            self.viewing = viewing;
+            run?
+        };
         self.commit(rollback);
         if let Some(found) = problems {
             self.store_found(found);
@@ -6581,7 +6590,7 @@ impl StoreCore {
     /// document with its journal open (reactive-engine handoff §4.3).
     /// `history`: the ops are a recorded transaction's (undo, redo, replay).
     fn run(&mut self, input: TransactionInput, history: bool) -> Result<Run, Vec<ApplyError>> {
-        if self.writes_frozen {
+        if self.writes_frozen() {
             return Err(vec![ApplyError { op: 0, kind: ErrorKind::ReadOnly, message: "This document is read-only".into() }]);
         }
         // An op naming a derived node on a resting page asks about it: that
@@ -6874,8 +6883,15 @@ impl StoreCore {
         self.writes_frozen = true;
     }
 
+    /// Take only what is replayed: a reader of a shared document.
+    pub fn set_viewing(&mut self) {
+        self.cancel_gesture();
+        self.viewing = true;
+    }
+
+    /// Whether an edit made here is refused.
     pub fn writes_frozen(&self) -> bool {
-        self.writes_frozen
+        self.writes_frozen || self.viewing
     }
 
     /// The scope this store's document is, if it has been given one.

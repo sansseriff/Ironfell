@@ -644,3 +644,33 @@ scope catalogue or user ownership relation. Direct scope URLs work, but
 discovering all of a person's scopes on another device needs those server
 semantics. Listing every scope to every token holder would expose unrelated
 documents.
+
+### 10.8 Rooms in iron_engine, and accounts (2026-12-22)
+
+`engine/rooms.rs` holds the replica (`iron_sync::Room`) and who else is here. Sync, the outbox,
+reconnects and the wire are as in 10.6 and 10.7. A guest's cursor glides to where it was last
+heard of, their selection is boxed in their colour, and following one keeps a view on what they
+look at until Escape or the first move of the view by hand. A reconnect keeps the views where
+they were. An idle room draws nothing.
+
+**Accounts** come from the server. `/api/me` says who is signed in: 401 is nobody, and a site
+that does not answer in JSON has no accounts, so a static host looks as it always did.
+- The scopes page lists the account's documents beside those on this computer. Opening one
+  joins it, and keeps the local copy as its cache.
+- A shared document's address opens it anywhere. Signed out, it asks to sign in and comes back.
+  Without access it goes to the scopes page.
+- Publish shares with the person's own place or an organisation they may write to. The name goes
+  along (`?name=`), and renaming a shared document renames it for everyone (`PATCH`). A snapshot
+  has no name in it.
+- **A viewer** follows and cannot edit: `Store::set_viewing` refuses edits and undo, and still
+  takes what is replayed. `freeze_writes` refuses both, so it cannot serve.
+- A changed role or a lost membership closes the connection, and the document stops. Opening it
+  again uses the new role.
+
+`code-bench/account-smoke.ts` checks two devices on one account, refusal to others, a viewer, a
+role change and a removal, against a local server and database.
+
+Not done: signing in from the native app, invitations made inside the editor (the account page
+makes them), names instead of "Guest 3", following in 3D, Google with real credentials, and
+expired invitations. A guest whose connection dies silently is dropped after 12 s only once
+something else draws a frame.

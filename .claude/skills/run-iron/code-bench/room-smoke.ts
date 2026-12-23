@@ -88,6 +88,7 @@ await first.page.routeWebSocket(/\/sync\//, async ws => {
 try {
   await Promise.all([first, second].map(async host => {
     await host.goto(url, 'window.__iron?.code');
+    await host.signIn();
     await host.page.waitForFunction('!!window.__documentOpened && !!window.__iron.scope().current', null, { timeout: 15_000 });
     host.takeLogs();
   }));
@@ -100,7 +101,7 @@ try {
     assert.ok(res?.ok && res.returned?.ok, JSON.stringify(res));
   };
   const serverSnapshot = async (id: string) => {
-    const res = await fetch(new URL(`/api/scopes/${id}/snapshot`, url), { cache: 'no-store', signal: AbortSignal.timeout(5_000) });
+    const res = await first.get(new URL(`/api/scopes/${id}/snapshot`, url));
     assert.equal(res.status, 200, `GET /api/scopes/${id}/snapshot -> ${res.status}`);
     return authored(await res.text());
   };
@@ -219,7 +220,7 @@ try {
   // says it decided it (`through`) and the replica resends only what came
   // after. Exactly once: every server version is accounted for.
   const serverVersion = async () => {
-    const res = await fetch(new URL(`/api/scopes/${room.id}/snapshot`, url), { cache: 'no-store', signal: AbortSignal.timeout(5_000) });
+    const res = await first.get(new URL(`/api/scopes/${room.id}/snapshot`, url));
     assert.equal(res.status, 200);
     return snapshotVersion(await res.text());
   };

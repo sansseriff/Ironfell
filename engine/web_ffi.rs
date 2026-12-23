@@ -9,6 +9,8 @@ mod commands;
 mod hands;
 #[path = "probe.rs"]
 mod probe;
+#[path = "rooms.rs"]
+mod rooms;
 #[path = "space.rs"]
 pub(crate) mod space;
 use iron_document::composition::{self, Dims};
@@ -56,6 +58,8 @@ pub struct Editor {
     pub views: Vec<View>,
     pub changed: bool,
     pub gpu: Option<panels::Panels>,
+    /// The room this document is shared in.
+    pub(super) room: Option<rooms::Live>,
     size: [u32; 2],
     dpr: f64,
     ahead: f64,
@@ -321,6 +325,7 @@ impl Editor {
             views: vec![],
             changed: true,
             gpu: None,
+            room: None,
             size,
             dpr,
             ahead: 0.,
@@ -793,6 +798,7 @@ impl Editor {
             self.points = None;
             self.changed = true;
         }
+        self.meet_peers();
         let input_changed = self.hover_dirty || self.changed || reset || authored;
         if self.hover_dirty && self.gesture.is_none() && !reset && !authored && !structure {
             self.update_hover();
@@ -959,6 +965,7 @@ impl Editor {
             self.revision += 1;
             self.changed = retry || again;
         }
+        self.report();
         self.advance_captures();
         if self.gesture.is_none() && self.hover_dirty {
             self.update_hover();
@@ -1242,14 +1249,17 @@ impl Editor {
                     }
                     return reply;
                 }
-                let before = self.instance.clone();
+                let (before, scope) = (self.instance.clone(), self.doc.scope());
                 let reply = self.call(name, args)?;
                 if self.instance != before {
                     self.reset = true;
-                    if matches!(name, "load" | "scope_open") {
+                    if matches!(name, "load" | "scope_open" | "room_open") {
                         self.timeline = None;
                         self.observed.clear();
-                        self.views.clear();
+                        // A reconnect brings the same document, seen from where it was.
+                        if name != "room_open" || self.doc.scope() != scope {
+                            self.views.clear();
+                        }
                         self.gesture = None;
                         emit(json!({"ty":"queries","requests":[],"reset":true}));
                     }
@@ -1276,6 +1286,7 @@ impl Editor {
             || self.continuous
             || matches!(self.gesture, Some((_, Gesture::Wheel(..))))
             || self.captures.waiting()
+            || self.report_due()
             || self.gpu.as_ref().is_some_and(panels::Panels::unfinished)
             || self.doc.changes_pending()
             || self.doc.query_tick_due()
@@ -2609,7 +2620,8 @@ impl Editor {
                     ToolKey { key, .. } | Keydown { key }
                         if key == "Escape" || key == "escape" || key == "enter" =>
                     {
-                        if key != "enter" && self.placing.take().is_some() {
+                        if key != "enter" && self.stop_following() {
+                        } else if key != "enter" && self.placing.take().is_some() {
                             self.control_state();
                         } else if self.text.is_some() {
                             if key != "enter" {

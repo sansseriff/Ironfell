@@ -18,11 +18,15 @@
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import Database from "@lucide/svelte/icons/database";
   import Lock from "@lucide/svelte/icons/lock";
+  import Users from "@lucide/svelte/icons/users";
+  import LogIn from "@lucide/svelte/icons/log-in";
+  import CircleUser from "@lucide/svelte/icons/circle-user";
   import Button from "./lib/ui/Button.svelte";
   import EmptyState from "./lib/ui/EmptyState.svelte";
   import TextInput from "./lib/ui/TextInput.svelte";
   import { OpfsScopeStorage, type ScopeMeta } from "./runtime/scope_storage";
   import { ScopeLibrary, webLocks } from "./runtime/scopes";
+  import { account, signInUrl, sharedScopes, type SharedScope } from "./runtime/remote_scopes";
   import { importUrl, newScopeUrl, scopeUrl } from "./route";
   import { warmEngine } from "./runtime/warm_engine";
   import WelcomeOverlay from "./agent/WelcomeOverlay.svelte";
@@ -34,6 +38,11 @@
   const library = new ScopeLibrary(new OpfsScopeStorage(), webLocks());
   let rows: Row[] = $state([]);
   let loaded = $state(false);
+  /** Who is signed in. Undefined where there are no accounts. */
+  let user: Awaited<ReturnType<typeof account>> = $state();
+  let shared: SharedScope[] = $state([]);
+  const elsewhere = $derived(shared.filter((s) => !rows.some((r) => r.id === s.id)));
+  const orgOf = (id: string) => shared.find((s) => s.id === id);
   let storage: { usage: number; quota: number } | null = $state(null);
   let error = $state("");
   let renaming: string | null = $state(null);
@@ -50,6 +59,12 @@
       error = String(e);
     }
     loaded = true;
+    try {
+      user = await account();
+      shared = user ? await sharedScopes() : [];
+    } catch (e) {
+      error = String(e);
+    }
   }
   onMount(() => {
     document.title = "Scopes";
@@ -97,6 +112,9 @@
     if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
     return `${(n / 1024 / 1024 / 1024).toFixed(1)} GB`;
   }
+  function describe(s?: SharedScope) {
+    return s?.org ? `${s.org}${s.role === "viewer" ? " · view only" : ""}` : "shared";
+  }
   function ago(ms: number) {
     const s = (Date.now() - ms) / 1000;
     if (s < 60) return "just now";
@@ -110,19 +128,24 @@
   <header>
     <div>
       <h1>Scopes</h1>
-      <p class="lede">Your documents, kept on this computer.</p>
+      <p class="lede">{user ? "Your documents, on this computer and in your account." : "Your documents, kept on this computer."}</p>
     </div>
     <div class="actions">
       <Button variant="outline" onclick={() => fileInput?.click()} data-action="import"><Upload size={14} strokeWidth={1.75} />Import</Button>
-      {#if rows.length}
+      {#if rows.length || elsewhere.length}
         <Button variant="outline" onclick={() => create("demo")} data-action="new-demo"><Sparkles size={14} strokeWidth={1.75} />New demo</Button>
         <Button variant="primary" onclick={() => create("empty")} data-action="new-empty"><Plus size={14} strokeWidth={1.75} />New</Button>
+      {/if}
+      {#if user === null}
+        <Button variant="outline" onclick={() => location.assign(signInUrl())} data-action="sign-in"><LogIn size={14} strokeWidth={1.75} />Sign in</Button>
+      {:else if user}
+        <Button variant="outline" onclick={() => location.assign("/account/")} title="Your account, organisations and invitations" data-account={user.username}><CircleUser size={14} strokeWidth={1.75} />{user.username}</Button>
       {/if}
     </div>
   </header>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
 
-  {#if loaded && !rows.length}
+  {#if loaded && !rows.length && !elsewhere.length}
     <EmptyState icon={Database} title="No scopes yet" class="empty">
       A scope is one document, with its drawings, models and chats.
       {#snippet actions()}
@@ -153,6 +176,7 @@
             <BitsButton.Root class="main open" title="Open {r.name}" onclick={() => open(r.id)}>
               <span class="name">{r.name}</span>
               <span class="meta">
+                {#if r.remote}<span class="shared"><Users size={12} strokeWidth={1.75} />{describe(orgOf(r.id))}</span> ·{/if}
                 {#if r.busy}<span class="busy"><Lock size={12} strokeWidth={1.75} />open in another tab</span> ·{/if}
                 {bytes(r.bytes)} · {ago(r.modified)}
               </span>
@@ -173,6 +197,20 @@
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+
+  {#if elsewhere.length}
+    <h2>In your account</h2>
+    <ul class="list" aria-label="Shared scopes" data-shared-scopes>
+      {#each elsewhere as s (s.id)}
+        <li class="row" data-shared-scope={s.id}>
+          <BitsButton.Root class="main open" title="Open {s.name}" onclick={() => open(s.id)}>
+            <span class="name">{s.name}</span>
+            <span class="meta"><span class="shared"><Users size={12} strokeWidth={1.75} />{describe(s)}</span> · {ago(Date.parse(s.updated_at))}</span>
+          </BitsButton.Root>
         </li>
       {/each}
     </ul>
@@ -316,6 +354,17 @@
     gap: 3px;
     color: var(--warning);
   }
+  .shared {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+  h2 {
+    margin: 0 0 8px;
+    font-size: var(--text-lg);
+    font-weight: 600;
+  }
+  .list + h2 { margin-top: 32px; }
   .storage {
     margin: 14px 0 0;
     color: var(--fg-muted);

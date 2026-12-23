@@ -132,9 +132,11 @@ the same live document across devices remains a separate product check.
    and the matching editor/server versions. The account handoff reported
    38 tests, personal and shared organizations, roles, invitations and sessions.
    Google used a test endpoint. Verify real configuration before claiming rollout.
+   **22 December:** merged with the newer sync branch and run against `iron_engine`; not deployed.
 2. Give web and native clients an account library. Open the authoritative
    document by persistent ID by default, with local cache, offline outbox and
    explicit local-only documents. Reserve invitations for granting others access.
+   **Web done 22 December** ([scopes §10.8](../specs/scopes.md#108-rooms-in-iron_engine-and-accounts-2026-12-22)). Native is open.
 3. Verify permissions, account identity, smooth remote highlights, optional 3D
    follow and immediate escape. Keep presence ephemeral and hidden pages idle.
 

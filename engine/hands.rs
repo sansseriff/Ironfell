@@ -306,6 +306,7 @@ impl Editor {
                 let to = p.aim(v, v.world(self.pointer), self.modifiers, self.snapping);
                 marks.push(wiring::pivot(v.transform * to, v.dpr));
             }
+            self.peer_marks(v, &mut marks);
             if !marks.is_empty() {
                 out.push((v.id.clone(), marks));
             }

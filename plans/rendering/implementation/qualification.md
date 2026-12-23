@@ -481,7 +481,7 @@ Order:
    is back ([how](#editing-in-3d)).
 7. ✅ **Edge quality** ([measurements](#edge-quality)): what has stopped moving is drawn once
    more with 36 samples a pixel, and 3D is smoothed at all times. Next **rooms**.
-8. **Rooms** with the deferred accounts work. Restore diagnostics when a step needs one.
+8. ✅ **Rooms** with accounts ([how](../../specs/scopes.md#108-rooms-in-iron_engine-and-accounts-2026-12-22)). Restore diagnostics when a step needs one.
 
 ### One answer per group
 

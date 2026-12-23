@@ -50,6 +50,7 @@ import type { ClientRequest, RequestPayload, UiRequest, UiEvent } from './protoc
 import { lastCopied } from './clipboard';
 import { controlState, runCommand, type MenuItem } from './commands.svelte';
 import { documentArguments, type DocumentCommand, type ReplyOf } from './protocol.generated';
+import { account, signInUrl } from './remote_scopes';
 import { Scopes, webLocks, type ScopeState } from './scopes';
 import { OpfsScopeStorage } from './scope_storage';
 import { checkImages, packScopeFile, unpackScopeFile } from './scope_archive';
@@ -531,7 +532,14 @@ export class DocumentClient {
         }
       }
       const exporting = q.has('export');
-      const r = await this.scopes.boot(async () => { await demo(); }, target());
+      const wanted = target();
+      const r = await this.scopes.boot(async () => { await demo(); }, wanted).catch(async error => {
+        // A shared document's address, for someone who may not open it.
+        const who = 'open' in wanted && !this.scopes!.active ? await account() : undefined;
+        if (who === undefined) throw error;
+        return who ? 'missing' as const : 'signed out' as const;
+      });
+      if (r === 'signed out') { location.replace(signInUrl()); return; }
       if (r === 'missing') location.replace(scopesUrl());
       else if (exporting) await this.download();
       else if (q.has('duplicate')) await this.scopes.duplicate();

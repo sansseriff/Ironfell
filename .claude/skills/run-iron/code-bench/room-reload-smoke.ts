@@ -7,13 +7,14 @@ try {
   await host.page.route('**/pair', route => route.fulfill({ status: 200, json: {} }));
   const boot = async () => {
     await host.goto(url, 'window.__iron?.code');
+    await host.signIn();
     await host.page.waitForFunction('!!window.__documentOpened && !!window.__iron.scope().current', null, { timeout: 15000 });
   };
   await boot();
   const room = await host.eval('return await __iron.scopes.remote().publish()') as { id: string; version: number };
   const join = () => host.eval(`return await __iron.scopes.remote().join("${room.id}")`);
   const snapshot = async () => {
-    const response = await fetch(new URL('/api/scopes/' + room.id + '/snapshot', url), { signal: AbortSignal.timeout(5000) });
+    const response = await host.get(new URL('/api/scopes/' + room.id + '/snapshot', url));
     assert.equal(response.status, 200);
     return response.json() as Promise<{ version: number }>;
   };
@@ -68,6 +69,8 @@ try {
     const link = new URL(url);
     link.searchParams.delete('new');
     link.searchParams.set('scope', room.id);
+    await fresh.goto(new URL(link.pathname, link).href);
+    await fresh.signIn();
     await fresh.goto(link.href, 'window.__iron?.code');
     await fresh.page.waitForFunction('window.__iron.scope().room === "live"', null, { timeout: 15000 });
     assert.equal(await fresh.eval('return __iron.scope().current.id'), room.id);

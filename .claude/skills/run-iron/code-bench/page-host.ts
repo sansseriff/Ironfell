@@ -50,12 +50,33 @@ export class PageHost {
     h.page.on("pageerror", (e) => h.errors.push(String(e)));
     h.page.on("console", (m) => {
       const t = m.text().replace(/%c/g, "").replace(/ color:.*$/s, "").trim();
-      if (m.type() === "error") h.errors.push(t);
+      // The agent host (port 4319) is optional, and says nothing of the page.
+      const host = /:4319\b/.test(m.location().url + t);
+      if (m.type() === "error" && !host) h.errors.push(t);
       h.logs.push(t);
       if (h.logs.length > 2000) h.logs.splice(0, 1000);
     });
     if (opts.url) await h.goto(opts.url);
     return h;
+  }
+
+  /** Sign in as the tests' one user where the server has accounts. It allows
+   *  few sign-ups from one address. */
+  async signIn() {
+    const user = { username: "smoke", password: "correct horse battery" };
+    await this.page.evaluate(async (user) => {
+      if ((await fetch("/api/me")).status !== 401) return;
+      const send = (path: string) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(user) });
+      if (!(await send("/auth/login")).ok && !(await send("/auth/signup")).ok && !(await send("/auth/login")).ok) throw new Error("Could not sign in");
+    }, user);
+    // The question itself is refused, and the browser logs that.
+    this.errors = this.errors.filter((e) => !/status of (401|409)/.test(e));
+  }
+
+  /** The server's answer to this page's user, without the page. */
+  async get(url: URL | string) {
+    const r = await this.page.context().request.get(String(url), { timeout: 5000 });
+    return new Response(await r.text(), { status: r.status() });
   }
 
   async goto(url: string, ready = "") {

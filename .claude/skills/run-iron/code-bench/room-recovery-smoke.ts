@@ -46,6 +46,7 @@ const syncParams = (wire: Wire) => {
 
 try {
   await host.goto(url, 'window.__iron?.code');
+  await host.signIn();
   await host.page.waitForFunction('!!window.__documentOpened && !!window.__iron.scope().current', null, { timeout: 15_000 });
 
   // Faults and journal failures, armed from the smoke.
@@ -87,7 +88,7 @@ try {
   await waitStatus('live');
 
   const snapshot = async () => {
-    const res = await fetch(new URL(`/api/scopes/${room.id}/snapshot`, url), { cache: 'no-store', signal: AbortSignal.timeout(5_000) });
+    const res = await host.get(new URL(`/api/scopes/${room.id}/snapshot`, url));
     assert.equal(res.status, 200);
     return res.json() as Promise<{ version: number; facets?: { name?: Record<string, { text?: string }> } }>;
   };

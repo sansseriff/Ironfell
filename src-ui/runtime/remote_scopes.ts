@@ -15,6 +15,44 @@ export function scopePath(id: string): string {
   return `/api/scopes/${id}`;
 }
 
+/** A document on the server that this account can open. */
+export type SharedScope = { id: string; name: string; updated_at: string; org?: string; role?: 'viewer' | 'editor' | 'owner' };
+
+/** Who is signed in on this site: null for nobody, undefined where the site
+ *  has no accounts (a static host). */
+export async function account(): Promise<{ username: string; name: string } | null | undefined> {
+  const response = await fetch('/api/me', { cache: 'no-store' }).catch(() => undefined);
+  if (response?.status === 401) return null;
+  if (!response?.ok || !response.headers.get('Content-Type')?.includes('json')) return undefined;
+  return response.json();
+}
+
+/** What the signed-in account can open, the latest first. */
+export async function sharedScopes(token?: string): Promise<SharedScope[]> {
+  const response = await fetch('/api/scopes', {
+    headers: token ? { Authorization: `Bearer ${token}` } : {}, redirect: 'error', mode: 'same-origin', cache: 'no-store',
+  });
+  if (!response.ok) throw new Error(`Shared documents did not load (${response.status})`);
+  const list = await response.json();
+  if (!Array.isArray(list)) throw new Error('Unexpected list of shared documents');
+  return list;
+}
+
+/** A group whose members share documents. Everyone has one of their own. */
+export type Org = { id: string; name: string; role: 'viewer' | 'editor' | 'owner'; personal: boolean };
+
+/** Where the signed-in account may put a document, its own place first. */
+export async function writableOrgs(): Promise<Org[]> {
+  if (!await account()) return [];
+  const response = await fetch('/api/orgs', { cache: 'no-store' });
+  if (!response.ok) throw new Error(`Organisations did not load (${response.status})`);
+  const orgs: Org[] = await response.json();
+  return orgs.filter(o => o.role !== 'viewer').sort((a, b) => Number(b.personal) - Number(a.personal));
+}
+
+/** The site's sign-in page, which comes back to `next`. */
+export const signInUrl = (next = location.pathname + location.search) => `/login/?next=${encodeURIComponent(next)}`;
+
 export function remoteScopes(scopes: RemoteScopeHost, storage: ScopeStorage, token?: string) {
   const request = (path: string, init: RequestInit = {}) => {
     const headers = new Headers(init.headers);
@@ -28,8 +66,16 @@ export function remoteScopes(scopes: RemoteScopeHost, storage: ScopeStorage, tok
   };
   return {
     assets, matches,
-    async publish() {
-      const { text } = await scopes.exportText();
+    list: () => sharedScopes(token),
+    async rename(id: string, name: string) {
+      const response = await request(scopePath(id), {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }),
+      });
+      if (!response.ok) throw new Error(`The shared document was not renamed (${response.status})`);
+    },
+    /** Share the open document, in the account's own place unless `org` names another. */
+    async publish(org?: string) {
+      const { name, text } = await scopes.exportText();
       const { scope: id, version } = readSnapshotMeta(text);
       if (id === null) throw new Error('No named scope is open');
       const hashes = await scopes.imageHashes(text);
@@ -48,7 +94,7 @@ export function remoteScopes(scopes: RemoteScopeHost, storage: ScopeStorage, tok
       for (const hash of hashes) {
         if (!await assets.put(id, hash, copyBytes(await read(hash)), true)) return existing();
       }
-      const publish = () => request(scopePath(id), {
+      const publish = () => request(`${scopePath(id)}?name=${encodeURIComponent(name)}${org ? `&org=${org}` : ''}`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: text,
       });
       let response = await publish();

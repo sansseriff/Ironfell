@@ -106,6 +106,7 @@ flowchart TD
 
 | Stage | Status |
 |---|---|
+| [Fixed plot panels](specs/plot.md#fixed-panels-and-annotated-plots) | 2026-12-22 · iron_engine uses shared plot layers across all seven demos and two linked live panels in Ising. Next audit the remaining hand-built components. |
 | [Shape helpers](specs/kernel-geometry.md#shape-helpers-in-iron_engine) | 2026-12-22 · iron_engine shares indexed copies and separates coax and heatsink color updates from the shape. Next move the hand-built plots into the library. |
 | [Sections](specs/kernel-geometry.md#sections-in-iron_engine) | 2026-12-22 · iron_engine clips a retained solid on the GPU. The heatsink samples temperature on a filled section. Next reuse geometry across copies. |
 | [Binary kernel geometry](specs/kernel-geometry.md#binary-columns-in-iron_engine) | 2026-12-22 · iron_engine carries typed arrays without JSON and retains GPU streams independently. Heatsink cut collection fell from 11.0 to 2.7 ms per draw. Next separate the section from the body. |

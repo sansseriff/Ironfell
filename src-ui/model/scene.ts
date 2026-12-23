@@ -9,6 +9,7 @@
  *
  * Generic 2D/3D primitives only: nothing here knows any domain.
  */
+import { plot, niceStep } from './plot';
 import { arrow, lathe, tube, tubeColors } from './revolve';
 import { measureText } from './text-measure';
 
@@ -130,7 +131,7 @@ const make = <K extends SceneItem['kind']>(kind: K): Make<K> => (p) => ({ kind, 
 
 /** The helpers a program gets as its second argument. */
 export const ui = {
-  arrow, lathe, tube, tubeColors,
+  arrow, lathe, tube, tubeColors, plot, niceStep,
   /** Each copy remains a scene item with its own key, material and drag. */
   copies: (geometry: Geometry, items: Omit<Extract<SceneItem, { kind: 'mesh3d' }>, 'kind'|'shape'|'geometry'>[]) =>
     items.map(item => ({ ...item, kind: 'mesh3d' as const, shape: 'indexed' as const, geometry })),

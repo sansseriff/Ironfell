@@ -1,5 +1,82 @@
 # Plot: series values, bound paths, sized instances and `std:plot`
 
+## Fixed panels and annotated plots
+
+22 December 2026 · iron_engine WebGPU
+
+Use [std:plot_panel](../../core/iron_document/src/std/plot_panel.component.js)
+for a fixed data rectangle. The width and height exclude tick labels and
+titles. Reserve margins in the parent. Link several panels by binding
+their `xs`, `x_min` and `x_max` to the same outputs. Give each its own
+`ys`, `y_min` and `y_max`. Set `x_ticks` false to hide the upper panel's
+labels while keeping its grid. The model owns the clock, history and
+window. It publishes the samples and limits together. A panel keeps no
+independent buffer. `lines` is a list of records with an axis (`x` or
+`y`) and a data coordinate `at`. Each axis takes a linear or base-ten
+log scale. Positive step sizes are in the projected units (decades for
+log), zero chooses automatically. Use `std:plot` for a measured layout,
+an interactive viewport or open child layers.
+
+The [kernel](../../core/iron_document/src/std/plot_panel.js) uses the
+same [ui.plot](../../src-ui/model/plot.ts) as annotated scenes. In a
+model, add the grid before the layers. `X`, `Y` and `R` project onto the
+horizontal, vertical and optional right axes. A point accepts the usual
+`drag` with a driven input or a model action. A curve clips each segment
+in projected space. A band clips each continuous polygon, including at a
+missing value. On log scales use positive bounds and a positive band
+baseline. Stacks add layers starting at zero on a linear axis. An empty
+window draws the grid alone.
+
+| Demo | Shared layers | Work left in the model |
+| --- | --- | --- |
+| Heatsink | Pressure on the right axis, target line and draggable resistance point | Thermal solution and the target explanation |
+| Beam | Linked shear and moment rectangles, signed areas | Support, load arrow and equations |
+| Filter | Log frequency grid shared by magnitude and phase, step curve and final value | E24 choices, response and overshoot labels |
+| Solar | Stacked power bands, charge on the right axis, reserve and peak handle | Energy balance, event labels and snapping |
+| Ising | Two placed panels for the rolling histories, two annotated scan plots | Metropolis sweeps, 400-sample window and exact references |
+| Doublet | Equal-scale spot grid, focus curves and detector reference | Lens prescription, ray tracing and wavelength labels |
+| Coax | Linked distance charts, heat bands and draggable log-log trade-off | Heat flow and nearest cable search |
+
+The nine axis programs and the spot diagram call the common plot code.
+Only the two
+Ising histories are separately placed components. Other layers sit in
+the scene alongside the model's own annotations and gesture keys. They
+remain editable through that model. There is no extra worker round trip
+for those layers.
+
+The [panel tests](../../tests/plot-panel.test.ts) cover clipped and missing
+data, fractional labels, a sub-decade range, linked histories, point
+actions and two demo extremes. At field 1 and temperature 1, the Ising
+history retains 400 samples after 420 sweeps. Its lower bound covers the
+field contribution and any earlier, colder samples. At 10 GHz the
+40-inch brass cable stays on the curve and dragging to its endpoint
+recovers the same length and material. All eight tests and 31 Rust
+library and plot tests passed, including the baked library preview.
+
+On M5 with iron_engine, the original headed 2× script measured the
+following draws/s. Each value is one 1.5 s gesture. The preceding
+shape run allowed undo to settle between presses.
+
+| Drag | Before shared plots | After shared plots |
+| --- | ---: | ---: |
+| Airflow | 44 | 42 |
+| Cut | 50.7 | 50.7 |
+| Load | 43.3 | 40.7 |
+| Rim | 58.7 | 56 |
+| Cutoff | 42.7 | 42.7 |
+| Solar peak | 19.3 | 19.3 |
+| Coax dot | 60.7 | 60.7 |
+| Ising temperature | 59.3 | 56.7 |
+
+The simulation and each history answered 57 times/s with no drops.
+Filter design and each chart answered 58 times/s, faster than draws.
+Solar's answer grew from 56 KiB at baseline to 78 KiB with clipped
+area paths. Next measure path encoding and filter presentation.
+All six smoke assertions, ten demo edits, orbit checks and retained
+parts passed. Retained boxes passed with one text pixel differing by
+seven levels within tolerance. The full Bun run had 357 passes, nine
+skips and the 17 known preview failures.
+
 ## Reactive plot components
 
 21 December 2026 · Phase 3 · iron_engine and shared iron_document

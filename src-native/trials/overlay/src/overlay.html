@@ -1,0 +1,13 @@
+<!doctype html>
+<style>
+html,body { background: transparent; margin: 0; height: 100% }
+body { background: linear-gradient(to right, transparent 50%, #ff000080 50% 75%, blue 75%) }
+</style>
+<script>
+function report(e) {
+  window.ipc.postMessage([e.type, innerWidth, innerHeight, devicePixelRatio,
+    e.clientX, e.clientY, e.key, e.isTrusted, visualViewport.width, visualViewport.height].join(" "));
+}
+for (const type of ["resize", "pointerdown", "pointerup", "keydown"]) addEventListener(type, report);
+addEventListener("load", () => report({type: "ready"}));
+</script>

@@ -719,6 +719,7 @@ facets! {
         crop_top: Number = Value::Number(0.0),
         crop_right: Number = Value::Number(1.0),
         crop_bottom: Number = Value::Number(1.0),
+        cast_shadow: Bool = Value::Bool(true),
         look: Enum = Value::Enum("matte".to_owned()) => ["matte", "glass", "unlit"],
         roughness: Number = Value::Number(f64::NAN),
         metallic: Number = Value::Number(f64::NAN),
@@ -949,6 +950,17 @@ facets! {
         y1: Number = Value::Number(300.0),
     }
 
+    /// Sun and spot shine along local -Z. Cone is the outer half-angle in radians.
+    Light / "light" => Light {
+        kind: Enum = Value::Enum("sun".to_owned()) => ["sun", "point", "spot"],
+        color: Color = Value::Color([1.0; 4]),
+        intensity: Number = Value::Number(1.0),
+        range: Number = Value::Number(10.0),
+        cone: Number = Value::Number(0.6),
+        shadow: Bool = Value::Bool(false),
+        visible: Bool = Value::Bool(true),
+    }
+
     /// A camera in a 3D composition (ECM §7.4). `fov` is vertical, in
     /// radians; `aspect` (width / height) sets the shape of an embed that
     /// looks through it.
@@ -1043,6 +1055,7 @@ facets! {
         background: Enum = Value::Enum("theme".to_owned()) => ["theme", "custom"],
         background_color: Color = Value::Color([1.0, 1.0, 1.0, 1.0]),
         grid: Enum = Value::Enum("off".to_owned()) => ["off", "lines", "dots"],
+        ground: Enum = Value::Enum("none".to_owned()) => ["none", "shadow"],
         grid_spacing: Number = Value::Number(20.0),
         // Moving, resizing and drawing shapes snap to the shown grid's
         // points (document px, `grid_spacing` apart).

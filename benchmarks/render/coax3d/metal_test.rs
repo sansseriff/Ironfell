@@ -96,7 +96,7 @@ fn forward_reuses_geometry_and_respects_depth() {
             (bytes, pixels[center..center + 3].to_vec(), pixels)
         };
         let (bytes, color, pixels) = run(&frame);
-        assert_eq!(bytes, 80 + 2 * 96 + 3 * 40 + 3 * 4);
+        assert_eq!(bytes, 80 + 480 + 2 * 96 + 3 * 40 + 3 * 4);
         assert_eq!(color, [255, 0, 0]);
         let (bytes, _, again) = run(&frame);
         assert_eq!(bytes, 0);
@@ -304,4 +304,97 @@ fn forward_independent_bindings_and_shared_instances() {
 fn forward_pages_rebind_patch_and_retire() {
     let g = futures_lite::future::block_on(Gpu::new());
     check_forward_pages(&g.device, &g.queue, &g.view, [W, H], || g.pixels());
+}
+
+#[test]
+#[ignore = "requires a GPU"]
+fn forward_grazing_plate_and_orbit() {
+    let g = futures_lite::future::block_on(Gpu::new());
+    let mut pass = CameraPass::new(&g.device, g.view.texture(), 1);
+    let mut buffers = Buffers::default();
+    // A zero-thickness upright sheet occupies x=-.5, z>=0. At a 1:6
+    // grazing slope its shadow ends at x=.4, with a side edge at z=0.
+    let y = 1. / 37f32.sqrt();
+    let x = -6. * y;
+    buffers.lights.clip = [
+        [0., y, -x/2., 0.], [0., -x, -y/2., 0.], [1., 0., 0., 0.], [0., 0., 0.5, 1.],
+    ];
+    buffers.lights.count = 1.;
+    buffers.lights.caster = 1.;
+    buffers.lights.sources[0].axis_cone = [x,y,0.,-1.];
+    buffers.lights.sources[0].color_power = [1., 1., 1., 2.];
+    let plate = |p: [[f32;3];4]| {
+        let geometry = Rc::new(Geometry {
+            vertices: p.map(|[x,y,z]| [x,y,z,0.,1.,0.,1.,1.,1.,1.]).to_vec(),
+            indices: vec![0,1,2,2,3,0], lines:false,
+        });
+        let mut object = [0.;28];
+        for i in [0,5,10,15,19,20,21,22,23,24] { object[i] = 1.; }
+        Draw { geometry, object, double_sided: true, picture: None }
+    };
+    let mut frame = Frame { camera: [0.;20], clear: wgpu::Color::BLACK, draws: vec![
+        plate([[-0.9,0.,-0.9],[-0.9,0.,0.9],[0.9,0.,0.9],[0.9,0.,-0.9]]),
+        plate([[-0.5,0.,0.],[-0.5,0.15,0.],[-0.5,0.15,0.6],[-0.5,0.,0.6]]),
+    ]};
+    // A non-casting annotation still receives the sheet's shadow.
+    frame.draws[0].object[27] = -0.0001;
+    buffers.order = vec![0,1];
+    buffers.dirty = buffers.order.clone();
+    let mut samples = vec![];
+    // Orbit the eye around the point on the shadow edge. Keep it on
+    // the exact same pixel centre. No specular on this diffuse plate.
+    for i in 0..60 {
+        let (s,c) = (i as f32 * std::f32::consts::TAU / 60.).sin_cos();
+        frame.camera = [c,-s,0.,0., 0.,0.5,0.25,0., -s,-c,0.,0.,
+            1./W as f32,-1./H as f32,0.5,1., s,2.,c,1.];
+        let mut enc = g.device.create_command_encoder(&Default::default());
+        pass.record(&g.device, &g.queue, &mut enc, &g.view, [W,H], &frame, &mut buffers);
+        g.queue.submit([enc.finish()]);
+        assert_eq!(pass.upload.shadow_passes, usize::from(i==0));
+        let data = g.pixels();
+        let red = |col, row| data[((row*W + col)*4) as usize];
+        samples.push(red(W/2,H/2));
+        if i == 0 {
+            let row = H*5/8;
+            let shadow = red(W/2,row);
+            let lit = red(W/2,H/4);
+            println!("iron_engine Metal grazing: shadow {shadow}, lit {lit}, edge {}", samples[0]);
+            assert!(shadow+40 < lit && shadow < samples[0] && samples[0] < lit);
+            // The softened contact runs across two projected map texels.
+            // It must darken immediately, without a bright gap or stripes.
+            let ramp: Vec<_> = (W/4..W/4+11).map(|x| red(x,row)).collect();
+            assert!(ramp[1] < lit && ramp.windows(2).all(|pair| pair[0] >= pair[1]), "{ramp:?}");
+            for col in W/10..9*W/10 {
+                assert!(lit.abs_diff(red(col,H/4)) <= 1, "band at {col}");
+                if (W/4+10..W*69/100).contains(&col) {
+                    assert!(shadow.abs_diff(red(col,row)) <= 1, "gap at {col}");
+                }
+            }
+        }
+    }
+    println!("iron_engine Metal 60-frame orbit range {:?}..{:?}",samples.iter().min(),samples.iter().max());
+    assert!(samples.iter().all(|c| c.abs_diff(samples[0]) <= 1));
+
+    // A new geometry record with only the colour stream changed
+    // must keep the caster and the same shadow.
+    let old = &frame.draws[1].geometry;
+    let mut vertices = old.vertices.clone();
+    for v in &mut vertices { v[6] = 0.; }
+    frame.draws[1].geometry = Rc::new(Geometry { vertices, indices: old.indices.clone(), lines: false });
+    buffers.dirty.push(1);
+    let render = |buf: &mut Buffers, camera: &mut CameraPass| {
+        let mut enc = g.device.create_command_encoder(&Default::default());
+        camera.record(&g.device, &g.queue, &mut enc, &g.view, [W,H], &frame, buf);
+        g.queue.submit([enc.finish()]);
+        g.pixels()
+    };
+    let retained = render(&mut buffers, &mut pass);
+    assert_eq!(pass.upload.shadow_passes, 0);
+    assert_eq!(pass.upload.geometry_bytes, 4 * 16);
+    let mut fresh = Buffers::default();
+    fresh.lights = buffers.lights;
+    fresh.order = vec![0,1];
+    fresh.dirty = fresh.order.clone();
+    assert!(retained == render(&mut fresh, &mut pass));
+    assert_eq!(pass.upload.shadow_passes, 1);
 }

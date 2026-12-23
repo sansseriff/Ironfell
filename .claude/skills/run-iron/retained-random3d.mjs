@@ -24,7 +24,7 @@ const cap = ",cap:record(positions:series(-.4,-.4,.1,.4,-.4,.1,0,.4,.1),indices:
 
 // The two corner markers keep the automatic camera fixed across edits.
 const setup = `
-<composition id="$room" name="room" dims="3d">
+<composition id="$room" name="room" dims="3d" ground="shadow">
   <mesh id="$lo" asset="cube" x="-4" y="-3" z="-4" sx=".05" sy=".05" sz=".05"/>
   <mesh id="$hi" asset="cube" x="4" y="3" z="4" sx=".05" sy=".05" sz=".05"/>
   <mesh asset="cube" color="#2244aa" sx="-.4" sy=".6" sz=".5"/>
@@ -35,6 +35,7 @@ const setup = `
   <template dims="3d">
     <group y=".2"><mesh id="$pin" asset="cylinder" x="{= $k}" sx=".3" sy=".5" sz=".3" color="#3377cc"/></group>
     <mesh id="$base" asset="cube" z=".4" sx=".3" sy=".3" sz=".3" color="#cc7733"/>
+    <light kind="point" intensity=".12" y="1" color="#ccffcc"/>
     <group slot.name="tip" z=".6"/>
   </template>
 </definition></library>`;
@@ -51,14 +52,17 @@ function nextEdit({nodes}, {$room, $lo, $hi, $joint, $base, $pin}, undo, redo) {
     }
   }
   const live = Object.keys(nodes).filter(id => id !== $lo && id !== $hi &&
-    nodes[id].tombstoned == null && ["mesh","group","use"].includes(nodes[id].ty) && ancestors(id));
+    nodes[id].tombstoned == null && ["mesh","group","use","light"].includes(nodes[id].ty) && ancestors(id));
   const mesh = pick(live.filter(id => nodes[id].ty === "mesh"));
   const use = pick(live.filter(id => nodes[id].ty === "use"));
+  const light = pick(live.filter(id => nodes[id].ty === "light"));
   const id = pick(live);
   const groups = live.filter(g => nodes[g].ty === "group" && g !== id &&
     ancestors(g).length < 2 && !ancestors(g).includes(id));
   const parent = pick([$room, ...groups]);
   const choices = ["mesh","mesh","copies","group","use","use"];
+  choices.push("light","ground");
+  if (light) choices.push("power","switch","aim");
   if (id) choices.push("pose","pose","pose","delete","reparent","reorder");
   if (mesh) choices.push("look","asset","section","cap");
   if (use) choices.push("part","slot");
@@ -67,6 +71,11 @@ function nextEdit({nodes}, {$room, $lo, $hi, $joint, $base, $pin}, undo, redo) {
   const kind = pick(choices);
   function xml() {
     switch (kind) {
+      case "light": return `<light in="${parent}" kind="${pick(["sun","spot"])}" shadow="true" y="2" z="2" rx="-.8"/>`;
+      case "aim": return `<set id="${light}" ${rotation()}/>`;
+      case "ground": return `<set id="${$room}" ground="${pick(["none","shadow"])}"/>`;
+      case "power": return `<set id="${light}" intensity="${pick([0,.7,1])}" color="#ff7733"/>`;
+      case "switch": return `<set id="${light}" visible="${pick([true,false])}" shadow="${pick([true,false])}"/>`;
       case "mesh": return `<mesh in="${parent}" asset="${asset()}" ${position()} ${scale()} ${look()}/>`;
       case "copies": return [-.4,0,.4].map(x =>
         `<mesh in="${parent}" asset="cube" x="${x}" y=".3" sx=".2" sy=".2" sz=".2"/>`).join("");

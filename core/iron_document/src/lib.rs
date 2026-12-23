@@ -3135,6 +3135,13 @@ impl StoreCore {
         out.extend(self.reactive.errors.iter().filter(|(leaf, _)| keep(leaf.node) && !blueprint(leaf.node)).map(|(leaf, message)| expand::Problem { node: leaf.node, kind: "binding", message: format!("{}: {message}", leaf.path) }));
         out.extend(self.machines_unsettled.iter().filter(kept).cloned());
         out.extend(self.cluster_problems_where(&keep));
+        let pages: BTreeSet<_> = doc.nodes_with(facet::FacetKind::Light).filter_map(|id| composition::composition_of(doc, id)).collect();
+        for page in pages {
+            composition::lights(self, page, |node, reason| if keep(node) {
+                let name = doc.get::<facet::Name>(node).and_then(|n| n.text.constant()).and_then(Value::as_str).unwrap_or("light");
+                out.push(expand::Problem { node, kind: "light", message: format!("{name} {node} {reason}") });
+            });
+        }
         out
     }
 

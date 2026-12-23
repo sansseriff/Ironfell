@@ -66,24 +66,106 @@ struct Slot {
 pub struct Buffers {
     pub order: Vec<usize>,
     pub dirty: Vec<usize>,
+    pub lights: Lighting,
+    map: Option<LightMap>,
+    shadow_dirty: bool,
     pages: Vec<Page>,
     slots: Vec<Option<Rc<Slot>>>,
     cache: std::collections::HashMap<*const Geometry, std::rc::Weak<Slot>>,
 }
+pub const SHADOW_SIZE: u32 = 2048;
+// Matching Lighting and Light in forward.wgsl. The shadow index is one
+// based so a zero-filled uniform means there is no shadow.
+#[repr(C)]
+#[derive(Default, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Lighting {
+    pub clip: [[f32; 4]; 4],
+    pub ground: [f32; 4],
+    pub count: f32,
+    pub caster: f32,
+    pub pad: [f32; 2],
+    pub sources: [Light; 8],
+}
+#[repr(C)]
+#[derive(Default, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Light {
+    pub axis_cone: [f32; 4],
+    pub position_range: [f32; 4],
+    pub color_power: [f32; 4],
+}
+pub fn default_lights() -> Lighting {
+    let mut data = Lighting { count: 2., ..Default::default() };
+    data.sources[0].axis_cone = [-0.36, 0.8, 0.48, -1.];
+    data.sources[0].color_power = [1., 1., 1., 0.47];
+    data.sources[1].axis_cone = [2. / 3., 1. / 3., -2. / 3., -1.];
+    data.sources[1].color_power = [1., 1., 1., 0.15];
+    data
+}
+const SHADOW: usize = 16;
+const GROUND: usize = 17;
+
+struct LightMap {
+    last: Lighting,
+    uniform: Buffer,
+    camera: BindGroup,
+    bind: BindGroup,
+    depth: TextureView,
+}
+impl LightMap {
+    fn new(d: &Device, pass: &CameraPass, cast: bool) -> Self {
+        let width = if cast { SHADOW_SIZE } else { 1 };
+        let depth = d.create_texture(&TextureDescriptor {
+            label: Some(if cast { "page shadow" } else { "no shadow" }),
+            size: Extent3d { width, height: width, ..Default::default() },
+            mip_level_count: 1, sample_count: 1, dimension: TextureDimension::D2,
+            format: TextureFormat::Depth32Float,
+            usage: TextureUsages::TEXTURE_BINDING | if cast { TextureUsages::RENDER_ATTACHMENT } else { TextureUsages::empty() },
+            view_formats: &[],
+        }).create_view(&Default::default());
+        let uniform = buffer(d, size_of::<Lighting>() as u64, BufferUsages::UNIFORM);
+        let camera = d.create_bind_group(&BindGroupDescriptor {
+            label: None, layout: &pass.pipes[SHADOW].get_bind_group_layout(0),
+            entries: &[BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }],
+        });
+        let sampler = d.create_sampler(&SamplerDescriptor {
+            mag_filter: FilterMode::Linear, min_filter: FilterMode::Linear,
+            compare: Some(CompareFunction::LessEqual), ..Default::default()
+        });
+        let bind = d.create_bind_group(&BindGroupDescriptor {
+            label: None, layout: &pass.pipes[0].get_bind_group_layout(3),
+            entries: &[
+                BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
+                BindGroupEntry { binding: 1, resource: BindingResource::TextureView(&depth) },
+                BindGroupEntry { binding: 2, resource: BindingResource::Sampler(&sampler) },
+            ],
+        });
+        Self { last: Lighting::default(), uniform, camera, bind, depth }
+    }
+}
 const PAGE_LEN: usize = 2048;
 impl Buffers {
+    pub fn has_map(&self) -> bool {
+        self.map.as_ref().is_some_and(|m| m.depth.texture().width() == SHADOW_SIZE)
+    }
     pub fn trim(&mut self, n: usize) {
         self.slots.truncate(n);
         self.pages.truncate(n.div_ceil(PAGE_LEN));
     }
     pub fn release(&mut self, i: usize) {
         if let Some(slot) = self.slots.get_mut(i) {
+            if slot.as_ref().is_some_and(|s| !s.data.lines) {
+                let len = self.pages[0].last.len();
+                self.shadow_dirty |= self.pages[i / len].casts(i % len);
+            }
             *slot = None;
         }
     }
 }
 #[derive(Default)]
 pub struct Upload {
+    pub shadow_passes: usize,
+    pub shadow_draws: usize,
+    pub light_writes: usize,
     pub pose_rows: usize,
     pub material_rows: usize,
     pub geometry_bytes: usize,
@@ -135,6 +217,10 @@ struct Page {
     last: Vec<[[f32; 12]; 2]>,
 }
 impl Page {
+    fn casts(&self, i: usize) -> bool {
+        let material = &self.last[i][1];
+        material[7] > 0. && material[11] >= 0. && (0.0..=1.0).contains(&material[10])
+    }
     fn new(d: &Device, layout: &BindGroupLayout, count: usize) -> Self {
         let streams = std::array::from_fn(|_| buffer(d, count as u64 * 48, BufferUsages::STORAGE));
         let bind = d.create_bind_group(&BindGroupDescriptor {
@@ -172,26 +258,20 @@ impl CameraPass {
             label: None,
             entries: &[0, 1].map(|i| binding(i, BufferBindingType::Storage { read_only: true })),
         });
+        let texture = |binding, sample_type| BindGroupLayoutEntry {
+            binding, visibility: ShaderStages::FRAGMENT, count: None,
+            ty: BindingType::Texture { sample_type, view_dimension: TextureViewDimension::D2, multisampled: false },
+        };
+        let sampling = |binding, ty| BindGroupLayoutEntry {
+            binding, visibility: ShaderStages::FRAGMENT, count: None, ty: BindingType::Sampler(ty),
+        };
         let picture_layout = d.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("image plane"),
-            entries: &[
-                BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: ShaderStages::FRAGMENT,
-                    ty: BindingType::Texture {
-                        sample_type: TextureSampleType::Float { filterable: true },
-                        view_dimension: TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: ShaderStages::FRAGMENT,
-                    ty: BindingType::Sampler(SamplerBindingType::Filtering),
-                    count: None,
-                },
-            ],
+            entries: &[texture(0, TextureSampleType::Float { filterable: true }), sampling(1, SamplerBindingType::Filtering)],
+        });
+        let lighting = d.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("page lighting"),
+            entries: &[binding(0, BufferBindingType::Uniform), texture(1, TextureSampleType::Depth), sampling(2, SamplerBindingType::Comparison)],
         });
         let sampler = d.create_sampler(&SamplerDescriptor {
             mag_filter: FilterMode::Linear,
@@ -209,61 +289,52 @@ impl CameraPass {
             view_formats: &[],
         });
         let blank = bind_picture(d, &picture_layout, &sampler, &blank.create_view(&Default::default()));
-        let layout = d.create_pipeline_layout(&PipelineLayoutDescriptor {
-            label: None,
-            bind_group_layouts: &[Some(&uniforms), Some(&picture_layout), Some(&bind_layout)],
-            immediate_size: 0,
+        let groups = [Some(&uniforms), Some(&picture_layout), Some(&bind_layout), Some(&lighting)];
+        let layout = |n| d.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: None, bind_group_layouts: &groups[..n], immediate_size: 0,
         });
-        let pipes = (0..16)
+        let (layout, depth_layout) = (layout(4), layout(3));
+        let pipes = (0..=GROUND)
             .map(|i| {
+                let shadow = i == SHADOW;
+                let ground = i == GROUND;
+                let blend = ground || i & 4 != 0;
+                let targets = [Some(ColorTargetState {
+                    format: target.format(), blend: blend.then_some(BlendState::ALPHA_BLENDING), write_mask: ColorWrites::ALL,
+                })];
+                let streams = [
+                    Some(VertexBufferLayout { array_stride: 12, step_mode: VertexStepMode::Vertex, attributes: &vertex_attr_array![0=>Float32x3] }),
+                    Some(VertexBufferLayout { array_stride: 12, step_mode: VertexStepMode::Vertex, attributes: &vertex_attr_array![1=>Float32x3] }),
+                    Some(VertexBufferLayout { array_stride: 16, step_mode: VertexStepMode::Vertex, attributes: &vertex_attr_array![2=>Float32x4] }),
+                ];
                 d.create_render_pipeline(&RenderPipelineDescriptor {
-                    label: Some("coax forward"),
-                    layout: Some(&layout),
+                    label: Some("forward"),
+                    layout: Some(if shadow { &depth_layout } else { &layout }),
                     vertex: VertexState {
                         module: &shader,
-                        entry_point: Some(entry),
+                        entry_point: Some(if shadow { "vs_shadow" } else if ground { "vs_ground" } else { entry }),
                         compilation_options: Default::default(),
-                        buffers: &[
-                            Some(VertexBufferLayout {
-                                array_stride: 12,
-                                step_mode: VertexStepMode::Vertex,
-                                attributes: &vertex_attr_array![0=>Float32x3],
-                            }),
-                            Some(VertexBufferLayout {
-                                array_stride: 12,
-                                step_mode: VertexStepMode::Vertex,
-                                attributes: &vertex_attr_array![1=>Float32x3],
-                            }),
-                            Some(VertexBufferLayout {
-                                array_stride: 16,
-                                step_mode: VertexStepMode::Vertex,
-                                attributes: &vertex_attr_array![2=>Float32x4],
-                            }),
-                        ],
+                        buffers: &streams[..if shadow { 1 } else if ground { 0 } else { 3 }],
                     },
                     primitive: PrimitiveState {
-                        topology: if i & 1 != 0 { PrimitiveTopology::LineList } else { PrimitiveTopology::TriangleList },
+                        topology: if !ground && i & 1 != 0 { PrimitiveTopology::LineList } else { PrimitiveTopology::TriangleList },
                         front_face: if i & 8 == 0 { FrontFace::Ccw } else { FrontFace::Cw },
-                        cull_mode: (i & 2 == 0).then_some(Face::Back),
+                        cull_mode: (i < SHADOW && i & 2 == 0).then_some(Face::Back),
                         ..Default::default()
                     },
                     depth_stencil: Some(DepthStencilState {
                         format: TextureFormat::Depth32Float,
-                        depth_write_enabled: Some(i & 4 == 0),
-                        depth_compare: Some(CompareFunction::GreaterEqual),
+                        depth_write_enabled: Some(!blend),
+                        depth_compare: Some(if shadow { CompareFunction::LessEqual } else { CompareFunction::GreaterEqual }),
                         stencil: Default::default(),
-                        bias: Default::default(),
+                        bias: if shadow { DepthBiasState { constant: 4, slope_scale: 2., clamp: 0. } } else { Default::default() },
                     }),
-                    multisample: MultisampleState { count: samples, ..Default::default() },
+                    multisample: MultisampleState { count: if shadow { 1 } else { samples }, ..Default::default() },
                     fragment: Some(FragmentState {
                         module: &shader,
-                        entry_point: Some("fs"),
+                        entry_point: Some(if shadow { "fs_shadow" } else if ground { "fs_ground" } else { "fs" }),
                         compilation_options: Default::default(),
-                        targets: &[Some(ColorTargetState {
-                            format: target.format(),
-                            blend: (i & 4 != 0).then_some(BlendState::ALPHA_BLENDING),
-                            write_mask: ColorWrites::ALL,
-                        })],
+                        targets: &targets[..usize::from(!shadow)],
                     }),
                     multiview_mask: None,
                     cache: None,
@@ -365,14 +436,20 @@ impl CameraPass {
             if buffers.slots.len() <= i {
                 buffers.slots.resize(i + 1, None);
             }
-            let last = &mut buffers.pages[i / len].last[i % len];
+            let page = &mut buffers.pages[i / len];
+            let cast = page.casts(i % len);
+            let last = &mut page.last[i % len];
             let prior = &mut buffers.slots[i];
-            for (j, row) in [draw.pose(), draw.object[16..].try_into().unwrap()].into_iter().enumerate() {
+            let pose = draw.pose();
+            let moved = last[0] != pose || last[1][..4] != draw.object[16..20];
+            for (j, row) in [pose, draw.object[16..].try_into().unwrap()].into_iter().enumerate() {
                 if prior.is_none() || last[j] != row {
                     last[j] = row;
                     changed[j].push(i);
                 }
             }
+            let now = page.casts(i % len);
+            buffers.shadow_dirty |= !draw.geometry.lines && (cast != now || now && moved);
             if self.packed && i > 0 {
                 buffers.slots[i] = buffers.slots[0].clone();
                 continue;
@@ -414,6 +491,8 @@ impl CameraPass {
                 *slot = Rc::downgrade(&slot_data);
                 slot_data
             });
+            buffers.shadow_dirty |= now && !geo.lines
+                && prior.as_ref().is_none_or(|s| s.streams[0] != next.streams[0] || s.indices != next.indices);
             retired.push(prior.replace(next));
         }
         drop(retired);
@@ -443,6 +522,8 @@ impl CameraPass {
                 rest = &rest[data.len()..];
             }
         }
+        self.light_page(d, q, enc, buffers);
+        bytes += self.upload.light_writes * size_of::<Lighting>();
         let mut old = std::mem::take(&mut self.pictures);
         for view in buffers.order.iter().filter_map(|&i| frame.draws[i].picture.as_ref()?.view.as_ref()) {
             let key = Rc::as_ptr(view);
@@ -519,6 +600,53 @@ impl CameraPass {
         bytes
     }
 
+    fn light_page(&mut self, d: &Device, q: &Queue, enc: &mut CommandEncoder, buffers: &mut Buffers) {
+        let len = self.page_len;
+        let cast = buffers.lights.caster != 0.;
+        if buffers.map.is_none() || buffers.has_map() != cast {
+            buffers.map = Some(LightMap::new(d, self, cast));
+        }
+        let map = buffers.map.as_mut().unwrap();
+        if map.last != buffers.lights {
+            buffers.shadow_dirty |= map.last.clip != buffers.lights.clip;
+            map.last = buffers.lights;
+            q.write_buffer(&map.uniform, 0, bytemuck::bytes_of(&map.last));
+            self.upload.light_writes = 1;
+        }
+        if std::mem::take(&mut buffers.shadow_dirty) && cast {
+            self.upload.shadow_passes = 1;
+            let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+                label: Some("page shadow"),
+                depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                    view: &map.depth, stencil_ops: None,
+                    depth_ops: Some(Operations { load: LoadOp::Clear(1.), store: StoreOp::Store }),
+                }),
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.pipes[SHADOW]);
+            pass.set_bind_group(0, &map.camera, &[]);
+            pass.set_bind_group(1, &self.blank, &[]);
+            // Depth has no blend order or face culling. A contiguous
+            // run only needs the same position and index streams.
+            let slot = |i: usize| buffers.slots[i].as_ref().unwrap();
+            let casts = |i: usize| buffers.pages[i / len].casts(i % len) && !slot(i).data.lines;
+            let alike = |&i: &usize, &j: &usize| {
+                j == i + 1 && i / len == j / len && Rc::ptr_eq(slot(i), slot(j)) && casts(i) == casts(j)
+            };
+            for run in buffers.order.chunk_by(alike) {
+                let i = run[0];
+                if !casts(i) { continue; }
+                self.upload.shadow_draws += 1;
+                let slot = slot(i);
+                pass.set_bind_group(2, &buffers.pages[i / len].bind, &[]);
+                pass.set_vertex_buffer(0, slot.streams[0].slice(..));
+                pass.set_index_buffer(slot.indices.slice(..), IndexFormat::Uint32);
+                let row = (i % len) as u32;
+                pass.draw_indexed(0..slot.data.indices.len() as u32, 0, row..row + run.len() as u32);
+            }
+        }
+    }
+
     fn pass(
         &self,
         enc: &mut CommandEncoder,
@@ -556,6 +684,13 @@ impl CameraPass {
             None => pass.set_viewport(0., 0., size[0] as f32, size[1] as f32, 0., 1.),
         }
         pass.set_bind_group(0, &self.camera_bind, &[]);
+        pass.set_bind_group(3, &buffers.map.as_ref().unwrap().bind, &[]);
+        if buffers.lights.ground[3] > 0. && !restore {
+            pass.set_bind_group(1, &self.blank, &[]);
+            pass.set_bind_group(2, &buffers.pages[0].bind, &[]);
+            pass.set_pipeline(&self.pipes[GROUND]);
+            pass.draw(0..6, 0..1);
+        }
         let mut bound = None;
         let mut shown = None;
         let mut run = |start: usize, end: usize, blend: bool| {
@@ -665,7 +800,8 @@ impl Forward {
         Self::with_vertex(d, target, samples, "vs")
     }
     pub fn with_vertex(d: &Device, target: &Texture, samples: u32, entry: &str) -> Self {
-        Self(CameraPass::with_vertex(d, target, samples, entry), Buffers::default())
+        let buffers = Buffers { lights: default_lights(), ..Default::default() };
+        Self(CameraPass::with_vertex(d, target, samples, entry), buffers)
     }
     pub fn record(
         &mut self,
@@ -715,7 +851,7 @@ fn attachment(d: &Device, target: &Texture, samples: u32, format: TextureFormat)
 pub(crate) fn check_forward_pages(
     device: &Device, queue: &Queue, view: &TextureView, size: [u32; 2], pixels: impl Fn() -> Vec<u8>,
 ) {
-    let mut page = Buffers::default();
+    let mut page = Buffers { lights: default_lights(), ..Default::default() };
     let mut a = CameraPass::new(device, view.texture(), 1);
     let mut b = CameraPass::new(device, view.texture(), 1);
     a.page_len = 2;
@@ -755,7 +891,7 @@ pub(crate) fn check_forward_pages(
         let i = ((size[1] / 2 * size[0] + size[0] / 2) * 4) as usize;
         pixels()[i..i + 3].to_vec()
     };
-    assert_eq!(render(&mut a, &mut page, &frame, &[0, 1, 2]), 80 + 3 * 96 + 132);
+    assert_eq!(render(&mut a, &mut page, &frame, &[0, 1, 2]), 80 + size_of::<Lighting>() + 3 * 96 + 132);
     assert_eq!(center(), [255, 0, 0]);
     assert_eq!(render(&mut b, &mut page, &frame, &[]), 80);
     assert_eq!(b.upload.rows, 0);

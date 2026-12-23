@@ -53,6 +53,7 @@ pub(super) struct Scene {
     free: Vec<usize>,
     retired: Vec<usize>,
     bounds: Vec<(Vec3, Vec3)>,
+    mesh_bounds: Option<(Vec3, Vec3, f32)>,
     extent: Option<(Vec3, Vec3)>,
     framing: Option<Framing>,
     sheets: BTreeMap<NodeId, [u64; 2]>,
@@ -119,8 +120,13 @@ fn object(doc: &Store, id: NodeId, model: &Model, world: Affine3, keep: Option<&
     object[20..24].copy_from_slice(&[linear(r), linear(g), linear(b), a * number(doc, id, "fill.opacity", 1.).clamp(0., 1.)]);
     object[24] = number(doc, id, "mesh.roughness", if glass { 0.06 } else { 0.6 }).clamp(0., 1.);
     object[25] = number(doc, id, "mesh.metallic", 0.).clamp(0., 1.);
-    object[26] = if pictured { forward::PICTURED } else { (ty == "line3" || look == Some("unlit")) as u8 as f32 };
+    object[26] = if pictured { forward::PICTURED } else if glass { -1. } else { (ty == "line3" || look == Some("unlit")) as u8 as f32 };
+    // The shader squares reflectance. Its sign marks a non-casting
+    // annotation without changing either appearance or the row size.
     object[27] = if glass { 0.9 } else { 0.5 };
+    if get(doc, id, "mesh.cast_shadow") == Some(DocValue::Bool(false)) {
+        object[27] = -object[27];
+    }
     Some((
         center - half,
         center + half,
@@ -151,6 +157,7 @@ impl Scene {
             image: Rc::new(()),
             waiting: vec![],
             missing: HashSet::new(),
+            mesh_bounds: None,
             extent: None,
             framing: None,
             sheets: BTreeMap::new(),
@@ -231,6 +238,7 @@ impl Scene {
             draw.geometry = Rc::new(Default::default());
             self.waiting.retain(|w| w.0 != i);
             self.bounds[i] = (Vec3::INFINITY, Vec3::NEG_INFINITY);
+            self.mesh_bounds = None;
             self.extent = None;
             self.dirty = true;
         }
@@ -256,6 +264,9 @@ impl Scene {
             {
                 return;
             }
+            if (draw.object[23] > 0.) != (old.object[23] > 0.) || draw.object[26..] != old.object[26..] {
+                self.mesh_bounds = None;
+            }
             self.frame.draws[i] = draw;
             i
         } else {
@@ -275,10 +286,101 @@ impl Scene {
         };
         if self.bounds[i] != bounds {
             self.bounds[i] = bounds;
+            if self.frame.draws[i].object[27] >= 0. {
+                self.mesh_bounds = None;
+            }
             self.extent = None;
         }
         self.dirty = true;
         self.buffers.dirty.push(i);
+    }
+
+    // A light uses the same world pose as a camera. The page owns the
+    // projection so orbit, zoom and a second panel cannot move the texels.
+    fn lighting(&mut self, doc: &Store, page: NodeId) {
+        let mut data = forward::default_lights();
+        let mut caster = Some(0);
+        if let Some(lights) = composition::lights(doc, page, |_, _| {}) {
+            caster = None;
+            data.count = lights.len() as f32;
+            for (i, (id, shadow)) in lights.into_iter().enumerate() {
+                let pose = glam::Affine3A::from_cols_array(&self.places[&id].world.to_cols().map(|x| x as f32));
+                let axis = Vec3::from(pose.matrix3.z_axis).try_normalize().unwrap_or(Vec3::Z);
+                let kind = get(doc, id, "light.kind");
+                let (range, cone) = match kind.as_ref().and_then(DocValue::as_str) {
+                    Some("point") => (number(doc, id, "light.range", 10.).max(0.001), -1.),
+                    Some("spot") => (number(doc, id, "light.range", 10.).max(0.001), number(doc, id, "light.cone", 0.6).clamp(0.01, 1.56).cos()),
+                    _ => (0., -1.),
+                };
+                let [r, g, b, _] = get(doc, id, "light.color").and_then(|v| v.as_color()).unwrap_or([1.; 4]);
+                let power = number(doc, id, "light.intensity", 1.).max(0.);
+                data.sources[i] = forward::Light {
+                    axis_cone: axis.extend(cone).to_array(),
+                    position_range: Vec3::from(pose.translation).extend(range).to_array(),
+                    color_power: [linear(r), linear(g), linear(b), power],
+                };
+                if shadow && power > 0. { caster = Some(i); }
+            }
+        }
+        if self.mesh_bounds.is_none() {
+            // Only casters need space in the depth map. Glass still
+            // supports the floor. An annotation affects neither.
+            let (mut lo, mut hi, mut floor) = (Vec3::INFINITY, Vec3::NEG_INFINITY, f32::INFINITY);
+            for (&(id, part), &i) in &self.slots {
+                let o = &self.frame.draws[i].object;
+                if part != Part::Surface || o[23] <= 0. || o[27] < 0. || !doc.tree().has(id, F::Mesh) { continue; }
+                floor = floor.min(self.bounds[i].0.y);
+                if (0.0..=1.0).contains(&o[26]) {
+                    lo = lo.min(self.bounds[i].0);
+                    hi = hi.max(self.bounds[i].1);
+                }
+            }
+            self.mesh_bounds = Some((lo, hi, floor));
+        }
+        let (lo, hi, floor) = self.mesh_bounds.unwrap();
+        if let Some(i) = caster.filter(|_| lo.is_finite()) {
+            let [x, y, z, cone] = data.sources[i].axis_cone;
+            let [a, b, c, range] = data.sources[i].position_range;
+            let axis = Vec3::new(x, y, z);
+            let up = if y.abs() > 0.99 { Vec3::X } else { Vec3::Y };
+            let center = (lo + hi) * 0.5;
+            let radius = (hi - lo).length().max(0.001) * 0.505;
+            let clip = if range > 0. {
+                let view = Mat4::look_to_rh(Vec3::new(a, b, c), -axis, up);
+                let p = view.transform_point3(center);
+                let far = range.min(radius - p.z).max(range * 0.001);
+                let near = (-p.z - radius).clamp(far * 0.0001, far * 0.99);
+                let proj = Mat4::perspective_rh(2. * cone.acos(), 1., near, far);
+                // Crop a distant spotlight to the page's projected sphere.
+                // The full cone is already centred when the light is inside.
+                let mut scale = Vec3::ONE;
+                let mut shift = Vec3::ZERO;
+                if -p.z > radius {
+                    let xy = p.truncate() / -p.z;
+                    let cover = (1. + xy.abs().max_element()) * radius * proj.x_axis.x / near;
+                    if cover < 1. {
+                        scale.x = cover.recip();
+                        scale.y = scale.x;
+                        let step = 2. / forward::SHADOW_SIZE as f32;
+                        shift = -(xy * (proj.x_axis.x * scale.x / step)).round().extend(0.) * step;
+                    }
+                }
+                Mat4::from_translation(shift) * Mat4::from_scale(scale) * proj * view
+            } else {
+                let view = Mat4::look_to_rh(Vec3::ZERO, -axis, up);
+                let texel = 2. * radius / forward::SHADOW_SIZE as f32;
+                let snap = (view.transform_point3(center) / texel).round() * texel;
+                Mat4::orthographic_rh(-radius, radius, -radius, radius, -radius, radius) * Mat4::from_translation(-snap) * view
+            };
+            data.clip = clip.to_cols_array_2d();
+            data.caster = (i + 1) as f32;
+            if get(doc, page, "composition.ground").is_some_and(|v| v.as_str() == Some("shadow")) {
+                let reach = if range > 0. { range } else { (hi.y - floor) / y.abs().max(0.001) };
+                data.ground = [center.x, floor, center.z, radius + reach];
+            }
+        }
+        self.dirty |= self.buffers.lights != data;
+        self.buffers.lights = data;
     }
 
     pub fn update(
@@ -343,7 +445,7 @@ impl Scene {
                 F::Transform3d => {
                     local.insert(id);
                 }
-                F::Mesh if matches!(l.path.field, "roughness" | "metallic" | "look") => {
+                F::Mesh if matches!(l.path.field, "roughness" | "metallic" | "look" | "cast_shadow") => {
                     paints.insert(id);
                 }
                 F::Mesh | F::Line3 => {
@@ -512,6 +614,7 @@ impl Scene {
             self.retired.retain(|&i| i < self.keys.len());
             self.buffers.trim(self.keys.len());
         }
+        self.lighting(doc, page);
         if self.dirty {
             self.invalidate();
         }

@@ -468,6 +468,13 @@ static TYPES: &[TypeSpec] = &[
         default_host: Host::Canvas,
         children: ChildPolicy::None,
     },
+    TypeSpec {
+        name: "light",
+        facets: &[(K::Transform3d, true), (K::Light, true), (K::Name, false),
+            (K::Slot, false), (K::Affords, false), (K::Interaction, false), (K::ContextOf, false)],
+        default_host: Host::Canvas,
+        children: ChildPolicy::None,
+    },
     // A view into a 3D composition, for embeds that name it.
     TypeSpec {
         name: "camera",

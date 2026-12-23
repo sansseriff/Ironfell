@@ -1401,6 +1401,7 @@ impl Panels {
             self.renderer.trim_scratch(&[]);
             work.live_panels = 0;
             work.live_worlds = 0;
+            work.shadow_maps = 0;
         }
         if w == 0 || h == 0 {
             return false;
@@ -1760,6 +1761,7 @@ impl Panels {
             self.renderer.trim_scratch(&active);
         }
         work.live_panels = self.panels.len() as u64;
+        work.shadow_maps = self.worlds.values().filter(|w| w.buffers.has_map()).count() as u64;
         work.live_worlds = self.worlds.len() as u64;
         let stats = self.geometry.point_stats;
         work.point_bytes = stats.uploaded_bytes;
@@ -2863,6 +2865,9 @@ impl Painter<'_> {
         ) as u64;
         let u = &camera.renderer.upload;
         self.work.object_rows += u.rows as u64;
+        self.work.light_writes += u.light_writes as u64;
+        self.work.shadow_passes += u.shadow_passes as u64;
+        self.work.shadow_draws += u.shadow_draws as u64;
         self.work.pose_rows += u.pose_rows as u64;
         self.work.material_rows += u.material_rows as u64;
         self.work.geometry_bytes += u.geometry_bytes as u64;

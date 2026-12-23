@@ -1,5 +1,5 @@
 <document version="1">
-  <composition id="#1" name="page" notation="free" dims="2d" run="auto" background="theme" background_color="#ffffffff" grid="off" grid_spacing="20" grid_snap="true" grid_opacity="0.15" children="1">
+  <composition id="#1" name="page" notation="free" dims="2d" run="auto" background="theme" background_color="#ffffffff" grid="off" ground="none" grid_spacing="20" grid_snap="true" grid_opacity="0.15" children="1">
     <group id="#2" name="pendulum" x="0" y="0" rot="0" sx="1" sy="1" children="14">
       <rect id="#3" name="platform" x="240" y="40" rot="0" sx="1" sy="1" w="160" h="20" color="#808080ff" fill.opacity="1">
         <driven-by ref="#C" rel="constrains" anchor="0,0" role="a"/>

@@ -115,6 +115,19 @@ try {
     const delta = k=>after[k]-before[k];
     const counts = ["rebuilds","pose_rows","material_rows","geometry_bytes"].map(delta);
     console.log(name, "rows",delta("object_rows"),"bytes",delta("bytes"),"instances",delta("instances_3d"),"work",counts);
+    if (["initial","move","override","orbit","section moves","move with cap","recolor with cap"].includes(name)) {
+      const passes = delta("shadow_passes");
+      console.log(name, "shadow passes", passes, "maps", after.shadow_maps);
+      assert.equal(after.shadow_maps, 1);
+      if (name==="move") {
+        const draws = delta("shadow_draws");
+        console.log("shadow draws for 1282 parts",draws);
+        assert.ok(draws>0 && draws<1282);
+      }
+      // The two kernel parts can arrive a frame after the static meshes.
+      if (name==="initial") assert.ok(passes===1 || passes===2);
+      else assert.equal(passes, +!["override","orbit","recolor with cap"].includes(name));
+    }
     if (!pending) freshDocument=await save();
     await ref.evaluate(s=>__iron.load(s),freshDocument);
     await ref.waitForTimeout(250); await open(ref, ids[0]==="a" ? ids : both);
@@ -124,7 +137,29 @@ try {
     }
     const fresh=await shoot(ref,ids);
     for(const [i,id] of ids.entries()) {
-      if (last && compare && !(process.env.BASELINE && name==="mirror")) assert.equal(live[i].equals(last[i]),same || (name==="orbit" && id==="b"),name+" unexpected change in "+id);
+      if (name==="mirror" && !process.env.BASELINE) {
+        // Mirroring the cube reverses the triangle diagonals. Interpolation
+        // at a filtered shadow edge can round a channel one level differently.
+        // This allowance is only for symmetry. Fresh must still match exactly.
+        const diff = await page.evaluate(async urls=>{
+          const [a,b] = await Promise.all(urls.map(async url=>{
+            const bitmap = await createImageBitmap(await (await fetch("data:image/png;base64,"+url)).blob());
+            const ctx = new OffscreenCanvas(bitmap.width,bitmap.height).getContext("2d");
+            ctx.drawImage(bitmap,0,0);
+            return ctx.getImageData(0,0,bitmap.width,bitmap.height).data;
+          }));
+          let pixels=0, peak=0;
+          for(let j=0;j<a.length;j+=4) {
+            const d = Math.max(...a.subarray(j,j+4).map((v,i)=>Math.abs(v-b[j+i])));
+            if(d) { pixels++; peak=Math.max(peak,d); }
+          }
+          return {pixels,peak};
+        },[last[i],live[i]].map(b=>b.toString("base64")));
+        console.log("symmetry",id,diff);
+        assert.ok(diff.peak<=1 && diff.pixels<=16);
+      } else if (last && compare && name!=="mirror") {
+        assert.equal(live[i].equals(last[i]),same || (name==="orbit" && id==="b"),name+" unexpected change in "+id);
+      }
       if (process.env.OUT && !live[i].equals(fresh[i])) {
         await writeFile(process.env.OUT+"/live.png",live[i]);
         await writeFile(process.env.OUT+"/fresh.png",fresh[i]);

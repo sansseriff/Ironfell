@@ -25,14 +25,20 @@ export function makeRenderer(device, canvas, target, output, surround, rect, con
   const visibility = GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT;
   const layout = (...entries)=>device.createBindGroupLayout({entries:entries.map((entry,binding)=>({binding,visibility,...entry}))});
   const storage = {buffer:{type:"read-only-storage"}};
-  const layouts = [layout({buffer:{type:"uniform"}}),layout({texture:{}},{sampler:{}}),layout(storage,storage)];
+  const layouts = [layout({buffer:{type:"uniform"}}),layout({texture:{}},{sampler:{}}),layout(storage,storage),
+    layout({buffer:{type:"uniform"}},{texture:{sampleType:"depth"}},{sampler:{type:"comparison"}})];
   const pipelineLayout = device.createPipelineLayout({bindGroupLayouts:layouts});
   function group(layout, ...resources) {
     return device.createBindGroup({layout,entries:resources.map((resource,binding)=>({binding,resource}))});
   }
   const blank = device.createTexture({size:[1,1],format:"rgba8unorm",usage:GPUTextureUsage.TEXTURE_BINDING});
+  // Unshadowed replay. Match forward::default_lights.
+  const light = new Float32Array(120);
+  light.set([2,0,0,0, -.36,.8,.48,-1, 0,0,0,0, 1,1,1,.47, 2/3,1/3,-2/3,-1, 0,0,0,0, 1,1,1,.15],20);
+  const dummy = device.createTexture({size:[1,1],format:"depth32float",usage:GPUTextureUsage.TEXTURE_BINDING});
   const scene = [group(layouts[0],{buffer:cameraBuffer}),group(layouts[1],blank.createView(),device.createSampler()),
-    group(layouts[2],...streams.map(buffer=>({buffer})))];
+    group(layouts[2],...streams.map(buffer=>({buffer}))),
+    group(layouts[3],{buffer:buffer(light,GPUBufferUsage.UNIFORM)},dummy.createView(),device.createSampler({compare:"less-equal"}))];
   const pipelines = new Map();
   const draws = meshes.map(({vertices,indices,doubleSided,alpha}) => {
     const key = Number(doubleSided)+2*Number(alpha);

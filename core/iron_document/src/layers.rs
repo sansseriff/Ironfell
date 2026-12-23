@@ -26,7 +26,7 @@ const MAX_EMBED_DEPTH: u32 = 8;
 /// The node types a layer row stands for. Everything else under a
 /// composition (a path's points and contours, an instance's overrides,
 /// a table's rows, constraints) belongs to the row above it.
-const LAYER_TYPES: [&str; 12] = ["group", "rect", "ellipse", "text", "table", "path", "mesh", "slider", "embed", "camera", "empty", "use"];
+const LAYER_TYPES: [&str; 13] = ["group", "rect", "ellipse", "text", "table", "path", "mesh", "slider", "embed", "camera", "light", "empty", "use"];
 
 /// Another composition that pictures the same entity as a row.
 #[derive(Clone, Debug, PartialEq, Serialize)]

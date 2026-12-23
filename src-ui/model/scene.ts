@@ -102,7 +102,7 @@ export type SceneItem =
   | ({ kind: 'text'; x: number; y: number; content: string; fontSize?: number; fill?: string; textAnchor?: 'start' | 'middle' | 'end'; textAlign?: 'left' | 'center' | 'right'; dominantBaseline?: 'hanging' | 'top' | 'middle' | 'alphabetic' | 'text-after-edge' | 'bottom'; fontWeight?: number; fontFamily?: string; opacity?: number } & Interactive)
   | ({ kind: 'raster'; x: number; y: number; width?: number; height?: number; cols: number; rows: number; values: ArrayLike<number>;
        colormap?: 'viridis' | 'magma' | 'gray' | 'rdbu'; palette?: string[]; lo?: number; hi?: number } & Interactive)
-  | ({ kind: 'mesh3d'; shape: MeshShape; geometry?: Geometry; clip?: Clip; pos: [number, number, number]; rot?: [number, number, number]; scale?: [number, number, number]; color?: string; opacity?: number; glass?: boolean; unlit?: boolean; roughness?: number; metallic?: number } & Interactive)
+  | ({ kind: 'mesh3d'; shape: MeshShape; geometry?: Geometry; clip?: Clip; pos: [number, number, number]; rot?: [number, number, number]; scale?: [number, number, number]; color?: string; opacity?: number; glass?: boolean; unlit?: boolean; castShadow?: boolean; roughness?: number; metallic?: number } & Interactive)
   | ({ kind: 'polyline3'; points: [number, number, number][]; color?: string; opacity?: number } & Interactive);
 
 /** What the scene group's template reads: one record per drawn item. */
@@ -118,7 +118,7 @@ export interface SceneRecord {
   /** 3D: position, rotation (radians), scale, colour, primitive; null geometry means no custom buffers. */
   x3?: number; y3?: number; z3?: number; rx3?: number; ry3?: number; rz3?: number; sx3?: number; sy3?: number; sz3?: number; shape?: string; look?: 'matte' | 'glass' | 'unlit'; geometry?: Geometry | { surface: Geometry | null; clip: Clip } | null;
   /** 3D: roughness and metallic, 0..1; null keeps the look's own. */
-  rough?: number | null; metal?: number | null;
+  rough?: number | null; metal?: number | null; castShadow?: boolean;
   drag?: Record<string, unknown>;
   meta?: Record<string, unknown>;
   inert: boolean;
@@ -536,6 +536,7 @@ export function normaliseScene(scene: unknown, inputs: string[], actions?: Recor
           // The 3D template draws no separate opacity: it goes in the colour's alpha.
           rec.fill = fade(colour(m.color, '#b0b0b0ff'), n((m as { opacity?: number }).opacity, 1));
           if (m.glass && m.unlit) throw new Error(`${where}: choose glass or unlit`);
+          rec.castShadow = m.castShadow !== false;
           rec.look = m.glass ? 'glass' : m.unlit ? 'unlit' : 'matte';
           const unit = (name: 'roughness' | 'metallic') => {
             const v = m[name];

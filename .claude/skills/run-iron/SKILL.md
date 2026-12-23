@@ -43,7 +43,7 @@ synthetic clock, which does not establish physical display cadence.
 
 [Demo qualification](../../../benchmarks/render/coax3d/retained-demo.md)
 from the root with BASE exported. Run each with Bun under .claude/skills/run-iron.
-Allow ~30 s for retained-gallery.mjs per theme (27 views, three motion pairs,
+Allow ~20 s for retained-gallery.mjs per theme (25 views, three motion pairs,
 zero errors), ~100 s for retained-vq.ts with VQ pointing at the private vq-1
 folder (32 rows), ~70 s for retained-passes.mjs with DISPLAY_XY and COUNTERS
 (16 rows, scaled LG only). retained-editor.mjs checks a JavaScript component with c.repeat, keyed reorder, empty/refill and cold pixels, plus two 1,026-cube

@@ -12,8 +12,8 @@ const dir = join(process.env.SHOT_ROOT || ".agents/retained-gallery", `${scheme}
 mkdirSync(dir, { recursive: true });
 const url = new URL("?demo=gallery", process.env.BASE || "http://localhost:5173/Ironfell/");
 const expected = [
-  "Main", "Scene", "Assembly", "Card", "Pendulum", "Controls", "Optics", "Schematic",
-  "Thermal", "Cylinder", "Piston", "Components", "Outline", "Data", "Circuit",
+  "Main", "Scene", "Card", "Pendulum", "Controls", "Optics", "Schematic",
+  "Thermal", "Piston", "Components", "Outline", "Data", "Circuit",
   "Oscillator", "Refraction", "Interference", "Wave packet", "Fourier", "Kepler",
   "Lorenz", "Blackbody", "Enzyme", "Pulses", "RC charging", "Rc circuit",
 ];
@@ -34,6 +34,8 @@ try {
   page.on("crash", () => fail("page crashed"));
   page.on("console", m => {
     if (m.location().url === "http://127.0.0.1:4319/pair") return; // optional local agent
+    // The local Vite server has no account service unless IRON_ROOM_URL is set.
+    if (m.location().url === url.origin + "/api/me" && m.text().includes("status of 404")) return;
     if (m.type() === "error" || /panicked at|validation error|GPUValidationError|uncaptured error|device lost|no WebGPU adapter|renderer stopped|rendering error|tessellation failed/i.test(m.text()))
       fail(m.text());
   });

@@ -24,7 +24,7 @@ try {
   const work = () => page.evaluate(async () => (await __iron.command({ op: "frame_stats" })).work);
   // Rotate the cube's front face square to the key (-.36, .8, .48).
   const { $c, $m } = await edit(`<composition id="$c" name="light" dims="3d">
-    <mesh id="$m" asset="cube" rot="${-Math.atan2(.8,.48)},${Math.asin(-.36)},0" color="#ffffff"/>
+    <mesh id="$m" asset="cube" rx="${-Math.atan2(.8,.48)}" ry="${Math.asin(-.36)}" color="#ffffff"/>
   </composition>`);
   const open = async () => {
     await page.evaluate(id => __dock.addPanel({

@@ -2068,6 +2068,31 @@ impl Reactive {
         self.unneeded.remove(&cell);
     }
 
+    fn finish_binding(&mut self, leaf: Leaf, result: Result<Value, String>) -> bool {
+        let cell = CellId::Leaf(leaf);
+        // Readers run again when this value changes, and when it starts
+        // or stops failing (a recovery to the same value still clears
+        // their errors).
+        if result.is_ok() {
+            self.blocked.remove(&cell);
+        }
+        match result {
+            Ok(v) => {
+                let recovered = self.errors.remove(&leaf).is_some();
+                if self.resolved.get(&leaf) != Some(&v) {
+                    self.resolved.insert(leaf, v.clone());
+                    self.note(leaf, v);
+                    true
+                } else {
+                    recovered
+                }
+            }
+            // A new reason is a change too: readers name it ("depends
+            // on …, which failed: <why>").
+            Err(e) => self.errors.insert(leaf, e.clone()).as_ref() != Some(&e),
+        }
+    }
+
     /// The values of `changed` leaves moved (a constant was set, or the
     /// overlay changed). Stamp their epoch and re-evaluate needed dependents
     /// in local topological order (`EN-8a`).
@@ -2075,6 +2100,7 @@ impl Reactive {
         let ep = self.bump_epoch();
         let mut primed: BTreeSet<CellId> = BTreeSet::new();
         let changed: Vec<Leaf> = changed.into_iter().collect();
+        let mut axes = Vec::new();
         for l in &changed {
             self.stamp_leaf(*l, ep);
             // A player waiting on it (a query's constant input, a trace's
@@ -2082,7 +2108,35 @@ impl Reactive {
             // of DS-2).
             self.wake(*l);
             if let Some(ds) = self.dependents.get(l) {
-                primed.extend(ds.iter().copied().filter(|c| !self.unneeded.contains(c)));
+                // Bind a repeated pose together. Each direct item.field has
+                // exactly one input, already published, so none of these axes
+                // needs a separate place in the topological queue. Keep the
+                // normal write, epoch and reader paths for each output.
+                let item = (l.path.facet == FacetKind::Item && !self.tracing())
+                    .then(|| self.runtime.get(l)).flatten()
+                    .filter(|s| s.producer == ProducerId::ITEMS && !self.is_previewed(l));
+                for &c in ds {
+                    if self.unneeded.contains(&c) { continue; }
+                    if let (Some(row), CellId::Leaf(axis)) = (item, c)
+                        && axis.path.facet == FacetKind::Transform3d
+                        && let Some(Expr::Get(source, field)) = self.expr_of(axis)
+                        && matches!(source.as_ref(), Expr::Ref(r) if r == l)
+                        && let Some(Value::Number(v)) = row.value.field(field)
+                    {
+                        axes.push((axis, *v));
+                    } else {
+                        primed.insert(c);
+                    }
+                }
+                for (axis, v) in axes.drain(..) {
+                    let c = CellId::Leaf(axis);
+                    self.evaluations += 1;
+                    self.mark_verified(c, ep);
+                    if self.finish_binding(axis, Ok(Value::Number(v))) {
+                        self.stamp_leaf(axis, ep);
+                        primed.extend(self.readers_of(c).filter(|d| !self.unneeded.contains(d)));
+                    }
+                }
             }
             // A native that reads it beneath its own claim.
             if let Some(ns) = self.base_readers.get(l) {
@@ -2704,27 +2758,7 @@ impl Reactive {
                         }
                     }
                 }
-                // Readers run again when this value changes, and when it starts
-                // or stops failing (a recovery to the same value still clears
-                // their errors).
-                if result.is_ok() {
-                    self.blocked.remove(&cell);
-                }
-                let changed = match result {
-                    Ok(v) => {
-                        let recovered = self.errors.remove(&leaf).is_some();
-                        if self.resolved.get(&leaf) != Some(&v) {
-                            self.resolved.insert(leaf, v.clone());
-                            self.note(leaf, v);
-                            true
-                        } else {
-                            recovered
-                        }
-                    }
-                    // A new reason is a change too: readers name it ("depends
-                    // on …, which failed: <why>").
-                    Err(e) => self.errors.insert(leaf, e.clone()).as_ref() != Some(&e),
-                };
+                let changed = self.finish_binding(leaf, result);
                 if tracing {
                     self.trace_result(if changed { "changed" } else { "equal" }, self.errors.contains_key(&leaf));
                 }

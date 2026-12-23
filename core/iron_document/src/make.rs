@@ -23,7 +23,7 @@ use crate::Tree;
 use crate::composition;
 use crate::document::{RelKind, Relation};
 use crate::expr::{Expr, Leaf};
-use crate::facet::{Args, Facet, FacetKind, Instance, LeafPath, LeafStruct, Name, Port, Template, Transform2d, Use};
+use crate::facet::{Args, Facet, FacetKind, Instance, LeafPath, LeafStruct, Name, Port, Template, Use};
 use crate::id::{NodeId, RelationId};
 use crate::op::Op;
 use crate::order::OrderKey;
@@ -50,6 +50,39 @@ pub struct Made {
     pub entity: NodeId,
     pub picture: NodeId,
     pub ops: Vec<Op>,
+}
+
+fn centre(doc: Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, roots: &[NodeId]) -> [f64; 3] {
+    let mut at = [0.; 3];
+    for &r in roots {
+        for (a, x) in at.iter_mut().zip(crate::geom::local_affine3(doc, read, r).translation()) {
+            *a += x / roots.len() as f64;
+        }
+    }
+    at
+}
+
+fn translation(dims: composition::Dims, at: [f64; 3]) -> Facet {
+    let mut f = dims.transform().default_facet();
+    for (field, v) in ["x", "y", "z"].into_iter().zip(at) {
+        if f.get(field).is_some() { f.set(field, Slot::Const(Value::Number(v))).expect("axis"); }
+    }
+    f
+}
+
+// Translate the part in parent space, retaining bindings on its axes.
+fn offset(f: &mut Facet, by: [f64; 3]) {
+    for (field, d) in ["x", "y", "z"].into_iter().zip(by) {
+        if d == 0. { continue; }
+        let Some(old) = f.get(field) else { continue };
+        let next = if let Some(e) = old.expr() {
+            if f.kind() == FacetKind::Transform2d { continue; }
+            Slot::bound(Expr::Bin(crate::expr::BinOp::Sub, Box::new(e.clone()), Box::new(Expr::Lit(Value::Number(d)))))
+        } else if let Some(n) = old.constant().and_then(Value::as_f64) {
+            Slot::Const(Value::Number(n - d))
+        } else { continue };
+        f.set(field, next).expect("axis");
+    }
 }
 
 /// The ops that make a component named `name` from `selection`: `use`
@@ -258,14 +291,25 @@ pub fn make(doc: Tree<'_>, resolved: &dyn Fn(Leaf) -> Option<Value>, selection: 
 
     // The template: the selection's pictures, each picturing its inner
     // entity.
+    let dims = composition::space(doc, Some(comp));
+    let at = if dims == composition::Dims::Three {
+        if uses.iter().any(|&u| doc.parent_of(u) != doc.parent_of(uses[0])) {
+            return Err("pick pictures with the same parent".into());
+        }
+        centre(doc, resolved, &uses)
+    } else { [0.; 3] };
     let mut template_facet = Template::default();
+    template_facet.dims = Slot::Const(Value::Enum(dims.name().into()));
     template_facet.notation = Slot::Const(Value::Str(notation.clone()));
     let mut picture_ops = vec![Op::Create { id: template, ty: ty("template"), parent: Some(def), order: next_body_key(), facets: vec![template_facet.wrap()] }];
     let mut ordered = uses.clone();
     ordered.sort_by_key(|&u| doc.live(u).map(|n| n.order.clone()));
     for (i, &u) in ordered.iter().enumerate() {
         let copy = fresh();
-        picture_ops.push(Op::Create { id: copy, ty: ty("use"), parent: Some(template), order: key(i), facets: doc.facets_of(u).cloned().collect() });
+        picture_ops.push(Op::Create { id: copy, ty: ty("use"), parent: Some(template), order: key(i), facets: doc.facets_of(u).cloned().map(|mut f| {
+            if f.kind() == FacetKind::Transform3d { offset(&mut f, at); }
+            f
+        }).collect() });
         let e = crate::expand::use_entity(doc, u).expect("checked");
         picture_ops.push(Op::Link { rel: Relation { id: fresh_rel(), from: copy, to: moved[&e], rel: RelKind::Figures, data: BTreeMap::new() } });
         for (j, &o) in doc.children(u).iter().filter(|&&c| !c.is_expanded() && doc.live(c).is_some_and(|n| n.ty.name() == "override")).enumerate() {
@@ -288,7 +332,7 @@ pub fn make(doc: Tree<'_>, resolved: &dyn Fn(Leaf) -> Option<Value>, selection: 
     placed.notation = Slot::Const(Value::Str(notation));
     let mut replace = vec![
         Op::Create { id: entity, ty: ty("entity"), parent: model, order: model.map_or_else(OrderKey::first, after_last), facets: vec![instance.wrap(), args.wrap(), named(name)] },
-        Op::Create { id: picture, ty: ty("use"), parent: doc.live(first).and_then(|n| n.parent), order: doc.live(first).map(|n| n.order.clone()).unwrap_or_else(OrderKey::first), facets: vec![placed.wrap(), Transform2d::default().wrap(), named(name)] },
+        Op::Create { id: picture, ty: ty("use"), parent: doc.live(first).and_then(|n| n.parent), order: doc.live(first).map(|n| n.order.clone()).unwrap_or_else(OrderKey::first), facets: vec![placed.wrap(), translation(dims, at), named(name)] },
         Op::Link { rel: Relation { id: fresh_rel(), from: picture, to: entity, rel: RelKind::Figures, data: BTreeMap::new() } },
     ];
     // Crossing connections now end on the instance's ports.
@@ -377,7 +421,7 @@ fn remap_op(op: Op, map: &BTreeMap<NodeId, NodeId>) -> Op {
 /// it takes their place, at `top_left` (the selection's top-left in their
 /// parent's space; the moved nodes shift by it so nothing moves on screen).
 /// `entity` in the result is the main itself: a main figures no entity.
-pub fn make_main(doc: Tree<'_>, selection: &[NodeId], top_left: [f64; 2], name: &str) -> Result<Made, String> {
+pub fn make_main(doc: Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, selection: &[NodeId], top_left: [f64; 2], name: &str) -> Result<Made, String> {
     let mut roots: Vec<NodeId> = Vec::new();
     for &n in selection {
         let node = doc.live(n).ok_or_else(|| format!("{n} is not a live node"))?;
@@ -423,7 +467,10 @@ pub fn make_main(doc: Tree<'_>, selection: &[NodeId], top_left: [f64; 2], name: 
     };
     let last_def = doc.children(library).iter().filter_map(|&c| doc.live(c)).map(|n| n.order.clone()).max();
     ops.push(Op::Create { id: def, ty: ty("definition"), parent: Some(library), order: last_def.map_or_else(OrderKey::first, |k| OrderKey::after(&k)), facets: vec![named(name)] });
+    let dims = composition::space(doc, Some(comp));
+    let at = if dims == composition::Dims::Three { centre(doc, read, &roots) } else { [top_left[0], top_left[1], 0.] };
     let mut t = Template::default();
+    t.dims = Slot::Const(Value::Enum(dims.name().into()));
     t.notation = Slot::Const(Value::Str(notation.clone()));
     ops.push(Op::Create { id: template, ty: ty("template"), parent: Some(def), order: OrderKey::first(), facets: vec![t.wrap()] });
     let first_order = doc.live(roots[0]).expect("live").order.clone();
@@ -431,22 +478,25 @@ pub fn make_main(doc: Tree<'_>, selection: &[NodeId], top_left: [f64; 2], name: 
     for &r in &roots {
         ops.push(Op::Reparent { id: r, parent: Some(template), order: key.clone() });
         key = OrderKey::after(&key);
-        // Keep it where it was on screen: the main sits at the top-left.
-        for (field, d) in [("x", top_left[0]), ("y", top_left[1])] {
-            let path = LeafPath::new(FacetKind::Transform2d, field).expect("declared");
-            if let Some(v) = doc.leaf(r, path).and_then(|s| s.constant()).and_then(|v| v.as_f64()) {
-                ops.push(Op::Set { id: r, path, slot: Slot::Const(Value::Number(v - d)) });
+        let mut local = doc.facet(r, dims.transform()).cloned();
+        if let Some(f) = &mut local {
+            offset(f, at);
+            for field in ["x", "y", "z"] {
+                let Some(slot) = f.get(field) else { continue };
+                let path = LeafPath::new(dims.transform(), field).expect("axis");
+                if doc.leaf(r, path) != Some(slot) {
+                    ops.push(Op::Set { id: r, path, slot: slot.clone() });
+                }
             }
+        } else if dims == composition::Dims::Three && at != [0.; 3] && doc.live(r).unwrap().ty.spec().allows(dims.transform()) {
+            ops.push(Op::AddFacet { id: r, facet: translation(dims, at.map(|x| -x)) });
         }
     }
     let mut u = Use::default();
     u.notation = Slot::Const(Value::Str(notation));
-    let mut at = Transform2d::default();
-    at.x = Slot::Const(Value::Number(top_left[0]));
-    at.y = Slot::Const(Value::Number(top_left[1]));
     let mut inst = Instance::default();
     inst.def = Slot::Const(Value::Ref(def));
     inst.mode = Slot::Const(Value::Enum("main".into()));
-    ops.push(Op::Create { id: main, ty: ty("use"), parent: Some(parent), order: first_order, facets: vec![u.wrap(), at.wrap(), inst.wrap(), named(name)] });
+    ops.push(Op::Create { id: main, ty: ty("use"), parent: Some(parent), order: first_order, facets: vec![u.wrap(), translation(dims, at), inst.wrap(), named(name)] });
     Ok(Made { definition: def, entity: main, picture: main, ops })
 }

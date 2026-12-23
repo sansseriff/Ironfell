@@ -45,7 +45,7 @@ fn sheet(positions: Vec<f64>, indices: Vec<f64>) -> Value {
 
 #[test]
 fn rays_meet_the_nearest_triangle_from_either_side() {
-    let (mut doc, id) = scene(r#"<mesh id="$m" asset="indexed" pos="10,0,0"/>"#);
+    let (mut doc, id) = scene(r#"<mesh id="$m" asset="indexed" x="10" y="0" z="0"/>"#);
     let at = |z: f64| [1., 0., z, 3., 0., z, 1., 2., z];
     let geometry = sheet([at(0.), at(1.), at(-1.)].concat(), (0..9).map(f64::from).collect());
     apply(&mut doc, vec![Op::Set { id: id("$m"), path: "mesh.geometry".parse().unwrap(), slot: Slot::Const(geometry) }]);
@@ -63,8 +63,8 @@ fn rays_meet_the_nearest_triangle_from_either_side() {
 #[test]
 fn a_camera_projects_picks_and_says_what_hides_what() {
     let (doc, id) = scene(
-        r#"<camera id="$cam" pos="0,0,6"/><mesh id="$back" asset="cube"/><mesh id="$front" asset="cube" pos="0.5,0,2"/>
-           <mesh id="$away" asset="cube" pos="100,0,0"/><mesh id="$behind" asset="cube" pos="0,0,20"/><mesh id="$photo" asset="image"/>"#,
+        r#"<camera id="$cam" x="0" y="0" z="6"/><mesh id="$back" asset="cube"/><mesh id="$front" asset="cube" x="0.5" y="0" z="2"/>
+           <mesh id="$away" asset="cube" x="100" y="0" z="0"/><mesh id="$behind" asset="cube" x="0" y="0" z="20"/><mesh id="$photo" asset="image"/>"#,
     );
     let look = |more: Json| {
         let mut q = json!({"camera": id("$cam"), "viewport": [600, 400]});
@@ -110,7 +110,7 @@ fn an_image_plane_is_as_large_as_its_crop() {
 
 #[test]
 fn geometry_that_is_not_one_is_left_out_and_says_why() {
-    let (mut doc, id) = scene(r#"<camera id="$cam" pos="0,0,6"/><mesh id="$m" asset="indexed"/><mesh id="$ok" asset="cube"/>"#);
+    let (mut doc, id) = scene(r#"<camera id="$cam" x="0" y="0" z="6"/><mesh id="$m" asset="indexed"/><mesh id="$ok" asset="cube"/>"#);
     apply(&mut doc, vec![Op::Set { id: id("$m"), path: "mesh.geometry".parse().unwrap(), slot: Slot::Const(sheet(vec![0.; 9], vec![0., 1., 3.])) }]);
     assert_eq!(ask(&doc, id("$c"), json!({})).unwrap().as_array().unwrap().len(), 1);
     let why = ask(&doc, id("$c"), json!({"camera": id("$cam"), "viewport": [400, 300], "visibility": id("$m")})).unwrap_err();
@@ -161,7 +161,7 @@ fn the_tree_finds_what_trying_every_triangle_does() {
 
 #[test]
 fn a_section_discards_only_the_removed_hits_and_picks_the_cap_as_its_owner() {
-    let (mut doc, id) = scene(r#"<mesh id="$m" asset="indexed" pos="10,0,0" scale="1,1,2"/>"#);
+    let (mut doc, id) = scene(r#"<mesh id="$m" asset="indexed" x="10" y="0" z="0" sx="1" sy="1" sz="2"/>"#);
     let at = |z: f64| [1., 0., z, 3., 0., z, 1., 2., z];
     let surface = sheet([at(1.), at(-1.)].concat(), (0..6).map(f64::from).collect());
     let ray = json!({"ray":{"origin":[11.5,0.5,5],"direction":[0,0,-1]}});
@@ -199,7 +199,7 @@ fn out_of_order_sections_hold_the_last_matched_revision() {
 
 #[test]
 fn shared_columns_keep_distinct_picks_and_one_geometry() {
-    let (mut doc,id) = scene(r#"<mesh id="$a" asset="indexed"/><mesh id="$b" asset="indexed" pos="3,0,0"/>"#);
+    let (mut doc,id) = scene(r#"<mesh id="$a" asset="indexed"/><mesh id="$b" asset="indexed" x="3" y="0" z="0"/>"#);
     let triangle = sheet(vec![0.,0.,0., 1.,0.,0., 0.,1.,0.],vec![0.,1.,2.]);
     apply(&mut doc, ["$a","$b"].map(|name| Op::Set {
         id: id(name), path: "mesh.geometry".parse().unwrap(), slot: Slot::Const(triangle.clone())

@@ -99,20 +99,20 @@ try {
   await edit(`<set id="${halves}" mesh.crop_left="0.5"/>`);
   c = await colors();
   assert(!c[200] && c["002"].n > 5000, JSON.stringify(c));
-  await edit(`<set id="${halves}" mesh.crop_left="0" transform3d.pos="0,0,-1"/>`);
-  await edit(`<mesh in="${room}" name="twin" asset="image" image="${(await view()).match(/ image="([0-9a-f]{64})"/)[1]}" image_width="200" image_height="100" pos="0,1.2,-1"/>`);
+  await edit(`<set id="${halves}" mesh.crop_left="0" x="0" y="0" z="-1"/>`);
+  await edit(`<mesh in="${room}" name="twin" asset="image" image="${(await view()).match(/ image="([0-9a-f]{64})"/)[1]}" image_width="200" image_height="100" x="0" y="1.2" z="-1"/>`);
   c = await colors();
   assert(c[200].n > 3000 && c["002"].n > 3000, JSON.stringify(c));
   assert.equal((await bytes()) - start, 200 * 100 * 4, "a crop, move or second plane uploaded pixels again");
   console.log("ok crop, move and a second plane share the pixels");
-  await edit(`<delete id="${(await view()).match(/<mesh id="([^"]+)" name="twin"/)[1]}"/><set id="${halves}" transform3d.pos="0,0,0"/>`);
+  await edit(`<delete id="${(await view()).match(/<mesh id="([^"]+)" name="twin"/)[1]}"/><set id="${halves}" x="0" y="0" z="0"/>`);
   assert.deepEqual(await colors(), whole);
 
   // Two see-through planes. The nearer covers the farther either way round.
   const near = await load("near", await png(`g.fillStyle="rgba(0,255,0,.9)";g.fillRect(50,0,100,100)`));
   const far = await load("far", await png(`g.fillStyle="rgba(255,255,0,.9)";g.fillRect(50,0,100,100)`));
   await page.keyboard.press("Escape");
-  await edit(`<set id="${near}" transform3d.pos="0,0,0.6"/><set id="${far}" transform3d.pos="0,0,0.3"/>`);
+  await edit(`<set id="${near}" x="0" y="0" z="0.6"/><set id="${far}" x="0" y="0" z="0.3"/>`);
   const shot = () => settled(page).then(() => page.screenshot({ clip: box }));
   const first = await shot();
   await edit(`<reparent id="${near}" in="${room}" first="true"/>`);

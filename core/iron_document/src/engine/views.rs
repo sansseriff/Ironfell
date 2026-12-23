@@ -2028,8 +2028,8 @@ mod tests {
                 Op::Create { id: emb_2d, ty: ty("embed"), parent: Some(layout_grp), order: k0.clone(), facets: vec![Transform2d::default().wrap(), Size::default().wrap(), e2.wrap()] },
                 Op::Create { id: emb_3d, ty: ty("embed"), parent: Some(layout_grp), order: k1.clone(), facets: vec![Transform2d::default().wrap(), e3.wrap()] },
                 Op::Create { id: tail, ty: ty("rect"), parent: Some(layout_grp), order: k2.clone(), facets: vec![Transform2d::default().wrap(), s_tail.wrap()] },
-                Op::Create { id: rep_grp, ty: ty("group"), parent: Some(comp_b_3d), order: k0.clone(), facets: vec![Transform2d::default().wrap(), rep.wrap()] },
-                Op::Create { id: emb_back, ty: ty("embed"), parent: Some(rep_grp), order: k0.clone(), facets: vec![Transform2d::default().wrap(), eb.wrap()] },
+                Op::Create { id: rep_grp, ty: ty("group"), parent: Some(comp_b_3d), order: k0.clone(), facets: vec![rep.wrap()] },
+                Op::Create { id: emb_back, ty: ty("embed"), parent: Some(rep_grp), order: k0.clone(), facets: vec![crate::facet::Transform3d::default().wrap(), eb.wrap()] },
                 Op::Create {
                     id: ov,
                     ty: ty("override"),

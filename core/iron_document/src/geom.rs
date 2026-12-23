@@ -191,11 +191,15 @@ pub fn local_affine3(doc: Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, id: No
     if !doc.has(id, FacetKind::Transform3d) {
         return Affine3::IDENTITY;
     }
-    let vec = |field: &str, default: [f64; 3]| {
+    let axis = |field, default| {
         let path = LeafPath::new(FacetKind::Transform3d, field).expect("declared field");
-        read(Leaf { node: id, path }).and_then(|v| v.as_vec3()).unwrap_or(default)
+        read(Leaf { node: id, path }).and_then(|v| v.as_f64()).unwrap_or(default)
     };
-    Affine3::from_trs(vec("pos", [0.0; 3]), vec("rot", [0.0; 3]), vec("scale", [1.0; 3]))
+    Affine3::from_trs(
+        ["x", "y", "z"].map(|a| axis(a, 0.)),
+        ["rx", "ry", "rz"].map(|a| axis(a, 0.)),
+        ["sx", "sy", "sz"].map(|a| axis(a, 1.)),
+    )
 }
 
 /// The node's local space to its composition's 3D space: every live

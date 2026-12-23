@@ -3,7 +3,7 @@
 //! which is along the node's own.
 use crate::stage::{Ray, Stage, pose};
 use glam::{DAffine3, DQuat, DVec3, EulerRot};
-use iron_document::{NodeId, Store, Value, composition, handle::Handle};
+use iron_document::{Leaf, NodeId, Store, Value, composition, handle::Handle};
 use kurbo::{BezPath, ParamCurveNearest, Point, Shape};
 use std::f64::consts::{PI, TAU};
 
@@ -48,7 +48,7 @@ struct Start {
     /// Its parent's place in the world.
     parent: DAffine3,
     pos: DVec3,
-    turn: DQuat,
+    angles: DVec3,
     scale: DVec3,
 }
 
@@ -57,6 +57,7 @@ pub struct Drag {
     pub part: Option<Part>,
     pub stage: Stage,
     starts: Vec<Start>,
+    written: std::collections::BTreeSet<Leaf>,
     pivot: DVec3,
     axis: DVec3,
     from: Grab,
@@ -80,11 +81,12 @@ pub struct Shape2 {
     pub color: [f32; 4],
 }
 
-fn vec3(doc: &Store, id: NodeId, key: &str, default: DVec3) -> DVec3 {
-    match doc.resolved(id, key.parse().unwrap()) {
-        Some(Value::Vec3(v)) => DVec3::from_array(v),
-        _ => default,
-    }
+const POS: [&str; 3] = ["transform3d.x", "transform3d.y", "transform3d.z"];
+const ROT: [&str; 3] = ["transform3d.rx", "transform3d.ry", "transform3d.rz"];
+const SCALE: [&str; 3] = ["transform3d.sx", "transform3d.sy", "transform3d.sz"];
+
+fn vec3(doc: &Store, id: NodeId, keys: [&str; 3], default: f64) -> DVec3 {
+    DVec3::from_array(keys.map(|k| doc.resolved(id, k.parse().unwrap()).and_then(|v| v.as_f64()).unwrap_or(default)))
 }
 fn free(doc: &Store, id: NodeId, key: &str) -> bool {
     !matches!(doc.handle(id, key.parse().unwrap()), Handle::Locked(_))
@@ -101,14 +103,17 @@ impl Start {
     fn read(doc: &Store, id: NodeId) -> Self {
         let tree = doc.tree();
         let above = tree.parent_of(id).filter(|&p| composition::dims(tree, p).is_none());
-        let turn = vec3(doc, id, "transform3d.rot", DVec3::ZERO);
+        let turn = vec3(doc, id, ROT, 0.);
         Self {
             id,
             parent: above.map_or(DAffine3::IDENTITY, |p| pose(doc, p)),
-            pos: vec3(doc, id, "transform3d.pos", DVec3::ZERO),
-            turn: DQuat::from_euler(EulerRot::XYZ, turn.x, turn.y, turn.z),
-            scale: vec3(doc, id, "transform3d.scale", DVec3::ONE),
+            pos: vec3(doc, id, POS, 0.),
+            angles: turn,
+            scale: vec3(doc, id, SCALE, 1.),
         }
+    }
+    fn turn(&self) -> DQuat {
+        DQuat::from_euler(EulerRot::XYZ, self.angles.x, self.angles.y, self.angles.z)
     }
     fn at(&self) -> DVec3 {
         self.parent.transform_point3(self.pos)
@@ -121,6 +126,10 @@ impl Start {
 /// Whether a node can stand in a 3D page.
 pub fn stands(doc: &Store, id: NodeId) -> bool {
     doc.tree().has(id, iron_document::FacetKind::Transform3d)
+}
+
+pub fn movable(doc: &Store, id: NodeId) -> bool {
+    stands(doc, id) && POS.into_iter().any(|key| free(doc, id, key))
 }
 
 pub struct Gizmo<'a> {
@@ -136,25 +145,27 @@ pub struct Gizmo<'a> {
 
 impl<'a> Gizmo<'a> {
     pub fn on(doc: &Store, stage: &'a Stage, ids: &[NodeId], dpr: f64) -> Option<Self> {
+        if ids.is_empty() { return None; }
         let starts: Vec<_> = ids.iter().map(|&id| Start::read(doc, id)).collect();
-        let pivot = starts.iter().map(Start::at).sum::<DVec3>() / starts.len().max(1) as f64;
+        let pivot = starts.iter().map(Start::at).sum::<DVec3>() / starts.len() as f64;
         let unit = stage.pixel(pivot)? * dpr;
         let sight = stage.toward(pivot);
-        let own = (starts.len() == 1).then(|| starts[0].held() * starts[0].turn);
-        let all = |key: &str| !ids.is_empty() && ids.iter().all(|&id| free(doc, id, key));
+        let own = (starts.len() == 1).then(|| starts[0].held() * starts[0].turn());
+        let all = |key: &str| ids.iter().all(|&id| free(doc, id, key));
         let mut parts = vec![];
-        let (moves, turns) = (all("transform3d.pos"), all("transform3d.rot"));
-        // Nearest first: small targets before the lines they sit on.
-        if let Some(q) = own.filter(|_| all("transform3d.scale")) {
-            parts.extend((0..3).filter(|&i| (q * axis(i)).dot(sight).abs() < 0.97).map(Part::Scale));
+        let turns = ROT.into_iter().all(all);
+        // A world arrow can move several local axes under a rotated parent.
+        let moves = [0, 1, 2].map(|i| starts.iter().all(|s| {
+            let delta = s.parent.inverse().transform_vector3(axis(i));
+            (0..3).all(|j| delta[j].abs() < 1e-12 || free(doc, s.id, POS[j]))
+        }));
+        if let Some(q) = own {
+            parts.extend((0..3).filter(|&i| all(SCALE[i]) && (q * axis(i)).dot(sight).abs() < 0.97).map(Part::Scale));
         }
-        if moves {
-            parts.extend((0..3).filter(|&i| axis(i).dot(sight).abs() > 0.2).map(Part::Slide));
-            // An axis seen end on has nowhere to go.
-            parts.extend((0..3).filter(|&i| axis(i).dot(sight).abs() < 0.97).map(Part::Move));
-        }
+        parts.extend((0..3).filter(|&i| moves[(i+1)%3] && moves[(i+2)%3] && axis(i).dot(sight).abs() > 0.2).map(Part::Slide));
+        parts.extend((0..3).filter(|&i| moves[i] && axis(i).dot(sight).abs() < 0.97).map(Part::Move));
         // Several nodes turn about the middle, which moves them too.
-        if turns && (moves || ids.len() == 1) {
+        if turns && (moves.into_iter().all(|m| m) || ids.len() == 1) {
             parts.extend((0..3).map(Part::Turn));
             parts.push(Part::Roll);
         }
@@ -321,7 +332,7 @@ impl Drag {
 
     fn new(doc: &Store, stage: &Stage, ids: &[NodeId], pivot: DVec3, axis: DVec3, from: Grab) -> Self {
         let starts = ids.iter().map(|&id| Start::read(doc, id)).collect();
-        Self { part: None, stage: stage.clone(), starts, pivot, axis, from, turned: 0., last: 0., moved: false }
+        Self { written: Default::default(), part: None, stage: stage.clone(), starts, pivot, axis, from, turned: 0., last: 0., moved: false }
     }
 
     /// Where round the ring the pointer is.
@@ -376,29 +387,53 @@ impl Drag {
         }
         self.moved = true;
         let many = self.starts.len() > 1;
+        // Decide which source to drive before any preview can move a
+        // coupled axis. A previously driven axis can also return to zero.
+        let mut targets = std::collections::BTreeMap::new();
         for s in &self.starts {
-            let mut put = |key: &str, v: DVec3| {
-                if let Err(why) = doc.preview_target(s.id, key.parse().unwrap(), Value::Vec3(v.to_array())) {
-                    log::debug!("{}.{key}: {why}", s.id);
+            let mut put = |keys: [&str; 3], start: DVec3, v: DVec3| {
+                for (i, key) in keys.into_iter().enumerate() {
+                    let leaf = Leaf { node: s.id, path: key.parse().unwrap() };
+                    let delta = (v[i] - start[i]).abs();
+                    if delta < 1e-12 && !self.written.contains(&leaf) { continue; }
+                    let value = if delta < 1e-12 { start[i] } else { v[i] };
+                    let source = match doc.handle(s.id, leaf.path) {
+                        Handle::Linear { source, .. } | Handle::Alias { source } => source,
+                        Handle::Locked(_) => continue,
+                        _ => leaf,
+                    };
+                    let best = targets.entry(source).or_insert((delta, leaf, value));
+                    if delta > best.0 { *best = (delta, leaf, value); }
                 }
             };
             if let Some((i, by)) = grow {
                 let mut scale = s.scale;
                 scale[i] *= by;
-                put("transform3d.scale", scale);
+                put(SCALE, s.scale, scale);
                 continue;
             }
             let turning = matches!(self.part, Some(Part::Turn(_) | Part::Roll));
             if turning {
                 let held = s.held();
-                let (x, y, z) = (held.inverse() * spin * held * s.turn).normalize().to_euler(EulerRot::XYZ);
-                put("transform3d.rot", DVec3::new(x, y, z));
+                let (x, y, z) = (held.inverse() * spin * held * s.turn()).normalize().to_euler(EulerRot::XYZ);
+                // Euler angles have two equivalent branches and may
+                // contain whole turns. Stay nearest the authored angles.
+                let near = |v: DVec3| s.angles + (v - s.angles + DVec3::splat(PI)).rem_euclid(DVec3::splat(TAU)) - DVec3::splat(PI);
+                let a = near(DVec3::new(x, y, z));
+                let b = near(DVec3::new(x + PI, PI - y, z + PI));
+                put(ROT, s.angles, if a.distance_squared(s.angles) <= b.distance_squared(s.angles) { a } else { b });
             }
             if !turning || many {
                 let to = self.pivot + spin * (s.at() - self.pivot) + shift_by;
                 // What did not move keeps its number exactly.
                 let by = s.parent.inverse().transform_vector3(to - s.at());
-                put("transform3d.pos", s.pos + by);
+                put(POS, s.pos, s.pos + by);
+            }
+        }
+        for (_, leaf, value) in targets.into_values() {
+            match doc.preview_target(leaf.node, leaf.path, Value::Number(value)) {
+                Ok(()) => { self.written.insert(leaf); }
+                Err(why) => log::debug!("{leaf}: {why}"),
             }
         }
     }

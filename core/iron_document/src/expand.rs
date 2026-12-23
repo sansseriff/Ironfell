@@ -82,7 +82,7 @@ pub fn reference_template(doc: Tree<'_>, u: NodeId) -> Option<NodeId> {
     }
     doc.live(def).filter(|n| n.ty.name() == "definition")?;
     let notation = doc.get::<Use>(u).and_then(|x| x.notation.constant()).and_then(|v| v.as_str()).unwrap_or("free");
-    definition::template_of(doc, def, notation)
+    definition::template_of(doc, def, notation, crate::composition::space(doc, Some(u)))
 }
 
 /// The definition a `use` is the main of (component-authoring.md §1): its
@@ -115,7 +115,7 @@ pub fn main_definition(doc: Tree<'_>, u: NodeId) -> Option<NodeId> {
 pub fn main_template(doc: Tree<'_>, u: NodeId) -> Option<NodeId> {
     let def = main_definition(doc, u)?;
     let notation = doc.get::<Use>(u)?.notation.constant()?.as_str()?.to_owned();
-    definition::template_of(doc, def, &notation)
+    definition::template_of(doc, def, &notation, crate::composition::space(doc, Some(u)))
 }
 
 /// The entity a `use` figures.

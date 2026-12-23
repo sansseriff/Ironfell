@@ -424,7 +424,7 @@ eval (async () => [await bodies(), (await lasers())[0]])()
 # (372,330), above the view ring; 125 px up lifts the torus past y 2.
 tab Assembly
 sleep 600
-eval window.torusPos = async () => { const v = await __iron.view({fidelity:'full'}); return v.match(/<mesh id="#Q"[^>]*pos="([^"]+)"/)[1].split(',').map(Number); }
+eval window.torusPos = async () => { const v = await __iron.view({fidelity:'full'}); const tag = v.match(/<mesh id="#Q"[^>]*>/)[0]; return ["x","y","z"].map(k => Number(tag.match(new RegExp(` ${k}="([^"]+)"`))[1])); }
 pmove assembly 490 359
 down
 sleep 200

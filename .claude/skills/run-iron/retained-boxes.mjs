@@ -28,7 +28,7 @@ try {
     <group in="${main}" id="$soft" name="soft" x="420" y="100" blur.radius="6"><rect name="in" w="60" h="60" color="#a02020"/></group>
     <group in="${main}" id="$cut" name="cut" x="60" y="260" group_clip.w="90" group_clip.h="60"><rect id="$inner" name="inner" w="80" h="80" rot="0.4" color="#208040"/></group>
     <text in="${main}" id="$words" x="230" y="280" content="Changed boxes" size="28"/>`);
-  const { $room, $ball } = await edit(`<composition id="$room" name="room" dims="3d"><mesh id="$ball" asset="cube" look="unlit" color="#000000" rot="0.2,0.3,0.1"/></composition>`);
+  const { $room, $ball } = await edit(`<composition id="$room" name="room" dims="3d"><mesh id="$ball" asset="cube" look="unlit" color="#000000" rx="0.2" ry="0.3" rz="0.1"/></composition>`);
   const box = await page.evaluate(() => {
     const b = document.querySelector('[data-panel-id="viewer"]').getBoundingClientRect();
     return { x: b.x, y: b.y, w: b.width, h: b.height };
@@ -101,7 +101,7 @@ try {
   });
   await edit(`<embed in="${main}" name="window" x="600" y="80" w="160" h="140" source="${$room}"/>`);
   last = await redrawn();
-  await check("a 3D view turns", `<set id="${$ball}" rot="0.5,0.9,0.1"/>`);
+  await check("a 3D view turns", `<set id="${$ball}" rx="0.5" ry="0.9" rz="0.1"/>`);
   await check("a shape beside a 3D view", set("mover", 'x="300"'));
 
   // One small thing goes round for ever, and the rest is drawn finely.

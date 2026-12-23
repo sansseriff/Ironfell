@@ -19,6 +19,7 @@ mod clients;
 mod clock;
 mod code_model;
 mod compose;
+mod component3d;
 mod compositions;
 mod constraints;
 mod contexts;

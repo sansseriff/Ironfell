@@ -202,7 +202,10 @@ type Justify = 'flex-start' | 'start' | 'center' | 'flex-end' | 'end' | 'space-b
 interface LayoutItem { flexGrow?: number; alignSelf?: Align | 'auto'; position?: 'absolute'; gridColumn?: number | string; gridRow?: number | string; slot?: string }
 interface BoxOpts extends LayoutItem { x?: number; y?: number; width?: number; height?: number; name?: string }
 interface StackOpts extends BoxOpts { gap?: number; padding?: Padding; alignItems?: Align; justifyContent?: Justify; minWidth?: number; maxWidth?: number; minHeight?: number; maxHeight?: number }
+// 3D positions and scales use XYZ triples. Rotations use intrinsic XYZ radians.
+type PlacementOpts = Omit<BoxOpts, 'position'> & ({ position?: 'absolute' } | { position?: Vec3; rotation?: Vec3; scale?: Vec3 });
 interface ComponentSpec {
+  dims?: '2d' | '3d';
   width?: number; height?: number;
   inputs?: Record<string, { type?: string; default: unknown } | number | string | boolean>;
   outputs?: Record<string, string>;
@@ -211,7 +214,10 @@ interface ComponentSpec {
   build?: (c: { root: Ref; in(name: string): Out; size: { width: Out; height: Out }; stack: any; grid: any; slot(parentOrName?: Ref | string, name?: string): Ref;
     // Builds one reactive template. The callback runs once. key is an optional Iron formula such as "t => t.id".
     repeat(parent: Ref, each: Out, build: (row: Ref, item: Out, index: Out) => void, options?: {name?: string; key?: string}): Ref;
-    node(parent: Ref, type: string, props?: Record<string, unknown>): Ref; place(def: string | Ref, parent: Ref, o?: BoxOpts & { inputs?: Record<string, unknown> }): Ref;
+    // In 3D, e.g. c.mesh(c.root, { asset: 'cube', position: [c.in('distance'), 0, 0], fill: '#128fd8' })
+    mesh(parent: Ref, props: Record<string, unknown>): Ref; line3(parent: Ref, props: Record<string, unknown>): Ref;
+    group(parent: Ref, props?: Record<string, unknown>): Ref;
+    node(parent: Ref, type: string, props?: Record<string, unknown>): Ref; place(def: string | Ref, parent: Ref, o?: PlacementOpts & { inputs?: Record<string, unknown> }): Ref;
     kernel(o: { name?: string; inputs?: Record<string, NodeRef | Out>; source: string; draw?: boolean }): Ref; output(name: string, value: Out): void }) => void;
 }
 
@@ -246,7 +252,7 @@ interface Tx {
    *  std:plot accepts open Recharts-style children placed inside it: std:plot_area (fill-between band), std:plot_line, std:plot_axis, std:plot_legend, std:plot_grid.
    *  std:clock is headless by default (pass show: true for a Play/Pause button, or wire a std:button to its playing input).
    *  overrides: per-instance overrides of a child part's port, e.g. { s2: { R: 2200 } }. Returns a Ref whose .out(port) reads its outputs. */
-  place(def: string | Ref, parent: NodeRef, o?: BoxOpts & { inputs?: Record<string, unknown>; overrides?: Record<string, Record<string, unknown>> }): Ref;
+  place(def: string | Ref, parent: NodeRef, o?: PlacementOpts & { inputs?: Record<string, unknown>; overrides?: Record<string, Record<string, unknown>> }): Ref;
   /** Override a child part's input port (or template leaf) on one placed instance without touching the definition or other instances. */
   override(of: NodeRef, part: string, props: Record<string, unknown>): void;
   /** Lay parts out with flexbox (row or column) or CSS grid: children are placed in order, gap apart,
@@ -266,7 +272,7 @@ interface Tx {
    *  plain background, lit; view picks the camera the person orbits from (default 'iso'). */
   // A 3D view on a page: set(it, { 'affords.style': 'select: open' }) lets a plain drag orbit it or pull its solids' drags;
   // without it a drag moves the frame, and a double-click goes in.
-  embed(parent: NodeRef, source: NodeRef, o?: BoxOpts & { view?: 'iso' | 'front' | 'side' | 'top'; camera?: NodeRef }): Ref;
+  embed(parent: NodeRef, source: NodeRef, o?: PlacementOpts & { view?: 'iso' | 'front' | 'side' | 'top'; camera?: NodeRef }): Ref;
   camera(parent: NodeRef, options: { name: string; position: Vec3; rotation?: Vec3; fov?: number; aspect?: number }): Ref; // 3D, looks down -Z, Euler XYZ and vertical fov in radians; pass to embed instead of view
   // Primitives (rect, ellipse, path, text, group…) using CSS/SVG props: x, y, width, height, fill, stroke,
   // strokeWidth, strokeDasharray, opacity, borderRadius, content, fontSize, fontWeight, fontFamily, textAlign,

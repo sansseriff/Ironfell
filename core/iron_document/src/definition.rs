@@ -29,6 +29,7 @@
 //! default's kind (and, for a quantity, its dimension).
 
 use crate::Tree;
+use crate::composition::{Dims, space};
 use crate::facet::{Args, Facet, FacetKind, Template, Instance, LeafPath, LeafStruct, Name, Port, Use};
 use crate::expr::{Expr, Leaf};
 use crate::document::{RelKind, Relation};
@@ -155,10 +156,22 @@ fn check_kind(spec: &InputInfo, v: &Value) -> Result<(), String> {
     Ok(())
 }
 
-/// The `template` child of `def` for `notation`.
-pub fn template_of(doc: Tree<'_>, def: NodeId, notation: &str) -> Option<NodeId> {
+/// Match both the notation and the placement space.
+pub fn template_of(doc: Tree<'_>, def: NodeId, notation: &str, dims: Dims) -> Option<NodeId> {
     doc.children(def).iter().copied().find(|&c| {
         doc.get::<Template>(c).and_then(|d| d.notation.constant()).and_then(|v| v.as_str()) == Some(notation)
+            && crate::composition::dims(doc, c) == Some(dims)
+    })
+}
+
+fn picture(doc: Tree<'_>, def: NodeId, notation: &str, parent: Option<NodeId>) -> Result<NodeId, String> {
+    let dims = space(doc, parent);
+    template_of(doc, def, notation, dims).ok_or_else(|| {
+        let have: Vec<_> = doc.children(def).iter().filter_map(|&c| {
+            let n = doc.get::<Template>(c)?.notation.constant()?.as_str()?;
+            Some(format!("{n} ({})", crate::composition::dims(doc, c)?.name()))
+        }).collect();
+        format!("{def} has no template for notation {notation:?} in {} (it has {})", dims.name(), if have.is_empty() { "none".into() } else { have.join(", ") })
     })
 }
 
@@ -180,7 +193,7 @@ pub struct Placement {
 /// `doc`, so these ops must be applied before anything else allocates.
 pub fn instantiate(doc: Tree<'_>, def: NodeId, notation: &str, name: &str, place: &Placement) -> Result<(NodeId, Vec<Op>), String> {
     let specs = inputs_of(doc, def)?;
-    template_of(doc, def, notation).ok_or_else(|| format!("{def} has no template for notation {notation:?}"))?;
+    picture(doc, def, notation, place.figure_parent)?;
     let ids = doc.next_ids(2);
     let (entity, u) = (ids[0], ids[1]);
     let mut instance = Instance::default();
@@ -214,18 +227,18 @@ pub fn place_figures(doc: Tree<'_>, entity: NodeId, notation: &str, parent: Opti
         .and_then(|i| i.def.constant())
         .and_then(|v| v.as_ref())
         .ok_or_else(|| format!("{entity} is not an entity with a definition"))?;
-    template_of(doc, def, notation).ok_or_else(|| format!("{def} has no template for notation {notation:?}"))?;
+    picture(doc, def, notation, parent)?;
     let name = name_of(doc, entity).unwrap_or_default();
     Ok(use_ops(doc, def, doc.next_id(), doc.next_relation_id(), entity, notation, &name, parent, after))
 }
 
 /// A `use` node figuring `entity` in `notation`, at the origin.
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 fn use_ops(doc: Tree<'_>, def: NodeId, u: NodeId, rel: crate::id::RelationId, entity: NodeId, notation: &str, name: &str, parent: Option<NodeId>, after: Option<OrderKey>) -> Vec<Op> {
     // A sized template's picture starts at the template's box, as
     // constants: each picture then holds its own (plans/specs/plot.md §3).
-    let size = template_of(doc, def, notation)
+    let dims = space(doc, parent);
+    let size = template_of(doc, def, notation, dims)
         .and_then(|t| doc.get::<crate::facet::Size>(t))
         .map(|s| {
             let mut own = crate::facet::Size::default();
@@ -246,7 +259,7 @@ fn use_ops(doc: Tree<'_>, def: NodeId, u: NodeId, rel: crate::id::RelationId, en
                 Some(k) => OrderKey::after(k),
                 None => OrderKey::first(),
             },
-            facets: [placed.wrap(), crate::facet::Transform2d::default().wrap(), use_name.wrap()].into_iter().chain(size.map(|s| s.wrap())).collect(),
+            facets: [placed.wrap(), dims.transform().default_facet(), use_name.wrap()].into_iter().chain(size.map(|s| s.wrap())).collect(),
         },
         Op::Link { rel: Relation { id: rel, from: u, to: entity, rel: RelKind::Figures, data: BTreeMap::new() } },
     ]
@@ -265,7 +278,7 @@ pub fn instantiate_static(doc: Tree<'_>, def: NodeId, notation: &str, name: &str
     let specs = inputs_of(doc, def)?;
     // Ports and behaviour equations are copied onto the entity.
     let port_specs: Vec<NodeId> = doc.children(def).iter().copied().filter(|&c| doc.live(c).is_some_and(|n| n.ty == ty("port_spec") || n.ty == ty("equation"))).collect();
-    let template = template_of(doc, def, notation).ok_or_else(|| format!("{def} has no template for notation {notation:?}"))?;
+    let template = picture(doc, def, notation, place.figure_parent)?;
     let (roots, copied) = template_nodes(doc, template);
     let ids = doc.next_ids(1 + port_specs.len() + copied.len());
     let entity = ids[0];
@@ -323,7 +336,7 @@ pub fn place_static_figures(doc: Tree<'_>, entity: NodeId, notation: &str, paren
         .and_then(|i| i.def.constant())
         .and_then(|v| v.as_ref())
         .ok_or_else(|| format!("{entity} is not an entity with a definition"))?;
-    let template = template_of(doc, def, notation).ok_or_else(|| format!("{def} has no template for notation {notation:?}"))?;
+    let template = picture(doc, def, notation, parent)?;
     let (roots, copied) = template_nodes(doc, template);
     // Each port_spec maps to the entity's port of the same name.
     let mut new_id: BTreeMap<NodeId, NodeId> = BTreeMap::new();
@@ -445,6 +458,15 @@ pub fn detach_ops(doc: Tree<'_>, entity: NodeId) -> Result<Vec<Op>, String> {
         let node = doc.live(old).expect("derived node is live");
         let parent = node.parent.map(|p| map.get(&p).copied().unwrap_or(p));
         ops.push(Op::Create { id: map[&old], ty: node.ty, parent, order: node.order.clone(), facets: doc.facets_of(old).map(&rewrite).collect() });
+    }
+    // Slot projection ends with the link. Keep authored children in
+    // the slot's frame by moving them into its new concrete group.
+    for &u in &uses {
+        for &child in doc.authored_children(u).iter() {
+            if let Some(&parent) = doc.parent_of(child).and_then(|id| map.get(&id)) {
+                ops.push(Op::Reparent { id: child, parent: Some(parent), order: doc.live(child).unwrap().order.clone() });
+            }
+        }
     }
     // Relations into the instance follow the copies.
     let into: Vec<&Relation> = derived.iter().flat_map(|&d| doc.relations_to(d)).filter(|r| !r.from.is_expanded() && !r.id.is_session()).collect();

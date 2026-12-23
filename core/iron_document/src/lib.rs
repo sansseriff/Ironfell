@@ -5908,7 +5908,7 @@ impl StoreCore {
             if !top_left[0].is_finite() {
                 top_left = [0.0, 0.0];
             }
-            make::make_main(Tree::of(&self.docs), selection, top_left, name)?
+            make::make_main(Tree::of(&self.docs), &read, selection, top_left, name)?
         } else {
             make::make(Tree::of(&self.docs), &read, selection, name)?
         };

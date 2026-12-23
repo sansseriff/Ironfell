@@ -830,7 +830,7 @@ pub fn place_ops(doc: &crate::Document, part: &Part, composition: NodeId, at_: [
     // A turned part's labels stay upright: overrides on its picture.
     let quarter = (rot / std::f64::consts::FRAC_PI_2).round().rem_euclid(4.0) as u8;
     if quarter != 0
-        && let Some(template) = crate::definition::template_of(Tree::authored_only(&scratch), def, NOTATION)
+        && let Some(template) = crate::definition::template_of(Tree::authored_only(&scratch), def, NOTATION, crate::composition::Dims::Two)
     {
         let labels: Vec<NodeId> = scratch.children(template).iter().copied().filter(|&c| scratch.live(c).is_some_and(|n| n.ty.name() == "text")).collect();
         let marks = part.symbol.iter().filter_map(|m| match m {

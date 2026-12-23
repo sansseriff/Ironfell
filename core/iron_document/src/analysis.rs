@@ -368,7 +368,7 @@ pub fn classify(doc: Tree<'_>, reactive: &Reactive, u: NodeId) -> Option<Analysi
         Some(e) => expand::linked_definition(doc, e)?,
         None => expand::main_definition(doc, u)?,
     };
-    let template = definition::template_of(doc, def, &notation)?;
+    let template = definition::template_of(doc, def, &notation, crate::composition::space(doc, Some(u)))?;
     let specs = definition::inputs_of(doc, def).unwrap_or_default();
     let signal = |node: NodeId| Leaf { node, path: LeafPath::new(FacetKind::Port, "signal").expect("declared field") };
     let mut arrives = BTreeMap::new();

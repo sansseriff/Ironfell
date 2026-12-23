@@ -151,7 +151,10 @@ type Justify = 'flex-start' | 'start' | 'center' | 'flex-end' | 'end' | 'space-b
 type LayoutItemOpts = { flexGrow?: number; alignSelf?: Align | 'auto'; position?: 'absolute'; gridColumn?: number | string; gridRow?: number | string; slot?: string };
 type BoxOpts = { x?: number; y?: number; width?: number; height?: number; name?: string } & LayoutItemOpts;
 type PortSpecDef = { type?: string; default: unknown; group?: string; show?: 'pin' | 'auto' | 'settings' };
+type Pose3 = { position?: number[]; rotation?: number[]; scale?: number[] };
+type PlacementOpts = Omit<BoxOpts, 'position'> & (Pose3 | { position?: 'absolute' });
 interface ComponentSpec {
+  dims?: '2d' | '3d';
   width?: number; height?: number;
   inputs?: Record<string, PortSpecDef | number | string | boolean>;
   outputs?: Record<string, string>;
@@ -167,8 +170,11 @@ interface ComponentBuilder {
   stack(parentOrOpts?: NodeRef | (BoxOpts & { flexDirection?: 'row' | 'column'; gap?: number; padding?: Padding; alignItems?: Align; justifyContent?: Justify }), opts?: BoxOpts & { flexDirection?: 'row' | 'column'; gap?: number; padding?: Padding; alignItems?: Align; justifyContent?: Justify }): Ref;
   grid(parentOrOpts: NodeRef | (BoxOpts & { gridTemplateColumns: number | string; gridTemplateRows?: string; gap?: number; rowGap?: number; padding?: Padding; alignItems?: Align; justifyContent?: Justify }), opts?: BoxOpts & { gridTemplateColumns: number | string; gridTemplateRows?: string; gap?: number; rowGap?: number; padding?: Padding; alignItems?: Align; justifyContent?: Justify }): Ref;
   slot(parentOrName?: NodeRef | string, name?: string): Ref;
+  group(parent: NodeRef, props?: Record<string, unknown>): Ref;
+  mesh(parent: NodeRef, props?: Record<string, unknown>): Ref;
+  line3(parent: NodeRef, props?: Record<string, unknown>): Ref;
   node(parent: NodeRef, type: string, props?: Record<string, unknown>): Ref;
-  place(def: string | Ref, parent: NodeRef, o?: BoxOpts & { inputs?: Record<string, unknown> }): Ref;
+  place(def: string | Ref, parent: NodeRef, o?: PlacementOpts & { inputs?: Record<string, unknown> }): Ref;
   kernel(o: { name?: string; inputs?: Record<string, NodeRef | Out>; source: string; draw?: boolean }): Ref;
   output(name: string, value: Out): void;
 }
@@ -247,6 +253,31 @@ function gridMode(o: Record<string, unknown>): Record<string, unknown> {
     ...(o.justifyContent !== undefined ? { 'layout.justify': normJustify(o.justifyContent) } : {}),
   };
 }
+const triples = { position: '', rotation: 'r', scale: 's' };
+function pose3(raw: Record<string, unknown>, place = false) {
+  const out: Record<string, unknown> = {};
+  for (const [key, prefix] of Object.entries(triples)) {
+    const v = raw[key];
+    if (v === undefined) continue;
+    if (!Array.isArray(v) || v.length !== 3 || !v.every(n => Number.isFinite(n) || (!place && n instanceof Out))) {
+      throw Error(key + ' needs three numbers');
+    }
+    if (place) out[key] = v;
+    else for (const [i, axis] of ['x', 'y', 'z'].entries()) out['transform3d.' + prefix + axis] = v[i];
+  }
+  return out;
+}
+
+function solids(group: string): Intent[] {
+  const f = (field: string) => bind(group + '.repeat.item.' + field);
+  const axes = Object.fromEntries(['x','y','z','rx','ry','rz','sx','sy','sz'].map(k => ['transform3d.' + k, f(k + '3')]));
+  return [{ type: 'mesh', props: { name: 'solid', asset: f('shape'), 'mesh.geometry': f('geometry'), 'mesh.look': f('look'), 'mesh.roughness': f('rough'), 'mesh.metallic': f('metal'), ...axes, 'fill.color': f('fill') } }];
+}
+
+function lines(group: string): Intent[] {
+  return [{ type: 'line3', props: { name: 'line', 'line3.points': bind(group + '.repeat.item.points'), 'fill.color': bind(group + '.repeat.item.color') } }];
+}
+
 function scene2dChildren(sgAlias: string): Intent[] {
   const item = `${sgAlias}.repeat.item`, f = (field: string) => bind(`${item}.${field}`);
   return [
@@ -259,7 +290,7 @@ function scene2dChildren(sgAlias: string): Intent[] {
   ];
 }
 /** Map CSS/SVG property names on `createNode` / `set` to Iron's internal leaves (`BL-19`). */
-export function cssProps(raw: Record<string, unknown>, opts: { isUse?: boolean; parentLayout?: 'row' | 'column' | 'grid' } = {}): Record<string, unknown> {
+export function cssProps(raw: Record<string, unknown>, opts: { three?: boolean; isUse?: boolean; parentLayout?: 'row' | 'column' | 'grid' } = {}): Record<string, unknown> {
   const o = normKeys(raw);
   checkRemoved('props', o, [['w', 'width'], ['h', 'height'], ['pad', 'padding'], ['dir', 'flexDirection']]);
   const out: Record<string, unknown> = {};
@@ -272,7 +303,11 @@ export function cssProps(raw: Record<string, unknown>, opts: { isUse?: boolean; 
   };
   for (const [k, v] of Object.entries(o)) {
     if (v === undefined) continue;
-    if (k === 'flexGrow' || k === 'alignSelf' || k === 'position' || k === 'gridColumn' || k === 'gridRow' || k === 'slot') {
+    if (opts.three && Object.hasOwn(triples, k)) {
+      Object.assign(out, pose3({ [k]: v }));
+    } else if (opts.three && k === 'rx') {
+      out.rx = v;
+    } else if (k === 'flexGrow' || k === 'alignSelf' || k === 'position' || k === 'gridColumn' || k === 'gridRow' || k === 'slot') {
       Object.assign(out, layoutItemProps({ [k]: v }, opts.parentLayout));
     } else if (opts.isUse) {
       out[BOX[k] ?? k] = v;
@@ -937,7 +972,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
      *  target), or another node's live value: `model.out('x')`, `slider.out('value')`.
      *  A second place with the same name of the same part in the same parent
      *  is refused with the first's id (`edit::existing_names`); set patches it. */
-    place(def: string | Ref, parent: NodeRef, o: BoxOpts & { inputs?: Record<string, unknown>; overrides?: Record<string, Record<string, unknown>> } = {}) {
+    place(def: string | Ref, parent: NodeRef, o: PlacementOpts & { inputs?: Record<string, unknown>; overrides?: Record<string, Record<string, unknown>> } = {}) {
       const defRef = def instanceof Ref ? def.toString() : def;
       const defLabel = def instanceof Ref ? (def.defName ?? def.alias) : def.replace(/^std:/, '');
       const opts = normKeys(o as Record<string, unknown>);
@@ -948,10 +983,10 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       const hint = inputs.label ?? inputs.dataKey ?? (inputs.high ? `${inputs.low ?? 0}-${inputs.high}` : undefined) ?? inputs.axis;
       const name = (opts.name as string | undefined) ?? (typeof hint === 'string' && hint ? hint : defLabel);
       this.begin(`place ${defLabel} ${JSON.stringify(name)}`);
-      const r = this.ref('use');
+      const r = this.ref('use', this.dimsOf(parent));
       r.out = (port?: string) => this.out(r, port);
       const props: Record<string, unknown> = {
-        name, x: opts.x ?? 0, y: opts.y ?? 0,
+        name, ...(r.dims === '3d' ? pose3(opts, true) : { x: opts.x ?? 0, y: opts.y ?? 0 }),
         ...(opts.width !== undefined ? { w: opts.width } : {}),
         ...(opts.height !== undefined ? { h: opts.height } : {}),
         ...(isLayer ? { 'layout_item.column': 1, 'layout_item.row': 1, 'layout_item.w': 'fill', 'layout_item.h': 'fill' } : {}),
@@ -960,7 +995,8 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       for (const [rawKey, v] of Object.entries(inputs)) {
         if (v === undefined) continue;
         const k = camel(rawKey);
-        props[k] = typeof v === 'number' || typeof v === 'boolean' || (typeof v === 'string' && !/^#[\w/~]+$/.test(v)) ? v : bind(formula(v));
+        const field = r.dims === '3d' && (Object.hasOwn(triples, k) || ['x','y','rot'].includes(k)) ? 'args.' + k : k;
+        props[field] = typeof v === 'number' || typeof v === 'boolean' || (typeof v === 'string' && !/^#[\w/~]+$/.test(v)) ? v : bind(formula(v));
       }
       if (defRef === 'std:plot' && 'data' in inputs && !('columns' in inputs)) this.plotCols.set(r.alias, { props, cols: [] });
       if (isLayer) {
@@ -991,7 +1027,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
     /** Override a child part's input port or template leaf on one placed component instance (`BL-20`). */
     override(of: NodeRef, part: string, props: Record<string, unknown>) {
       this.begin(`override ${of} ${JSON.stringify(part)}`);
-      this.push({ op: 'override', of: this.id(of), part, props: formulas(cssProps(props, { isUse: true })) });
+      this.push({ op: 'override', of: this.id(of), part, props: formulas(cssProps(props, { three: this.dimsOf(of) === '3d', isUse: true })) });
     }
     /** Define a reusable component in the document's library (`BL-20`): typed ports, optional JS kernel,
      *  child parts, and slots. Place with `tx.place(comp, parent, { inputs, overrides })`. */
@@ -1002,7 +1038,8 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
         this.create(null, 'library', lib, { name: 'library' });
         this.libraryId = lib;
       }
-      const def = this.ref('definition');
+      const dims = spec.dims ?? '2d', three = dims === '3d';
+      const def = this.ref('definition', dims);
       def.defName = name;
       def.inDefaults = {};
       def.outSpecs = {};
@@ -1029,10 +1066,10 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
         outNodes.set(k, node);
         body.push(node);
       }
-      const tmplRef = this.ref('template');
+      const tmplRef = this.ref('template', dims);
       const tmplIntent: Intent = {
         type: 'template', id: tmplRef.alias,
-        props: { notation: 'free', ...(spec.width !== undefined || spec.height !== undefined ? { 'size.w': spec.width ?? 0, 'size.h': spec.height ?? 0 } : {}) },
+        props: { notation: 'free', dims, ...(spec.width !== undefined || spec.height !== undefined ? { 'size.w': spec.width ?? 0, 'size.h': spec.height ?? 0 } : {}) },
         children: tmplChildren,
       };
       const parentKids = new Map<string, Intent[]>([[tmplRef.alias, tmplChildren]]);
@@ -1055,8 +1092,12 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
           input: this.inputs(o.inputs ?? {}, this.uiInput(sized ? tmplRef.alias : undefined)),
         }));
         if (o.draw !== false) {
-          const sg = this.ref('group');
-          tmplChildren.push({ type: 'group', id: sg.alias, props: { name: `${name} scene`, x: 0, y: 0, 'repeat.each': bind(`get(${m.alias}, 'scene', list())`), 'repeat.max': 5000, 'affords.style': 'select: through' }, children: scene2dChildren(sg.alias) });
+          const sg = this.ref('group', dims);
+          tmplChildren.push({ type: 'group', id: sg.alias, props: { name: `${name} scene`, ...(three ? {} : { x: 0, y: 0 }), 'repeat.each': bind(`get(${m.alias}, 'scene', list())`), 'repeat.max': 5000, 'affords.style': 'select: through' }, children: three ? solids(sg.alias) : scene2dChildren(sg.alias) });
+          if (three) {
+            const g = this.ref('group', dims);
+            tmplChildren.push({ type: 'group', id: g.alias, props: { name: name + ' lines', 'repeat.each': bind(`get(${m.alias}, 'lines', list())`), 'repeat.max': 2000 }, children: lines(g.alias) });
+          }
         }
         return m;
       };
@@ -1066,7 +1107,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
         for (const [k, node] of outNodes) (node.props as Record<string, unknown>).signal = bind(kRef.out(k).formula);
       }
       for (const sName of spec.slots ?? []) {
-        const sr = this.ref('group');
+        const sr = this.ref('group', dims);
         addTmpl(tmplRef, { type: 'group', id: sr.alias, props: { name: sName, x: 0, y: 0, 'slot.name': sName } }, sr);
       }
       const addBox = (parent: NodeRef, boxName: string, o: Record<string, unknown>, layout: 'row' | 'column' | 'grid', mode: Record<string, unknown>) => {
@@ -1077,7 +1118,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       const builder: ComponentBuilder = {
         root: tmplRef,
         repeat: (parent, each, build, options = {}) => {
-          const row = this.ref('group');
+          const row = this.ref('group', dims);
           const props = { name: options.name ?? 'rows', ...(options.key ? { 'repeat.key': bind(options.key) } : {}) };
           addTmpl(parent, repeat(row.alias, each.formula, props, []), row);
           build(row, new Out(row.alias+'.repeat.item'), new Out(row.alias+'.repeat.index'));
@@ -1097,13 +1138,16 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
         },
         slot: (a, b) => {
           const [parent, sName] = a instanceof Ref ? [a, b ?? 'default'] : [tmplRef, a ?? 'default'];
-          const sr = this.ref('group');
+          const sr = this.ref('group', dims);
           addTmpl(parent, { type: 'group', id: sr.alias, props: { name: sName, x: 0, y: 0, 'slot.name': sName } }, sr);
           return sr;
         },
+        mesh: (p, o) => builder.node(p, 'mesh', o),
+        group: (p, o) => builder.node(p, 'group', o),
+        line3: (p, o) => builder.node(p, 'line3', o),
         node: (parent, type, props = {}) => {
-          const nr = this.ref(type);
-          addTmpl(parent, componentNode(type, { ...formulas(cssProps(props, { parentLayout: this.layoutOf(parent) })), id: nr.alias }), nr);
+          const nr = this.ref(type, dims);
+          addTmpl(parent, componentNode(type, { ...formulas(cssProps(props, { three, parentLayout: this.layoutOf(parent) })), id: nr.alias }), nr);
           return nr;
         },
         place: (childDef, parent, o = {}) => {
@@ -1111,14 +1155,14 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
           const meta = childDef instanceof Ref
             ? { id: childDef.toString(), inDefaults: childDef.inDefaults ?? {}, outSpecs: childDef.outSpecs ?? {}, size: childDef.defaultSize, label: childDef.defName ?? childDef.alias }
             : (() => { const found = this.defs.get(childDef); if (!found) throw new Error(`defineComponent ${name}: unknown child component ${JSON.stringify(childDef)}`); return { ...found, size: undefined as [number, number] | undefined, label: childDef }; })();
-          const partName = (opts.name as string | undefined) ?? meta.label, eRef = this.ref('entity'), uRef = this.ref('use');
+          const partName = (opts.name as string | undefined) ?? meta.label, eRef = this.ref('entity'), uRef = this.ref('use', dims);
           const eProps: Record<string, unknown> = { name: partName, 'instance.def': meta.id, 'instance.mode': 'linked' };
           const given = (opts.inputs ?? {}) as Record<string, unknown>;
           for (const [k, defVal] of Object.entries(meta.inDefaults)) eProps[`args.${k}`] = toSlot(k in given ? given[k] : defVal);
           for (const [k, v] of Object.entries(given)) if (!(k in meta.inDefaults) && v !== undefined) eProps[`args.${camel(k)}`] = toSlot(v);
           body.push({ type: 'entity', id: eRef.alias, props: eProps });
           const bw = opts.width ?? meta.size?.[0], bh = opts.height ?? meta.size?.[1];
-          addTmpl(parent, { type: 'use', id: uRef.alias, props: { name: partName, notation: 'free', x: opts.x ?? 0, y: opts.y ?? 0, ...(bw !== undefined ? { 'size.w': bw } : {}), ...(bh !== undefined ? { 'size.h': bh } : {}), ...layoutItemProps(opts, this.layoutOf(parent)) } }, uRef);
+          addTmpl(parent, { type: 'use', id: uRef.alias, props: { name: partName, notation: 'free', ...(three ? formulas(pose3(opts)) : { x: opts.x ?? 0, y: opts.y ?? 0 }), ...(bw !== undefined ? { 'size.w': bw } : {}), ...(bh !== undefined ? { 'size.h': bh } : {}), ...layoutItemProps(opts, this.layoutOf(parent)) } }, uRef);
           links.push([uRef.alias, eRef.alias]);
           uRef.out = (port?: string) => { if (!port) throw new Error(`child part ${partName}: name the output port`); const specId = meta.outSpecs[port]; return new Out(specId ? `${eRef.alias}/${specId}.port.signal` : `${eRef.alias}.${port}`); };
           return uRef;
@@ -1143,23 +1187,17 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       const flat = this.dimsOf(parent) !== '3d';
       this.scenes.set(m.alias, s.alias);
       this.create(parent, 'code_model', m, { name: o.name, model: 'code:js', debounce: 0, source: o.source, initial: bind('record(scene: list())'), input: this.inputs(o.inputs ?? {}, this.uiInput(flat ? s.alias : undefined)) });
-      const item = `${s.alias}.repeat.item`, f = (field: string) => bind(`${item}.${field}`);
-      const template: Intent[] = !flat
-        ? [{ type: 'mesh', props: { name: 'solid', asset: f('shape'), 'mesh.geometry': f('geometry'), 'mesh.look': f('look'), 'mesh.roughness': f('rough'), 'mesh.metallic': f('metal'), 'transform3d.pos': f('p3'), 'transform3d.rot': f('r3'), 'transform3d.scale': f('s3'), 'fill.color': f('fill') } }]
-        : scene2dChildren(s.alias);
+      const template = flat ? scene2dChildren(s.alias) : solids(s.alias);
       // Presses go through the group to the item under them; x/y gives it Transform2d so stacks/grids place it.
       // In 2D its box (size.w/h, 0: the size run returns) is what a stack or grid sizes, and what ui.size reads.
       this.create(parent, 'group', s, {
-        name: `${o.name} scene`, x: opts.x ?? 0, y: opts.y ?? 0, 'repeat.each': bind(`get(${m.alias}, 'scene', list())`), 'repeat.max': 5000, 'affords.style': 'select: through',
+        name: `${o.name} scene`, ...(flat ? { x: opts.x ?? 0, y: opts.y ?? 0 } : {}), 'repeat.each': bind(`get(${m.alias}, 'scene', list())`), 'repeat.max': 5000, 'affords.style': 'select: through',
         ...(flat ? { 'size.w': opts.width ?? 0, 'size.h': opts.height ?? 0, ...layoutItemProps(opts, this.layoutOf(parent)) } : {}),
       }, template);
       // 3D lines (BL-6) in their own group, so meshes carry no line node each.
       if (this.dimsOf(parent) === '3d') {
         const g = this.ref('group');
-        const li = `${g.alias}.repeat.item`;
-        this.create(parent, 'group', g, { name: `${o.name} lines`, 'repeat.each': bind(`get(${m.alias}, 'lines', list())`), 'repeat.max': 2000, 'layout_item.absolute': true }, [
-          { type: 'line3', props: { name: 'line', 'line3.points': bind(`${li}.points`), 'fill.color': bind(`${li}.color`) } },
-        ]);
+        this.create(parent, 'group', g, { name: `${o.name} lines`, 'repeat.each': bind(`get(${m.alias}, 'lines', list())`), 'repeat.max': 2000 }, lines(g.alias));
       }
       // Rasters (BL-6) in their own group, so other items carry no raster node each.
       if (this.dimsOf(parent) !== '3d') {
@@ -1228,8 +1266,8 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
     }
     createNode(parent: NodeRef, type: string, props: Record<string, unknown> = {}) {
       this.begin(`createNode ${type}`);
-      const r = this.ref(type, type === 'composition' ? ((props.dims as '2d' | '3d') ?? '2d') : undefined);
-      const fields = cssProps(props, { parentLayout: this.layoutOf(parent) });
+      const r = this.ref(type, type === 'composition' ? ((props.dims as '2d' | '3d') ?? '2d') : this.dimsOf(parent));
+      const fields = cssProps(props, { three: r.dims === '3d', parentLayout: this.layoutOf(parent) });
       // Uncoloured text takes the theme's ink, as CSS text takes the colour scheme's.
       if (type === 'text' && fields['fill.color'] === undefined) fields['fill.color'] = '@ink';
       this.create(parent, type, r, formulas(fields));
@@ -1240,7 +1278,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       const parentId = id instanceof Ref ? undefined : this.types.get(id)?.parent ?? undefined;
       const type = this.typeOf(id);
       // An entity has component arguments only. Even width and padding are port names here.
-      const fields = type === 'entity' ? props : cssProps(props, { isUse: type === 'use', parentLayout: this.layoutOf(parentId) });
+      const fields = type === 'entity' ? props : cssProps(props, { three: this.dimsOf(id) === '3d', isUse: type === 'use', parentLayout: this.layoutOf(parentId) });
       this.push({ op: 'set', id: this.id(id), props: formulas(fields) });
     }
     delete(id: NodeRef) { this.begin(`delete ${id}`); this.push({ op: 'delete', id: this.id(id) }); }
@@ -1250,19 +1288,20 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       if (![position, rotation].every(vector => vector.length === 3 && vector.every(Number.isFinite)) ||
           !(fov > 0 && fov < Math.PI && aspect > 0 && Number.isFinite(aspect))) throw new Error('camera: expected finite XYZ, 0 < fov < π and positive aspect');
       this.begin(`camera ${name}`);
-      const camera = this.ref('camera');
-      this.create(parent, 'camera', camera, { name, 'transform3d.pos': position, 'transform3d.rot': rotation, 'camera.fov': fov, 'camera.aspect': aspect });
+      const camera = this.ref('camera', '3d');
+      this.create(parent, 'camera', camera, { name, ...pose3({ position, rotation }), 'camera.fov': fov, 'camera.aspect': aspect });
       return camera;
     }
-    embed(parent: NodeRef, source: NodeRef, o: BoxOpts & { view?: keyof typeof VIEWS; camera?: NodeRef } = {}) {
+    embed(parent: NodeRef, source: NodeRef, o: PlacementOpts & { view?: keyof typeof VIEWS; camera?: NodeRef } = {}) {
       if (o.camera && o.view) throw new Error('embed: choose a camera or an orbit preset, not both');
       const opts = normKeys(o as Record<string, unknown>);
       checkRemoved('embed', opts, [['w', 'width'], ['h', 'height'], ['fill', 'flexGrow']]);
       this.begin('embed');
-      const r = this.ref('embed');
+      const r = this.ref('embed', this.dimsOf(parent));
       const [yaw, pitch] = VIEWS[(opts.view as keyof typeof VIEWS | undefined) ?? 'iso'];
       this.create(parent, 'embed', r, {
-        name: opts.name ?? 'view', source: this.id(source), x: opts.x ?? 0, y: opts.y ?? 0,
+        name: opts.name ?? 'view', source: this.id(source),
+        ...(r.dims === '3d' ? pose3(opts) : { x: opts.x ?? 0, y: opts.y ?? 0 }),
         w: opts.width ?? 480, h: opts.height ?? 360,
         ...(o.camera ? { 'embed_camera.camera': this.id(o.camera) } : { 'orbit.yaw': yaw, 'orbit.pitch': pitch }),
         ...layoutItemProps(opts, this.layoutOf(parent)),
@@ -1448,7 +1487,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
   async function txMeta() {
     const out = new Map<string, { type: string; dims: '2d' | '3d'; layout?: 'row' | 'column' | 'grid'; parent?: string | null }>();
     const [data, theme] = await Promise.all([
-      inventory({ types: ['composition', 'group', 'library', 'definition', 'port_spec', 'let', 'slider', 'code_model', 'accumulate', 'use', 'entity', 'token'],
+      inventory({ types: ['composition', 'group', 'mesh', 'line3', 'camera', 'empty', 'embed', 'library', 'definition', 'port_spec', 'let', 'slider', 'code_model', 'accumulate', 'use', 'entity', 'token'],
         // Identifying a model's group needs its binding. Resolving repeat.each
         // would copy all live point coordinates across the bridge on every tx.
         leaves: ['composition.dims', 'layout.mode', 'port.dir', 'port.signal', 'repeat.each'],

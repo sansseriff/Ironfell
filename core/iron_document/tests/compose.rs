@@ -118,7 +118,7 @@ fn a_standard_component_comes_in_once_and_takes_arguments() {
 fn refusals_say_what_to_do_instead() {
     let (mut store, [_, overview, scene, ..]) = desk();
     let err = |store: &mut Store, m: &str| run(store, m).unwrap_err();
-    assert!(err(&mut store, &format!(r#"<place def="std:laser" in="{scene}"/>"#)).contains("<link-figures>"));
+    assert!(err(&mut store, &format!(r#"<place def="std:laser" in="{scene}"/>"#)).contains("in 3d (it has free (2d))"));
     assert!(err(&mut store, &format!(r#"<place def="std:laser" in="{overview}" wattage="3"/>"#)).contains("no input \"wattage\" (power, pulse_hz, duty, rise_s, fall_s)"));
     assert!(err(&mut store, &format!(r#"<place def="std:laser" in="{overview}" notation="schematic"/>"#)).contains("it has free"));
     assert!(err(&mut store, &format!(r#"<place def="std:lamp" in="{overview}"/>"#)).contains("std:laser"));

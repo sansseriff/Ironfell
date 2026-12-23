@@ -1,7 +1,6 @@
 # Components in 3D
 
-**Status:** Designed 2026-12-22 for iron_engine. The build waits for the user's
-go-ahead. Replaces the proposal of 2026-11-06. The build order and checks are the
+**23 December 2026.** Placement (TD-1) is built for iron_engine and awaits review. Replaces the proposal of 2026-11-06. The build order and checks are the
 [3D engine roadmap](../rendering/implementation/engine-3d-roadmap.md) (`TD-1`…`TD-12`);
 the reasons behind the renderer are in the [source study](../rendering/research/engine-3d.md).
 Geometry transport, sections and shape helpers belong to
@@ -19,43 +18,39 @@ what they are connected to.
 
 ## 2. What already works, and what does not
 
-A throwaway test on 2026-12-22 gave `use` and `group` an optional `transform3d` in
-`registry.rs` and changed nothing else. In `iron_document`:
+The [document tests](../../core/iron_document/tests/component3d.rs) repeat the
+22 December probe with schema 29. TD-1 fixed the last two rows.
 
 | Checked | Result |
 |---|---|
 | Two instances of a definition whose template has a group, meshes and a slot | Expand with correct world poses |
-| A component inside a component, turned 90° | Correct world poses, ids `#N/L/9` |
+| A component inside a component, turned 90° | Correct world poses and nested ids |
 | Moving and recolouring one copy's part | Becomes overrides. The other copy is unchanged |
 | A part's colour bound to an input | An edit writes the input |
-| **A part's position bound to an input** | Follows, but **cannot be dragged**: `Locked, bound non-linearly` |
-| **A mesh placed in a slot** | **Refused**: `mesh` does not allow `slot`. Works once allowed |
+| A part's position bound to an input | An axis drag writes the input even under a turned parent |
+| A mesh placed in a slot | Inherits the slot frame, including after detach and undo |
 
-So expansion, nesting and overrides need no new mechanism. The gaps are:
-
-1. `use` requires `transform2d`; `group` and `empty` have no 3D placement; `compose.rs`,
-   `picture_ops` and `use_ops` refuse 3D or write 2D.
-2. `transform3d` stores three vectors. Drags, the constraint solver and per-axis
-   overrides all work on numbers.
-3. `mesh`, `line3` and `camera` allow no slot, context or interaction facets.
-4. SDK components always make a 2D template (`defineComponent` writes
-   `notation: 'free'` and 2D scene parts).
-5. In the engine, moving anything with children rebuilds the page's scene.
+The engine still rebuilds the scene when moving a parent. TD-2 addresses this.
+The existing restriction on detaching definitions with nested entities remains.
 
 ## 3. Placement
 
-**`transform3d` becomes nine numbers:** `x y z`, `rx ry rz` (Euler XYZ, radians, as
-now), `sx sy sz`. This follows `transform2d`. Every number can then be bound, dragged
-back to an input, overridden, keyed on the timeline and solved by a mate. `pos`, `rot`
-and `scale` are deleted; the schema goes to 29. The SDK keeps `position`, `rotation`
-and `scale` triples as its way to write three numbers at once.
+**`transform3d` stores nine numbers** in schema 29. Position is `x y z`, rotation
+is `rx ry rz` in radians (intrinsic XYZ, matrix Rx · Ry · Rz), and scale is
+`sx sy sz`. Each axis can be bound, dragged back to an input, overridden or keyed
+independently. Older snapshots are rejected.
+
+Use bare axes on nodes, as in `<mesh x="2" ry="0.5" sz="3"/>`. For a placement
+write `<place def="$d" in="$room" position="1,2,3" rotation="0,0.5,0" scale="1,1,1"/>`.
+`tx.place` accepts those triples as arrays. Kernel drawing calls such as `ui.mesh3d`
+keep `pos`, `rot` and `scale` triples. The repeat template binds individual numeric axes.
 
 **A node's space** is 2D or 3D, taken from its nearest `composition` or `template`:
 
 * `composition.dims`, as now, and a new **`template.dims`** (`2d` by default).
 * `use`, `group`, `empty` and `embed` may carry either transform. Validation refuses the
   one that does not match the space, and refuses a `use` or `embed` with neither.
-* `mesh`, `line3`, `camera` and `light` are refused in a 2D space. 2D shapes are refused
+* `mesh`, `line3` and `camera` are refused in a 2D space. 2D shapes are refused
   in a 3D space; put them on a page and embed it.
 * A bare `x` in markup or SDK props means the transform of the node's space.
 
@@ -186,6 +181,13 @@ This generalises `space.rs`'s `Slide`, which does the same for kernel items alon
 and replaces it. Kernel items gain a `z` axis. Every drag previews live, Escape cancels
 it, and it is one undo.
 
+**Coupled axes.** Measure motion from the grab, in the part's parent frame.
+An arrow requests only the local axes its direction changes. When a body drag
+requests two axes that write the same input, the larger absolute local movement
+wins (X, then Y, then Z on a tie). The other axis follows its binding. Moving back
+to the grab restores the starting value, even after the leading axis changes.
+Scale and turn handles use the same rule within their respective axes.
+
 **The handles** (`gizmo.rs`) work on a `use` unchanged. On a part, an unlocked number gets
 its handle and writes the input or an override. A locked one gets none.
 
@@ -205,12 +207,12 @@ moving copies are not `use`s; they are [systems](systems.md).
 
 ## 10. The agent and the SDK
 
-* `<place>` and `tx.place` take `position`, `rotation` and `scale` in a 3D page, and the
-  refusal that points at `<link-figures>` goes. `picture_ops` ("Show on this page") too.
-* `defineComponent` takes `dims`, and its builder gets `mesh`, `line3`, `light` and
-  `group`. `createCodeModel` in a 3D page stops writing a 2D transform on its group.
-* `iron.scene3d`, `pick` and `raycast` name the instance and the part of each solid.
-* One worked example, the cable above, replaces the monolithic coax kernel in the demo.
+* TD-1 supports 3D placement in `<place>`, `tx.place` and Show on this page.
+  `defineComponent` takes `dims`, and its builder supports `mesh`, `line3`, `group`
+  and nested placement. A 3D code model creates its group without a 2D transform.
+* TD-3 will identify the instance and part in `iron.scene3d`, `pick` and `raycast`.
+* TD-4 will replace the monolithic coax kernel with a worked SDK example.
+* TD-6b will add `light` to the builder.
 
 ## 11. The earlier open questions, settled
 

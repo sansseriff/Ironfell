@@ -651,7 +651,7 @@ fn a_session_template_moved_out_of_a_definition_is_no_longer_drawn() {
     assert!(store.tree().is_live(NodeId::expanded(u, a).unwrap()));
     // Out of the definition, back to the session's page.
     store.apply_session(vec![Op::Reparent { id: s, parent: Some(sp), order: OrderKey::first() }]).unwrap();
-    assert_eq!(iron_document::definition::template_of(store.tree(), d, "free"), None);
+    assert_eq!(iron_document::definition::template_of(store.tree(), d, "free", iron_document::composition::Dims::Two), None);
     store.apply(tx("force picture expansion", vec![Op::Set { id: u, path: "use.notation".parse().unwrap(), slot: Slot::Const(Value::Str("free".into())) }])).unwrap();
     assert!(!store.tree().is_live(NodeId::expanded(u, a).unwrap()));
 }
@@ -729,12 +729,12 @@ fn image_manifest_walks_authored_references_not_evaluation() {
     let [base, night, other, pose] = ['a', 'b', 'c', 'd'].map(|c| c.to_string().repeat(64));
     let names = apply(&mut store, &format!(r#"
         <model name="model"/>
-        <composition id="$c" name="world" dims="2d"/>
+        <composition id="$c" name="world" dims="3d"/>
         <library name="library"><definition id="$d" name="photo">
-          <template notation="free"><mesh id="$m" name="image" mesh.asset="image" mesh.image="{base}"/></template>
+          <template dims="3d" notation="free"><mesh id="$m" name="image" mesh.asset="image" mesh.image="{base}"/></template>
         </definition></library>"#));
     let (def, comp, mesh) = (names["$d"], names["$c"], names["$m"]);
-    apply(&mut store, &format!(r#"<place def="{def}" in="{comp}" id="$p" x="0" y="0"/>"#));
+    apply(&mut store, &format!(r#"<place def="{def}" in="{comp}" id="$p"/>"#));
     let owner = *store.tree().children(comp).iter().find(|&&id| store.tree().live(id).unwrap().ty.name() == "use").unwrap();
     // Day and night: the night branch is never evaluated, yet travels.
     let choice = Slot::bound(expr::Expr::parse(&format!("1 > 2 ? asset('{night}') : asset('{base}')")).unwrap());

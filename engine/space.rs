@@ -400,7 +400,7 @@ impl Editor {
         }
         let click = self.pick(id);
         let mut ids = if frozen { vec![] } else { self.movers(Some(id)) };
-        ids.retain(|&n| gizmo::stands(&self.doc, n));
+        ids.retain(|&n| gizmo::movable(&self.doc, n));
         let on = self.space.under.map(|u| u.1).filter(|_| !ids.is_empty());
         // What cannot be moved turns the view, as empty space does.
         let Some(on) = on else {

@@ -134,7 +134,7 @@ fn numbers_needing_every_digit_survive_save_and_load() {
     let id = store.authored().next_ids(1)[0];
     let mut lens = iron_document::facet::Camera::default();
     lens.aspect = Slot::Const(Value::Number(620.0 / 340.0));
-    store.apply(tx("camera", vec![Op::Create { id, ty: ty("camera"), parent: Some(page), order: OrderKey::first(), facets: vec![iron_document::facet::Transform3d::default().wrap(), lens.wrap()] }])).unwrap();
+    store.apply(tx("camera", vec![Op::Set { id: page, path: "composition.dims".parse().unwrap(), slot: Slot::Const(Value::Enum("3d".into())) }, Op::Create { id, ty: ty("camera"), parent: Some(page), order: OrderKey::first(), facets: vec![iron_document::facet::Transform3d::default().wrap(), lens.wrap()] }])).unwrap();
     let text = store.save();
     assert!(text.contains("1.8235294117647058"), "{text}");
     assert_eq!(Store::load(&text).unwrap().save(), text);

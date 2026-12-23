@@ -23,7 +23,7 @@ try {
   };
   const main = (await page.evaluate(() => window.__iron.view({ fidelity: "full" }))).match(/<composition id="([^"]+)"/)[1];
   const { $r } = await edit(`<rect in="${main}" id="$r" x="120" y="120" w="160" h="160" rot="0.3" color="#000000"/>`);
-  const { $c } = await edit(`<composition id="$c" name="room" dims="3d"><mesh asset="cube" look="unlit" color="#000000" rot="0.2,0.3,0.1"/></composition>`);
+  const { $c } = await edit(`<composition id="$c" name="room" dims="3d"><mesh asset="cube" look="unlit" color="#000000" rx="0.2" ry="0.3" rz="0.1"/></composition>`);
   await page.evaluate((id) => window.__dock.addPanel({
     id: "room", component: "view", title: "room", params: { spec: { source: id, notation: "composition" } }, position: { referencePanel: "viewer", direction: "right" },
   }), $c);

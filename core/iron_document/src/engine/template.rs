@@ -8,7 +8,7 @@
 //! - a **body**, per definition: its port_specs (as ports), equations,
 //!   inner entities, connections, channels, machines and the rest
 //!   (`expand::is_body`), then each machine's states, transitions and tweens;
-//! - a **picture**, per (definition, notation): the template's subtree,
+//! - a **picture**, per (definition, notation, dimensions): the template's subtree,
 //!   down to and including each `use` (an inner picture is its own owner);
 //! - a **collection**, per repeat or conditional: its children that are
 //!   not items, with their subtrees. An authored repeat's is compiled from
@@ -57,7 +57,7 @@ enum Ref {
 pub(crate) enum Source {
     /// A definition's body.
     Body(NodeId),
-    /// A definition's template node for one notation.
+    /// A definition's template node for one notation and space.
     Picture(NodeId),
     /// A repeat or conditional, as the source has it: an authored one, or
     /// the definition-local node a derived one copies.
@@ -680,7 +680,7 @@ fn outer_sets_a_node(n: &TNode, env: &Env, kind: FacetKind) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum CacheKey {
     Body(NodeId),
-    Picture(NodeId, String),
+    Picture(NodeId, String, crate::composition::Dims),
     Repeat(NodeId),
 }
 
@@ -705,7 +705,7 @@ struct CacheUndo {
 pub(crate) struct TemplateCache {
     next_rev: u64,
     bodies: HashMap<NodeId, Arc<Template>>,
-    pictures: HashMap<(NodeId, String), Option<Arc<Template>>>,
+    pictures: HashMap<(NodeId, String, crate::composition::Dims), Option<Arc<Template>>>,
     repeats: HashMap<NodeId, Arc<Template>>,
     subs: HashMap<(u64, NodeId), Arc<Template>>,
     subs_by_rev: HashMap<u64, Vec<NodeId>>,
@@ -735,8 +735,8 @@ impl TemplateCache {
                         self.bodies.insert(def, t);
                     }
                     CacheEntry::Picture(t) => {
-                        let CacheKey::Picture(def, ref n) = rec.ck else { unreachable!() };
-                        self.pictures.insert((def, n.clone()), t);
+                        let CacheKey::Picture(def, ref n, dims) = rec.ck else { unreachable!() };
+                        self.pictures.insert((def, n.clone(), dims), t);
                     }
                     CacheEntry::Repeat(t) => {
                         let CacheKey::Repeat(r) = rec.ck else { unreachable!() };
@@ -790,7 +790,7 @@ impl TemplateCache {
     fn evict_raw(&mut self, ck: &CacheKey) -> Option<(CacheEntry, Vec<Key>, Vec<(u64, NodeId, Arc<Template>)>)> {
         let entry = match ck {
             CacheKey::Body(def) => self.bodies.remove(def).map(CacheEntry::Body),
-            CacheKey::Picture(def, notation) => self.pictures.remove(&(*def, notation.clone())).map(CacheEntry::Picture),
+            CacheKey::Picture(def, notation, dims) => self.pictures.remove(&(*def, notation.clone(), *dims)).map(CacheEntry::Picture),
             CacheKey::Repeat(r) => self.repeats.remove(r).map(CacheEntry::Repeat),
         };
         let subs = match &entry {
@@ -895,16 +895,16 @@ impl<'c> Templates<'c> {
         t
     }
 
-    pub(crate) fn picture(&mut self, doc: Tree<'_>, def: NodeId, notation: &str) -> Option<Arc<Template>> {
-        let ck = CacheKey::Picture(def, notation.to_owned());
+    pub(crate) fn picture(&mut self, doc: Tree<'_>, def: NodeId, notation: &str, dims: crate::composition::Dims) -> Option<Arc<Template>> {
+        let ck = CacheKey::Picture(def, notation.to_owned(), dims);
         self.used.push(ck.clone());
-        let key = (def, notation.to_owned());
+        let key = (def, notation.to_owned(), dims);
         if let Some(t) = self.cache.pictures.get(&key) {
             return t.clone();
         }
         let rec = Recorder::default();
         let rdoc = doc.recording(&rec);
-        let t = definition::template_of(rdoc, def, notation).map(|template| {
+        let t = definition::template_of(rdoc, def, notation, dims).map(|template| {
             let mut compiled = Template::picture(rdoc, def, template);
             compiled.rev = self.cache.alloc_rev();
             Arc::new(compiled)

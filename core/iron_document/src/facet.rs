@@ -160,11 +160,17 @@ facets! {
         sy: Number = Value::Number(1.0),
     }
 
-    /// 3D placement as vectors: a viewport drag writes one leaf.
+    /// Each 3D placement axis can be bound, dragged or overridden independently.
     Transform3d / "transform3d" => Transform3d {
-        pos: Vec3 = Value::Vec3([0.0, 0.0, 0.0]),
-        rot: Vec3 = Value::Vec3([0.0, 0.0, 0.0]),
-        scale: Vec3 = Value::Vec3([1.0, 1.0, 1.0]),
+        x: Number = Value::Number(0.0),
+        y: Number = Value::Number(0.0),
+        z: Number = Value::Number(0.0),
+        rx: Number = Value::Number(0.0),
+        ry: Number = Value::Number(0.0),
+        rz: Number = Value::Number(0.0),
+        sx: Number = Value::Number(1.0),
+        sy: Number = Value::Number(1.0),
+        sz: Number = Value::Number(1.0),
     }
 
     Size / "size" => Size {
@@ -902,7 +908,10 @@ facets! {
     /// the subtree an instance copies; their bindings may read the
     /// definition's `port_spec`s (`#spec.port.signal`), which instantiation
     /// rewrites to the instance's ports.
-    Template / "template" => Template { notation: Str = Value::Str("free".to_owned()) }
+    Template / "template" => Template {
+        notation: Str = Value::Str("free".to_owned()),
+        dims: Enum = Value::Enum("2d".to_owned()) => ["2d", "3d"],
+    }
 
     /// Where a definition came from (component-model.md §10,
     /// component-authoring.md §6): `std:<key>` for the app's standard
@@ -1286,7 +1295,7 @@ impl LeafPath {
     /// read as its constant until EN-5 makes a binding on it take effect, and a
     /// binding on it is reported, not ignored (engine.md E3).
     pub fn is_structural(&self) -> bool {
-        matches!((self.facet, self.field), (FacetKind::Use, "notation") | (FacetKind::Embed, "source"))
+        matches!((self.facet, self.field), (FacetKind::Use | FacetKind::Template, "notation") | (FacetKind::Template | FacetKind::Composition, "dims") | (FacetKind::Embed, "source"))
     }
 
     /// A path into a declared field, or into any argument of a dynamic

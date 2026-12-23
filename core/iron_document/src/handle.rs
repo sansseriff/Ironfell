@@ -99,7 +99,7 @@ impl Entry {
 /// carries `drag`, a record naming the leaf it writes (`node`, a let, and
 /// `key` in its record) and the field for each axis (`fx`, `fy`).
 fn scene_drag(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf, depth: usize) -> Option<Handle> {
-    if leaf.path.facet != crate::facet::FacetKind::Transform2d || !leaf.node.is_expanded() {
+    if !matches!(leaf.path.facet, crate::facet::FacetKind::Transform2d | crate::facet::FacetKind::Transform3d) || !leaf.node.is_expanded() {
         return None;
     }
     let axis = leaf.path.field;

@@ -217,7 +217,7 @@ pub fn group_ops(doc: Tree<'_>, selected: &[NodeId]) -> Result<(Vec<Op>, NodeId)
     let mut name = crate::facet::Name::default();
     name.text = crate::value::Slot::Const(crate::value::Value::Str("Group".into()));
     use crate::facet::LeafStruct;
-    let mut ops = vec![Op::Create { id, ty: crate::registry::TypeId::lookup("group").expect("registered"), parent: Some(parent), order, facets: vec![crate::facet::Transform2d::default().wrap(), name.wrap()] }];
+    let mut ops = vec![Op::Create { id, ty: crate::registry::TypeId::lookup("group").expect("registered"), parent: Some(parent), order, facets: vec![crate::composition::space(doc, Some(parent)).transform().default_facet(), name.wrap()] }];
     // Their own keys, unique among their old siblings, keep their order.
     for (key, c) in siblings.iter().filter(|(_, c)| roots.contains(c)) {
         ops.push(Op::Reparent { id: *c, parent: Some(id), order: key.clone() });

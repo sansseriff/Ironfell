@@ -34,7 +34,7 @@ const MAX_REFERENCE_DEPTH: u32 = 64;
 
 /// Every live definition template, each after the templates its references
 /// show: inner first.
-fn template_order(doc: Tree<'_>) -> Vec<NodeId> {
+fn template_order(doc: Tree<'_>, pages: Option<&BTreeSet<NodeId>>) -> Vec<NodeId> {
     let Some(template) = TypeId::lookup("template") else { return Vec::new() };
     fn visit(doc: Tree<'_>, t: NodeId, depth: u32, seen: &mut BTreeSet<NodeId>, out: &mut Vec<NodeId>) {
         if depth > MAX_REFERENCE_DEPTH || !seen.insert(t) {
@@ -49,7 +49,12 @@ fn template_order(doc: Tree<'_>) -> Vec<NodeId> {
     }
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
-    for t in doc.nodes_of_type(template).filter(|&t| doc.is_live(t)).collect::<Vec<_>>() {
+    let roots = match pages {
+        Some(pages) => pages.iter().flat_map(|&c| doc.descendants(c))
+            .filter_map(|n| iron_document::expand::reference_template(doc, n)).collect::<Vec<_>>(),
+        None => doc.nodes_of_type(template).filter(|&t| doc.is_live(t)).collect(),
+    };
+    for t in roots {
         visit(doc, t, 0, &mut seen, &mut out);
     }
     out
@@ -601,6 +606,21 @@ impl Scene {
 
     /// Everything from scratch: scopes, entries, chains, painter order.
     fn rebuild(&mut self, store: &Store) {
+        self.build(store, None);
+    }
+
+    /// One-shot layout or inspection of a page and its embedded pages.
+    pub fn for_page(store: &Store, page: NodeId) -> Self {
+        Self::for_pages(store, &[page])
+    }
+
+    pub fn for_pages(store: &Store, pages: &[NodeId]) -> Self {
+        let mut scene = Scene::default();
+        scene.build(store, Some(pages.iter().flat_map(|&p| store.pages_shown_from(p)).collect()));
+        scene
+    }
+
+    fn build(&mut self, store: &Store, pages: Option<BTreeSet<NodeId>>) {
         let doc = store.tree();
         let old_damage: Vec<Rect> = self.entries.keys().filter_map(|id| self.painted(*id)).collect();
         *self = Scene { generation: self.generation.wrapping_add(1), built: true, ..Default::default() };
@@ -609,7 +629,7 @@ impl Scene {
         // composition or a template), as the reconciler's: queries compare
         // it only within one.
         let mut top: Vec<(NodeId, Vec<NodeId>)> = Vec::new();
-        for c in composition::compositions(doc) {
+        for c in pages.as_ref().map_or_else(|| composition::compositions(doc), |p| p.iter().copied().collect()) {
             if composition::dims(doc, c) == Some(Dims::Two) {
                 top.push((c, doc.children(c).to_vec()));
             }
@@ -617,7 +637,7 @@ impl Scene {
         // Definitions' templates, what references show (phase D), first and
         // each settled before any template or composition that references
         // it: a reference's entry is then its template's union, placed.
-        for t in template_order(doc) {
+        for t in template_order(doc, pages.as_ref()) {
             let before: BTreeSet<NodeId> = self.scopes.keys().copied().collect();
             let mut s = Scope::default();
             s.depth = 0;

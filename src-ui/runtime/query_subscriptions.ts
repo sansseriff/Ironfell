@@ -1,7 +1,7 @@
 import type { DocumentCommand } from './protocol.generated';
 export interface StateChange {
   version: number; sessionVersion: number; resolvedVersion: number;
-  expressions: string[]; nodes: string[]; authored: boolean; structure: boolean; compositions: boolean; reset: boolean;
+  expressions: string[]; nodes: string[]; authored: boolean; structure: boolean; compositions: boolean; narratives: boolean; entities: boolean; reset: boolean;
   canUndo: boolean; canRedo: boolean;
 }
 type Listener = { value: (value: any) => void; error?: (error: unknown) => void };
@@ -48,7 +48,7 @@ export class QuerySubscriptions {
    * readiness answers immediately, leaving UI invalidation to the frame. */
   applied() {
     for (const query of this.queries.values()) {
-      if (query.command.op !== 'settled') continue;
+      if (query.command.op !== 'settled' && query.command.op !== 'settled_page') continue;
       query.serialized = undefined;
       query.value = undefined;
       query.dirty = true;
@@ -75,17 +75,23 @@ export class QuerySubscriptions {
     }
     for (const query of this.queries.values()) {
       const op = query.command.op;
-      const relevant = change.reset || (query.command.op === 'narrative_value'
-        ? change.expressions.includes(query.command.expression)
-        : op === 'narrative_read'
-        ? committed && (!query.dependencies.size || change.nodes.some(id => query.dependencies.has(id)))
-        : wholeDocument(query.command) || commitOnly(query.command) ? committed : op === 'compositions' ? change.compositions
-        : change.structure || (op === 'composition_info' ? change.compositions
-        : !query.dependencies.size || change.nodes.some(node => query.dependencies.has(node))));
+      const relevant = change.reset || (() => {
+        switch (query.command.op) {
+          case 'narrative_value': return change.expressions.includes(query.command.expression);
+          case 'narrative_read': return committed && (!query.dependencies.size || change.nodes.some(id => query.dependencies.has(id)));
+          case 'narrative_list': return change.narratives;
+          case 'entities': return change.entities;
+          case 'compositions':
+          case 'composition_info': return change.compositions;
+          case 'workspace_strip': return committed;
+          default: return wholeDocument(query.command) ? committed :
+            change.structure || !query.dependencies.size || change.nodes.some(node => query.dependencies.has(node));
+        }
+      })();
       // A new subscriber must not synchronously consume the previous
       // revision's cached answer while the replacement read is in flight.
       if (relevant) {
-        if (change.reset || op === 'settled' || op === 'narrative_value') {
+        if (change.reset || op === 'settled' || op === 'settled_page' || op === 'narrative_value') {
           query.serialized = undefined;
           query.value = undefined;
         }
@@ -116,8 +122,9 @@ export class QuerySubscriptions {
         expressions.push(query.command.expression);
         continue;
       }
-      if (commitOnly(query.command) || query.command.op === 'narrative_read') continue;
+      if (query.command.op === 'narrative_read') continue;
       if (query.command.op === 'compositions' || query.command.op === 'composition_info') compositions = true;
+      else if (listQuery(query.command)) continue;
       else if (!query.dependencies.size) all = true;
       for (const node of query.dependencies) nodes.add(node);
     }
@@ -158,7 +165,7 @@ export class QuerySubscriptions {
             }
           }
           query.dependencies = ids;
-        } else if (!wholeDocument(query.command) && query.command.op !== 'narrative_value') {
+        } else if (!listQuery(query.command) && !wholeDocument(query.command) && query.command.op !== 'narrative_value') {
           query.dependencies = new Set([...dependencies(query.command), ...references(serialized)]);
         }
         this.stale = true;
@@ -193,7 +200,8 @@ function wholeDocument(command: DocumentCommand): boolean {
   return command.op === 'view' && JSON.parse(command.query_json).scope == null;
 }
 
-// These lists change on commit/reset. No resolved-node feed is needed.
-function commitOnly(command: DocumentCommand) {
-  return command.op === 'workspace_strip' || command.op === 'narrative_list';
+// These lists have their own invalidation. Their entire JSON response must
+// never become a list of node subscriptions.
+function listQuery(command: DocumentCommand) {
+  return ['workspace_strip', 'narrative_list', 'entities', 'compositions', 'composition_info'].includes(command.op);
 }

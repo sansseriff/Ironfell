@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { PendingRequests } from '../src-ui/runtime/pending_requests';
 import { QuerySubscriptions, SETTLE_MS, type StateChange } from '../src-ui/runtime/query_subscriptions';
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
-const change = (nodes: string[], extra = {}): StateChange => ({ version: 1, sessionVersion: 0, resolvedVersion: 1, expressions: [], nodes, authored: true, structure: false, compositions: false, reset: false, canUndo: true, canRedo: false, ...extra });
+const change = (nodes: string[], extra = {}): StateChange => ({ version: 1, sessionVersion: 0, resolvedVersion: 1, expressions: [], nodes, authored: true, structure: false, compositions: false, narratives: false, entities: false, reset: false, canUndo: true, canRedo: false, ...extra });
 test('replacement, failed sends, timeouts and disposal settle promises; stale sessions cannot reply', async () => {
   const requests = new PendingRequests(); requests.attach(1);
   const replaced = requests.request(() => {}); const check = assert.rejects(replaced, /session replaced/);
@@ -92,6 +92,9 @@ test('idle workspace and narrative panels do not observe or reread every animate
   assert.equal(reads, baseline);
   queries.invalidate(change([], { version: 2 }));
   await tick();
+  assert.equal(reads, baseline + 1);
+  queries.invalidate(change([], {version: 2, narratives: true}));
+  await tick();
   assert.equal(reads, baseline + 2);
   queries.dispose();
 });
@@ -152,5 +155,26 @@ test('a visible mark follows only its recorded reads and shares one watch', asyn
   assert.deepEqual(observed, [[expression]]);
   second(); await tick();
   assert.deepEqual(observed, [[expression], []]);
+  queries.dispose();
+});
+
+test('dock and entity lists only refresh for their own metadata, even when empty', async () => {
+  const calls: string[] = [], interests: unknown[] = [];
+  const queries = new QuerySubscriptions(async c => {
+    calls.push(c.op);
+    return c.op === 'compositions' ? '[{"id":"#7"}]' : '{}';
+  }, interest => interests.push(interest));
+  for (const op of ['entities', 'compositions', 'narrative_list'] as const) queries.subscribe({op}, () => {});
+  queries.start(); await tick();
+  assert.deepEqual(interests.at(-1), {all:false, compositions:true, nodes:[], expressions:[]});
+  calls.length = 0;
+  queries.invalidate(change(['#7'], {version:2, structure:true})); await tick();
+  assert.deepEqual(calls, []);
+  queries.invalidate(change([], {version:2, entities:true})); await tick();
+  assert.deepEqual(calls.splice(0), ['entities']);
+  queries.invalidate(change([], {version:3, compositions:true})); await tick();
+  assert.deepEqual(calls.splice(0), ['compositions']);
+  queries.invalidate(change([], {version:4, narratives:true})); await tick();
+  assert.deepEqual(calls, ['narrative_list']);
   queries.dispose();
 });

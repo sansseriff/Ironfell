@@ -15,7 +15,7 @@ pub enum EngineEvent {
     Peers { clients: Vec<u32>, following: Option<u32> },
     /// UI read invalidation, coalesced at the end of a frame.
     #[serde(rename_all = "camelCase")]
-    StateChanged { version: u32, session_version: u64, resolved_version: u64, expressions: Vec<String>, nodes: Vec<String>, authored: bool, structure: bool, compositions: bool, reset: bool, can_undo: bool, can_redo: bool },
+    StateChanged { version: u32, session_version: u64, resolved_version: u64, expressions: Vec<String>, nodes: Vec<String>, authored: bool, structure: bool, compositions: bool, narratives: bool, entities: bool, reset: bool, can_undo: bool, can_redo: bool },
     Cursor { cursor: String },
     Tool { tool: String },
     ConvertQuestion { question: serde_json::Value },

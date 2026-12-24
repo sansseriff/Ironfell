@@ -910,14 +910,21 @@ impl Reactive {
         &self,
         leaves: &[Leaf],
         clusters: &crate::solve::Clusters,
-        resting: impl Fn(NodeId) -> bool,
-    ) -> Vec<CellId> {
-        if self.unneeded.is_empty() { return vec![]; }
+        follow: impl Fn(NodeId) -> bool,
+    ) -> (Vec<CellId>, BTreeSet<NodeId>) {
+        let mut models = BTreeSet::new();
         let mut stack = leaves.to_vec();
         let mut seen = BTreeSet::new();
         let mut stale = false;
         while let Some(l) = stack.pop() {
-            if !resting(l.node.expanded_root().unwrap_or(l.node)) { continue; }
+            if !follow(l.node.expanded_root().unwrap_or(l.node)) { continue; }
+            // Query outputs come from the host. Their input bindings can
+            // themselves read another sleeping model.
+            if l.path.facet == FacetKind::Query && crate::query::OUTPUTS.contains(&l.path.field)
+                && models.insert(l.node)
+            {
+                stack.extend(crate::query::Queries::input_leaves(l.node));
+            }
             let mut visit = |c| {
                 if !seen.insert(c) { return; }
                 if self.unneeded.contains(&c) && self.cell_directly_behind(c) {
@@ -940,8 +947,8 @@ impl Reactive {
             }
         }
         // Keep resting readers on the path awake for the same evaluation.
-        if !stale { return vec![]; }
-        seen.into_iter().filter(|c| self.unneeded.contains(c)).collect()
+        let cells = if stale { seen.into_iter().filter(|c| self.unneeded.contains(c)).collect() } else { vec![] };
+        (cells, models)
     }
 
     fn bump_epoch(&mut self) -> u64 {
@@ -1531,6 +1538,12 @@ impl Reactive {
     /// resolved to.
     pub fn contexts(&self) -> impl Iterator<Item = (Leaf, &BTreeMap<String, Leaf>)> {
         self.nodes.iter().filter(|(_, n)| !n.ctx.is_empty()).map(|(l, n)| (*l, &n.ctx))
+    }
+
+    /// Context providers for bindings on one node of the inspected figure.
+    pub(crate) fn contexts_on(&self, id: NodeId) -> impl Iterator<Item = &BTreeMap<String, Leaf>> {
+        self.nodes.range(first_leaf(id)..).take_while(move |(l, _)| l.node == id)
+            .filter_map(|(_, n)| (!n.ctx.is_empty()).then_some(&n.ctx))
     }
 
     /// What `leaf`'s binding reads, directly (`inspect`, `EN-14`).
@@ -2347,7 +2360,9 @@ impl Reactive {
     /// A leaf changed: the watched leaf, and the watched node that owns it
     /// (itself, or the instance an expanded copy belongs to), are woken.
     fn wake(&mut self, leaf: Leaf) {
-        if self.watched.contains(&leaf) {
+        // Playhead scrubs, their cancellation and session writes follow
+        // this same path. Only clocks whose inputs moved need resampling.
+        if self.watched.contains(&leaf) || (leaf.path.facet == FacetKind::Clock && matches!(leaf.path.field, "t" | "page")) {
             self.woken.insert(leaf);
         }
         if !self.watched_nodes.is_empty() {
@@ -2391,7 +2406,7 @@ impl Reactive {
 
     /// Clear and replace watched leaves (only on `rebuild_owners` / mode switch).
     pub(crate) fn set_watched_leaves(&mut self, leaves: BTreeSet<Leaf>) {
-        self.woken.retain(|l| leaves.contains(l));
+        self.woken.retain(|l| l.path.facet == FacetKind::Clock || leaves.contains(l));
         self.watched = leaves;
     }
 
@@ -2399,7 +2414,7 @@ impl Reactive {
     /// take; those of other kinds stay for their own player.
     /// Whether a watched leaf of `node`'s `kind` facet moved since the last take.
     pub(crate) fn is_woken(&self, node: NodeId, kind: crate::facet::FacetKind) -> bool {
-        self.woken.iter().any(|l| l.node == node && l.path.facet == kind) || (kind == crate::facet::FacetKind::Query && self.query_dep_changed.contains(&node))
+        self.woken.range(first_leaf(node)..).take_while(|l| l.node == node).any(|l| l.path.facet == kind) || (kind == crate::facet::FacetKind::Query && self.query_dep_changed.contains(&node))
     }
 
     pub(crate) fn take_woken(&mut self, kind: crate::facet::FacetKind) -> Vec<NodeId> {

@@ -127,6 +127,25 @@ try {
   assert.match(svg.svg, /#ff0000|#f00|rgb\(255/i);
   assert.ok((await cmd({ op: "fonts" })).families.length > 5);
   assert.match((await cmd({ op: "view_context", panel: "viewer" })).text, /./);
+  // No SDK commit or panel has requested these models. Metadata observes
+  // status without waking them. Output reads wait for just their target.
+  const fresh = await page.evaluate(() => __iron.edit(
+    "<edit>" + ["read", "export", "capture", "asleep"].map(key =>
+      `<composition id="$${key}" name="fresh ${key}"><code_model id="$m${key}" name="${key}" model="code:js" source="function run() { return { data: { answer: 42 }, scene: [] } }" input="1" debounce="0"/>
+       <rect x="0" y="0" w="{= get(get($m${key}, 'data', record()), 'answer', 1)}" h="15"/></composition>`
+    ).join("") + "</edit>"
+  ));
+  assert.ok(fresh.ok, JSON.stringify(fresh));
+  const ids = fresh.aliases;
+  const status = async () => (await cmd({ op: "model_status", nodes: [ids.$mread, ids.$mexport, ids.$mcapture, ids.$masleep] })).models.map(m => m.status);
+  await run("return await iron.index()");
+  assert.deepEqual(await status(), ["idle", "idle", "idle", "idle"]);
+  assert.equal((await run(`return (await iron.get("${ids.$mread}")).data.answer`)).returned, 42);
+  assert.match(await page.evaluate(id => __iron.exportSvg(id), ids.$export), /42/);
+  const picture = await run(`return (await iron.capture("${ids.$capture}")).frame.content`);
+  assert.deepEqual(picture.returned, [0, 0, 42, 15]);
+  await run(`return await iron.query({in: "${ids.$read}", name: "read"})`);
+  assert.deepEqual(await status(), ["ready", "ready", "ready", "idle"]);
   assert.deepEqual(errors, []);
   console.log("iron_engine narrative, Layers, links, focus and SVG export passed");
 } finally {

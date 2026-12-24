@@ -25,7 +25,7 @@ use std::collections::BTreeMap;
 /// The renderer and the problems list use the same document order and limits.
 /// Only a page without light nodes gets the default rig (`None`).
 /// An empty list means every lamp on the page is switched off.
-pub fn lights(store: &crate::Store, page: NodeId, mut report: impl FnMut(NodeId, &'static str)) -> Option<Vec<(NodeId, bool)>> {
+pub fn lights(store: &crate::StoreCore, page: NodeId, mut report: impl FnMut(NodeId, &'static str)) -> Option<Vec<(NodeId, bool)>> {
     let tree = store.tree();
     let mut ids = tree.nodes_with_in(page, crate::FacetKind::Light);
     ids.retain(|&id| !crate::expand::in_repeat_template(tree, id));
@@ -623,14 +623,15 @@ impl EmbedTopology {
     /// `composition.dims` changed, or that were added/deleted), returning every
     /// composition whose resolved embed targets, target `dims`, or target
     /// cameras changed so `GeometryRevisions` marks them shaped.
+    /// The second result reports changed declared edges or page dimensions.
     pub fn sync_from_comps(
         &mut self,
         doc: Tree<'_>,
         dirty_comps: &std::collections::BTreeSet<NodeId>,
         camera_comps: &std::collections::BTreeSet<NodeId>,
-    ) -> Vec<NodeId> {
+    ) -> (Vec<NodeId>, bool) {
         if dirty_comps.is_empty() && camera_comps.is_empty() {
-            return Vec::new();
+            return (Vec::new(), false);
         }
         let mut seeds: std::collections::BTreeSet<NodeId> = std::collections::BTreeSet::new();
         let mut dims_changed: std::collections::BTreeSet<NodeId> = std::collections::BTreeSet::new();
@@ -721,7 +722,7 @@ impl EmbedTopology {
                 }
             }
             self.refresh_virtual_problems(doc, &problem_comps);
-            return camera_callers.into_iter().collect();
+            return (camera_callers.into_iter().collect(), false);
         }
 
         // BFS backward along `reverse_raw` to reach every composition that can
@@ -788,7 +789,7 @@ impl EmbedTopology {
         problem_comps.extend(dirty_comps.iter().copied());
         problem_comps.extend(camera_callers);
         self.refresh_virtual_problems(doc, &problem_comps);
-        changed_comps.into_iter().collect()
+        (changed_comps.into_iter().collect(), true)
     }
 }
 

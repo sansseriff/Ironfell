@@ -435,6 +435,18 @@ impl Store {
         self.call("advance_queries", |s| s.advance_queries(now))
     }
 
+    pub fn disconnect_models(&mut self) {
+        self.call("disconnect_models", |s| s.disconnect_models())
+    }
+
+    pub fn request_models(&mut self, ids: &[NodeId]) -> Vec<NodeId> {
+        self.call("request_models", |s| s.request_models(ids))
+    }
+
+    pub fn pull_reads(&mut self, leaves: &[Leaf]) -> bool {
+        self.call("pull_reads", |s| s.pull_reads(leaves))
+    }
+
     pub fn pull_nodes(&mut self, nodes: &[NodeId]) {
         self.call("pull_nodes", |s| s.pull_nodes(nodes))
     }

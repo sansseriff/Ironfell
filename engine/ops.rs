@@ -1159,13 +1159,6 @@ fn link(store: &mut Store, a: String, b: String, keep: String, actor: String) ->
 fn export_svg(store: &mut Store, scope: String) -> String {
     use iron_document::composition;
     let doc = store.tree();
-    let name_of = |c: NodeId| {
-        doc.get::<iron_document::facet::Name>(c).and_then(|n| {
-            n.text
-                .constant()
-                .and_then(|v| v.as_str().map(str::to_owned))
-        })
-    };
     let scope = if scope == "selection" {
         iron_svg::Scope::Nodes(store.selection().into_iter().map(|(id, _)| id).collect())
     } else if scope.starts_with('#')
@@ -1177,12 +1170,9 @@ fn export_svg(store: &mut Store, scope: String) -> String {
             None => return fail(format!("no node {id}")),
         }
     } else {
-        match composition::compositions(doc)
-            .into_iter()
-            .find(|&c| name_of(c).is_some_and(|n| n.eq_ignore_ascii_case(&scope)))
-        {
-            Some(c) => iron_svg::Scope::Composition(c),
-            None => return fail(format!("no composition named {scope:?}")),
+        match crate::picture::target(doc, &scope) {
+            Ok((c, _, _)) => iron_svg::Scope::Composition(c),
+            Err(error) => return fail(error),
         }
     };
     // The resting pages it draws solve their clusters first, as all do

@@ -3,33 +3,25 @@ pub fn scene_views(
     store: &iron_document::Store,
     scene: Option<&crate::Scene>,
     include_items: bool,
-    model_id: Option<String>,
+    groups: Vec<iron_document::NodeId>,
 ) -> String {
     use iron_document::{
         composition::composition_of, handle::scene_model_of, query::to_plain, scenes::scene_sources,
     };
     use serde_json::json;
-    let target = match model_id.map(|m| m.parse::<iron_document::NodeId>()) {
-        Some(Ok(m)) => Some(m),
-        Some(Err(_)) => return "[]".into(),
-        None => None,
-    };
     let (doc, reactive) = (store.tree(), store.reactive());
     let group_ty = iron_document::TypeId::lookup("group").expect("registered");
     let path = "item.value".parse().unwrap();
     let mut views = vec![];
     // Only repeats can draw a scene: the facet index, not every node and
     // every drawn item in the document.
-    for group in doc.nodes_with(iron_document::facet::FacetKind::Repeat) {
+    for group in groups {
         if group.is_session() || group.is_item_scope() || doc.ty_of(group) != Some(group_ty) {
             continue;
         }
         let Some(models) = scene_sources(doc, reactive, group) else {
             continue;
         };
-        if target.is_some_and(|m| !models.contains(&m)) {
-            continue;
-        }
         let Some(page) = composition_of(doc, group) else {
             continue;
         };

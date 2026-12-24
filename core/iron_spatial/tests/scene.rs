@@ -429,8 +429,8 @@ fn incremental_scene_tracks_2d_3d_2d_repeat_embed_cycles_and_recovery() {
                 Op::Create { id: comp_b_3d, ty: ty("composition"), parent: None, order: k1.clone(), facets: vec![c3d.wrap(), named("b3d")] },
                 Op::Create { id: comp_c, ty: ty("composition"), parent: None, order: k2.clone(), facets: vec![comp2d(), named("c")] },
                 Op::Create { id: emb_a_to_b, ty: ty("embed"), parent: Some(comp_a), order: k0.clone(), facets: vec![at(10.0, 10.0, 0.0), e_ab.wrap()] },
-                Op::Create { id: rep_grp, ty: ty("group"), parent: Some(comp_b_3d), order: k0.clone(), facets: vec![at(0.0, 0.0, 0.0), rep.wrap()] },
-                Op::Create { id: emb_b_to_c, ty: ty("embed"), parent: Some(rep_grp), order: k0.clone(), facets: vec![at(0.0, 0.0, 0.0), e_bc.wrap()] },
+                Op::Create { id: rep_grp, ty: ty("group"), parent: Some(comp_b_3d), order: k0.clone(), facets: vec![iron_document::facet::Transform3d::default().wrap(), rep.wrap()] },
+                Op::Create { id: emb_b_to_c, ty: ty("embed"), parent: Some(rep_grp), order: k0.clone(), facets: vec![iron_document::facet::Transform3d::default().wrap(), e_bc.wrap()] },
                 Op::Create { id: ov, ty: ty("override"), parent: Some(rep_grp), order: k1, facets: vec![ovf.wrap()] },
                 Op::Create { id: rect_c, ty: ty("rect"), parent: Some(comp_c), order: k0, facets: vec![at(0.0, 0.0, 0.0), size(40.0, 40.0)] },
             ],
@@ -612,4 +612,25 @@ fn an_empty_text_has_no_entry_until_it_has_words() {
     let mut fresh = Scene::default();
     fresh.update(&store, iron_document::geom::GeometryChanges { structure: true, ..Default::default() });
     assert_eq!(scene.diff(&fresh), None);
+}
+
+#[test]
+fn a_page_report_indexes_its_embeds_and_omits_unrelated_pages() {
+    let mut store = Store::new();
+    let (tx, plan) = iron_document::edit::transaction(&store, r#"<edit>
+        <composition id="$p" name="p"><rect id="$shown" w="8" h="8"/></composition>
+        <composition id="$q" name="q"><embed id="$e" source="$p" w="80" h="80"/></composition>
+        <composition name="other"><rect id="$hidden" w="12" h="12"/></composition>
+    </edit>"#, "fixture", Actor::Human).unwrap();
+    store.apply(tx).unwrap();
+    let ids = plan.aliases;
+    let scene = Scene::for_page(&store, ids["$q"]);
+    let mut all = Scene::default();
+    all.update(&store, Default::default());
+    for key in ["$shown", "$e"] {
+        assert!(scene.bounds(ids[key]).is_some());
+        assert_eq!(scene.bounds(ids[key]), all.bounds(ids[key]));
+    }
+    assert!(scene.bounds(ids["$hidden"]).is_none());
+    assert!(all.bounds(ids["$hidden"]).is_some());
 }

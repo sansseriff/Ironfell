@@ -121,7 +121,12 @@ fn scene(d: &Device, q: &Queue, list: Recorded) -> mesh::Scene {
 /// The same, if `cut` in segments, where nothing is open. What follows command `moving`
 /// is in a group of its own.
 fn cut_scene(d: &Device, q: &Queue, list: Recorded, moving: Option<usize>, cut: bool) -> mesh::Scene {
-    let (mut scene, mut geometry) = (mesh::Scene::default(), mesh::Geometry::default());
+    let mut scene = mesh::Scene::default();
+    record(&mut scene, d, q, list, moving, cut);
+    scene
+}
+fn record(scene: &mut mesh::Scene, d: &Device, q: &Queue, list: Recorded, moving: Option<usize>, cut: bool) {
+    let mut geometry = mesh::Geometry::default();
     let list = Arc::new(list);
     let (mut i, mut items) = (0, 0);
     if moving.is_some() {
@@ -146,14 +151,13 @@ fn cut_scene(d: &Device, q: &Queue, list: Recorded, moving: Option<usize>, cut: 
                 scene.begin(mesh::Effect::Shadow(*std_dev as f32, [offset.x as f32, offset.y as f32], *color))
             }
             _ => {
-                i = geometry.run(d, q, &mut scene, &list, i, Affine::IDENTITY);
+                i = geometry.run(d, q, scene, &list, i, Affine::IDENTITY);
                 continue;
             }
         }
         i += 1;
     }
     scene.pack(d, Default::default());
-    scene
 }
 /// Every pixel, four bytes each.
 fn draw(Gpu(d, q): &Gpu, list: Recorded, fine: u32, kept: bool) -> Vec<u8> {
@@ -320,6 +324,35 @@ fn a_box_drawn_again_is_what_drawing_it_all_gives() {
             assert!(off.is_empty(), "{fine}: {} pixels, {:?}", off.len(), &off[..off.len().min(6)]);
         }
     }
+}
+
+/// A page drawn finely a tile a frame may be made anew before its last tile.
+#[test]
+fn a_page_made_anew_between_two_tiles_forgets_the_layers_kept_for_them() {
+    let Some(g) = gpu() else { return };
+    let Gpu(d, q) = &g;
+    let all = Rect::new(0., 0., SIZE[0] as f64, SIZE[1] as f64);
+    // Its first layer, where it always was, holds `k` shapes fewer.
+    let page = |k: usize| {
+        Recorded::record(|b| {
+            b.fill(Affine::IDENTITY, Color::WHITE, all);
+            b.opacity(0.5, all, |b| fill(b, &shapes()[k..].iter().map(|(m, i)| (*m, match i { Ink::Fill(p) => Ink::Fill(p.clone()), Ink::Line(p, w) => Ink::Line(p.clone(), *w) })).collect()));
+            b.opacity(0.4, all, |b| b.fill(Affine::translate((90., 9.)), Color::BLACK, Circle::new((60., 60.), 50.)));
+        })
+    };
+    let mut scene = scene(d, q, page(0));
+    scene.retain(d, q, Affine::IDENTITY);
+    let (mut renderer, view) = (mesh::Renderer::new(d), target(d));
+    let mut enc = d.create_command_encoder(&Default::default());
+    (renderer.fine, renderer.only) = (3, Some(0));
+    assert!(mesh::tiles(d, SIZE, 3) > 1);
+    renderer.render(&mut scene, d, q, &mut enc, &view, &Default::default());
+    scene.reset();
+    record(&mut scene, d, q, page(5), None, false);
+    scene.retain(d, q, Affine::IDENTITY);
+    renderer.render_parts(&mut scene, d, q, &mut enc, &view, &Default::default(), &[[0, 0, SIZE[0], SIZE[1]]], 3);
+    let (got, want) = (read(d, q, enc, &view), draw(&g, page(5), 3, false));
+    assert_eq!(got.iter().zip(&want).filter(|(a, b)| a != b).count(), 0);
 }
 
 /// Cells far past the view on every side, some faded, blurred or clipped.

@@ -66,7 +66,7 @@
   let followedPanel = $state<string | null>(null);
 
   const entries = $derived(doc.compositions.filter((c) => !c.session));
-  const find = (source: string | null) => (source ? entries.find((c) => c.id === source || c.name === source) : undefined);
+  const find = (source: string | null) => (source ? doc.composition(source, false) : undefined);
 
   $effect(() => {
     const source = activeView.source;

@@ -80,7 +80,7 @@ export type DocumentCommand =
   | { op: 'selection' }
   | { op: 'version' }
   | { op: 'doc_tree'; query_json: string }
-  | { op: 'scene_views'; include_items: boolean; model_id: string | null }
+  | { op: 'scene_views'; include_items: boolean; scope: string | null }
   | { op: 'doc_find'; query_json: string }
   | { op: 'doc_changes'; since: number }
   | { op: 'spatial_query'; query: SpatialQuery }
@@ -89,6 +89,8 @@ export type DocumentCommand =
   | { op: 'tx_plan'; intents: (unknown)[]; instance: string }
   | { op: 'query_lags' }
   | { op: 'settled'; nodes: (string)[] }
+  | { op: 'settled_page'; source: string }
+  | { op: 'model_status'; nodes: (string)[] }
   | { op: 'inspect_list'; node: string; input: string; edit: string }
   | { op: 'library_list' }
   | { op: 'library_describe'; name: string }
@@ -199,7 +201,7 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'selection': return { fn: command.op, args: [] };
     case 'version': return { fn: command.op, args: [] };
     case 'doc_tree': return { fn: command.op, args: [command.query_json] };
-    case 'scene_views': return { fn: command.op, args: [command.include_items, command.model_id] };
+    case 'scene_views': return { fn: command.op, args: [command.include_items, command.scope] };
     case 'doc_find': return { fn: command.op, args: [command.query_json] };
     case 'doc_changes': return { fn: command.op, args: [command.since] };
     case 'spatial_query': return { fn: command.op, args: [JSON.stringify(command.query)] };
@@ -208,6 +210,8 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'tx_plan': return { fn: command.op, args: [command.intents, command.instance] };
     case 'query_lags': return { fn: command.op, args: [] };
     case 'settled': return { fn: command.op, args: [command.nodes] };
+    case 'settled_page': return { fn: command.op, args: [command.source] };
+    case 'model_status': return { fn: command.op, args: [command.nodes] };
     case 'inspect_list': return { fn: command.op, args: [command.node, command.input, command.edit] };
     case 'library_list': return { fn: command.op, args: [] };
     case 'library_describe': return { fn: command.op, args: [command.name] };
@@ -280,7 +284,7 @@ export type EngineEvent =
   | { ty: 'imageNeeded'; hash: string }
   | { ty: 'presence'; frame: string }
   | { ty: 'peers'; clients: (number)[]; following: number | null }
-  | { ty: 'stateChanged'; version: number; sessionVersion: number; resolvedVersion: number; expressions: (string)[]; nodes: (string)[]; authored: boolean; structure: boolean; compositions: boolean; reset: boolean; canUndo: boolean; canRedo: boolean }
+  | { ty: 'stateChanged'; version: number; sessionVersion: number; resolvedVersion: number; expressions: (string)[]; nodes: (string)[]; authored: boolean; structure: boolean; compositions: boolean; narratives: boolean; entities: boolean; reset: boolean; canUndo: boolean; canRedo: boolean }
   | { ty: 'cursor'; cursor: string }
   | { ty: 'tool'; tool: string }
   | { ty: 'convertQuestion'; question: unknown }
@@ -346,7 +350,7 @@ export type RoomOpen = { local: number; pending: number; pushes: (string)[]; rej
 export type ModelStatus = { id: string; status: string; busy: boolean; published: number | null; sceneItems: number; dataKeys: (string)[]; error?: string; warnings?: (string)[] };
 export type Settlement = { done: boolean; seq: number; models: (ModelStatus)[] };
 export type Problem = { op: number | null; message: string };
-export type Applied = { ok: boolean; version: number; aliases: Record<string, string>; models: (string)[] };
+export type Applied = { ok: boolean; version: number; aliases: Record<string, string>; layout_pages: Record<string, string>; models: (string)[] };
 export type Planned = { ok: boolean; version: number; verbs: (string)[]; operations: number };
 export type SceneItem = { id: string; key: string; kind: string; name?: string; meta?: unknown; bounds: [number, number, number, number] | null; drag: boolean };
 export type SceneView = { group: string; model: string | null; models: (string)[]; composition: string; items: (SceneItem)[] };
@@ -596,6 +600,8 @@ export interface DocumentReplies {
   tx_plan: (Planned & { ok: true }) | Failure;
   query_lags: unknown;
   settled: Settlement & { error?: string; ok?: boolean };
+  settled_page: Settlement & { error?: string; ok?: boolean };
+  model_status: Settlement;
   inspect_list: DoneReply;
   library_list: Catalogue;
   library_describe: Description;

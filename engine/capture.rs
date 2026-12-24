@@ -205,8 +205,7 @@ impl Editor {
         if !self.captures.waiting() {
             return;
         }
-        let mut scene = None;
-        let busy = self.doc.gliding() || !self.doc.pending_queries().is_empty();
+        let mut scenes = BTreeMap::new();
         let Some(gpu) = &mut self.gpu else { return };
         for c in self.captures.list.values_mut() {
             let State::Settling {
@@ -226,11 +225,7 @@ impl Editor {
             let next = if c.three {
                 None
             } else {
-                let scene = scene.get_or_insert_with(|| {
-                    let mut s = iron_spatial::Scene::default();
-                    s.update(&self.doc, Default::default());
-                    s
-                });
+                let scene = scenes.entry(c.source).or_insert_with(|| iron_spatial::Scene::for_page(&self.doc, c.source));
                 match Frame::new(scene.content_bounds(c.source), c.crop) {
                     Ok(f) => Some(f),
                     Err(error) => {
@@ -239,7 +234,8 @@ impl Editor {
                     }
                 }
             };
-            let moving = next != *frame || (busy && *ticks < WAIT_TICKS);
+            let moving = next != *frame || (*ticks < WAIT_TICKS && (self.doc.gliding()
+                || (self.doc.has_pending_queries() && self.doc.models_for_pages(&[c.source]).into_iter().any(|n| self.doc.query_busy(n)))));
             *still = if moving { 0 } else { *still + 1 };
             *frame = next;
             if *still < SETTLE_TICKS && *ticks < 2 * WAIT_TICKS {

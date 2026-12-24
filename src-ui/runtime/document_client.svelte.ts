@@ -171,6 +171,19 @@ export class DocumentClient {
    *  `compositionsKnown` turns true at the first answer for this document. */
   compositions: CompositionEntry[] = $state([]);
   compositionsKnown = $state(false);
+  private bySource = $derived.by(() => {
+    const all = new Map<string, CompositionEntry>(), document = new Map<string, CompositionEntry>();
+    for (const c of this.compositions) {
+      for (const entries of c.session ? [all] : [all, document]) {
+        entries.set(c.id, c);
+        if (c.name && !entries.has(c.name)) entries.set(c.name, c);
+      }
+    }
+    return { all, document };
+  });
+  composition(source: string, includeSession = true) {
+    return (includeSession ? this.bySource.all : this.bySource.document).get(source);
+  }
   private compositionWatchers = new Set<(list: CompositionEntry[]) => void>();
   private stopCompositions: (() => void) | null = null;
   /** The document the dock last laid out, and who wants to know. */
@@ -366,7 +379,9 @@ export class DocumentClient {
   /** SVG of a composition (id or name), a node, or `selection`, and what
    *  it could not carry (plans/specs/svg-import-export.md). */
   async exportSvg(scope: string): Promise<{ ok: boolean; svg?: string; cuts?: string[]; error?: string }> {
-    const r = await this.command({ op: 'export_svg', scope: scope });
+    const ready = await waitForModels(this, scope, 10000, this.documentLife.signal);
+    if (ready.timedOut) return { ok: false, error: 'Models did not settle before SVG export' };
+    const r = await this.command({ op: 'export_svg', scope });
     for (const cut of r.cuts ?? []) console.info(`export SVG: ${cut}`);
     return r;
   }
@@ -384,7 +399,7 @@ export class DocumentClient {
       },
       fonts: this.captureFonts,
       models: async () => {
-        const ready = await waitForModels(this, undefined, 10000, deadline);
+        const ready = await waitForModels(this, source, 10000, deadline);
         if (ready.timedOut) throw new Error('Models did not settle before capture');
       },
       textures: async source => {

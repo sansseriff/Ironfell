@@ -162,7 +162,7 @@
         showComposition(show);
         if (focus) void doc.command({ op: "focus", node: focus });
       },
-      viewName: (show) => titleOf(doc.compositions.find((c) => c.id === show)?.name ?? show),
+      viewName: (show) => titleOf(doc.composition(show)?.name ?? show),
     }, source);
     e.onStatus = (s) => {
       status = s;
@@ -247,7 +247,7 @@
   $effect(() => {
     void status.version;
     void follow;
-    if (!scroller || !editor || !follow || mode === "exploration") return;
+    if (!active() || !scroller || !editor || !follow || mode === "exploration") return;
     const root = scroller;
     const currentEditor = editor;
     const blocks = currentEditor.viewBlocks();
@@ -256,10 +256,18 @@
     // response to a scroll of the narrative itself.
     const inZone = () => {
       const r = root.getBoundingClientRect();
-      return new Set(blocks.filter((el) => {
-        const b = el.getBoundingClientRect();
-        return b.bottom >= r.top && b.top <= r.top + root.clientHeight / 4;
-      }));
+      // Block views are vertically ordered in the editor. Seek to the
+      // first intersection, then visit only the top quarter of the panel.
+      const bottom = r.top + root.clientHeight / 4;
+      let lo = 0, hi = blocks.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (blocks[mid].getBoundingClientRect().bottom < r.top) lo = mid + 1;
+        else hi = mid;
+      }
+      const result = new Set<HTMLElement>();
+      for (let i = lo; i < blocks.length && blocks[i].getBoundingClientRect().top <= bottom; i++) result.add(blocks[i]);
+      return result;
     };
     let visible = inZone();
     let width = root.clientWidth, height = root.clientHeight;

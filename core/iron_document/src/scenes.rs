@@ -11,6 +11,34 @@ use crate::id::NodeId;
 use crate::value::Value;
 use std::collections::BTreeSet;
 
+/// Limit the repeat search to a page or group. For a model, follow the
+/// inverse of the query and let edges that `scene_sources` recognizes.
+pub fn groups(doc: Tree<'_>, reactive: &Reactive, scope: Option<NodeId>) -> Vec<NodeId> {
+    let Some(id) = scope else { return doc.nodes_with(FacetKind::Repeat).collect() };
+    match doc.ty_of(id).map(|t| t.name()) {
+        Some("composition") => doc.nodes_with_in(id, FacetKind::Repeat),
+        Some("group") => vec![id],
+        Some("code_model") => {
+            let mut stack = vec![Leaf { node: id, path: LeafPath { facet: FacetKind::Query, field: "value" } }];
+            let mut seen = BTreeSet::new();
+            let mut groups = BTreeSet::new();
+            while let Some(leaf) = stack.pop() {
+                if !seen.insert(leaf) { continue; }
+                for reader in reactive.readers_of_leaf(leaf) {
+                    let crate::graph::CellId::Leaf(l) = reader else { continue };
+                    match (l.path.facet, l.path.field) {
+                        (FacetKind::Let, _) => stack.push(l),
+                        (FacetKind::Repeat, "each") => { groups.insert(l.node); }
+                        _ => {}
+                    }
+                }
+            }
+            groups.into_iter().filter(|&g| scene_sources(doc, reactive, g).is_some_and(|s| s.contains(&id))).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// The code models whose `'scene'` list `group`'s `repeat.each` reads, in
 /// id order: the subject of every `get(x, 'scene', …)` or `x.scene` in the
 /// formula, directly or through lets. Models read only for other purposes

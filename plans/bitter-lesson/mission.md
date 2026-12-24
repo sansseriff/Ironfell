@@ -53,6 +53,12 @@ subject to separate approval. Update the row and its evidence together.
 
 ### M2 evidence
 
+🟢 **Hidden-view demand · 23 December.** [iron_engine scaling](../../benchmarks/render/hidden-pages.md)
+covers the panel audit, CPU guards and memory census. A hidden code model
+can sleep before its first request. Scoped SDK reads, SVG and pictures
+wait for the requested outputs and leave unrelated pages asleep. Next
+separate the cost of occasional full snapshots from steady editing.
+
 🟢 **M2 controls verified 15 December.** Empty paths and empty auto-width
 labels no longer expand template bounds to the origin. A fresh schema 27
 WebGL2 seed gave L1 bounds [476, 155, 484, 305] centered at x=480 in all nine

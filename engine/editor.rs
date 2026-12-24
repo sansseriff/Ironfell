@@ -69,6 +69,8 @@ pub struct Editor {
     ahead: f64,
     start: f64,
     specs: BTreeMap<String, (String, [u32; 4])>,
+    /// Empty-source views follow the first 2D page in document order.
+    default_page: Option<NodeId>,
     /// Where the views now hidden were looking, by panel and page.
     pub(crate) left: BTreeMap<(String, NodeId), (Affine, f64)>,
     observed: BTreeMap<NodeId, iron_document::ObserverId>,
@@ -345,6 +347,7 @@ impl Editor {
             ahead: 0.,
             start: now_ms(),
             specs: BTreeMap::new(),
+            default_page: None,
             left: BTreeMap::new(),
             observed: BTreeMap::new(),
             pointer: Point::ZERO,
@@ -448,21 +451,16 @@ impl Editor {
     }
     fn sync_views(&mut self) {
         let tree = self.doc.tree();
-        let pages = composition::compositions(tree);
         let mut old = std::mem::take(&mut self.views);
         for (id, (spec, rect)) in &self.specs {
             let page = if spec.is_empty() {
-                pages
-                    .iter()
-                    .copied()
-                    .find(|&c| composition::dims(tree, c) == Some(Dims::Two))
-                    .or_else(|| pages.first().copied())
-            } else if spec.starts_with('#') {
-                spec.parse().ok().filter(|p| pages.contains(p))
+                if self.default_page.is_none() {
+                    let mut pages = tree.roots().iter().copied().filter(|&n| tree.ty_of(n).is_some_and(|ty| ty.name() == "composition"));
+                    self.default_page = pages.clone().find(|&c| composition::dims(tree, c) == Some(Dims::Two)).or_else(|| pages.next());
+                }
+                self.default_page
             } else {
-                tree.roots_named(spec)
-                    .into_iter()
-                    .find(|c| pages.contains(c))
+                document::page(tree, spec)
             };
             let Some(page) = page else { continue };
             let mut v = if let Some(i) = old.iter().position(|v| v.id == *id && v.page == page) {
@@ -519,7 +517,7 @@ impl Editor {
     fn fit_views(&mut self) {
         let Some(gpu) = &self.gpu else { return };
         // Drawn, with nothing left to answer or to draw.
-        let still = !self.changed && self.doc.pending_queries().is_empty();
+        let still = !self.changed && !self.doc.has_pending_queries();
         for v in &mut self.views {
             let page = match v.fit {
                 Fit::No => continue,
@@ -817,6 +815,7 @@ impl Editor {
         self.sync_library();
         self.check_holds();
         let version = self.doc.authored().version().0;
+        if self.reset { self.default_page = None; }
         if self.layout || self.reset || version != self.version {
             self.sync_views();
         }
@@ -873,7 +872,9 @@ impl Editor {
         let authored = version != self.version;
         let reset = self.reset;
         let structure = reset || panels::scene_structure(&self.doc, &delta);
-        if structure {
+        let (compositions, narratives, entities) = document::lists_changed(self.doc.tree(), &delta);
+        let default_changed = compositions && self.default_page.take().is_some();
+        if structure || default_changed {
             self.sync_views();
         }
         self.fit_views();
@@ -1102,12 +1103,13 @@ impl Editor {
             || reset
             || structure
             || session != self.session
+            || compositions || narratives || entities
             || !expressions.is_empty()
             || nodes.iter().any(|n| self.all || self.interests.contains(n))
         {
             self.host.emit(
                 json!({"ty":"stateChanged","version":version,"sessionVersion":session,"resolvedVersion":self.revision,"nodes":nodes,"expressions":expressions,
-            "authored":authored,"structure":structure,"compositions":structure||authored,"reset":reset,
+            "authored":authored,"structure":structure,"compositions":compositions,"narratives":narratives,"entities":entities,"reset":reset,
             "canUndo":self.doc.history().can_undo(),"canRedo":self.doc.history().can_redo()}),
             );
         }

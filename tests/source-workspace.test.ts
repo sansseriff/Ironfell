@@ -124,7 +124,7 @@ function engine() {
           ] : [];
           return { version, nodes, truncated: false, total: nodes.length };
         }
-        case 'settled': return { done: true, seq: 1, models: c.nodes.map((id: string) => ({ id, busy: false, published: 1, status: 'ready', sceneItems: 0, dataKeys: ['w'] })) };
+        case 'model_status': return { done: true, seq: 1, models: c.nodes.map((id: string) => ({ id, busy: false, published: 1, status: 'ready', sceneItems: 0, dataKeys: ['w'] })) };
         case 'tokens': return { tokens: [] };
         case 'tx_apply': {
           if (c.instance !== instance) return { ok: false, error: 'the document was replaced', version };
@@ -136,7 +136,7 @@ function engine() {
             if (it.op === 'set' && typeof it.props.source === 'string') models.get(it.id)!.source = it.props.source;
           }
           applied.push(c.request);
-          return { ok: true, version: ++version, aliases: {}, models: ['#5', '#6'] };
+          return { ok: true, version: ++version, layout_pages: {}, aliases: {}, models: ['#5', '#6'] };
         }
         case 'spatial_query': return [];
         case 'scene_views': return [];

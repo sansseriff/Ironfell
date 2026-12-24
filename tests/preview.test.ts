@@ -12,7 +12,7 @@ function fakeHost(preview: (r: PreviewRequest) => any) {
   const previews: PreviewRequest[] = [];
   const host = {
     command: async (command) => { const { fn, args } = documentArguments(command);
-      if (fn === 'tx_apply') { applied.push(args[0] as any); return { ok: true, version: 8, models: [], aliases: { $n1: '#40' } }; }
+      if (fn === 'tx_apply') { applied.push(args[0] as any); return { ok: true, version: 8, models: [], layout_pages: {}, aliases: { $n1: '#40' } }; }
       if (fn === 'version') return { version: 7, instance: 'A', scope: null };
       return { version: 7, nodes: [], truncated: false, total: 0 };
     },
@@ -114,7 +114,7 @@ class ClockWorker extends SilentWorker {
       version: () => ({ instance: 'scratch', version: 1 }),
       scope_log: () => ({ pending: false }),
       tx_apply: () => ({ ok: true, aliases: {} }),
-      settled: () => { this.settledAsks++; this.seq++; return { done: false, seq: this.seq, models: [{ id: '#7', busy: true, published: this.seq - 1 }] }; },
+      settled_page: () => { this.settledAsks++; this.seq++; return { done: false, seq: this.seq, models: [{ id: '#7', busy: true, published: this.seq - 1 }] }; },
       picture: () => ({ ok: true, ticket: 1 }),
       picture_poll: () => ({ ok: true, image: { name: 'p', mediaType: 'image/png', data: PNG } }),
       spatial_query: () => ({ ok: true }),
@@ -141,7 +141,7 @@ function makeSettledWorker(onSettled: (ask: number, args: unknown[]) => unknown)
         version: () => ({ instance: 'scratch', version: 1 }),
         scope_log: () => ({ pending: false }),
         tx_apply: () => ({ ok: true, aliases: {} }),
-        settled: () => onSettled(++this.settledAsks, m.args),
+        settled_page: () => onSettled(++this.settledAsks, m.args),
         picture: () => ({ ok: true, ticket: 1 }),
         picture_poll: () => ({ ok: true, image: { name: 'p', mediaType: 'image/png', data: PNG } }),
         spatial_query: () => ({ ok: true }),
@@ -174,11 +174,11 @@ describe('preview runtime', () => {
     // The first ask is at seq 5; the third publishes 6, the first request made after it.
     expect(worker.settledAsks).toBe(3);
     expect(worker.calls.some((c) => c.fn === 'doc_find')).toBe(false);
-    expect(worker.calls.filter((c) => c.fn === 'settled').every((c) => JSON.stringify(c.args) === '[[]]')).toBe(true);
+    expect(worker.calls.filter((c) => c.fn === 'settled_page').every((c) => JSON.stringify(c.args) === '["#1"]')).toBe(true);
     expect(worker.terminated).toBe(true);
   });
 
-  test('waits for derived component kernels via settled([]) without doc_find', async () => {
+  test('waits for derived component kernels via settled_page(source) without doc_find', async () => {
     const DerivedWorker = makeSettledWorker((ask) =>
       ask < 3
         ? { done: false, seq: 1, models: [{ id: '#5/#12', status: 'pending', busy: true, published: null }] }
@@ -192,11 +192,11 @@ describe('preview runtime', () => {
     const worker = SilentWorker.made[0] as InstanceType<typeof DerivedWorker>;
     expect(worker.settledAsks).toBe(3);
     expect(worker.calls.some((c) => c.fn === 'doc_find')).toBe(false);
-    expect(worker.calls.filter((c) => c.fn === 'settled').map((c) => c.args)).toEqual([[[]], [[]], [[]]]);
+    expect(worker.calls.filter((c) => c.fn === 'settled_page').map((c) => c.args)).toEqual([['#1'], ['#1'], ['#1']]);
     expect(worker.terminated).toBe(true);
   });
 
-  test('does not hang when only non-runtime definition blueprints exist (settled([]) returns no models)', async () => {
+  test('does not hang when only non-runtime definition blueprints exist (settled_page(source) returns no models)', async () => {
     const EmptyModelsWorker = makeSettledWorker(() => ({ done: true, seq: 0, models: [] }));
     globalThis.Worker = EmptyModelsWorker as unknown as typeof Worker;
     globalThis.OffscreenCanvas = class {} as unknown as typeof OffscreenCanvas;

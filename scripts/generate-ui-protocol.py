@@ -155,7 +155,7 @@ for name,_ in commands:
     t=replies.get(name,'unknown')
     if name=='spatial_query': t='SpatialReply<SpatialQuery>'
     if name in ('tx_apply','tx_plan'): t=f'({t} & {{ ok: true }}) | Failure'
-    elif name in ('settled','image_asset','import_image_plane','export_svg','demo','select','agent_undo'): t+=' & { error?: string; ok?: boolean }'
+    elif name in ('settled','settled_page','image_asset','import_image_plane','export_svg','demo','select','agent_undo'): t+=' & { error?: string; ok?: boolean }'
     out.append(f'  {name}: {t};')
 out+=['}',"export type ReplyOf<C extends DocumentCommand> = C extends { op: 'spatial_query'; query: infer Q } ? SpatialReply<Q> : DocumentReplies[C['op']];",'']
 def write_generated(path,text):

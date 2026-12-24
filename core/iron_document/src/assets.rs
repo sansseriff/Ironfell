@@ -62,13 +62,27 @@ fn value_assets(v: &Value, out: &mut BTreeSet<String>) {
 /// What the views need now: each live image mesh or raster (authored or derived)
 /// and the asset it resolves to. Evaluates; for the renderer, not transfer.
 pub fn images(store: &Store) -> impl Iterator<Item = (NodeId, AssetRef)> + '_ {
+    images_in(store, store.tree().live_nodes().map(|n| n.id))
+}
+
+/// Only the image sources in the requested pages, including derived meshes.
+pub fn images_on<'a>(store: &'a Store, pages: &'a BTreeSet<NodeId>) -> impl Iterator<Item = (NodeId, AssetRef)> + 'a {
+    let doc = store.tree();
+    let ids = pages.iter().flat_map(move |&p| {
+        ["mesh", "raster"].into_iter().flat_map(move |kind| {
+            doc.nodes_of_type_in(p, crate::TypeId::lookup(kind).unwrap())
+        })
+    });
+    images_in(store, ids)
+}
+
+fn images_in<'a>(store: &'a Store, ids: impl Iterator<Item = NodeId> + 'a) -> impl Iterator<Item = (NodeId, AssetRef)> + 'a {
     let asset: LeafPath = "mesh.asset".parse().expect("declared leaf");
     let image: LeafPath = "mesh.image".parse().expect("declared leaf");
     let raster: LeafPath = "raster.values".parse().unwrap();
-    store.tree().live_nodes().filter_map(move |node| {
-        let id = node.id;
+    ids.filter_map(move |id| {
         if id.is_session() { return None; }
-        let source = match node.ty.name() {
+        let source = match store.tree().ty_of(id)?.name() {
             "raster" => raster,
             "mesh" if store.resolved(id, asset)?.as_str()? == "image" => image,
             _ => return None,

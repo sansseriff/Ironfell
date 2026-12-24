@@ -21,12 +21,12 @@ import type { CodeHost } from '../src-ui/model/code-tools';
 import type { ScopeEngine } from '../src-ui/runtime/scopes';
 
 async function checkReads(code: CodeHost, scope: ScopeEngine) {
-  const views = await code.command({ op: 'scene_views', include_items: true, model_id: null });
+  const views = await code.command({ op: 'scene_views', include_items: true, scope: null });
   const group: string = views[0].group;
   // @ts-expect-error View membership belongs to a placement, not the model status.
   void views[0].busy;
   // @ts-expect-error The scene filter takes a model ID or null.
-  await code.command({ op: 'scene_views', include_items: true, model_id: 1 });
+  await code.command({ op: 'scene_views', include_items: true, scope: 1 });
   const log = await scope.command({ op: 'scope_log', since: 1 });
   // @ts-expect-error A pending install has no replay log.
   if (log.pending) void log.ndjson;

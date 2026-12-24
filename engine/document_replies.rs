@@ -137,7 +137,7 @@ pub struct ModelStatus {
     pub warnings: Option<Vec<String>>,
 }
 
-// replies: settled
+// replies: settled settled_page model_status
 #[derive(serde::Deserialize)]
 pub struct Settlement {
     pub done: bool,
@@ -157,6 +157,7 @@ pub struct Applied {
     pub ok: bool,
     pub version: u64,
     pub aliases: BTreeMap<String,String>,
+    pub layout_pages: BTreeMap<String,String>,
     pub models: Vec<String>,
 }
 

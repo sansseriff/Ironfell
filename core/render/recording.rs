@@ -21,9 +21,10 @@ use std::sync::Arc;
 /// A path shared with whoever made it (a packed path's cached outline, a
 /// glyph run), so building, comparing and extracting display lists never
 /// copies outlines (render-cache.md §4.2). Equal by identity first, then by
-/// content.
+/// content. A text's also says which letters it is made of, each of which may
+/// be in many texts.
 #[derive(Clone, Debug)]
-pub struct SharedPath(pub Arc<BezPath>);
+pub struct SharedPath(pub Arc<BezPath>, pub Option<Arc<iron_text::Letters>>);
 
 impl PartialEq for SharedPath {
     fn eq(&self, other: &Self) -> bool {
@@ -71,12 +72,12 @@ impl From<Line> for Shape {
 }
 impl From<BezPath> for Shape {
     fn from(v: BezPath) -> Self {
-        Self::Path(SharedPath(Arc::new(v)))
+        Self::Path(SharedPath(Arc::new(v), None))
     }
 }
 impl From<Arc<BezPath>> for Shape {
     fn from(v: Arc<BezPath>) -> Self {
-        Self::Path(SharedPath(v))
+        Self::Path(SharedPath(v, None))
     }
 }
 

@@ -326,6 +326,40 @@ fn a_box_drawn_again_is_what_drawing_it_all_gives() {
     }
 }
 
+/// Letters are cut once, in font units, and placed. The text is to look as if
+/// it were cut whole, tight or turned, and where a colour lets some through.
+#[test]
+fn a_text_drawn_from_its_letters_is_the_text_cut_whole() {
+    let Some(g) = gpu() else { return };
+    iron_text::engine().register(std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../public/fonts/Inter.ttf")).unwrap());
+    let page = |by_letter: bool, alpha: f32| {
+        Recorded::record(|b| {
+            b.fill(Affine::IDENTITY, Color::WHITE, Rect::new(0., 0., SIZE[0] as f64, SIZE[1] as f64));
+            for (k, (size, spacing)) in [(9., 0.), (12.4, 0.), (17., -9.), (26., 0.), (30., -14.)].into_iter().enumerate() {
+                let style = iron_text::TextStyle { size, letter_spacing: spacing, italic: k == 1, ..Default::default() };
+                let l = iron_text::engine().layout("AVATAR 15.9 \u{b5}m Type & fjord \u{2212}230.8", &style, &[], None);
+                for p in l.paints.iter() {
+                    let iron_text::TextPaint::Fill { path, letters, .. } = p else { panic!("only letters") };
+                    assert!(letters.as_ref().is_some_and(|l| l.len() > 20));
+                    let at = Affine::translate((9.3, 8.6 + k as f64 * 48.)) * Affine::rotate(k as f64 * 0.03);
+                    b.fill(at, Color::BLACK.with_alpha(alpha), display_list::Shape::Path(display_list::SharedPath(path.clone(), letters.clone().filter(|_| by_letter))));
+                }
+            }
+        })
+    };
+    let mut all = vec![];
+    for fine in [1, 3] {
+        for alpha in [1., 0.5] {
+            let (a, b) = (draw(&g, page(true, alpha), fine, false), draw(&g, page(false, alpha), fine, false));
+            let off: Vec<_> = a.iter().zip(&b).map(|(a, b)| a.abs_diff(*b)).filter(|d| *d > 0).collect();
+            eprintln!("fine {fine}, alpha {alpha}: {} bytes differ, at most {:?}", off.len(), off.iter().max());
+            all.push(off.len());
+        }
+    }
+    // Rounding may move an edge across a sample of a pixel.
+    assert!(all.iter().all(|n| *n <= 3), "{all:?}");
+}
+
 /// A page drawn finely a tile a frame may be made anew before its last tile.
 #[test]
 fn a_page_made_anew_between_two_tiles_forgets_the_layers_kept_for_them() {

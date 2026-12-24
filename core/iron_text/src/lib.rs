@@ -157,12 +157,17 @@ struct LayoutKey {
 pub enum TextPaint {
     /// Outline glyphs and their underlines and strikethroughs, filled with
     /// the node's paint (`None`), or with a run's colour.
-    Fill { color: Option<[f32; 4]>, path: Arc<BezPath> },
+    /// `letters` are the outlines `path` is made of, in font units, and where
+    /// each goes, unless it holds more than letters. One is shared by every
+    /// text that has it.
+    Fill { color: Option<[f32; 4]>, path: Arc<BezPath>, letters: Option<Arc<Letters>> },
     /// A colour glyph (emoji): its ops in font units, placed by `transform`;
     /// `foreground` is what its "text colour" layers take (`None`: the
     /// node's fill).
     Color { transform: Affine, ops: Arc<Vec<ColorOp>>, foreground: Option<[f32; 4]> },
 }
+
+pub type Letters = Vec<(Arc<BezPath>, Affine)>;
 
 /// Where one shaped run sits: for SVG export's `<tspan>`s.
 #[derive(Clone, Debug, PartialEq)]
@@ -578,7 +583,7 @@ impl Inner {
 
         // Outline glyphs and decorations gather by brush; colour glyphs are
         // painted where they fall.
-        let mut fills: Vec<BezPath> = vec![BezPath::new(); colors.len()];
+        let mut fills: Vec<(BezPath, Option<Letters>)> = vec![(BezPath::new(), Some(Vec::new())); colors.len()];
         let mut all = BezPath::new();
         let mut color_paints = Vec::new();
         for line in layout.lines() {
@@ -618,10 +623,12 @@ impl Inner {
                         }
                     }
                     let Some((glyph, upem)) = outlines.get(font, g.id, coords) else { continue };
-                    let placed = place(upem) * &*glyph;
+                    let at = place(upem);
+                    let placed = at * &*glyph;
                     all.extend(placed.elements().iter().copied());
-                    if let Some(f) = fills.get_mut(brush) {
+                    if let Some((f, letters)) = fills.get_mut(brush) {
                         f.extend(placed.elements().iter().copied());
+                        letters.iter_mut().for_each(|l| l.push((glyph.clone(), at)));
                     }
                 }
                 // Underline and strikethrough: rects along the run, in the
@@ -635,13 +642,14 @@ impl Inner {
                     let h = (d.size.unwrap_or(thick) as f64).max(0.5);
                     let rect = kurbo::Shape::to_path(&Rect::new(x0, y, x1, y + h), 0.1);
                     all.extend(rect.elements().iter().copied());
-                    if let Some(f) = fills.get_mut(d.brush as usize) {
+                    if let Some((f, letters)) = fills.get_mut(d.brush as usize) {
                         f.extend(rect.elements().iter().copied());
+                        *letters = None;
                     }
                 }
             }
         }
-        let mut paints: Vec<TextPaint> = fills.into_iter().zip(colors).filter(|(p, _)| !p.elements().is_empty()).map(|(p, c)| TextPaint::Fill { color: c, path: Arc::new(p) }).collect();
+        let mut paints: Vec<TextPaint> = fills.into_iter().zip(colors).filter(|((p, _), _)| !p.elements().is_empty()).map(|((p, letters), c)| TextPaint::Fill { color: c, path: Arc::new(p), letters: letters.map(Arc::new) }).collect();
         paints.extend(color_paints);
         // The furthest any run reaches: parley's own width under-counts a
         // ZWJ ligature (its joined clusters measure partly as trailing
@@ -809,7 +817,7 @@ mod tests {
         let red = [1.0, 0.0, 0.0, 1.0];
         let runs = vec![StyleRun { start: 0, end: 5, style: RunStyle { color: Some(red), underline: Some(true), ..Default::default() } }];
         let l = engine().layout("Hello world", &TextStyle::default(), &runs, None);
-        let fills: Vec<_> = l.paints.iter().filter_map(|p| match p { TextPaint::Fill { color, path } => Some((*color, path.clone())), _ => None }).collect();
+        let fills: Vec<_> = l.paints.iter().filter_map(|p| match p { TextPaint::Fill { color, path, .. } => Some((*color, path.clone())), _ => None }).collect();
         assert_eq!(fills.len(), 2, "node paint and red");
         let (_, redpath) = fills.iter().find(|(c, _)| *c == Some(red)).unwrap();
         // The underline runs under "Hello" only: a rect below the baseline.

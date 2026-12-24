@@ -233,7 +233,7 @@ the page's own code costs next to nothing on either side, and what is left is pa
 | `OG-3` | **The model cell on the web** (§1, §3.3), with repeats (§2.7), overrides, outputs, actions, sleeping, recovery. The doublet, filter, heatsink and Ising run on it, on a branch. Schema bump | Doublet at most 8.5 ms with its old drawing. The random history test passes: slow, hung and failing models, a node deleted or undone while its answer travels, a chain whose first answer is refused, an action whose picture is dropped, a slow model through a long drag, hide and show, overrides, omissions, `A → formula → B` beside `A → B`, and the size loop | +1,100 |
 | `OG-4` | **The same on native,** with a path for bytes that can be waited on. First show that an answer can arrive while the app's main thread waits | The same tests there. Its latency is measured and reported | +250 |
 | `OG-5` | **Move everything.** 43 demo models, the library, plots. Delete `run() → scene`, the scene records and their templates, `query.value` for code, `answers.rs`, `columns.ts`, most of `query.rs` | None of the old path left. All six drags at least a third below today | −1,400 |
-| `OG-6` | **Drawing:** kept glyph triangles, circles and rounded rectangles as instances, reused buffers, the beam's layout | Doublet's drawing at most 2 ms, pixels equal | +400 |
+| `OG-6` | **Drawing:** kept glyph triangles, strokes straight to triangles, reused buffers, the beam's layout | Doublet's drawing at most 2 ms, pixels equal | +400 |
 | `OG-8` | **Panels hold still** (§2.8) | In a drag on a page, with the Inspector, Layers, Tour, timeline and page settings open: no read, no event and no redraw for any of them, and after release each equals a freshly opened one. The panel in use follows every frame | +150 |
 | `OG-7` | Measure against the controls. Decide what is next | §5, before and after | 0 |
 
@@ -323,6 +323,22 @@ Three quiet runs of the live side: 6.12, 6.21, 6.15. The step's limit was 8.5. *
 - **Lines:** about +1,150 without tests and converted models, against +1,100. Nothing is deleted before `OG-5`.
 
 **Not done:** `ui.tick` (nothing gives a live model time yet, so Ising waits for it), the filter and the heatsink, warnings, the opt-in model trace, the long random history test, and one slow model still holds up the others in its run. Native says nothing to live models (`OG-4`).
+
+### `OG-6`, first part: letters are cut once (23 December)
+
+What a drag cuts into triangles was timed by kind of shape first. In four of the five demos read, **text is 63 to 92% of it** (Ising 32%, where long curves are 64%; solar gave no reading). Circles and rounded rectangles are about 0.05 ms, so drawing them as instances is dropped from this step.
+
+A text now says which outlines it is made of (`SharedPath`, `iron_text::Letters`). The renderer keeps each as triangles, by outline, size and slant, and places them. A translucent text is still cut whole, since letters that touch would show twice.
+
+| Engine's own work, ms a drawn frame, 2×, the doublet on live models | airflow | beam | doublet | filter | solar | Ising |
+|---|---:|---:|---:|---:|---:|---:|
+| Before | 6.3 | 7.5 | 4.7 | 6.4 | 6.3 | 5.7 |
+| After | 5.35 | 6.6 | 3.95 | 5.25 | 5.05 | 5.4 |
+| of which cutting, before and after | 1.21, 0.25 | 0.76, 0.13 | 1.07, 0.44 | 1.06, 0.26 | 1.80, 0.64 | 0.96, 0.67 |
+
+Two runs of each, in alternation. Of five demo pages that hold still, two differ, by one pixel each and 4 in 255. The doublet's drawing is 2.4 ms, and the aim is 2.
+
+**Next:** strokes straight to triangles (rays, plot curves, Ising's trace), then packing and sending (0.4 to 0.9 ms), then what is read to draw a shape (Ising 1.8).
 
 **Each step is worth having alone.** After `OG-1` every formula in Iron is faster, even if nothing else is built.
 

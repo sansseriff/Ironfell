@@ -42,6 +42,7 @@ fn vertex(p: Point, uv: Point, c: Color) -> Vertex {
 fn fill(
     out: &mut Triangles,
     tess: &mut FillTessellator,
+    letters: &mut Letters,
     shape: &Shape,
     style: Option<&kurbo::Stroke>,
     rule: Fill,
@@ -68,6 +69,13 @@ fn fill(
     if style.is_none()
         && let Shape::Path(p) = shape
     {
+        // One colour over itself is itself, unless it lets some through.
+        if let Some(parts) = p.1.as_ref().filter(|_| color.components[3] >= 1.) {
+            for (outline, at) in parts.iter() {
+                letters.put(out, tess, outline, *at, m, color, tol);
+            }
+            return;
+        }
         triangulate(out, tess, p, rule, m, color, tol);
         return;
     }
@@ -82,6 +90,40 @@ fn fill(
         path
     };
     triangulate(out, tess, &path, rule, m, color, tol);
+}
+
+/// Letters as triangles, at the size and slant they are drawn: each is cut
+/// once, however often texts that have it change.
+#[derive(Default)]
+struct Letters {
+    cut: HashMap<LetterKey, (Weak<BezPath>, Triangles)>,
+}
+/// The outline, its size and slant, and how closely curves are followed.
+type LetterKey = (*const BezPath, [u64; 5]);
+impl Letters {
+    /// More than a page of text in several sizes and scripts.
+    const MOST: usize = 4096;
+
+    fn put(&mut self, out: &mut Triangles, tess: &mut FillTessellator, outline: &Arc<BezPath>, at: Affine, m: Affine, color: Color, tol: f64) {
+        let [a, b, c, d, x, y] = at.as_coeffs();
+        let key = (Arc::as_ptr(outline), [a, b, c, d, tol].map(f64::to_bits));
+        if self.cut.len() >= Self::MOST && !self.cut.contains_key(&key) {
+            self.cut.clear();
+        }
+        // The weak reference keeps the address from being another's.
+        let (_, t) = self.cut.entry(key).or_insert_with(|| {
+            let mut t = Triangles::new();
+            let sized = Affine::new([a, b, c, d, 0., 0.]) * &**outline;
+            triangulate(&mut t, tess, &sized, Fill::NonZero, Affine::IDENTITY, Color::WHITE, tol);
+            (Arc::downgrade(outline), t)
+        });
+        let first = out.vertices.len() as u32;
+        out.vertices.extend(t.vertices.iter().map(|v| {
+            let p = Point::new(v[0] as f64 + x, v[1] as f64 + y);
+            vertex(m * p, p, color)
+        }));
+        out.indices.extend(t.indices.iter().map(|i| first + i));
+    }
 }
 
 /// A stroke's outline. kurbo 0.13 returns NaN points for some short straight
@@ -310,6 +352,7 @@ pub(super) struct Geometry {
     pub tessellated: u64,
     lists: HashMap<usize, Entry>,
     tess: FillTessellator,
+    letters: Letters,
     ramps: Ramps,
 }
 
@@ -1341,6 +1384,7 @@ impl Geometry {
                     fill(
                         &mut t,
                         &mut self.tess,
+                        &mut self.letters,
                         &Shape::Line(line),
                         Some(style),
                         Fill::NonZero,
@@ -1458,6 +1502,7 @@ impl Geometry {
                         fill(
                             &mut t,
                             &mut self.tess,
+                            &mut self.letters,
                             &Shape::RoundedRect(rect.to_rounded_rect(*radius)),
                             None,
                             Fill::NonZero,
@@ -1481,6 +1526,7 @@ impl Geometry {
                 fill(
                     &mut t,
                     &mut self.tess,
+                    &mut self.letters,
                     shape,
                     style,
                     rule,
@@ -2795,6 +2841,7 @@ mod tests {
             fill(
                 &mut t,
                 &mut FillTessellator::new(),
+                &mut Letters::default(),
                 &Shape::from(path),
                 Some(&style),
                 Fill::NonZero,
@@ -2828,6 +2875,7 @@ mod tests {
             fill(
                 &mut t,
                 &mut FillTessellator::new(),
+                &mut Letters::default(),
                 &Shape::Rect(Rect::new(0., 0., 5., 2.)),
                 None,
                 Fill::NonZero,

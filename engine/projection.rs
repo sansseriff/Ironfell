@@ -810,13 +810,13 @@ impl Paint<'_> {
                         .or_else(|| self.get("fill.color").and_then(|v| v.as_color()))
                         .unwrap_or([0., 0., 0., 1.]);
                     color_glyph(b, offset * *transform, &mut ops.iter(), fg);
-                } else if let iron_text::TextPaint::Fill { color, path } = p {
+                } else if let iron_text::TextPaint::Fill { color, path, letters } = p {
                     let ink = match color {
                         Some(c) => self.ink(*c),
                         None => fill,
                     };
                     if let Some(c) = ink {
-                        b.fill(offset, c, path.clone());
+                        b.fill(offset, c, Shape::Path(crate::display_list::SharedPath(path.clone(), letters.clone())));
                     }
                     if let Some(c) = stroke {
                         b.stroke(offset, self.style(&path.clone().into()), c, path.clone());

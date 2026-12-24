@@ -5859,8 +5859,8 @@ impl StoreCore {
                     }
                     let filtered: BTreeMap<Leaf, Value> = values.into_iter().filter(|(l, _)| native.outputs().contains(l)).collect();
                     for (leaf, v) in &filtered {
-                        let kept = self.reactive.signal(*leaf).filter(|s| s.producer == ProducerId::LAYOUT).map(|s| &s.value);
-                        let same = match (kept, v) {
+                        let kept = self.reactive.signal(*leaf).filter(|s| s.producer == ProducerId::LAYOUT).map(|s| s.value);
+                        let same = match (&kept, v) {
                             (Some(Value::Number(a)), Value::Number(b)) => (a - b).abs() < 1e-9,
                             (Some(a), b) => a == b,
                             (None, _) => false,
@@ -5880,8 +5880,8 @@ impl StoreCore {
                 layout::LayoutRule::Pins(pn) => {
                     let filtered: BTreeMap<Leaf, Value> = layout::constrained_of(self, pn.uses()).into_iter().filter(|(l, _)| native.outputs().contains(l)).collect();
                     for (leaf, v) in &filtered {
-                        let kept = self.reactive.signal(*leaf).filter(|s| s.producer == ProducerId::LAYOUT).map(|s| &s.value);
-                        let same = match (kept, v) {
+                        let kept = self.reactive.signal(*leaf).filter(|s| s.producer == ProducerId::LAYOUT).map(|s| s.value);
+                        let same = match (&kept, v) {
                             (Some(Value::Number(a)), Value::Number(b)) => (a - b).abs() < 1e-9,
                             (Some(a), b) => a == b,
                             (None, _) => false,

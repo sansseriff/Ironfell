@@ -240,6 +240,30 @@ the page's own code costs next to nothing on either side, and what is left is pa
 `OG-1`, `OG-2`, `OG-6` and `OG-8` do not depend on each other. `OG-3` needs the first two. The branch starts from the document-size work (#56 and #57), whose `stale_inputs` walks today's cells and must be rewritten with them. The line counts are guesses that say where to stop
 and ask: past one by 300, at +1,500 in all before `OG-5` has deleted, or at the first second copy of the truth.
 
+### `OG-1` as built (23 December)
+
+`core/iron_document/src/graph.rs`: cells in one array, joined by numbered links that know their place at both ends, with stored heights. The old graph is gone.
+
+| | Before | After |
+|---|---:|---:|
+| 1,000 formulas on one value, `Store::preview`, once a frame | 2.5 to 3.4 ms | 0.87 ms |
+| The same, over and over | 0.70 ms | 0.14 ms |
+| A chain of 100, once a frame | 0.46 ms | 0.13 ms |
+| 1,000 formulas beside a layout's claim, a glide under way and a hidden page of 1,000 more | not measured | 0.91 to 0.96 ms |
+| One shape added and removed among 300, 3,000 or 30,000, once a frame | not measured | 0.3 ms at each size |
+
+Wasm, release, Chrome 159, M5. The demo's six drags, engine worker's working time per drawn frame, ms, two runs of each in alternation, at 2×:
+
+| | airflow | beam | doublet | filter | solar | Ising |
+|---|---:|---:|---:|---:|---:|---:|
+| Old graph | 7.6 | 10.9 | 10.0 | 7.3 | 7.5 | 6.9 |
+| New graph | 6.4 | 7.6 | 7.8 | 6.5 | 6.6 | 5.8 |
+
+- **Agreement.** Every test passes, plain, `differential`, `structure-oracle` and `work`, as do 10,000 random scripts against a rebuilt graph, and the smoke. Old and new were also run side by side on 10,000 other scripts (about 405,000 steps). An audit of the graph after each step (`Reactive::audit`: links, heights, values, loops) found nothing.
+- **Where they differ, by intent.** A loop is reported at once. Some sessions where the old graph gave up ("did not settle") settle. A layout on a loop is retried with fresh inputs where the old one read out-of-date ones on hidden pages. Seed 634 of the observing test, a known failure, passes. Seed 879 fails in both graphs: a hidden page's repeat keeps its old items until it is shown, so an edit naming an item differs.
+- **Names.** A formula never looks up a name for a link that did not change. A rule (layout, a solver) is Rust code that asks for leaves by name, so it still finds each one by name.
+- **Lines: +167, not −500.** The estimate was wrong: links, heights and waking are shorter, but loops that come and go, claims changing hands and sleeping need their own code, and the audit adds 68. This is past the stop-and-ask line in the table above.
+
 **Each step is worth having alone.** After `OG-1` every formula in Iron is faster, even if nothing else is built.
 
 ## 7. What would stop it

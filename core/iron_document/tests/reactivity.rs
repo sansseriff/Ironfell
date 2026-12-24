@@ -67,6 +67,9 @@ fn a_failed_binding_fails_its_readers_and_recovers() {
     store.apply(tx("break", vec![Op::Set { id: a, path: path("let.value"), slot: bind("2 mW + 3") }])).unwrap();
     let errors = &store.reactive().errors;
     assert!(errors.contains_key(&Leaf { node: a, path: path("let.value") }));
+    let row = store.problem_notes_for([r]);
+    assert_eq!(row.len(), 1);
+    assert_eq!(row[&r], store.problem_notes()[&r]);
     let downstream = &errors[&Leaf { node: r, path: path("transform2d.x") }];
     assert!(downstream.starts_with(&format!("depends on {a}.let.value")), "{downstream}");
     assert!(errors.contains_key(&Leaf { node: b, path: path("let.value") }));
@@ -117,6 +120,7 @@ fn nesting_past_sixteen_is_reported_and_still_drawn() {
     assert_eq!(leaves.len(), 1, "the deepest copy is drawn");
     let problems = store.problems();
     assert!(problems.iter().any(|p| p.kind == "depth"), "{problems:?}");
+    assert_eq!(store.problem_notes_for([top])[&top], store.problem_notes()[&top]);
     assert!(store.problem_notes().get(&top).is_some_and(|notes| notes.iter().any(|m| m.contains("16 deep"))), "{:?}", store.problem_notes());
 }
 
@@ -263,6 +267,7 @@ fn a_legend_over_a_list_keeps_each_items_identity_when_one_is_added_in_front() {
     // Two items with one key: reported, and drawn by index.
     store.apply(tx("dup", vec![Op::Set { id: g, path: path("repeat.key"), slot: bind("w => 'same'") }])).unwrap();
     assert_eq!(labels(&store).len(), 4);
+    assert_eq!(store.problem_notes_for([g])[&g], store.problem_notes()[&g]);
     assert!(store.problem_notes().get(&g).is_some_and(|m| m.iter().any(|m| m.contains("share the key"))), "{:?}", store.problem_notes());
 }
 
@@ -2438,4 +2443,34 @@ fn moving_a_pictured_nested_entity_moves_which_entity_runs() {
     for k in 6..=12 { store.advance(k as f64 * 0.1); }
     let (was, now) = (val(&store, "$old"), val(&store, "$new"));
     assert!((was - old).abs() < 1e-9 && (now - 6.0).abs() < 1e-9, "the old outer entity holds, the new one runs: ({was}, {now})");
+}
+
+#[test]
+fn watched_reads_cross_resting_layout_and_missing_repeat_items_only() {
+    let (mut store, _, p, n) = split(
+        r#"<let id="$t" name="t" value="1"/>
+        <composition id="$a" name="shown"/>
+        <composition id="$b" name="hidden">
+          <group layout.mode="stack_x" layout.gap="0">
+            <rect w="{= $t * 10}" h="10"/>
+            <rect id="$next" w="10" h="10"/>
+          </group>
+          <group id="$g" repeat.count="{= $t}"><rect id="$r" w="20" h="10"/></group>
+          <rect id="$other" x="{= $t * 2}" w="10" h="10"/>
+        </composition>"#,
+    );
+    store.advance(0.);
+    let x = Leaf { node: n["$next"], path: path("transform2d.x") };
+    let other = Leaf { node: n["$other"], path: x.path };
+    let w = Leaf { node: NodeId::item(n["$g"], "2", n["$r"]).unwrap(), path: path("size.w") };
+    assert_eq!(store.resolved(w.node, w.path), None);
+    store.publish(p, lets(&[(n["$t"], Value::Number(3.0))]));
+    store.pull_reads(&[x, w]);
+    assert_eq!(store.resolved(x.node, x.path), Some(Value::Number(30.)));
+    assert_eq!(store.resolved(w.node, w.path), Some(Value::Number(20.)));
+    assert!(store.reactive().is_stale(other));
+    assert!(!store.pull_reads(&[x, w]));
+    store.publish(p, lets(&[(n["$t"], Value::Number(1.0))]));
+    store.pull_reads(&[w]);
+    assert_eq!(store.resolved(w.node, w.path), None);
 }

@@ -565,6 +565,8 @@ struct BoundNode {
 #[derive(Clone, Debug, Default)]
 pub struct Errors {
     map: BTreeMap<Leaf, String>,
+    /// Index only failing bindings. A healthy repeat can have thousands of copies.
+    by_row: BTreeMap<NodeId, BTreeSet<Leaf>>,
     revision: u64,
 }
 
@@ -580,8 +582,15 @@ impl Errors {
         self.revision = ERRORS_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
+    pub(crate) fn on_row(&self, id: NodeId) -> impl Iterator<Item = (Leaf, &str)> {
+        self.by_row.get(&id).into_iter().flatten().map(|&l| (l, self.map[&l].as_str()))
+    }
+
     pub fn insert(&mut self, leaf: Leaf, message: String) -> Option<String> {
         let old = self.map.insert(leaf, message);
+        if old.is_none() {
+            self.by_row.entry(crate::expand::row(leaf.node)).or_default().insert(leaf);
+        }
         if old.as_ref() != self.map.get(&leaf) {
             self.touch();
         }
@@ -591,6 +600,10 @@ impl Errors {
     pub fn remove(&mut self, leaf: &Leaf) -> Option<String> {
         let old = self.map.remove(leaf);
         if old.is_some() {
+            let row = crate::expand::row(leaf.node);
+            let leaves = self.by_row.get_mut(&row).unwrap();
+            leaves.remove(leaf);
+            if leaves.is_empty() { self.by_row.remove(&row); }
             self.touch();
         }
         old
@@ -887,6 +900,48 @@ impl Reactive {
     /// (`EN-8a`).
     pub fn is_stale(&self, leaf: Leaf) -> bool {
         self.cell_of(leaf).is_some_and(|c| self.unneeded.contains(&c) && self.behind(c))
+    }
+
+    /// The sleeping inputs of a live host subscription. An always-running
+    /// layout, repeat or constraint watcher can have sleeping inputs even
+    /// though the watcher itself never rests. Include unclaimed outputs
+    /// (a layout may start placing a child), and absent repeat items.
+    pub(crate) fn stale_inputs(
+        &self,
+        leaves: &[Leaf],
+        clusters: &crate::solve::Clusters,
+        resting: impl Fn(NodeId) -> bool,
+    ) -> Vec<CellId> {
+        if self.unneeded.is_empty() { return vec![]; }
+        let mut stack = leaves.to_vec();
+        let mut seen = BTreeSet::new();
+        let mut stale = false;
+        while let Some(l) = stack.pop() {
+            if !resting(l.node.expanded_root().unwrap_or(l.node)) { continue; }
+            let mut visit = |c| {
+                if !seen.insert(c) { return; }
+                if self.unneeded.contains(&c) && self.cell_directly_behind(c) {
+                    stale = true;
+                }
+                stack.extend(self.cell_read_leaves(c));
+                if let CellId::Native(k) = c && let Some(n) = self.natives.get(&k) {
+                    stack.extend(n.base.iter().copied());
+                }
+            };
+            if self.nodes.contains_key(&l) { visit(CellId::Leaf(l)); }
+            if let Some(&k) = self.owned.get(&l) { visit(CellId::Native(k)); }
+            if clusters.var_cluster.contains_key(&l) && let Some(&k) = clusters.by_node.get(&l.node) {
+                visit(CellId::Native(NativeKey::Cluster(k)));
+            }
+            let mut id = l.node;
+            while let Some((owner, _)) = id.expanded_parts() {
+                if id.is_item_scope() { visit(CellId::Native(NativeKey::Repeat(owner))); }
+                id = owner;
+            }
+        }
+        // Keep resting readers on the path awake for the same evaluation.
+        if !stale { return vec![]; }
+        seen.into_iter().filter(|c| self.unneeded.contains(c)).collect()
     }
 
     fn bump_epoch(&mut self) -> u64 {

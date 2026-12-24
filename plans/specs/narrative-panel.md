@@ -243,8 +243,8 @@ panel updates the reading-zone baseline without opening a composition.
   `tests/narrative.rs` (5) and `narrative::tests` (3).
 - **Engine calls.** `narrative_list`, `narrative_read` (with each target's label and
   staleness), `narrative_edit`, `narrative_create`, `narrative_markdown`,
-  `narrative_write` and `narrative_rewrite` (the model's verbs), `narrative_values`
-  (keyed by expression), `narrative_targets` (the `#` menu), `narrative_probe`
+  `narrative_write` and `narrative_rewrite` (the model's verbs), `narrative_value`
+  (one expression per visible subscription), `narrative_targets` (the `#` menu), `narrative_probe`
   (hover and select from HTML; `SelectionState::probe` keeps a hover lit while the
   canvas hovers nothing).
 - **Panel (`src-ui/narrative/`, `views/html/NarrativeView.svelte`).** The
@@ -254,11 +254,16 @@ panel updates the reading-zone baseline without opening a composition.
   (`convert.ts`, tested in `tests/narrative.test.ts`), the block diff (a longest
   increasing run of kept blocks stays; the rest move; split blocks and `~n`
   temporary ids are new), and `editor.ts`: debounced flush, read-and-reconcile on
-  every document change (in place when the block list is unchanged, whole document
+  changes to this narrative or the labels it mentions (in place when the block list is unchanged, whole document
   otherwise, the cursor kept by block and offset), Cmd+Z through the store, input
   rules (`# `, `- `, `1. `, `> `, ```` ``` ````), Backspace at a block's start makes a
   paragraph, the `#` menu (its keys before every keymap), chips and stale mentions as
-  decorations, value atoms and view blocks as node views.
+  decorations, value atoms and view blocks as node views. An intersection
+  observer subscribes visible atoms while the panel is shown. Equal
+  expressions share one subscription. The engine records the leaves read
+  on the last evaluation and pulls their stale inputs on sleeping pages.
+  Only a changed leaf value invalidates the expression. Scrolling back in
+  reads it afresh, as does replacing the document.
 - **Modes** (§4.1): Authoring, Hybrid, Exploration, per view (kept in
   `localStorage`); Exploration shows an outline of headings and view blocks.
 - **The model.** `<write narrative after>` and `<rewrite block>` in `edit.ts` (in an

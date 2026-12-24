@@ -39,6 +39,7 @@ console_error_panic_hook = "0.1"
 wgpu = { version = "30", default-features = false, features = ["metal"] }
 
 [features]
+work = ["iron_document/work"]
 coax-probe = []
 mesh-bench = []
 

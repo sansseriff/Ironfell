@@ -46,7 +46,7 @@
   import { controllerManager } from "../../controller-manager.svelte";
   import { titleOf, type ViewSpec } from "../views";
   import { showComposition } from "../workspace";
-  import { NarrativeEditor, type CursorInfo, type MentionQuery } from "../../narrative/editor";
+  import { NarrativeEditor, type CursorInfo, type MentionQuery, type ReadReply } from "../../narrative/editor";
 
   let { spec, panel }: { spec: ViewSpec; panel?: string } = $props();
 
@@ -112,7 +112,7 @@
   let source = $state(spec.source);
   let host: HTMLDivElement | undefined = $state();
   let scroller: HTMLDivElement | undefined = $state();
-  let editor: NarrativeEditor | null = null;
+  let editor = $state.raw<NarrativeEditor | null>(null);
   let missing = $state(false);
   let status = $state({ pending: false, error: "", version: 0, blocks: 0 });
   let cursor: CursorInfo = $state({ block: null, index: 0, heading: "", selection: "" });
@@ -154,7 +154,7 @@
     const e = new NarrativeEditor(host, {
       read: (s) => doc.command({ op: "narrative_read", source: s }),
       edit: (s, edits, label) => doc.command({ op: "narrative_edit", source: s, edits: JSON.stringify(edits), label, actor: "human" }),
-      values: (s) => doc.command({ op: "narrative_values", source: s }),
+      watch: (expression, render) => doc.subscribe<{ text: string }>({ op: "narrative_value", expression }, r => render(r.text)),
       undo: () => doc.undo(),
       redo: () => doc.redo(),
       probe: (node, action) => void doc.command({ op: "narrative_probe", node, action }),
@@ -182,7 +182,6 @@
     };
     editor = e;
     registry.set(panel ?? source, api());
-    void e.refresh();
   }
 
   function readOutline(e: NarrativeEditor) {
@@ -195,7 +194,6 @@
 
   onMount(() => {
     makeEditor();
-    void listNarratives();
     void loadCompositions().catch(() => {});
   });
   onDestroy(() => {
@@ -204,25 +202,26 @@
     registry.delete(panel ?? source);
   });
 
-  // The store changed (any edit, undo, a model turn): read it again.
   $effect(() => {
-    void doc.version;
     void doc.generation;
-    if (!active()) return;
-    void editor?.refresh();
-    if (!narratives.length) void listNarratives();
+    const current = editor;
+    if (!active() || !current) return;
+    return doc.subscribe<ReadReply>({ op: "narrative_read", source }, r => void current.refresh(r));
   });
-  // Signals moved without a new version: values only.
   $effect(() => {
-    void doc.resolvedVersion;
-    if (!active()) return;
-    void editor?.refreshValues();
+    void doc.generation;
+    const current = editor;
+    if (!current || !active() || mode === "exploration") return;
+    current.watchValues(true);
+    return () => current.watchValues(false);
   });
 
-  async function listNarratives() {
-    const r = await doc.command({ op: "narrative_list" }).catch(() => null);
-    narratives = r?.ok ? r.narratives : [];
-  }
+  $effect(() => {
+    void doc.generation;
+    if (!active()) return;
+    return doc.subscribe<{ ok: boolean; narratives: typeof narratives }>({ op: "narrative_list" },
+      r => narratives = r.ok ? r.narratives : []);
+  });
 
   async function createNarrative() {
     const name = newName.trim() || "notes";
@@ -233,7 +232,6 @@
     }
     source = name;
     missing = false;
-    await listNarratives();
     makeEditor();
   }
   let newName = $state("");
@@ -399,7 +397,6 @@
     const name = file.name.replace(/\.(md|markdown|txt)$/i, "");
     const r = await doc.command({ op: "narrative_create", name, markdown: await file.text(), actor: "human" });
     if (r.ok) {
-      await listNarratives();
       open(name);
     }
   }

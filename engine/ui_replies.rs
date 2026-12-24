@@ -873,16 +873,10 @@ pub struct FontPreview {
 // replies: font_previews
 pub type Previews = BTreeMap<String,FontPreview>;
 
-// replies: narrative_values
+// replies: narrative_value
 #[derive(serde::Deserialize)]
-pub struct NarrativeValues {
-    pub ok: bool,
-    #[serde(default)]
-    pub values: Option<BTreeMap<String,String>>,
-    #[serde(default)]
-    pub errors: Option<BTreeMap<String,String>>,
-    #[serde(default)]
-    pub error: Option<String>,
+pub struct NarrativeValue {
+    pub text: String,
 }
 
 // ts: "static" | "keyed" | "live"

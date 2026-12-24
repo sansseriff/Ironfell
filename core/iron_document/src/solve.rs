@@ -46,6 +46,8 @@ pub struct Clusters {
     /// (plans/handoff-scaling.md DS-3a).
     pub at: BTreeMap<NodeId, usize>,
     pub by_node: BTreeMap<NodeId, NodeId>,
+    /// The watcher to inspect for a constraint on a visible row.
+    pub(crate) by_row: BTreeMap<NodeId, BTreeSet<usize>>,
     /// The copies some cluster holds (`copies`).
     copies: BTreeSet<NodeId>,
     /// Every node some cluster names: its nodes, and its variables' and
@@ -64,10 +66,16 @@ impl Clusters {
     /// `list` and its indexes.
     pub fn new(list: Vec<Cluster>, var_cluster: BTreeMap<Leaf, NodeId>) -> Clusters {
         let at = list.iter().enumerate().map(|(i, c)| (c.key(), i)).collect();
+        let mut by_row = BTreeMap::<_, BTreeSet<_>>::new();
+        for (i, cluster) in list.iter().enumerate() {
+            for constraint in &cluster.constraints {
+                by_row.entry(crate::expand::row(constraint.id)).or_default().insert(i);
+            }
+        }
         let by_node = list.iter().flat_map(|c| c.nodes.iter().map(move |&n| (n, c.key()))).collect();
         let copies = list.iter().flat_map(|c| c.nodes.iter().copied()).filter(|n| n.is_expanded()).collect();
         let named = list.iter().flat_map(|c| c.nodes.iter().copied().chain(c.vars.iter().chain(&c.inputs).map(|l| l.node))).collect();
-        Clusters { list: list.into(), var_cluster, at, by_node, copies, named, failed: BTreeSet::new(), problems: Vec::new() }
+        Clusters { list: list.into(), var_cluster, at, by_node, by_row, copies, named, failed: BTreeSet::new(), problems: Vec::new() }
     }
 
     /// Whether some cluster names `node`.
@@ -316,7 +324,7 @@ fn group_effective(doc: Tree<'_>, wiring: &dyn crate::graph::Wiring, all: Vec<Co
 /// SCC, marking self- and multi-cluster cycles as failed problems.
 pub(crate) fn assemble_clusters(mut entries: Vec<(Cluster, BTreeMap<Leaf, Leaf>)>, mut problems: Vec<(NodeId, String)>) -> Clusters {
     if entries.is_empty() {
-        problems.sort_by_key(|(id, _)| *id);
+        problems.sort_by_key(|(id, _)| (crate::expand::row(*id), *id));
         return Clusters { problems, ..Clusters::default() };
     }
     // Canonical order by lowest operand NodeId (matches whole-document union-find).
@@ -357,7 +365,7 @@ pub(crate) fn assemble_clusters(mut entries: Vec<(Cluster, BTreeMap<Leaf, Leaf>)
     }
     let ordered: Vec<Cluster> = order.into_iter().map(|i| list[i].clone()).collect();
     let var_cluster = ordered.iter().flat_map(|c| c.vars.iter().map(move |v| (*v, c.id))).collect();
-    problems.sort_by_key(|(id, _)| *id);
+    problems.sort_by_key(|(id, _)| (crate::expand::row(*id), *id));
     Clusters { failed, problems, ..Clusters::new(ordered, var_cluster) }
 }
 

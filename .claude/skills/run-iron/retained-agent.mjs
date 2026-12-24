@@ -90,8 +90,8 @@ try {
   const text = await page.evaluate(() => window.__iron.view({ fidelity: "full" }));
   const square = text.match(/<rect id="([^"]+)" name="square"/)?.[1] ?? text.match(/<rect[^>]*name="square"[^>]*>/)[0].match(/id="([^"]+)"/)[1];
   const more = await cmd({ op: "narrative_create", name: "Live", markdown: `The :e[square]{${square}} is at :val{${square}.transform2d.x}.`, actor: "human" });
-  const live = await cmd({ op: "narrative_values", source: more.id });
-  assert.deepEqual([Object.values(live.values), live.errors], [["500"], {}], JSON.stringify(live));
+  const live = await cmd({ op: "narrative_value", expression: `fmt(${square}.transform2d.x)` });
+  assert.equal(live.text, "500");
   assert.match((await cmd({ op: "narrative_markdown", source: more.id })).markdown, /:e\[square\]/);
   assert.ok((await cmd({ op: "narrative_targets", query: "squ" })).targets.some((t) => t.id === square));
   await cmd({ op: "agent_undo", instance: (await cmd({ op: "version" })).instance });

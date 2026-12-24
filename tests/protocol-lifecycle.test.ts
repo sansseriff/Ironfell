@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { PendingRequests } from '../src-ui/runtime/pending_requests';
 import { QuerySubscriptions, SETTLE_MS, type StateChange } from '../src-ui/runtime/query_subscriptions';
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
-const change = (nodes: string[], extra = {}): StateChange => ({ version: 1, sessionVersion: 0, resolvedVersion: 1, nodes, authored: true, structure: false, compositions: false, reset: false, canUndo: true, canRedo: false, ...extra });
+const change = (nodes: string[], extra = {}): StateChange => ({ version: 1, sessionVersion: 0, resolvedVersion: 1, expressions: [], nodes, authored: true, structure: false, compositions: false, reset: false, canUndo: true, canRedo: false, ...extra });
 test('replacement, failed sends, timeouts and disposal settle promises; stale sessions cannot reply', async () => {
   const requests = new PendingRequests(); requests.attach(1);
   const replaced = requests.request(() => {}); const check = assert.rejects(replaced, /session replaced/);
@@ -61,7 +61,7 @@ test('whole-document readers watch authored changes without mirroring every node
   const before = reads;
   queries.invalidate(change(['#session'], { authored: false, sessionVersion: 2, resolvedVersion: 9 })); await tick();
   assert.equal(reads, before);
-  assert.deepEqual(interests.at(-1), { all: true, compositions: false, nodes: [] });
+  assert.deepEqual(interests.at(-1), { all: true, compositions: false, expressions: [], nodes: [] });
   // Live values alone (playback, a drag before release) wait until they settle:
   // one read after a burst, none during it.
   for (let i = 0; i < 5; i++) { queries.invalidate(change(['#a'], { authored: true, resolvedVersion: 10 + i })); await tick(); }
@@ -127,5 +127,30 @@ test('an apply acknowledgement retires cached readiness before the frame arrives
   assert.deepEqual(seen, []);
   await tick();
   assert.deepEqual(seen, [{ seq: 2 }]);
+  queries.dispose();
+});
+
+test('a visible mark follows only its recorded reads and shares one watch', async () => {
+  const expression = 'fmt(#a.size.w)';
+  const observed: string[][] = [];
+  let reads = 0;
+  const queries = new QuerySubscriptions(async () => JSON.stringify({ text: String(++reads) }),
+    interest => observed.push(interest.expressions));
+  queries.start();
+  const mark = { op: 'narrative_value', expression } as const;
+  const first = queries.subscribe(mark, () => {});
+  const second = queries.subscribe(mark, () => {});
+  await tick();
+  assert.deepEqual(observed, [[expression]]);
+  queries.invalidate(change(['#a'], { structure: true, version: 2 }));
+  await tick();
+  assert.equal(reads, 1);
+  queries.invalidate(change([], { authored: false, expressions: [expression] }));
+  await tick();
+  assert.equal(reads, 2);
+  first(); await tick();
+  assert.deepEqual(observed, [[expression]]);
+  second(); await tick();
+  assert.deepEqual(observed, [[expression], []]);
   queries.dispose();
 });

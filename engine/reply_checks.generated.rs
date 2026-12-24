@@ -82,7 +82,7 @@ pub fn validate(name: &str, text: &str) -> Result<(), String> {
         "inspect_scrub" => check::<crate::ui_replies::ScrubReply>(text),
         "fonts" => check::<crate::ui_replies::FontCatalog>(text),
         "font_previews" => check::<crate::ui_replies::Previews>(text),
-        "narrative_values" => check::<crate::ui_replies::NarrativeValues>(text),
+        "narrative_value" => check::<crate::ui_replies::NarrativeValue>(text),
         "render_inspector" => check::<crate::ui_replies::RenderReply>(text),
         _ => return Ok(()),
     };

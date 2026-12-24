@@ -527,7 +527,7 @@ struct Run {
 
 /// Rounds a catch-up may take: each is one resting page a read reached
 /// that could not be predicted (the user, 2026-11-28).
-const CATCH_UP_ROUNDS: usize = 4;
+pub const CATCH_UP_ROUNDS: usize = 4;
 
 pub struct StoreCore {
     /// Session-only. A failed replica cannot accept edits until replaced.
@@ -2582,6 +2582,7 @@ impl StoreCore {
                         if self.reactive.reaches_into(graph::CellId::Native(graph::NativeKey::Repeat(r)), &|n| n != r && doc.is_ancestor(r, n)) {
                             self.restless.insert(r);
                             self.feedback.push(expand::Problem { node: r, kind: "feedback", message: "its items keep changing: what it repeats over reads their own layout".into() });
+                            expand::sort_problems(&mut self.feedback);
                         }
                     }
                 }
@@ -3067,11 +3068,19 @@ impl StoreCore {
     /// `problem_notes` of the nodes `keep` keeps (by the node a note shows
     /// on): only theirs are written (`EN-9`: a scoped view).
     fn problem_notes_where(&self, keep: impl Fn(NodeId) -> bool) -> BTreeMap<NodeId, Vec<String>> {
-        let shown_on = |n: NodeId| n.expanded_root().unwrap_or(n);
+        self.format_notes(self.problems_where(|n| keep(n.expanded_root().unwrap_or(n))))
+    }
+
+    /// Notes for the rows actually open in Layers, including open embeds.
+    pub fn problem_notes_for(&self, rows: impl IntoIterator<Item = NodeId>) -> BTreeMap<NodeId, Vec<String>> {
+        self.format_notes(self.row_problems(rows))
+    }
+
+    fn format_notes(&self, problems: Vec<expand::Problem>) -> BTreeMap<NodeId, Vec<String>> {
         let mut out: BTreeMap<NodeId, Vec<String>> = BTreeMap::new();
         let mut more: BTreeMap<NodeId, usize> = BTreeMap::new();
-        for p in self.problems_where(|n| keep(shown_on(n))) {
-            let shown = shown_on(p.node);
+        for p in problems {
+            let shown = p.node.expanded_root().unwrap_or(p.node);
             // A repeat's template is evaluated for item 0 only so that it
             // has values; what fails there fails in the items too.
             if p.kind == "binding" && (expand::in_repeat_template(Tree::of(&self.docs), p.node) || !Tree::of(&self.docs).is_live(p.node)) {
@@ -3136,12 +3145,64 @@ impl StoreCore {
         out.extend(self.machines_unsettled.iter().filter(kept).cloned());
         out.extend(self.cluster_problems_where(&keep));
         let pages: BTreeSet<_> = doc.nodes_with(facet::FacetKind::Light).filter_map(|id| composition::composition_of(doc, id)).collect();
+        self.light_problems(&mut out, pages, keep);
+        out
+    }
+
+    fn light_problems(&self, out: &mut Vec<expand::Problem>, pages: BTreeSet<NodeId>, keep: impl Fn(NodeId) -> bool) {
+        let doc = self.tree();
         for page in pages {
             composition::lights(self, page, |node, reason| if keep(node) {
                 let name = doc.get::<facet::Name>(node).and_then(|n| n.text.constant()).and_then(Value::as_str).unwrap_or("light");
                 out.push(expand::Problem { node, kind: "light", message: format!("{name} {node} {reason}") });
             });
         }
+    }
+
+    /// Seek directly to the failures displayed on each row, including
+    /// those in nested copies. Lights share a limit within their own page.
+    fn row_problems(&self, rows: impl IntoIterator<Item = NodeId>) -> Vec<expand::Problem> {
+        use expand::{Problem, row};
+        fn at<T>(sorted: &[T], id: NodeId, key: impl Fn(&T) -> NodeId) -> impl Iterator<Item = &T> {
+            sorted[sorted.partition_point(|p| row(key(p)) < id)..].iter().take_while(move |p| row(key(p)) == id)
+        }
+
+        let ids: BTreeSet<_> = rows.into_iter().collect();
+        let keep = |n| ids.contains(&row(n));
+        let mut out = vec![];
+        for list in [&self.expansion_problems[..], self.embed_topology.virtual_problems(), &self.truncated, &self.feedback] {
+            if !list.is_empty() {
+                for &id in &ids {
+                    out.extend(at(list, id, |p| p.node).cloned());
+                }
+            }
+        }
+        let doc = self.tree();
+        let mut pages = BTreeSet::new();
+        let mut clusters = BTreeSet::new();
+        for &id in &ids {
+            let root = doc.root_of(id);
+            if !root.and_then(|r| doc.live(r)).is_some_and(|r| r.ty.name() == "library") {
+                for (l, error) in self.reactive.errors.on_row(id) {
+                    out.push(Problem { node: l.node, kind: "binding", message: format!("{}: {error}", l.path) });
+                }
+            }
+            pages.extend(root.filter(|&r| doc.ty_of(r).is_some_and(|t| t.name() == "composition")));
+            clusters.extend(self.clusters.by_row.get(&id).into_iter().flatten().copied());
+        }
+        out.extend(self.machines_unsettled.iter().filter(|p| keep(p.node)).cloned());
+        for &id in &ids {
+            for &(node, ref message) in at(&self.clusters.problems, id, |p| p.0) {
+                out.push(Problem { node, kind: "constraint", message: message.clone() });
+            }
+        }
+        for i in clusters {
+            let c = &self.clusters.list[i];
+            if let Some(v) = self.violations(c.key()) {
+                Self::add_violations(&mut out, c, v, keep);
+            }
+        }
+        self.light_problems(&mut out, pages, keep);
         out
     }
 
@@ -3172,12 +3233,21 @@ impl StoreCore {
     /// problems list shows, and computed only when asked (`problems_revision`
     /// says when to ask again). Skips what `problem_notes` skips.
     pub fn problem_causes(&self) -> Vec<ProblemCause> {
+        self.group_causes(self.problems())
+    }
+
+    /// Inspector groups failures within the selection and its pictured entity.
+    pub fn problem_causes_for(&self, rows: impl IntoIterator<Item = NodeId>) -> Vec<ProblemCause> {
+        self.group_causes(self.row_problems(rows))
+    }
+
+    fn group_causes(&self, problems: Vec<expand::Problem>) -> Vec<ProblemCause> {
         let doc = Tree::of(&self.docs);
         let shown_on = |n: NodeId| n.expanded_root().unwrap_or(n);
         let mut causes: Vec<ProblemCause> = Vec::new();
         let mut by_root: BTreeMap<String, usize> = BTreeMap::new();
-        let mut dependents: Vec<(String, NodeId)> = Vec::new();
-        for p in self.problems() {
+        let mut dependents: Vec<(String, NodeId, String)> = Vec::new();
+        for p in problems {
             if p.kind == "binding" && (expand::in_repeat_template(doc, p.node) || !doc.is_live(p.node)) {
                 continue;
             }
@@ -3191,7 +3261,7 @@ impl StoreCore {
             match message.strip_prefix("depends on ") {
                 Some(rest) => {
                     let root = rest.split([',', ' ']).next().unwrap_or(rest).to_owned();
-                    dependents.push((root, p.node));
+                    dependents.push((root, p.node, message));
                 }
                 None => {
                     let key = format!("{}.{path}", p.node);
@@ -3200,7 +3270,7 @@ impl StoreCore {
                 }
             }
         }
-        for (root, node) in dependents {
+        for (root, node, message) in dependents {
             match by_root.get(&root) {
                 Some(&i) => {
                     let c = &mut causes[i];
@@ -3211,7 +3281,6 @@ impl StoreCore {
                 // The root is not listed (a blueprint's, or a template's):
                 // the first reader stands for it.
                 None => {
-                    let message = self.reactive.errors.iter().find(|(l, _)| l.node == node).map_or_else(String::new, |(_, m)| m.clone());
                     let why = message.split_once("which failed: ").map_or(message.as_str(), |(_, w)| w).to_owned();
                     by_root.insert(root.clone(), causes.len());
                     causes.push(ProblemCause { kind: "binding", node, shown: shown_on(node), leaf: Some(root), message: why, readers: Vec::new() });
@@ -3241,9 +3310,18 @@ impl StoreCore {
     fn cluster_problems_where(&self, keep: impl Fn(NodeId) -> bool) -> Vec<expand::Problem> {
         let mut out: Vec<expand::Problem> = self.clusters.problems.iter().filter(|(id, _)| keep(*id)).map(|(id, message)| expand::Problem { node: *id, kind: "constraint", message: message.clone() }).collect();
         for (_, c, v) in self.violated_clusters() {
-            out.extend(v.0.iter().filter(|(id, _)| keep(*id)).map(|(id, r)| expand::Problem { node: *id, kind: "constraint", message: format!("constraint {id} of cluster {} doesn't hold here (residual {r:.3e}): its cluster could not be solved", c.id) }));
+            Self::add_violations(&mut out, c, v, &keep);
         }
         out
+    }
+
+    fn add_violations(out: &mut Vec<expand::Problem>, c: &solve::Cluster, v: &solve::Violated, keep: impl Fn(NodeId) -> bool) {
+        out.extend(v.0.iter().filter(|(id, _)| keep(*id)).map(|(id, r)| expand::Problem { node: *id, kind: "constraint", message: format!("constraint {id} of cluster {} doesn't hold here (residual {r:.3e}): its cluster could not be solved", c.id) }));
+    }
+
+    fn violations(&self, key: NodeId) -> Option<&solve::Violated> {
+        if self.clusters.failed.contains(&key) { return None; }
+        self.reactive.native_extra(graph::NativeKey::Cluster(key))?.downcast_ref()
     }
 
     /// The clusters whose watcher found a constraint that does not hold, in
@@ -3255,8 +3333,7 @@ impl StoreCore {
             .filter_map(|k| {
                 let graph::NativeKey::Cluster(key) = k else { return None };
                 let &at = self.clusters.at.get(&key)?;
-                let v = self.reactive.native_extra(k)?.downcast_ref::<solve::Violated>()?;
-                (!self.clusters.failed.contains(&key)).then(|| (at, &self.clusters.list[at], v))
+                Some((at, &self.clusters.list[at], self.violations(key)?))
             })
             .collect();
         violated.sort_by_key(|(at, ..)| *at);
@@ -4394,6 +4471,23 @@ impl StoreCore {
         }
         let cells: Vec<graph::CellId> = owners.into_iter().flat_map(|o| self.cells_of_owner(o)).collect();
         self.reactive.pull(Tree::of(&self.docs), cells)
+    }
+
+    /// Refresh the recorded leaves of a host subscription without starting
+    /// the clock or pulling unrelated branches of a resting unit. Settle
+    /// between rounds because a new repeat item can introduce new reads.
+    pub fn pull_reads(&mut self, leaves: &[Leaf]) -> bool {
+        if leaves.is_empty() { return false; }
+        for round in 0..CATCH_UP_ROUNDS {
+            let Some(demand) = &self.demand else { return round != 0 };
+            let doc = Tree::of(&self.docs);
+            let cells = self.reactive.stale_inputs(leaves, &self.clusters,
+                |id| !demand.contains(&self.owner_index.owner_of(doc, id)));
+            if cells.is_empty() || !self.reactive.pull(doc, cells) { return round != 0; }
+            self.settle(SettleMode::Live { clusters: true });
+        }
+        self.catch_up_overruns += 1;
+        true
     }
 
     /// Run `f`, which computes from values without changing the document,

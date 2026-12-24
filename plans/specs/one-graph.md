@@ -276,7 +276,14 @@ The API runs, outside the engine. Nothing in the app imports it. The trial by ag
 - **Known gaps:** a mesh that only turns has its constant geometry copied again, as today. Nothing yet joins models in JavaScript or packs bytes; both are `OG-3`.
 - **Lines:** about 570 for the runtime and check, 140 of instructions, 200 of tests, and 407 of converted models that replace 408. The estimate was +400.
 
-Next: 30 tasks with hidden checks and a runner that gives the same task in both styles, then the trial, once the user has agreed its cost.
+**The trial is built, not run** (`.claude/skills/run-iron/code-bench/signal-trial/`). 30 tasks unlike the demo and the examples, each with a reference in both styles. An agent has no tools: it gets the instructions, the same three examples in its style and the task, answers with a source, and hears only what Iron would say (`run`: whether it throws; signals: the check too), up to three rounds. A hidden session of 240 random steps, in inputs, strokes, presses, clock and box size, compares it with the reference in what the task names.
+
+- `bun trial.ts --agent ref` is free: 30 of 30 in both styles. Leaving out any item a task names is noticed (`tests/signal-trial.test.ts`). An agent's code runs where it can write no file, reach no network and start nothing.
+- `--agent claude` says what it would run, and runs it only with `--go`.
+- **Building it mended the check.** It never shortened, reordered or emptied a list, so it found 88 of the 136 freezes that show in the 30 references. It now finds 132 of 137. What is left is mostly state that should have started again when an input changed, which it cannot know.
+- **The signal arm hears more than the run arm,** by design: the check is part of the API. "Right at the first try" is before any of it.
+
+Next: a pilot of two tasks in each style for the real cost, then the trial, each once the user has agreed.
 
 **Each step is worth having alone.** After `OG-1` every formula in Iron is faster, even if nothing else is built.
 

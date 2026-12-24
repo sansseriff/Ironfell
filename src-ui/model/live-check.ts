@@ -6,16 +6,27 @@
  */
 import { same, wire, type Setup, type Wired } from './live';
 
-/** Other values an input could have. Counts stay whole, text and lists as they are. */
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v) && !ArrayBuffer.isView(v);
+/** Every number in it changed: whole ones stay whole. */
+const numbers = (v: unknown, f: (x: number) => number): unknown =>
+  typeof v === 'number' ? f(v) : Array.isArray(v) || ArrayBuffer.isView(v) ? Array.from(v as ArrayLike<unknown>, (x) => numbers(x, f)) : isRecord(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, numbers(x, f)])) : v;
+/** A list shorter, turned round, empty, and with each field's values handed on by one, so that words change too. */
+function lists(v: unknown[]): unknown[][] {
+  const fields = v.length > 1 && v.every(isRecord) ? Object.keys(v[0]).slice(0, 6) : [];
+  return [v.slice(0, -1), v.slice(1), [...v].reverse(), [], ...fields.map((k) => v.map((x, i) => ({ ...(x as object), [k]: (v[(i + 1) % v.length] as Record<string, unknown>)[k] })))];
+}
+
+/** Other values an input could have. Any will do, even a silly one: only the picture that moved and
+ *  the one made afresh are compared, and a value both refuse is passed over. */
 export function others(v: unknown): unknown[] {
   if (typeof v === 'boolean') return [!v];
+  if (typeof v === 'string') return [v + ' 2'];
   if (typeof v === 'number' && Number.isFinite(v)) return Number.isInteger(v) ? [v + 1, v - 1] : [v * 1.1, v * 0.9];
-  // A record or a list, such as another model's outputs: every number in it a little off.
-  const off = (x: unknown): unknown =>
-    typeof x === 'number' ? (Number.isInteger(x) ? x : x * 1.01) : Array.isArray(x) || ArrayBuffer.isView(x) ? Array.from(x as ArrayLike<unknown>, off)
-      : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, off(y)])) : x;
-  const w = off(v);
-  return same(v, w) ? [] : [w];
+  const out = [numbers(v, (x) => (Number.isInteger(x) ? x : x * 1.01)), numbers(v, (x) => (Number.isInteger(x) ? x + 1 : x * 1.3)), numbers(v, () => 0)];
+  if (Array.isArray(v)) out.push(...lists(v));
+  // A record such as another model's outputs: the lists in it, one at a time.
+  else if (isRecord(v)) for (const [k, x] of Object.entries(v)) if (Array.isArray(x)) out.push(...lists(x).slice(0, 4).map((y) => ({ ...v, [k]: y })));
+  return out.filter((w, i) => !same(v, w) && !out.slice(0, i).some((u) => same(u, w))).slice(0, 14);
 }
 
 const FIELDS: Record<string, string> = { text: 'content', tx: 'x', ty: 'y', d: 'outline', sw: 'strokeWidth', op: 'opacity', tcolor: 'fill', size: 'fontSize', weight: 'fontWeight', dash: 'strokeDasharray', x3: 'pos', y3: 'pos', z3: 'pos', rx3: 'rot', ry3: 'rot', rz3: 'rot', sx3: 'scale', sy3: 'scale', sz3: 'scale', look: 'glass or unlit', rough: 'roughness', metal: 'metallic', w: 'width', h: 'height' };
@@ -76,6 +87,8 @@ export function check(setup: Setup, inputs: Record<string, unknown>): string[] {
     for (const v of others(inputs[k])) move(k, v);
     move(k, inputs[k]);
   }
+  const own = inputs._ui as { size?: number[] } | undefined;
+  for (const size of [[260, 180], [700, 420], own?.size ?? [0, 0]]) { live.set({ _ui: { ...own, size } }); compare(`the box became ${size.join(' × ')}`); }
   if (live.running()) for (let i = 0; i < 3; i++) { live.tick(1 / 60); compare('a ui.tick'); }
   // What the person can drag, and every action.
   const attempt = (name: string, args: Parameters<Wired['act']>[1], what: string): boolean => {

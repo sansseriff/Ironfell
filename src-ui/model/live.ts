@@ -203,7 +203,7 @@ export function wire(setup: Setup, start: Record<string, unknown>, states?: unkn
   const held: { get(): unknown; put(v: unknown): void }[] = [], ticks: { f: (dt: number) => void; on?: () => unknown }[] = [];
 
   // Inputs: `authored` is what the document holds, which a stroke's preview covers while it lasts.
-  const { _ui, ...first } = start as { _ui?: { tokens?: unknown; size?: number[] } };
+  let { _ui, ...first } = start as { _ui?: { tokens?: unknown; size?: number[] } };
   const authored: Record<string, unknown> = { ...first };
   let preview: Record<string, unknown> = {};
   const cells = Object.fromEntries(Object.entries(first).map(([k, v]) => [k, signal<unknown>(v)]));
@@ -371,7 +371,7 @@ export function wire(setup: Setup, start: Record<string, unknown>, states?: unkn
     /** The document's inputs, some or all. */
     set(change: Record<string, unknown>) {
       const { _ui: own, ...rest } = change as typeof start & { _ui?: typeof _ui };
-      if (own) { write(); if (own.tokens) tokens(tokensOf(own.tokens)); if (own.size && !same(sizeOf(own.size), peek(box))) box(sizeOf(own.size)); }
+      if (own) { _ui = own; write(); if (own.tokens) tokens(tokensOf(own.tokens)); if (!same(sizeOf(own.size), peek(box))) box(sizeOf(own.size)); }
       for (const [k, v] of Object.entries(rest)) {
         if (!(k in cells)) throw new Error(`no input is named "${k}"`);
         authored[k] = v;

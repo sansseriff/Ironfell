@@ -16,7 +16,10 @@
 import { normaliseScene, tokensOf, ui, type Tokens } from '../model/scene';
 import { StrokeInputs } from './stroke_inputs';
 import { linkedData, packAnswer } from './columns';
-import { write } from './answer_buffer';
+import { heard, write, writeBytes } from './answer_buffer';
+import { pulse } from '../model/live';
+import { LiveModels, type LiveRun } from './live_models';
+import { inputsOf } from './model_inputs';
 
 type Job = { node: string; source: string; input: unknown; links: { field: string; node: string; path: string[] }[]; action?: { name: string; args: unknown; preview: boolean } };
 type Batch = { batch: number; jobs: Job[]; trace?: boolean };
@@ -64,21 +67,6 @@ function compile(source: string): Model {
   if (compiled.size > 64) compiled.clear();
   compiled.set(source, model);
   return model;
-}
-
-/** The inputs as the program sees them: `_kinds` marks the overrides
- *  records, which read `{}` until a drag writes one. `_ui` is Iron's, not the
- *  program's: the theme's token colours and the box layout gave the model
- *  (`uiOf`), wired as an input so a theme switch or a resize reruns it. */
-function inputsOf(input: unknown): Record<string, unknown> {
-  const rec = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
-  const kinds = (rec._kinds ?? {}) as Record<string, string>;
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(rec)) {
-    if (k === '_kinds' || k === '_ui') continue;
-    out[k] = kinds[k] === 'overrides' && (typeof v !== 'object' || v === null || Array.isArray(v)) ? {} : v;
-  }
-  return out;
 }
 
 /** What `_ui` carries: token colours for `'@name'` scene colours, and `ui.size`. */
@@ -178,8 +166,17 @@ let shared: SharedArrayBuffer | null = null;
 // worker error channel so the host retires this generation.
 self.onmessageerror = () => { throw new Error('could not decode code model request'); };
 
-self.onmessage = (e: MessageEvent<Batch | { shared: SharedArrayBuffer }>) => {
-  if ('shared' in e.data) { shared = e.data.shared; return; }
+const live = new LiveModels();
+
+self.onmessage = (e: MessageEvent<Batch | { shared: SharedArrayBuffer } | { live: LiveRun }>) => {
+  if ('shared' in e.data) { shared = e.data.shared; pulse.beat = heard(shared); return; }
+  if ('live' in e.data) {
+    const { run } = e.data.live, bytes = live.run(e.data.live);
+    pulse.beat(0);
+    if (shared && writeBytes(shared, run, bytes)) send({ poke: true });
+    else send({ live: run, bytes: bytes.slice() });
+    return;
+  }
   const { batch, jobs, trace } = e.data;
   /** The data of each model that ran in this batch, for the links downstream. */
   const fresh = new Map<string, unknown>();

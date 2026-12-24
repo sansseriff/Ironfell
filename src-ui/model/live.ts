@@ -1,8 +1,8 @@
 /**
  * A code model written with signals (plans/specs/one-graph.md §3, `OG-2`): it
  * is set up once, and afterwards only the functions whose signals changed run
- * again. A prototype for the API's trial by agents: nothing in the app uses it
- * yet. `live-prompt.ts` says how a model is written, `live-check.ts` finds
+ * again. `code:live` in a document is one of these (`runtime/live_models.ts`);
+ * agents are not told of them yet. `live-prompt.ts` says how a model is written, `live-check.ts` finds
  * what stayed still and should not have.
  *
  * The signals are alien-signals (MIT), wrapped: a failure is kept as a value
@@ -32,6 +32,15 @@ function settle() {
   if (open) { open = false; endBatch(); }
 }
 
+/** Whose function runs now, told to `beat`: what a host watches to say which model never ends. */
+let owner = 0;
+export const pulse = { beat: (_owner: number) => {} };
+function owned<T>(who: number, f: () => T): T {
+  const was = owner;
+  pulse.beat((owner = who));
+  try { return f(); } finally { pulse.beat((owner = was)); }
+}
+
 class Failed { constructor(readonly why: unknown) {} }
 /** Arrays changed in place (`ui.buffer`): the same array may hold other numbers. */
 const buffers = new WeakSet<object>();
@@ -40,10 +49,11 @@ const isBuffer = (v: unknown): v is object => typeof v === 'object' && v !== nul
 
 function derive<T>(f: () => T): () => T {
   let busy = false;
+  const mine = owner;
   const cell = computed(() => {
     busy = true;
     try {
-      const v = during('draw', f);
+      const v = owned(mine, () => during('draw', f));
       return isBuffer(v) ? new Changed(v) : v;
     } catch (why) { return new Failed(why); } finally { busy = false; }
   });
@@ -176,6 +186,10 @@ const shared = {
     if (!isFn(list) || !isFn(key) || !isFn(make)) throw new Error('ui.each(() => list, x => x.id, (x, key) => item): three functions. A list that never changes needs no ui.each: list.map(x => item)');
     return new Each(list, key, make);
   },
+  items: (list: () => SceneItem[]) => {
+    if (!isFn(list)) throw new Error('ui.items(() => [ui.rect(…), …]) takes a function that makes a list of finished items');
+    return items(list);
+  },
   when: (on: () => unknown, yes: () => Entry, no?: () => Entry) => {
     if (!isFn(on) || !isFn(yes)) throw new Error('ui.when(() => condition, () => item, () => otherwise): functions');
     return new Each(() => (on() ? [yes] : no ? [no] : []), (f) => (f === yes ? 'yes' : 'no'), (f: () => Signal<() => Entry>) => (during('act', f) as unknown as () => Entry)(), false);
@@ -193,8 +207,22 @@ type Slot = { id?: string; kids?: Slot[]; stop(): void };
 /** What an entry inherits: its list's key, and the group it is in. */
 type Frame = { key?: string; group?: () => { x: number; y: number; opacity: number } };
 
-/** Set a model up. `states` are another's (`states()`), to go on from. */
-export function wire(setup: Setup, start: Record<string, unknown>, states?: unknown[]) {
+export type Options = {
+  /** Another's (`states()`), to go on from. */
+  states?: unknown[];
+  /** Inputs that are another model's outputs: what reads them follows that model itself. */
+  links?: Record<string, () => unknown>;
+  /** What `pulse` calls it. */
+  owner?: number;
+  /** Whether `flush` brings the outputs, which are else worked out only for who reads them (`output`). */
+  outputs?: boolean;
+};
+/** Set a model up. */
+export function wire(setup: Setup, start: Record<string, unknown>, o: Options = {}) {
+  return owned(o.owner ?? 0, () => wired(setup, start, o));
+}
+function wired(setup: Setup, start: Record<string, unknown>, { states, links = {}, outputs: wanted = true }: Options) {
+  const me = owner;
   const failing = new Map<object, string>();
   const records = new Map<string, Rec>(), sent = new Set<string>();
   let dirty = new Map<string, Set<string> | null>(), moved = true, outDirty = new Set<string>();
@@ -203,13 +231,14 @@ export function wire(setup: Setup, start: Record<string, unknown>, states?: unkn
   const held: { get(): unknown; put(v: unknown): void }[] = [], ticks: { f: (dt: number) => void; on?: () => unknown }[] = [];
 
   // Inputs: `authored` is what the document holds, which a stroke's preview covers while it lasts.
-  let { _ui, ...first } = start as { _ui?: { tokens?: unknown; size?: number[] } };
+  let { _ui, ...first } = start as { _ui?: { tokens?: unknown; size?: number[] } } & Record<string, unknown>;
+  for (const k in links) delete first[k];
   const authored: Record<string, unknown> = { ...first };
   let preview: Record<string, unknown> = {};
   const cells = Object.fromEntries(Object.entries(first).map(([k, v]) => [k, signal<unknown>(v)]));
   const show = (k: string, v: unknown) => { if (!same(peek(cells[k]), v)) { write(); cells[k](v); } };
-  const names = Object.keys(first);
-  const inputs = new Proxy(Object.fromEntries(names.map((k) => [k, shown(cells[k], k, {})])), {
+  const names = [...Object.keys(first), ...Object.keys(links)];
+  const inputs = new Proxy(Object.fromEntries(names.map((k) => [k, shown(links[k] ? derive(links[k]) : cells[k], k, {})])), {
     get: (t, k: string) => t[k] ?? (typeof k === 'string' ? (() => { throw new Error(`no input is named "${k}" (inputs: ${names.join(', ') || 'none'})`); })() : undefined),
   });
   const tokens = signal<Tokens>(tokensOf(_ui?.tokens)), box = signal(sizeOf(_ui?.size));
@@ -217,11 +246,11 @@ export function wire(setup: Setup, start: Record<string, unknown>, states?: unkn
   const theme = { get: (k: string) => tokens().get(k), get size() { return tokens().size; }, keys: () => tokens().keys() } as unknown as Tokens;
 
   function watch(where: string, f: () => void): () => void {
-    const me = {};
+    const it = {};
     const stop = during('act', () => effect(() => {
-      try { during('draw', f); failing.delete(me); } catch (e) { failing.set(me, `${where}: ${e instanceof Error ? e.message : String(e)}`); }
+      try { owned(me, () => during('draw', f)); failing.delete(it); } catch (e) { failing.set(it, `${where}: ${e instanceof Error ? e.message : String(e)}`); }
     }));
-    return () => { failing.delete(me); stop(); };
+    return () => { failing.delete(it); stop(); };
   }
 
   /** State whose first value is worked out from signals starts again when they change. */
@@ -358,19 +387,31 @@ export function wire(setup: Setup, start: Record<string, unknown>, states?: unkn
     const v = now(f);
     if (v !== undefined) put(v);
   });
-  const stops = Object.entries(def.outputs ?? {}).map(([k, f]) => follow(`output "${k}"`, f, (v) => {
-    // A copy: what is sent does not change behind the reader's back.
-    if (!(k in outputs) || !same(outputs[k], v)) { outputs[k] = structuredClone(v); outDirty.add(k); }
-  }));
+  const outs = Object.fromEntries(Object.entries(def.outputs ?? {}).map(([k, f]) => [k, derive(() => now(f))]));
+  let sending: (() => void)[] = [];
+  function send(on: boolean) {
+    if (on === sending.length > 0) return;
+    if (!on) { sending.forEach((s) => s()); sending = []; return; }
+    sending = Object.entries(outs).map(([k, f]) => follow(`output "${k}"`, f, (v) => {
+      // A copy: what is sent does not change behind the reader's back.
+      if (!(k in outputs) || !same(outputs[k], v)) { outputs[k] = structuredClone(v); outDirty.add(k); }
+    }));
+  }
+  send(wanted);
+  const stops: (() => void)[] = [];
   const size: { value?: unknown } = {};
   if (def.size) stops.push(follow('size', def.size, (v) => { size.value = v; }));
 
   const ids = (s: Slot): string[] => (s.kids ? s.kids.flatMap(ids) : s.id ? [s.id] : []);
   return {
     records, outputs, actions, size, inputs: names,
+    /** Bring the outputs with each flush, or no longer. */
+    send,
+    /** An output, or with no name all of them, for a function that follows it. */
+    output: (k?: string): unknown => (k === undefined ? Object.fromEntries(Object.entries(outs).map(([n, f]) => [n, f()])) : outs[k]?.()),
     /** The document's inputs, some or all. */
     set(change: Record<string, unknown>) {
-      const { _ui: own, ...rest } = change as typeof start & { _ui?: typeof _ui };
+      const { _ui: own, ...rest } = change as Record<string, unknown> & { _ui?: typeof _ui };
       if (own) { _ui = own; write(); if (own.tokens) tokens(tokensOf(own.tokens)); if (!same(sizeOf(own.size), peek(box))) box(sizeOf(own.size)); }
       for (const [k, v] of Object.entries(rest)) {
         if (!(k in cells)) throw new Error(`no input is named "${k}"`);
@@ -378,6 +419,8 @@ export function wire(setup: Setup, start: Record<string, unknown>, states?: unkn
         if (!(k in preview)) show(k, v);
       }
     },
+    /** Whether a function failed, and the last picture stands. */
+    failed: () => failing.size > 0,
     /** Run an action: what it sets, which the document takes when the stroke has ended. */
     act(name: string, args: Args = {}): Record<string, unknown> | undefined {
       const f = Object.hasOwn(actions, name) ? actions[name] : undefined;
@@ -388,7 +431,7 @@ export function wire(setup: Setup, start: Record<string, unknown>, states?: unkn
       const before = held.map((s) => during('act', s.get));
       let set: Record<string, unknown> | undefined;
       try {
-        set = during('act', () => f(args) ?? undefined)?.set;
+        set = owned(me, () => during('act', () => f(args) ?? undefined))?.set;
         for (const k of Object.keys(set ?? {})) if (!(k in cells)) throw new Error(`the action "${name}" sets "${k}", which is no input (inputs: ${names.join(', ')})`);
       } catch (e) { held.forEach((s, i) => { if (during('act', s.get) !== before[i]) { write(); s.put(before[i]); } }); throw e; }
       if (!set || args.phase === 'cancel') return;
@@ -398,7 +441,7 @@ export function wire(setup: Setup, start: Record<string, unknown>, states?: unkn
     },
     /** Whether the model wants time, and give it some. */
     running: () => ticks.some((t) => !t.on || !!during('act', t.on)),
-    tick(dt: number) { for (const t of ticks) if (!t.on || during('act', t.on)) during('act', () => t.f(Math.min(dt, 0.1))); },
+    tick(dt: number) { for (const t of ticks) if (!t.on || during('act', t.on)) owned(me, () => during('act', () => t.f(Math.min(dt, 0.1)))); },
     /** Work out what follows. While anything fails nothing is given, and the next success brings all of it. */
     flush(): { errors: string[] } | (Change & { errors: null }) {
       settle();
@@ -422,7 +465,7 @@ export function wire(setup: Setup, start: Record<string, unknown>, states?: unkn
     order: () => ids(root),
     states: () => held.map((s) => structuredClone(during('act', s.get))),
     now: () => ({ ...authored, ...preview, _ui }),
-    stop() { root.stop(); stops.forEach((s) => s()); },
+    stop() { root.stop(); send(false); stops.forEach((s) => s()); },
   };
 }
 export type Wired = ReturnType<typeof wire>;

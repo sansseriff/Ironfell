@@ -1,0 +1,121 @@
+// The two sides of the live models (OG-3) without threads: what the runner tells, what the models answer, and what
+// happens when one is slow, wrong, stuck or hidden. A run is held until the test lets it through.
+import { expect, test } from 'bun:test';
+import { pulse } from '../src-ui/model/live';
+import { LiveModels, type LiveAsk, type LiveRun } from '../src-ui/runtime/live_models';
+import { LiveRunner } from '../src-ui/runtime/live_runner';
+
+const up = `defineModel(({ a }, ui) => ({ outputs: { twice: () => { if (a() < 0) throw new Error('below zero'); return 2 * a(); } }, scene: [ui.text({ key: 'a', x: 0, y: 0, content: () => 'a ' + a() })],
+  actions: { set: ({ to }) => ({ set: { a: to } }) } }))`;
+const down = `defineModel(({ two, b }, ui) => { const n = ui.state(0); return { outputs: { n: () => n() }, actions: { more() { n.update(x => x + 1); } },
+  scene: [ui.text({ key: 'd', x: 0, y: 0, content: () => two() + ' ' + b() + ' ' + n() }), ui.text({ key: 'still', x: 0, y: 9, content: 'still' })] }; })`;
+const link = [{ field: 'two', node: '#a', path: ['twice'] }];
+
+/** Reads the packets as text: enough to say what is in one. */
+const has = (packets: Uint8Array[], s: string) => packets.some((p) => Buffer.from(p).includes(s));
+
+function world() {
+  const runs: LiveRun[] = [];
+  let models = new LiveModels(), clock = { owner: 0, turns: 0 }, replaced = 0, woken = 0;
+  pulse.beat = (owner) => { clock = { owner, turns: clock.turns + 1 }; };
+  const runner: LiveRunner = new LiveRunner((r) => runs.push(structuredClone(r)), () => clock, () => { replaced++; models = new LiveModels(); runs.length = 0; runner.restart(); }, () => woken++);
+  const go = () => { const r = runs.shift()!; const bytes = models.run(r).slice(); pulse.beat(0); runner.answered(r.run, bytes); return r; };
+  const all = () => { while (runs.length) go(); return runner.taken(); };
+  return { runner, runs, go, all, ask: (...a: LiveAsk[]) => runner.ask(a, []), stuck: (owner: number) => { clock = { owner, turns: 99 }; }, counts: () => ({ replaced, woken }) };
+}
+const both = (seq = 1): LiveAsk[] => [{ node: '#d', seq: seq + 1, source: down, input: { two: 0, b: 1 }, links: link }, { node: '#a', seq, source: up, input: { a: 1 } }];
+
+test('a chain answers in one run, whoever is asked first, and only what changed comes', () => {
+  const w = world();
+  w.ask(...both());
+  expect(has(w.all(), '2 1 0')).toBe(true);
+  w.ask({ node: '#a', seq: 3, input: { a: 5 } });
+  const next = w.all();
+  expect([has(next, 'a 5'), has(next, '10 1 0'), has(next, 'still')]).toEqual([true, true, false]);
+  // Nothing changed: the ask is answered and no item comes.
+  w.ask({ node: '#a', seq: 4, input: { a: 5 } });
+  expect(w.all()[0].length).toBeLessThan(20);
+});
+
+test('outputs come when they are read, or once', () => {
+  const w = world();
+  w.ask(...both());
+  expect(has(w.all(), 'twice')).toBe(false);
+  w.ask({ node: '#a', seq: 3, input: {}, data: 'once' });
+  expect(has(w.all(), 'twice')).toBe(true);
+  w.ask({ node: '#a', seq: 4, input: { a: 2 } });
+  expect(has(w.all(), 'twice')).toBe(false);
+  w.ask({ node: '#a', seq: 5, input: {}, data: true });
+  w.ask({ node: '#a', seq: 6, input: { a: 3 } });
+  expect(has(w.all().slice(-1), 'twice')).toBe(true);
+});
+
+test('what is asked while a run is out goes in the next: the newest inputs, every action', () => {
+  const w = world();
+  w.ask(...both());
+  w.ask({ node: '#a', seq: 3, input: { a: 7 } });
+  for (const seq of [4, 5]) w.ask({ node: '#d', seq, input: {}, actions: [{ name: 'more', args: {}, seq }] });
+  w.ask({ node: '#a', seq: 6, input: { a: 8 } });
+  expect(w.runs.length).toBe(1);
+  w.go();
+  expect(w.runs[0].asks.map((a) => [a.node, a.seq, a.input, a.actions?.length])).toEqual([['#a', 6, { a: 8 }, 0], ['#d', 5, {}, 2]]);
+  expect(has(w.all(), '16 1 2')).toBe(true);
+});
+
+test('a model that fails keeps its picture, says so once, and comes back; so does one that reads it', () => {
+  const w = world();
+  w.ask(...both());
+  w.all();
+  w.ask({ node: '#a', seq: 3, input: { a: -1 } });
+  const bad = w.all();
+  expect([has(bad, 'below zero'), has(bad, 'a -1')]).toEqual([true, true]);
+  w.ask({ node: '#a', seq: 4, input: { a: -2 } });
+  expect(has(w.all(), 'below zero')).toBe(false);
+  w.ask({ node: '#a', seq: 5, input: { a: 4 } });
+  expect(has(w.all(), '8 1 0')).toBe(true);
+  // One that cannot be set up stops nobody else.
+  w.ask({ node: '#x', seq: 6, source: 'defineModel(3)', input: {} }, { node: '#a', seq: 7, input: { a: 6 } });
+  const mixed = w.all();
+  expect([has(mixed, 'a model is defineModel'), has(mixed, 'a 6')]).toEqual([true, true]);
+});
+
+test('an action answers with what it sets, and its state survives hiding', () => {
+  const w = world();
+  w.ask(...both());
+  w.ask({ node: '#a', seq: 3, input: {}, actions: [{ name: 'set', args: { to: 9 } as any, seq: 3 }] }, { node: '#d', seq: 4, input: {}, actions: [{ name: 'more', args: null, seq: 4 }] });
+  const acted = w.all();
+  expect([has(acted, '{"a":9}'), has(acted, '18 1 1')]).toEqual([true, true]);
+  w.runner.ask([], ['#d']);
+  w.ask({ node: '#a', seq: 5, input: { a: 1 } });
+  expect(has(w.all(), '2 1 1')).toBe(false);
+  w.ask({ ...both(6)[0] });
+  expect(has(w.all(), '2 1 1')).toBe(true);
+});
+
+test('a stuck model is stopped and named; the others are told everything again', async () => {
+  const w = world();
+  w.ask(...both());
+  w.all();
+  w.ask({ node: '#d', seq: 3, input: { b: 2 } });
+  w.ask({ node: '#a', seq: 4, input: { a: 3 } });
+  const before = w.counts();
+  w.stuck(w.runs[0].owners['#d']);
+  await new Promise((r) => setTimeout(r, 700));
+  expect(w.counts()).toEqual({ replaced: before.replaced + 1, woken: before.woken + 1 });
+  expect(w.runs[0].asks.map((a) => [a.node, a.seq, a.input, !!a.source])).toEqual([['#a', 4, { a: 3 }, true]]);
+  const after = w.all();
+  expect([has(after, 'ran longer than'), has(after, 'a 3')]).toEqual([true, true]);
+  // Asked again, it is set up anew.
+  w.ask({ ...both(5)[0] });
+  expect(has(w.all(), '6 1 0')).toBe(true);
+});
+
+test('a long run of short functions is not stuck', async () => {
+  const w = world();
+  w.ask(...both());
+  const busy = setInterval(() => pulse.beat(1), 20);
+  await new Promise((r) => setTimeout(r, 700));
+  clearInterval(busy);
+  expect(w.counts().replaced).toBe(0);
+  expect(has(w.all(), '2 1 0')).toBe(true);
+});

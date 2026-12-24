@@ -26,6 +26,8 @@ export const LIVE_MODELS = String.raw`// ---- CODE MODELS ----------------------
 //   ui.each(() => list(), x => x.id, (x, key) => item)   items for a list that changes. Runs once for each new key;
 //                         x is a signal too: x().y. Give an item key, or key + '-label' for more than one: return [a, b].
 //                         A third argument, i, is a signal of the position. A list that never changes needs only list.map(…).
+//   ui.items(() => [ui.rect({ … }), …])                  finished items worked out together, when each depends on the last
+//                                                        (texts set after each other). All run again when any changes: else make them apart.
 //   ui.when(() => on(), () => item, () => otherwise)     an item, or items, that come and go. Never put a bare function in scene.
 //   ui.untrack(() => gap())   reads without following (rare)
 //

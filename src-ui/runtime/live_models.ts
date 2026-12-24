@@ -1,0 +1,138 @@
+/**
+ * The live models of a document (`code:live`, plans/specs/one-graph.md §3.3),
+ * inside the model worker. Each stays set up between asks, a model reads its
+ * upstream's outputs directly, and a run answers with what changed in all of
+ * them (`pack.ts`), asked for or not.
+ */
+import { signal } from 'alien-signals';
+import { compile, wire, type Options, type Setup, type Wired } from '../model/live';
+import { inputsOf } from './model_inputs';
+import { Packer, type ModelAnswer } from './pack';
+
+type Link = { field: string; node: string; path: string[] };
+export type LiveAsk = {
+  node: string;
+  seq: number;
+  /** Set it up with all of `input`, not some of it. */
+  source?: string;
+  input: Record<string, unknown>;
+  links?: Link[];
+  /** Whether it sends its outputs: always, never, or this once. */
+  data?: boolean | 'once';
+  /** A button with nothing to say calls with no arguments. */
+  actions?: { name: string; args: { phase?: 'move' | 'end' | 'cancel' } | null; seq: number }[];
+};
+/** `owners`: the number each node's functions are timed under. */
+export type LiveRun = { run: number; asks: LiveAsk[]; rest: string[]; owners: Record<string, number> };
+
+type Held = { model: Wired; source: string; kinds: unknown; data: boolean; failed?: string };
+
+const text = (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` : String(e));
+
+export class LiveModels {
+  private held = new Map<string, Held>();
+  /** The state of those at rest, to go on from. */
+  private resting = new Map<string, { source: string; states: unknown[] }>();
+  /** Each model as those that read it follow it: it may come later, or be set up anew. */
+  private places = new Map<string, ReturnType<typeof signal<Wired | null>>>();
+  private setups = new Map<string, Setup>();
+  private pack = new Packer();
+
+  private place(node: string) {
+    let p = this.places.get(node);
+    if (!p) this.places.set(node, (p = signal<Wired | null>(null)));
+    return p;
+  }
+
+  private link({ node, path }: Link) {
+    const place = this.place(node);
+    return () => {
+      const up = place();
+      if (!up) throw new Error(`the model it reads, ${node}, has no answer`);
+      let v = up.output(path[0]);
+      for (const k of path.slice(1)) v = (v as Record<string, unknown> | undefined)?.[k];
+      return v;
+    };
+  }
+
+  private put(node: string) {
+    const h = this.held.get(node);
+    if (!h) return;
+    this.place(node)(null);
+    h.model.stop();
+    this.held.delete(node);
+    this.resting.set(node, { source: h.source, states: h.model.states() });
+  }
+
+  private set(ask: LiveAsk, owner: number) {
+    const source = ask.source!;
+    this.put(ask.node);
+    const was = this.resting.get(ask.node);
+    this.resting.delete(ask.node);
+    let setup = this.setups.get(source);
+    if (!setup) {
+      if (this.setups.size > 64) this.setups.clear();
+      this.setups.set(source, (setup = compile(source)));
+    }
+    const { _kinds: kinds } = ask.input;
+    const o: Options = { owner, outputs: ask.data === true, links: Object.fromEntries((ask.links ?? []).map((l) => [l.field, this.link(l)])) };
+    if (was?.source === source) o.states = was.states;
+    const model = wire(setup, { ...inputsOf(ask.input, kinds), _ui: ask.input._ui }, o);
+    this.held.set(ask.node, { model, source, kinds, data: ask.data === true });
+    this.place(ask.node)(model);
+  }
+
+  /** The bytes of what changed, good until the next run. */
+  run({ asks, rest, owners }: LiveRun): Uint8Array {
+    for (const n of rest) this.put(n);
+    const answers = new Map<string, ModelAnswer & { act?: ModelAnswer[] }>();
+    for (const ask of asks) {
+      const a: ModelAnswer & { act?: ModelAnswer[] } = { node: ask.node, seq: ask.seq };
+      answers.set(ask.node, a);
+      try {
+        if (ask.source !== undefined) { a.fresh = true; this.set(ask, owners[ask.node]); }
+        const h = this.held.get(ask.node);
+        if (!h) throw new Error('it was never set up');
+        if (ask.source === undefined) {
+          const { _ui, ...input } = ask.input;
+          if (_ui) h.model.set({ _ui });
+          h.model.set(inputsOf(input, h.kinds));
+          if (ask.data === true || ask.data === false) h.model.send((h.data = ask.data));
+        }
+        if (ask.data === 'once') h.model.send(true);
+        for (const { name, args, seq } of ask.actions ?? []) {
+          const set = h.model.act(name, args ?? {});
+          // Each action's answer goes with it: what it sets is the person's.
+          (a.act ??= []).push({ node: ask.node, seq, action: { name, set: set ?? {} } });
+        }
+      } catch (e) {
+        a.failed = text(e);
+      }
+    }
+    this.pack.start();
+    for (const [node, h] of this.held) {
+      const a = answers.get(node) ?? { node, seq: 0 };
+      answers.delete(node);
+      for (const x of a.act ?? []) this.pack.model(x);
+      const f = h.model.flush();
+      if (a.failed !== undefined || f.errors) {
+        const failed = a.failed ?? f.errors!.join('\n');
+        // Said once, and to whoever asks.
+        if (a.seq || h.failed !== failed) this.pack.model({ node, seq: a.seq, failed });
+        h.failed = failed;
+        continue;
+      }
+      const recovered = h.failed !== undefined;
+      h.failed = undefined;
+      const { items, order, outputs } = f, sent = Object.keys(outputs).length > 0, size = sizeOf(h.model.size.value);
+      const changed = items.size > 0 || !!order || sent;
+      h.model.send(h.data);
+      if (a.seq || changed || recovered) this.pack.model({ ...a, change: { items, order }, outputs: sent ? outputs : undefined, size });
+    }
+    // One that could not be set up holds nothing, and is told everything next time.
+    for (const [node, a] of answers) this.pack.model({ node, seq: a.seq, fresh: true, failed: a.failed ?? 'it was never set up' });
+    return this.pack.taken();
+  }
+}
+
+const sizeOf = (v: unknown) => (Array.isArray(v) && v.length > 1 && v.slice(0, 2).every((x) => Number.isFinite(x) && x > 0) ? { w: Number(v[0]), h: Number(v[1]) } : undefined);

@@ -3856,10 +3856,13 @@ impl StoreCore {
         let mut frontier: Vec<NodeId> = asked.iter().copied().collect();
         let mut extra = Vec::new();
         while let Some(up) = frontier.pop() {
+            // Live models follow one another in the worker, and any other
+            // hears of one here.
+            if self.is_live(up) { continue; }
             // SDK links are direct reads of the upstream query.value.
             for cell in self.reactive.readers_of_leaf(Leaf { node: up, path: value }) {
                 let graph::CellId::Leaf(Leaf { node: q, path }) = cell else { continue };
-                if path != input || asked.contains(&q) || (self.model_asleep(q) && !self.queries.requested(q)) { continue; }
+                if path != input || asked.contains(&q) || self.is_live(q) || (self.model_asleep(q) && !self.queries.requested(q)) { continue; }
                 if self.owner_index.query_owner.contains_key(&q) && links_of(q).iter().any(|l| l.node == up) {
                     asked.insert(q);
                     frontier.push(q);
@@ -3884,6 +3887,57 @@ impl StoreCore {
             ordered.push(due.remove(ready));
         }
         ordered
+    }
+
+    fn is_live(&self, n: NodeId) -> bool {
+        self.reactive.read(Tree::of(&self.docs), Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: "model" } }).is_some_and(|v| v.as_str() == Some(query::LIVE))
+    }
+
+    /// Whether anything but another live model's input, which follows it in
+    /// the worker, reads live model `n`'s outputs.
+    fn reads_data(&self, n: NodeId) -> bool {
+        self.reactive.readers_of_field(Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: "value" } }, "data")
+            .any(|c| !matches!(c, graph::CellId::Leaf(l) if l.path.facet == FacetKind::Query && l.path.field == "input" && self.is_live(l.node)))
+    }
+
+    /// Take the live models' requests out of `requests`: what each is told.
+    pub fn live_asks(&mut self, requests: &mut Vec<query::Request>, now: f64) -> Vec<query::Told> {
+        requests.extract_if(.., |r| r.model == query::LIVE).collect::<Vec<_>>().into_iter().filter_map(|mut r| {
+            let links = std::mem::take(&mut r.links).into_iter().filter(|l| self.is_live(l.node)).collect();
+            let data = self.reads_data(r.node);
+            self.queries.tell(r, links, data, now)
+        }).collect()
+    }
+
+    /// Live models whose outputs are wanted, and those no longer shown: once
+    /// a frame.
+    pub fn live_data(&mut self, now: f64) -> (Vec<query::Told>, Vec<NodeId>) {
+        let mut queries = std::mem::take(&mut self.queries);
+        let asks = queries.tell_data(&|n| self.reads_data(n), now);
+        let rest = queries.take_rest();
+        self.queries = queries;
+        (asks, rest)
+    }
+
+    /// What the live models answered (`query::live`), shown at the next
+    /// `ask_queries`. What an action set is written as one undo step.
+    pub fn take_live(&mut self, bytes: &[u8]) -> Result<bool, String> {
+        let mut taken = false;
+        for mut a in query::live::read(bytes)? {
+            let Ok(node) = a.node.parse::<NodeId>() else { continue };
+            let writes = a.action.take().filter(|_| self.queries.take_action(a.seq));
+            taken |= self.queries.answer(node, a);
+            let value = Leaf { node, path: LeafPath { facet: FacetKind::Query, field: "value" } };
+            for c in self.reactive.readers_of_field(value, "data").collect::<Vec<_>>() {
+                if let graph::CellId::Leaf(l) = c && l.path.facet == FacetKind::Query && l.path.field == "input" && self.is_live(l.node) {
+                    self.queries.outdate(l.node);
+                }
+            }
+            if let Some((label, set)) = writes && let Err(why) = self.apply_action_writes(node, &set, &label, Actor::Human, 0) {
+                self.fail_query(node, why);
+            }
+        }
+        Ok(taken)
     }
 
     /// The host's answer to a request. False when a newer request has
@@ -4153,7 +4207,7 @@ impl StoreCore {
             Some(d) => rest.iter().flat_map(|&o| self.cells_of_owner(o)).filter(|&c| self.rests(c, d)).collect(),
             None => Vec::new(),
         };
-        self.queries.touch(wake.iter().filter_map(|u| self.owner_index.queries_by_owner.get(u)).flatten().copied());
+        self.queries.touch(wake.iter().chain(&rest).filter_map(|u| self.owner_index.queries_by_owner.get(u)).flatten().copied());
         let wake_cells: Vec<graph::CellId> = wake.iter().flat_map(|&o| self.cells_of_owner(o)).collect();
         // Clips follow what is shown, not what runs on time: one is sampled
         // at the playhead while a page in demand holds a target of it, an

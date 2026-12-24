@@ -17,7 +17,8 @@ const _ui = { tokens, size: [0, 0] };
 /** A demo model as the worker runs it today. */
 function original(id: string) {
   let model: any;
-  new Function('defineModel', text(facets.query[id].source)!)((m: any) => (model = m));
+  const run = new Function('defineModel', `${text(facets.query[id].source)!}\nreturn typeof run === 'function' ? run : null`)((m: any) => (model = m));
+  model ??= { run };
   const state = typeof model.state === 'function' ? model.state() : structuredClone(model.state ?? {}), strokes = new StrokeInputs(), job = { node: id, source: '' };
   return {
     act: (name: string, args: any, inputs: Inputs) => strokes.apply(job, { args, preview: ['move', 'cancel'].includes(args.phase) }, model.actions[name](args, inputs, state)?.set) as Inputs | undefined,
@@ -91,6 +92,21 @@ const curves = (k: number) => [0, 1].map((m) => Array.from({ length: 12 }, (_, i
 test('the trade-off plot: ranges that move, a drag along a curve', () => {
   const d = (k = 0.5 + random() * 2) => ({ d: { curves: curves(k), f: 1 + random() * 9, loss: 0.5 * k, heat: 40 / k } });
   together('#96', { ...d(1), L: 12, cable: 0 }, 60, () => pick([d(), { L: 4 + random() * 30 }, { cable: Math.floor(random() * 2) }]), [['slide', 'dot']]);
+});
+
+// The doublet's six, each fed what the ones above it give.
+const lens = { z1: 30, R1: 50.3, t1: 6, R2: -53.3, gap: 1, R3: -51.4, t2: 3, R4: -230.8, back: 92.88, g1: 0, g2: 5, D: 16, field: 1.5 };
+const bent = (i: Inputs): Inputs => pick([{ R1: 30 + random() * 60 }, { R3: -30 - random() * 60 }, { back: 60 + random() * 50 }, { gap: random() * 4 }, { D: 5 + random() * 20 }, { field: random() * 8 - 4 }, { g1: Math.floor(random() * 9) }, { z1: 5 + random() * 80 }]);
+const above = (i: Inputs) => { const rx = original('#7c').run(i).data; return { rx, tr: original('#7j').run({ rx, D: i.D, field: i.field }).data }; };
+test('the doublet: its prescription, with strokes along six handles', () => {
+  together('#7c', lens, 60, bent, ['lens1', 'lens2', 'rim0', 'rim1', 'rim2', 'rim3'].map((k) => [k, k]));
+});
+test('the doublet: the trace and what is drawn from it', () => {
+  for (const [id, names] of [['#7j', ['rx', 'D', 'field']], ['#7q', ['D', 'field', 'rx', 'tr']], ['#7x', ['rx', 'tr']], ['#84', ['rx', 'D']], ['#8J', ['rx', 'tr']]] as [string, string[]][]) {
+    let all: Inputs = lens;
+    const now = () => { const a: Inputs = { ...all, ...above(all) }; return Object.fromEntries(names.map((k) => [k, a[k]])); };
+    together(id, now(), 25, () => { all = { ...all, ...bent(all) }; return now(); }, []);
+  }
 });
 
 test('the planner page: scrubbed numbers, labels, bands and a legend', () => {

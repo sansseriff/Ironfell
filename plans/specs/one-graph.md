@@ -295,6 +295,35 @@ The API runs, outside the engine. Nothing in the app imports it. The trial by ag
 
 The first scoring said 25 and 26. All nine misses were the scoring's or the brief's: a circle's outline taken off its radius, rounding that added up, and three things a brief left open and the reference had fixed. Each was read before the scoring was changed, the change holds for both styles, and the answers were scored again as they were (`--rescore`).
 
+### `OG-3`, first half: the doublet runs on it (23 December)
+
+A document's model can be `code:live`: a program written with signals. The demo itself is unchanged; the check and the bench put the six converted models in.
+
+| Doublet, dragging a rim, ms a drawn frame, 2× | Today's models | Live |
+|---|---:|---:|
+| Engine, all of it | 9.7 | **6.15** |
+| its own work | 7.5 | **4.45** |
+| waiting for the models | 2.2 | 1.7 |
+| telling the models | 1.4 | 0.06 |
+| reading what they say | 1.3 | under 0.3 |
+| formulas and repeats | 1.0 | 0.7 |
+| drawing | 2.9 | 3.0 |
+
+Three quiet runs of the live side: 6.12, 6.21, 6.15. The step's limit was 8.5. **Two thirds of what is left of the engine's own work is drawing,** which is `OG-6`.
+
+- **What crosses.** A model is told the inputs that changed. One that reads another's outputs reads them in the worker (`links`), so they never cross. It answers with the items and fields that changed, as bytes (`pack.ts`, `query/live.rs`), for every model a change reached, asked or not.
+- **Smaller than §3.3.** The repeat and its template stay, and `query.value` still holds the picture, patched in place, with untouched items the same objects. Undo, overrides, hiding and selection work as they did, unwritten. The model cell in the graph may not be needed.
+- **A formula hears only of the fields it reads** (`#4.value.x`). Worth 0.1 ms on the doublet. It is in the graph for everyone.
+- **Outputs** are sent if something in the document reads them, and otherwise once, 0.1 s after the last change, or to whoever asks.
+- **One run is out at a time.** What is asked meanwhile goes in the next: the newest inputs, every action. An answer is never dropped, since the next builds on it.
+- **A model that never ends** is stopped after 250 ms in one function, named, and the others are told everything again in a new worker. Its last picture stands. A long run of short functions is left alone.
+- **A hidden page's models are let go,** keeping their state, and set up again when an input has moved.
+- **Found on the way:** a page made anew while its fine picture was being drawn tile by tile could draw wrongly or panic (`Scene::reset`), in the drawing work this branch stands on. Fixed, with a test.
+- **Checked:** the six models equal their originals field by field through random edits and strokes. `live-models.mjs` finds the same pixels as today's models at rest, in a drag, after an undo, a native drag, a hidden page and a button, at 1× and 2×.
+- **Lines:** about +1,150 without tests and converted models, against +1,100. Nothing is deleted before `OG-5`.
+
+**Not done:** `ui.tick` (nothing gives a live model time yet, so Ising waits for it), the filter and the heatsink, warnings, the opt-in model trace, the long random history test, and one slow model still holds up the others in its run. Native says nothing to live models (`OG-4`).
+
 **Each step is worth having alone.** After `OG-1` every formula in Iron is faster, even if nothing else is built.
 
 ## 7. What would stop it

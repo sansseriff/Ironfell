@@ -1,0 +1,262 @@
+//! Live models (plans/specs/one-graph.md §3.3) as the store sees them: what
+//! each is told, what stands when an answer is late, wrong or for a model
+//! that has gone, and what a hidden page costs.
+
+use iron_document::query::{Data, Told};
+use iron_document::*;
+
+const PAGE: &str = r##"<edit>
+  <composition id="$c" name="C" dims="2d"/>
+  <composition id="$other" name="other" dims="2d"/>
+  <let id="$p" name="pitch" value="1"/><let id="$q" name="gap" value="5"/>
+  <code_model in="$c" id="$a" name="up" model="code:live" source="up" debounce="0" initial="{= record(scene: list())}" input="{= record(pitch: $p, gap: $q)}"/>
+  <code_model in="$c" id="$b" name="down" model="code:live" source="down" debounce="0" initial="{= record(scene: list())}" input="{= record(of: get($a, 'data', 0), gap: $q)}"/>
+  <group in="$c" id="$s" name="scene" repeat.each="{= get($b, 'scene', list())}"><rect name="r" x="{= $s.repeat.item.x}" y="{= $s.repeat.item.y}" w="5" h="5"/></group>
+</edit>"##;
+
+struct World {
+    store: Store,
+    names: std::collections::BTreeMap<String, NodeId>,
+    now: f64,
+}
+
+impl World {
+    fn new(xml: &str) -> World {
+        let mut store = Store::new();
+        let plan = iron_document::edit::plan(&store, xml, None).unwrap_or_else(|f| panic!("{}", f.message()));
+        let names = plan.aliases.clone();
+        store.apply(TransactionInput { label: "t".into(), actor: Actor::Human, ts: 0, idempotency_key: None, ops: plan.ops, exact: false }).unwrap();
+        World { store, names, now: 0. }
+    }
+    fn edit(&mut self, xml: &str) {
+        let (tx, _) = iron_document::edit::transaction(&self.store, &format!("<edit>{xml}</edit>"), "test", Actor::Human).unwrap();
+        self.store.apply(tx).unwrap();
+    }
+    fn set(&mut self, name: &str, v: f64) {
+        self.edit(&format!(r#"<set id="{}" value="{v}"/>"#, self.names[name]));
+    }
+    /// A frame, up to where the host would wait: what is told, and who is let go.
+    fn frame(&mut self) -> (Vec<Told>, Vec<NodeId>) {
+        self.now += 0.016;
+        let mut due = self.store.advance_queries(self.now);
+        let mut asks = self.store.live_asks(&mut due, self.now);
+        assert!(due.is_empty(), "every model is live");
+        let (more, rest) = self.store.live_data(self.now);
+        asks.extend(more);
+        (asks, rest)
+    }
+    /// An answer comes within the frame.
+    fn answer(&mut self, bytes: Vec<u8>) {
+        assert!(self.store.take_live(&bytes).unwrap());
+        let mut due = self.store.ask_queries(self.now).0;
+        assert!(self.store.live_asks(&mut due, self.now).is_empty());
+    }
+    fn get(&self, name: &str, leaf: &str) -> Value {
+        self.store.resolved(self.names[name], leaf.parse().unwrap()).unwrap()
+    }
+    fn drawn(&self) -> Vec<(f64, f64)> {
+        let at = |n, l: &str| self.store.resolved(n, l.parse().unwrap()).and_then(|v| v.as_f64()).unwrap();
+        self.store.tree().children(self.names["$s"]).iter().filter(|k| k.is_expanded()).map(|k| self.store.tree().children(*k)[0]).map(|r| (at(r, "transform2d.x"), at(r, "transform2d.y"))).collect()
+    }
+}
+
+/// An answer as the worker writes one (`pack.ts`), every text spelled out.
+struct Packet(Vec<u8>);
+impl Packet {
+    fn text(&mut self, s: &str) {
+        self.0.extend(0u32.to_le_bytes());
+        self.0.extend((s.len() as u32).to_le_bytes());
+        self.0.extend(s.bytes());
+    }
+    fn fields(&mut self, of: &[(&str, f64)]) {
+        self.0.push(6);
+        self.0.extend(0u32.to_le_bytes());
+        self.0.extend((of.len() as u32).to_le_bytes());
+        for (k, _) in of {
+            self.text(k);
+        }
+        for (_, v) in of {
+            self.0.push(3);
+            self.0.extend(v.to_le_bytes());
+        }
+    }
+    /// `items`: id, how (1 whole, 4 some fields), fields.
+    fn new(node: NodeId, seq: u64, fresh: bool, items: &[(&str, u8, &[(&str, f64)])], order: Option<&[&str]>, data: Option<&[(&str, f64)]>) -> Vec<u8> {
+        let mut p = Packet(vec![1]);
+        p.text(&node.to_string());
+        p.0.extend((seq as u32).to_le_bytes());
+        p.0.push(fresh as u8 | (!items.is_empty() as u8) << 3 | (order.is_some() as u8) << 4 | (data.is_some() as u8) << 5);
+        if !items.is_empty() {
+            p.0.extend((items.len() as u32).to_le_bytes());
+            for (id, how, fields) in items {
+                p.text(id);
+                p.0.push(*how);
+                p.fields(fields);
+            }
+        }
+        if let Some(order) = order {
+            p.0.extend((order.len() as u32).to_le_bytes());
+            order.iter().for_each(|id| p.text(id));
+        }
+        if let Some(data) = data {
+            p.fields(data);
+        }
+        p.0
+    }
+    fn failed(node: NodeId, seq: u64, fresh: bool, why: &str) -> Vec<u8> {
+        let mut p = Packet(vec![1]);
+        p.text(&node.to_string());
+        p.0.extend((seq as u32).to_le_bytes());
+        p.0.push(fresh as u8 | 2);
+        p.text(why);
+        p.0
+    }
+}
+
+/// Both models asked and answered: two rects.
+fn answered() -> World {
+    let mut w = World::new(PAGE);
+    let (asks, _) = w.frame();
+    let seq = |n: &str| asks.iter().find(|a| a.node == w.names[n]).unwrap().seq;
+    let mut bytes = Packet::new(w.names["$a"], seq("$a"), true, &[], None, None);
+    bytes.extend(Packet::new(w.names["$b"], seq("$b"), true, &[("i", 1, &[("id", 0.), ("x", 1.), ("y", 2.)]), ("j", 1, &[("id", 1.), ("x", 3.), ("y", 4.)])], Some(&["i", "j"]), None));
+    w.answer(bytes);
+    assert_eq!(w.drawn(), [(1., 2.), (3., 4.)]);
+    w
+}
+fn told(asks: &[Told]) -> Vec<(String, bool, serde_json::Value, Data)> {
+    asks.iter().map(|a| (a.source.clone().unwrap_or_default(), a.source.is_some(), query::to_plain(&a.input), a.data)).collect()
+}
+
+#[test]
+fn a_live_model_is_told_all_of_it_once_and_then_what_changed() {
+    let mut w = World::new(PAGE);
+    let (asks, _) = w.frame();
+    let json = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+    assert_eq!(told(&asks), [("up".into(), true, json(r#"{"pitch":1.0,"gap":5.0}"#), Data::Never), ("down".into(), true, json(r#"{"gap":5.0}"#), Data::Never)]);
+    assert_eq!(asks[1].links.iter().map(|l| (l.field.as_str(), l.node)).collect::<Vec<_>>(), [("of", w.names["$a"])], "it follows the other in the worker");
+    let mut w = answered();
+    w.set("$p", 2.);
+    let (asks, _) = w.frame();
+    assert_eq!(told(&asks), [(String::new(), false, json(r#"{"pitch":2.0}"#), Data::Never)]);
+    // The one that follows it answers unasked, with the field that moved.
+    w.answer([Packet::new(w.names["$a"], asks[0].seq, false, &[], None, None), Packet::new(w.names["$b"], 0, false, &[("j", 4, &[("y", 9.)])], None, None)].concat());
+    assert_eq!(w.drawn(), [(1., 2.), (3., 9.)]);
+    assert_eq!((w.get("$a", "query.status"), w.get("$a", "query.stale")), (Value::Enum("ready".into()), Value::Bool(false)));
+    // Another program is told everything again.
+    w.edit(&format!(r#"<set id="{}" source="new"/>"#, w.names["$a"]));
+    assert_eq!(told(&w.frame().0), [("new".into(), true, json(r#"{"pitch":2.0,"gap":5.0}"#), Data::Never)]);
+}
+
+#[test]
+fn a_late_answer_is_shown_and_never_dropped() {
+    let mut w = answered();
+    w.set("$q", 6.);
+    let first = w.frame().0;
+    assert_eq!(w.get("$b", "query.status"), Value::Enum("ready".into()), "the frame may yet have it");
+    w.set("$q", 7.);
+    let second = w.frame().0;
+    assert_eq!((w.get("$b", "query.status"), w.get("$b", "query.stale")), (Value::Enum("ready".into()), Value::Bool(false)));
+    w.frame();
+    assert_eq!((w.get("$b", "query.status"), w.get("$b", "query.stale")), (Value::Enum("pending".into()), Value::Bool(true)));
+    let of = |a: &[Told], w: &World| a.iter().find(|a| a.node == w.names["$b"]).unwrap().seq;
+    // The answer to the ask that was passed: the next one builds on it.
+    w.answer(Packet::new(w.names["$b"], of(&first, &w), false, &[("i", 4, &[("x", 6.)])], None, None));
+    assert_eq!((w.drawn(), w.get("$b", "query.status")), (vec![(6., 2.), (3., 4.)], Value::Enum("pending".into())));
+    w.answer(Packet::new(w.names["$b"], of(&second, &w), false, &[("i", 4, &[("y", 7.)])], None, None));
+    assert_eq!((w.drawn(), w.get("$b", "query.status")), (vec![(6., 7.), (3., 4.)], Value::Enum("ready".into())));
+}
+
+#[test]
+fn a_failure_keeps_the_picture_and_a_lost_model_is_told_everything() {
+    let mut w = answered();
+    w.set("$q", 6.);
+    let seq = w.frame().0.iter().find(|a| a.node == w.names["$b"]).unwrap().seq;
+    w.answer(Packet::failed(w.names["$b"], seq, false, "bad"));
+    assert_eq!((w.drawn(), w.get("$b", "query.error")), (vec![(1., 2.), (3., 4.)], Value::Str("bad".into())));
+    w.set("$q", 7.);
+    assert!(w.frame().0.iter().all(|a| a.source.is_none()), "it is still set up");
+    w.answer(Packet::failed(w.names["$b"], 0, true, "stopped"));
+    assert!(w.frame().0.is_empty(), "not asked again until something changes");
+    w.set("$q", 8.);
+    let asks = w.frame().0;
+    assert_eq!(asks.iter().map(|a| (a.node == w.names["$b"], a.source.is_some())).collect::<Vec<_>>(), [(false, false), (true, true)]);
+    // A packet that does not fit what is held is an error, not a crash.
+    w.answer(Packet::new(w.names["$b"], 0, false, &[("z", 4, &[("x", 1.)])], None, None));
+    assert_eq!(w.get("$b", "query.error"), Value::Str("item z changed before it was there".into()));
+    assert!(w.store.take_live(&[1, 2, 3]).is_err());
+}
+
+#[test]
+fn a_model_that_goes_is_let_go_and_its_answer_is_nothing() {
+    let mut w = answered();
+    w.set("$q", 6.);
+    let seq = w.frame().0[0].seq;
+    let b = w.names["$b"];
+    w.edit(&format!(r#"<delete id="{b}"/>"#));
+    assert!(!w.store.take_live(&Packet::new(b, seq, false, &[("i", 4, &[("x", 6.)])], None, None)).unwrap());
+    assert_eq!(w.frame().1, [b]);
+    w.store.undo(1).unwrap().unwrap();
+    assert!(w.frame().0.iter().any(|a| a.node == b && a.source.is_some()), "back, it is set up anew");
+}
+
+#[test]
+fn outputs_are_sent_to_whoever_reads_them_and_once_nothing_moves() {
+    let mut w = answered();
+    let a = w.names["$a"];
+    // Read here: they come with every answer.
+    w.edit(&format!(r#"<let id="$r" name="reader" value="{{= get(get({a}.query.value, 'data', 0), 'n', 0)}}"/>"#));
+    let asks = w.frame().0;
+    assert_eq!(asks.iter().map(|x| (x.node, x.data)).collect::<Vec<_>>(), [(a, Data::Always)]);
+    w.answer(Packet::new(a, asks[0].seq, false, &[], None, Some(&[("n", 4.)])));
+    assert_eq!(w.store.tree().live_nodes().find_map(|n| w.store.resolved(n.id, "let.value".parse().unwrap()).filter(|v| *v == Value::Number(4.))), Some(Value::Number(4.)));
+    // The input of the model that follows it now holds them. That is no news to it.
+    assert!(w.frame().0.is_empty());
+    // Nobody reads the other's: they come a moment after the last change.
+    let mut told = Vec::new();
+    for _ in 0..12 {
+        for x in w.frame().0 {
+            told.push((x.node, x.data));
+            w.answer(Packet::new(x.node, x.seq, false, &[], None, Some(&[("m", 1.)])));
+        }
+    }
+    assert_eq!(told, [(w.names["$b"], Data::Once)]);
+    assert!(!w.store.query_tick_due() && w.store.pending_queries().is_empty(), "and then it rests");
+    assert_eq!(w.get("$b", "query.value").field("data").and_then(|d| d.field("m")), Some(&Value::Number(1.)));
+}
+
+#[test]
+fn a_hidden_page_s_models_rest_and_wake_to_what_changed() {
+    let mut w = answered();
+    let other = w.names["$other"];
+    let here = w.names["$c"];
+    w.store.set_observe_all(false);
+    w.store.observe(Interest::Nodes(vec![other]));
+    let (asks, mut rest) = w.frame();
+    rest.sort();
+    assert_eq!((asks.len(), rest), (0, vec![w.names["$a"], w.names["$b"]]));
+    w.set("$p", 3.);
+    assert!(w.frame().0.is_empty() && w.frame().1.is_empty());
+    let shown = w.store.observe(Interest::Nodes(vec![here]));
+    let asks = w.frame().0;
+    assert!(asks.iter().all(|a| a.source.is_some()) && asks.len() == 2, "both are set up again: {asks:?}");
+    assert_eq!(w.drawn(), [(1., 2.), (3., 4.)], "meanwhile the last picture stands");
+    w.store.unobserve(shown);
+    // A look at one that is hidden: its outputs, once, and it rests again.
+    let mut w = answered();
+    w.store.set_observe_all(false);
+    w.store.observe(Interest::Nodes(vec![other]));
+    w.frame();
+    let b = w.names["$b"];
+    let mut looked = Vec::new();
+    for _ in 0..6 {
+        w.store.request_models(&[b]);
+        for x in w.frame().0 {
+            looked.push((x.node == b, x.data));
+            w.answer(Packet::new(x.node, x.seq, x.source.is_some(), &[], x.source.is_some().then_some(&[]), Some(&[("m", 2.)])));
+        }
+    }
+    assert_eq!(w.get("$b", "query.value").field("data").and_then(|d| d.field("m")), Some(&Value::Number(2.)));
+    assert!(looked.len() <= 4 && looked.iter().all(|l| l.1 == Data::Once), "{looked:?}");
+    assert!(w.store.pending_queries().is_empty());
+}

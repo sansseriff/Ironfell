@@ -13,7 +13,9 @@
  */
 
 import { linkedData } from './columns';
-import { ANSWER_BYTES, COUNTER_INDEX, canWait, counter, drain, type Answer } from './answer_buffer';
+import { ANSWER_BYTES, COUNTER_INDEX, canWait, counter, drain, running, type Answer } from './answer_buffer';
+import { LiveRunner } from './live_runner';
+import type { LiveAsk } from './live_models';
 import { now, record, tracing, type TraceEvent } from './model_trace';
 
 import type { EngineEvent } from './protocol.generated';
@@ -57,7 +59,16 @@ class CodeRunner {
   /** While `collect` runs: the answers it hands back, instead of `answer`. */
   private sink: [string, number, boolean, unknown][] | null = null;
 
-  constructor(private answer: (node: string, seq: number, ok: boolean, payload: unknown) => void) {}
+  /** The live models, in the same worker (`live_runner.ts`). */
+  readonly live = new LiveRunner(
+    (run) => { this.spawn().postMessage({ live: run }); },
+    () => (this.shared ? running(this.shared) : null),
+    () => this.restart(() => null),
+    () => { if (!this.sink) this.packed(); },
+  );
+
+  /** `packed`: live models have answered (`live.taken`) between frames. */
+  constructor(private answer: (node: string, seq: number, ok: boolean, payload: unknown) => void, private packed: () => void) {}
 
   private spawn(): Worker {
     if (this.worker) return this.worker;
@@ -73,9 +84,10 @@ class CodeRunner {
       w.terminate();
       throw error;
     }
-    w.onmessage = (e: MessageEvent<{ batch: number; started?: string; poke?: true; result?: Answer['result']; trace?: Omit<Extract<TraceEvent, { k: 'eval' }>, 'k' | 'batch'> }>) => {
+    w.onmessage = (e: MessageEvent<{ live?: number; bytes?: Uint8Array; batch: number; started?: string; poke?: true; result?: Answer['result']; trace?: Omit<Extract<TraceEvent, { k: 'eval' }>, 'k' | 'batch'> }>) => {
       if (this.worker !== w) return;
-      const { batch, started, result, trace } = e.data;
+      const { batch, started, result, trace, live, bytes } = e.data;
+      if (live !== undefined) { this.drain(); this.live.answered(live, bytes!); return; }
       if (trace) { record({ k: 'eval', batch, ...trace }); return; }
       if (started !== undefined) {
         // Already answered through the buffer: it has finished.
@@ -97,13 +109,14 @@ class CodeRunner {
       e.preventDefault();
       if (this.worker !== w) return;
       const running = this.running;
+      this.live.crashed(e.message);
       this.restart((job, id) => !running || (job.node === running.node && id === running.batch) ? `the code model's sandbox failed: ${e.message}` : null);
     };
     return w;
   }
 
   private drain() {
-    if (this.shared) for (const a of drain(this.shared)) this.take(a.batch, a.result);
+    if (this.shared) for (const a of drain(this.shared)) if ('live' in a) this.live.answered(a.live, a.bytes); else this.take(a.batch, a.result);
   }
 
   /** A job's answer, once: later copies and superseded batches are dropped. */
@@ -166,6 +179,7 @@ class CodeRunner {
 
   /** Jobs whose answer is still wanted. */
   private waiting(): boolean {
+    if (this.live.busy()) return true;
     for (const jobs of this.batches.values()) for (const j of jobs) if (this.wanted(j)) return true;
     return false;
   }
@@ -226,6 +240,7 @@ class CodeRunner {
       if (retry.length) again.push(retry);
     }
     this.batches.clear();
+    this.live.restart();
     for (const jobs of again) this.run(jobs);
   }
 
@@ -258,6 +273,7 @@ class CodeRunner {
     this.retire();
     this.batches.clear();
     this.newest.clear();
+    this.live.reset();
   }
 
   private retire() {
@@ -286,9 +302,15 @@ export class ModelLoader {
   private code: CodeRunner;
   private disposed = false;
 
-  constructor(private answer: (node: string, seq: number, ok: boolean, payload: unknown) => void) {
-    this.code = new CodeRunner(answer);
+  /** `packed`: live models have answered between frames: `packets` has it. */
+  constructor(private answer: (node: string, seq: number, ok: boolean, payload: unknown) => void, packed = () => {}) {
+    this.code = new CodeRunner(answer, packed);
   }
+
+  /** Live models are asked, and `rest` are no longer shown. */
+  live(asks: LiveAsk[], rest: string[]) { if (!this.disposed) this.code.live.ask(asks, rest); }
+  /** What live models answered since the last call, in order. */
+  packets(): Uint8Array[] { return this.code.live.taken(); }
 
   /** The code models' answers for the engine's frame (`CodeRunner.collect`). */
   collect(until: number): [string, number, boolean, unknown][] {

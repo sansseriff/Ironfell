@@ -1192,6 +1192,8 @@ impl Scene {
         self.details.clear();
         self.frame = None;
         self.kept.clear();
+        // A finer picture may have been under way, tile by tile.
+        self.held.clear();
         self.ops.clear();
         self.segments.clear();
         self.stack.clear();

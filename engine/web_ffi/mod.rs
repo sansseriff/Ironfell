@@ -11,6 +11,8 @@ extern "C" {
     #[wasm_bindgen(js_namespace=rustBridge)]
     fn collect_queries() -> String;
     #[wasm_bindgen(js_namespace=rustBridge)]
+    fn take_live() -> Vec<js_sys::Uint8Array>;
+    #[wasm_bindgen(js_namespace=rustBridge)]
     fn trace_input() -> Vec<f64>;
     #[wasm_bindgen(js_namespace=rustBridge)]
     pub(crate) fn take_points(node: &str, seq: f64) -> Option<js_sys::Float32Array>;
@@ -33,6 +35,10 @@ impl Host {
     }
     pub fn collect(&self) -> Vec<(NodeId, u64, bool, Value)> {
         serde_json::from_str(&collect_queries()).unwrap_or_default()
+    }
+    /// What the live models answered, as bytes (`query::live`).
+    pub fn live(&self) -> Vec<Vec<u8>> {
+        take_live().iter().map(|a| a.to_vec()).collect()
     }
     pub fn trace_input(&self, _start: f64) -> Vec<f64> {
         trace_input()

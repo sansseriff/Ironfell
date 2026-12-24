@@ -78,7 +78,7 @@ impl<T, E> Outcome for Option<Result<T, E>> {
 macro_rules! never_fails {
     ($($t:ty),* $(,)?) => { $(impl Outcome for $t {})* };
 }
-never_fails!((), Option<handle::Entry>, bool, usize, DragHandle, SolveReport, ProducerId, GestureId, Changes, Vec<NodeId>, Vec<(NodeId, String)>, Vec<machine::Running>, Vec<query::Request>, (Vec<query::Request>, bool), Vec<(NodeId, u64)>, (Vec<(NodeId, u64)>, u64), crate::Advanced, crate::ObserverId);
+never_fails!((), Option<handle::Entry>, bool, usize, DragHandle, SolveReport, ProducerId, GestureId, Changes, Vec<NodeId>, Vec<(NodeId, String)>, Vec<machine::Running>, Vec<query::Request>, (Vec<query::Request>, bool), (Vec<query::Told>, Vec<query::Request>), (Vec<query::Told>, Vec<NodeId>), Vec<(NodeId, u64)>, (Vec<(NodeId, u64)>, u64), crate::Advanced, crate::ObserverId);
 
 fn atomicity_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -457,6 +457,23 @@ impl Store {
 
     pub fn ask_queries(&mut self, now: f64) -> (Vec<query::Request>, bool) {
         self.call("ask_queries", |s| s.ask_queries(now))
+    }
+
+    pub fn live_asks(&mut self, requests: &mut Vec<query::Request>, now: f64) -> Vec<query::Told> {
+        let (asks, rest) = self.call("live_asks", |s| {
+            let mut left = requests.clone();
+            (s.live_asks(&mut left, now), left)
+        });
+        *requests = rest;
+        asks
+    }
+
+    pub fn live_data(&mut self, now: f64) -> (Vec<query::Told>, Vec<NodeId>) {
+        self.call("live_data", |s| s.live_data(now))
+    }
+
+    pub fn take_live(&mut self, bytes: &[u8]) -> Result<bool, String> {
+        self.call("take_live", |s| s.take_live(bytes))
     }
 
     pub fn call_action(&mut self, model: NodeId, name: &str, args: serde_json::Value, preview: bool) -> Result<(), String> {

@@ -34,6 +34,9 @@ pub enum EngineEvent {
     /// before taking `requests` (sent at the replacement, ahead of the new
     /// store's requests and of `StateChanged.reset`).
     Queries { requests: Vec<QueryRequest>, reset: bool },
+    /// What live models are told (iron_document `Told`) and which are no longer
+    /// shown. Their answers come as bytes (`Host::live`).
+    Live { asks: Vec<serde_json::Value>, rest: Vec<String> },
     /// Text editing on the canvas (`text`): the draft and
     /// its selection (UTF-16 offsets) for the host's hidden textarea, and
     /// the caret's top-left and height in window px, where the textarea

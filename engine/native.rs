@@ -34,6 +34,9 @@ impl Host {
     pub fn collect(&self) -> Vec<(NodeId, u64, bool, Value)> {
         Vec::new()
     }
+    pub fn live(&self) -> Vec<Vec<u8>> {
+        Vec::new()
+    }
     pub fn trace_input(&self, start: f64) -> Vec<f64> {
         vec![timestamp() as f64 - now_ms(), start]
     }

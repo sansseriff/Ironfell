@@ -2940,6 +2940,16 @@ impl Reactive {
 
     /// The cells that read `leaf`: bindings and engine computations
     /// (`inspect`, `EN-14`).
+    /// What reads `leaf`, but for formulas that read only other fields of it
+    /// than `field`.
+    pub(crate) fn readers_of_field<'a>(&'a self, leaf: Leaf, field: &'a str) -> impl Iterator<Item = CellId> + 'a {
+        self.find(leaf).into_iter().flat_map(|l| &self.leaf(l).readers).filter(move |o| {
+            let Body::Leaf(x) = &self.cells[o.cell as usize].body else { return true };
+            let of = x.formula.as_ref().filter(|f| !f.tracks).and_then(|f| f.fields.get(o.slot as usize)?.as_ref());
+            of.is_none_or(|of| of.contains(&field))
+        }).map(|o| self.name(o.cell))
+    }
+
     pub(crate) fn readers_of_leaf(&self, leaf: Leaf) -> Vec<CellId> {
         let mut out: Vec<CellId> = self.find(leaf).into_iter().flat_map(|l| &self.leaf(l).readers).map(|o| self.name(o.cell)).collect();
         out.sort_unstable();

@@ -54,11 +54,10 @@ export class BrowserRuntime {
     try { this.engine.document_call(this.appHandle, fn, JSON.stringify(args)); }
     finally { this.packets.clear(); }
     this.scheduleFrame();
-  });
+  }, () => this.scheduleFrame());
 
   constructor(private readonly mode: BrowserMode) {
-    installWasmEvents(globalThis, this.emit, requests => this.fonts.request(requests), (requests, reset) => this.models.request(requests, reset),
-      () => this.models.collect(this.tickStart + KERNEL_WAIT_MS), this.packets, () => {
+    installWasmEvents(globalThis, this.emit, requests => this.fonts.request(requests), () => this.models, () => this.tickStart + KERNEL_WAIT_MS, this.packets, () => {
         const pointer = this.sampled;
         return new Float64Array([performance.timeOrigin, this.tickStart, this.trigger,
           pointer ? this.motionSeq : 0, pointer?.sent ?? 0, pointer?.arrived ?? 0]);

@@ -290,7 +290,32 @@ enum Gesture {
     Sequence(drags::Sequence, Click),
     Stroke(drags::Stroke),
 }
-fn queries(host: &Host, doc: &mut Store, requests: Vec<query::Request>, work: &mut Work) {
+/// Tell the live models what changed, and which are no longer shown.
+fn tell(host: &Host, asks: Vec<query::Told>, rest: Vec<NodeId>, work: &mut Work) {
+    if asks.is_empty() && rest.is_empty() {
+        return;
+    }
+    work.asks += asks.len() as u64;
+    let asks: Vec<_> = asks
+        .into_iter()
+        .map(|a| {
+            let mut ask = json!({"node": a.node, "seq": a.seq, "input": query::to_plain(&a.input),
+                "data": match a.data { query::Data::Always => json!(true), query::Data::Never => json!(false), query::Data::Once => json!("once") }});
+            if let Some(source) = a.source {
+                ask["source"] = json!(source);
+                ask["links"] = a.links.iter().map(|l| json!({"field": l.field, "node": l.node, "path": l.path})).collect();
+            }
+            if let Some(x) = a.action {
+                ask["actions"] = json!([{"name": x.name, "args": x.args, "seq": a.seq}]);
+            }
+            ask
+        })
+        .collect();
+    host.emit(json!({"ty": "live", "asks": asks, "rest": rest}));
+}
+fn queries(host: &Host, doc: &mut Store, mut requests: Vec<query::Request>, work: &mut Work, now: f64) {
+    let asks = doc.live_asks(&mut requests, now);
+    tell(host, asks, Vec::new(), work);
     doc.link_batch(&requests);
     work.asks += requests.len() as u64;
     if work.trace.is_some() {
@@ -876,13 +901,19 @@ impl Editor {
         // Send queued actions before advance can issue a newer request
         // for the same model (e.g. a clock tick during a stroke).
         let actions = self.doc.take_action_batch();
-        queries(&self.host, &mut self.doc, actions, &mut self.work);
+        queries(&self.host, &mut self.doc, actions, &mut self.work, now);
         let out = self.doc.advance(now);
         self.continuous = out.wake.continuous;
-        queries(&self.host, &mut self.doc, out.queries, &mut self.work);
+        queries(&self.host, &mut self.doc, out.queries, &mut self.work, now);
         let requests = self.doc.ask_queries(now).0;
-        queries(&self.host, &mut self.doc, requests, &mut self.work);
-        if !self.doc.pending_queries().is_empty() {
+        queries(&self.host, &mut self.doc, requests, &mut self.work, now);
+        let (asks, rest) = self.doc.live_data(now);
+        tell(&self.host, asks, rest, &mut self.work);
+        // An answer may move what another model reads: ask again, a few times.
+        for _ in 0..3 {
+            if self.doc.pending_queries().is_empty() {
+                break;
+            }
             let collect = now_ms();
             let answers = self.host.collect();
             self.work.model_collect_ms += now_ms() - collect;
@@ -892,8 +923,18 @@ impl Editor {
                     .note(|| format!("Reply {id} / {seq} · accepted {accepted} · success {ok}"));
                 self.changed |= accepted;
             }
+            for bytes in self.host.live() {
+                match self.doc.take_live(&bytes) {
+                    Ok(taken) => self.changed |= taken,
+                    Err(why) => self.work.note(|| why),
+                }
+            }
             let requests = self.doc.ask_queries(now).0;
-            queries(&self.host, &mut self.doc, requests, &mut self.work);
+            let more = !requests.is_empty();
+            queries(&self.host, &mut self.doc, requests, &mut self.work, now);
+            if !more {
+                break;
+            }
         }
         let version = self.doc.authored().version().0;
         let session = self.doc.session_version();

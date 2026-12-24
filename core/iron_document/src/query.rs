@@ -20,6 +20,8 @@
 //! `query.initial` (a constant or a formula) is what readers see before the
 //! first answer.
 
+pub mod live;
+
 use crate::Tree;
 use std::collections::BTreeMap;
 
@@ -110,6 +112,50 @@ pub fn is_code(model: &str) -> bool {
     model.starts_with("code:")
 }
 
+/// A code model written with signals: it stays set up, is told only what
+/// changed, and answers with what that changed (`live`).
+pub const LIVE: &str = "code:live";
+
+/// What a live model is told.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Told {
+    pub node: NodeId,
+    pub seq: u64,
+    /// Its program, when it is to be set up: `input` is then all of it.
+    pub source: Option<String>,
+    /// The fields that changed, without those `links` name.
+    pub input: Value,
+    /// The fields it follows in another live model.
+    pub links: Vec<Link>,
+    pub data: Data,
+    pub action: Option<Action>,
+}
+
+/// Whether a live model sends its outputs, which cost what they hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Data {
+    /// Something here reads them.
+    Always,
+    Never,
+    /// Nothing moves: whoever looks sees them as they are.
+    Once,
+}
+
+/// How long nothing has moved when outputs nobody follows are asked for.
+const QUIET: f64 = 0.1;
+
+#[derive(Clone, Default)]
+struct Live {
+    /// The program, inputs and links the worker has. `None`: it holds nothing.
+    told: Option<(String, Value, Vec<Link>)>,
+    /// Whether it sends its outputs, or they may have changed unsent, or
+    /// someone asked to see them once.
+    data: bool,
+    unsent: bool,
+    look: bool,
+    picture: live::Picture,
+}
+
 #[derive(Clone, Default)]
 struct State {
     /// The model and input last seen, and when they last changed.
@@ -136,6 +182,29 @@ struct State {
     published_seq: u64,
     /// Exact upstream requests whose data the host substitutes into this ask.
     linked: Vec<(Link, u64)>,
+    /// The frame of the newest request.
+    asked_frame: u64,
+    live: Option<Box<Live>>,
+}
+
+impl State {
+    /// Keep an answer's value. A size it reports settles (`BL-17`).
+    fn keep(&mut self, mut v: Value, epoch: u64) {
+        if self.size_epoch != epoch {
+            self.size_epoch = epoch;
+            self.size_passes = 0;
+        }
+        if let Some(next) = size_of(&v) {
+            match self.value.as_ref().and_then(size_of) {
+                Some(prev) if ((next[0] - prev[0]).abs() <= 2.0 && (next[1] - prev[1]).abs() <= 2.0) || self.size_passes >= 2 => {
+                    v = with_size(v, prev);
+                }
+                _ => self.size_passes += 1,
+            }
+        }
+        self.value = Some(v);
+        self.error = None;
+    }
 }
 
 #[derive(Clone, Default)]
@@ -169,6 +238,11 @@ pub struct Queries {
     /// Bumped on every authored or gesture change, resetting per-query
     /// size-change budgets (`BL-17`: at most 2 layout passes per change).
     epoch: u64,
+    /// The live models the worker holds, those it is to let go, and when one
+    /// was last told anything if its outputs may since have changed unsent.
+    held: std::collections::BTreeSet<NodeId>,
+    rest: Vec<NodeId>,
+    unsent: Option<f64>,
 }
 
 fn leaf(node: NodeId, field: &'static str) -> Leaf {
@@ -263,6 +337,9 @@ impl Queries {
                     st.lag_open = is_code(&model);
                 }
             }
+            if explicit && let Some(live) = &mut st.live {
+                live.look = true;
+            }
             let debounce = read(leaf(n, "debounce")).and_then(|v| v.as_f64()).filter(|d| d.is_finite()).unwrap_or(0.0).max(0.0);
             // A one-shot read cannot wait indefinitely for a moving
             // input to rest, or keep requesting after its reader leaves.
@@ -276,8 +353,19 @@ impl Queries {
                 self.seq += 1;
                 st.linked.clear();
                 st.pending = Some(self.seq);
+                st.asked_frame = self.frame;
                 st.asked = st.seen.clone();
                 due.push(Request { node: n, seq: self.seq, model: model.clone(), source: source.clone(), input: input.clone(), links: Vec::new(), action: None });
+            }
+            if !wanted && st.pending.is_none() && self.held.remove(&n) {
+                // Its picture stands until an input moves. Outputs it never
+                // sent are worked out when it is next wanted.
+                let live = st.live.as_mut().expect("held");
+                live.told = None;
+                if std::mem::take(&mut live.unsent) {
+                    st.asked = None;
+                }
+                self.rest.push(n);
             }
             let debouncing = st.asked != st.seen && st.seen.as_ref().is_some_and(|(m, ..)| !m.is_empty()) && wanted;
             if debouncing { self.dirty.insert(n); }
@@ -298,9 +386,14 @@ impl Queries {
                     out.insert(l, v);
                 }
             };
-            put(leaf(n, "status"), Value::Enum(status.into()));
             put(leaf(n, "error"), Value::Str(st.error.clone().unwrap_or_default()));
-            put(leaf(n, "stale"), Value::Bool(st.value.is_some() && st.answers != st.seen));
+            if model == LIVE && st.pending.is_some() && st.asked_frame == self.frame {
+                // Its answer is waited for: say it is late only once it is.
+                self.dirty.insert(n);
+            } else {
+                put(leaf(n, "status"), Value::Enum(status.into()));
+                put(leaf(n, "stale"), Value::Bool(st.value.is_some() && st.answers != st.seen));
+            }
             // Before the first answer, the placeholder: readers always
             // have a value of the answer's shape.
             if let Some(v) = st.value.clone().or_else(|| read(leaf(n, "initial"))) {
@@ -335,6 +428,7 @@ impl Queries {
         self.seq += 1;
         st.linked.clear();
         st.pending = Some(self.seq);
+        st.asked_frame = self.frame;
         st.asked = st.seen.clone();
         self.dirty.insert(n); // publish the new pending status once
         self.waiting.insert(n);
@@ -353,6 +447,132 @@ impl Queries {
         Some(r)
     }
 
+    /// What request `r` of a live model tells the worker, whose links are
+    /// `links`: nothing, if it knows all of it.
+    pub(crate) fn tell(&mut self, r: Request, links: Vec<Link>, data: bool, now: f64) -> Option<Told> {
+        let st = self.states.get_mut(&r.node)?;
+        let live = st.live.get_or_insert_default();
+        let linked = |k: &str| links.iter().any(|l| l.field == k);
+        let none = Value::record("record", [] as [(&str, Value); 0]);
+        let (now_shape, now_vals) = match &r.input {
+            Value::Record { shape, vals } => (shape, vals),
+            _ => return self.tell(Request { input: none, ..r }, links, data, now),
+        };
+        let was = match &live.told {
+            Some((source, Value::Record { shape, vals }, was)) if *source == r.source && *was == links && shape == now_shape => Some(vals),
+            _ => None,
+        };
+        let input: Vec<_> = now_shape.keys().iter().zip(now_vals.iter()).enumerate().filter(|(i, (k, v))| !linked(k) && was.is_none_or(|w| w[*i] != **v)).map(|(_, (k, v))| (*k, v.clone())).collect();
+        let fresh = was.is_none();
+        if !fresh && input.is_empty() && r.action.is_none() && data == live.data {
+            live.told = Some((r.source, r.input, links));
+            st.answers = st.asked.clone();
+            st.pending = st.pending.filter(|p| *p != r.seq);
+            self.dirty.insert(r.node);
+            return None;
+        }
+        let look = std::mem::take(&mut live.look);
+        let ask = Told { node: r.node, seq: r.seq, source: fresh.then(|| r.source.clone()), input: Value::record("record", input), links: links.clone(), data: if data { Data::Always } else if look { Data::Once } else { Data::Never }, action: r.action };
+        live.told = Some((r.source, r.input, links));
+        live.data = data;
+        self.held.insert(r.node);
+        live.unsent = !data && !look;
+        // What follows it may change too.
+        let mut moved = vec![r.node];
+        let mut next = 0;
+        while let Some(&up) = moved.get(next) {
+            next += 1;
+            for n in &self.held {
+                let live = self.states.get_mut(n).and_then(|s| s.live.as_mut()).expect("held");
+                if !moved.contains(n) && live.told.as_ref().is_some_and(|t| t.2.iter().any(|l| l.node == up)) {
+                    live.unsent = !live.data;
+                    moved.push(*n);
+                }
+            }
+        }
+        self.unsent = Some(now);
+        Some(ask)
+    }
+
+    /// Ask held live models for their outputs: those `wants` says are read
+    /// now and were not, and once nothing moves the others too.
+    pub(crate) fn tell_data(&mut self, wants: &dyn Fn(NodeId) -> bool, now: f64) -> Vec<Told> {
+        let quiet = self.unsent.is_some_and(|t| now - t >= QUIET);
+        let mut out = Vec::new();
+        for &n in &self.held {
+            let st = self.states.get_mut(&n).expect("held");
+            let live = st.live.as_mut().expect("held");
+            let want = wants(n);
+            let data = match (want, live.data) {
+                (true, false) => Data::Always,
+                (false, true) => Data::Never,
+                (false, false) if live.unsent && (quiet || live.look) => Data::Once,
+                _ => continue,
+            };
+            live.data = want;
+            live.look = false;
+            live.unsent = data == Data::Never;
+            self.seq += 1;
+            if st.pending.is_none() {
+                st.asked_frame = self.frame;
+            }
+            st.pending = Some(self.seq);
+            self.waiting.insert(n);
+            self.dirty.insert(n);
+            out.push(Told { node: n, seq: self.seq, source: None, input: Value::record("record", [] as [(&str, Value); 0]), links: Vec::new(), data, action: None });
+        }
+        if quiet {
+            self.unsent = None;
+        }
+        out
+    }
+
+    pub(crate) fn take_rest(&mut self) -> Vec<NodeId> {
+        std::mem::take(&mut self.rest)
+    }
+
+    /// A live model's part of an answer. It is kept whatever it answers: the
+    /// next builds on it. Whether anything was held for it.
+    pub(crate) fn answer(&mut self, node: NodeId, mut a: live::Answer) -> bool {
+        let Some(st) = self.states.get_mut(&node) else { return false };
+        let Some(live) = st.live.as_mut().filter(|l| l.told.is_some()) else { return false };
+        let failed = match a.failed.take() {
+            Some(why) => Err(why),
+            None => live.picture.apply(&mut a),
+        };
+        match failed {
+            Ok(()) => {
+                let v = live.picture.value().cloned().expect("applied");
+                st.keep(v, self.epoch);
+            }
+            Err(why) => {
+                if a.fresh {
+                    live.told = None;
+                    self.held.remove(&node);
+                }
+                st.error = Some(why);
+            }
+        }
+        if st.pending == Some(a.seq) {
+            st.pending = None;
+            st.answered_seq = a.seq;
+            if st.error.is_none() {
+                st.answers = st.asked.clone();
+            }
+        }
+        self.dirty.insert(node);
+        true
+    }
+
+    /// What live model `n` follows changed. The worker saw to it if it holds
+    /// `n`; else `n` is asked when it is next wanted.
+    pub(crate) fn outdate(&mut self, n: NodeId) {
+        if !self.held.contains(&n) && let Some(st) = self.states.get_mut(&n) {
+            st.asked = None;
+            self.dirty.insert(n);
+        }
+    }
+
     pub fn take_action(&mut self, seq: u64) -> bool {
         self.acting.remove(&seq)
     }
@@ -361,6 +581,13 @@ impl Queries {
     /// reads with fresh sequence numbers, never replay an action.
     pub(crate) fn disconnect(&mut self) {
         self.acting.clear();
+        for n in std::mem::take(&mut self.held) {
+            let st = self.states.get_mut(&n).expect("held");
+            st.live.as_mut().expect("held").told = None;
+            st.asked = None;
+            self.dirty.insert(n);
+        }
+        self.unsent = None;
         for n in &self.waiting {
             if let Some(state) = self.states.get_mut(n)
                 && state.pending.take().is_some()
@@ -391,7 +618,7 @@ impl Queries {
             &input == v
                 && read(leaf(n, "source")).as_ref().and_then(Value::as_str) == Some(s.as_str())
                 && model.as_ref().and_then(Value::as_str) == Some(m.as_str())
-        }) { return; }
+        }) && !self.states[&n].live.as_ref().is_some_and(|l| l.unsent) { return; }
         self.requested.insert(n);
         self.dirty.insert(n);
     }
@@ -415,6 +642,9 @@ impl Queries {
     /// published so the caller withdraws them (`EN-8b`, replacing O(all) `prune`).
     pub fn forget(&mut self, n: NodeId) -> Vec<Leaf> {
         self.states.remove(&n);
+        if self.held.remove(&n) {
+            self.rest.push(n);
+        }
         self.requested.remove(&n);
         self.waiting.remove(&n);
         self.dirty.remove(&n);
@@ -435,22 +665,9 @@ impl Queries {
         st.answered_seq = seq;
         self.dirty.insert(node);
         match result {
-            Ok(mut v) => {
-                if st.size_epoch != self.epoch {
-                    st.size_epoch = self.epoch;
-                    st.size_passes = 0;
-                }
-                if let Some(next) = size_of(&v) {
-                    match st.value.as_ref().and_then(size_of) {
-                        Some(prev) if ((next[0] - prev[0]).abs() <= 2.0 && (next[1] - prev[1]).abs() <= 2.0) || st.size_passes >= 2 => {
-                            v = with_size(v, prev);
-                        }
-                        _ => st.size_passes += 1,
-                    }
-                }
-                st.value = Some(v);
+            Ok(v) => {
+                st.keep(v, self.epoch);
                 st.answers = st.asked.clone();
-                st.error = None;
             }
             Err(e) => st.error = Some(e),
         }
@@ -501,7 +718,7 @@ impl Queries {
 
     /// Debounced or unsent work still needs time, an in-flight request can wake the host on completion.
     pub(crate) fn tick_due(&self) -> bool {
-        !self.dirty.is_empty()
+        !self.dirty.is_empty() || self.unsent.is_some()
     }
 
     /// Whether any request is unanswered: the host keeps frames coming.

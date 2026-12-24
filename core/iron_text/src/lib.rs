@@ -347,7 +347,7 @@ struct Inner {
     wanted: BTreeSet<String>,
     /// Requested families already handed to the host.
     requested: BTreeSet<String>,
-    layouts: HashMap<LayoutKey, Arc<TextLayout>>,
+    layouts: Layouts,
     outlines: outline::Cache,
     /// Colour glyphs' ops by (font, glyph, coordinates); `None` for an
     /// outline glyph. And which fonts have colour glyphs at all.
@@ -358,9 +358,35 @@ struct Inner {
     system: bool,
 }
 
-/// The most layouts kept. A live readout makes a new string most frames;
-/// past this the cache starts over rather than tracking recency.
-const LAYOUT_CACHE: usize = 4096;
+/// Layouts by their inputs: those lately asked for, and those in use. A live
+/// readout makes a new string most frames, at tens of kilobytes each.
+#[derive(Default)]
+struct Layouts {
+    /// Asked for since the last turn over, and in the time before it.
+    recent: HashMap<LayoutKey, Arc<TextLayout>>,
+    before: HashMap<LayoutKey, Arc<TextLayout>>,
+}
+impl Layouts {
+    /// The most asked for between two turns.
+    const TURN: usize = 512;
+
+    fn get(&mut self, key: &LayoutKey) -> Option<Arc<TextLayout>> {
+        if let Some(l) = self.recent.get(key) {
+            return Some(l.clone());
+        }
+        let (key, l) = self.before.remove_entry(key)?;
+        self.insert(key, l.clone());
+        Some(l)
+    }
+    fn insert(&mut self, key: LayoutKey, l: Arc<TextLayout>) {
+        if self.recent.len() >= Self::TURN {
+            let mut kept = std::mem::take(&mut self.recent);
+            kept.extend(self.before.drain().filter(|(_, l)| Arc::strong_count(l) > 1));
+            self.before = kept;
+        }
+        self.recent.insert(key, l);
+    }
+}
 
 pub fn engine() -> &'static TextEngine {
     static ENGINE: OnceLock<TextEngine> = OnceLock::new();
@@ -378,7 +404,7 @@ impl TextEngine {
                 loaded: BTreeSet::new(),
                 wanted: BTreeSet::new(),
                 requested: BTreeSet::new(),
-                layouts: HashMap::new(),
+                layouts: Layouts::default(),
                 outlines: outline::Cache::default(),
                 colors: HashMap::new(),
                 has_colr: HashMap::new(),
@@ -406,7 +432,7 @@ impl TextEngine {
                 names.push(name);
             }
         }
-        inner.layouts.clear();
+        inner.layouts = Layouts::default();
         inner.generation += 1;
         names
     }
@@ -462,12 +488,9 @@ impl TextEngine {
         let key = LayoutKey { text: text.to_owned(), style: style.into(), runs: runs::to_json(runs), width: width.map(|w| (w.max(0.0) as f32).to_bits()) };
         let mut inner = self.lock();
         if let Some(l) = inner.layouts.get(&key) {
-            return l.clone();
+            return l;
         }
         let built = Arc::new(inner.build(text, style, runs, width));
-        if inner.layouts.len() >= LAYOUT_CACHE {
-            inner.layouts.clear();
-        }
         inner.layouts.insert(key, built.clone());
         built
     }
@@ -649,7 +672,14 @@ impl Inner {
                 }
             }
         }
-        let mut paints: Vec<TextPaint> = fills.into_iter().zip(colors).filter(|((p, _), _)| !p.elements().is_empty()).map(|((p, letters), c)| TextPaint::Fill { color: c, path: Arc::new(p), letters: letters.map(Arc::new) }).collect();
+        let mut fills: Vec<_> = fills.into_iter().zip(colors).filter(|((p, _), _)| !p.elements().is_empty()).collect();
+        // One brush draws all of it, as nearly always: the same outline.
+        let all = Arc::new(match &mut fills[..] {
+            [((only, _), _)] => std::mem::take(only),
+            _ => all,
+        });
+        let one = fills.len() == 1;
+        let mut paints: Vec<TextPaint> = fills.into_iter().map(|((p, letters), c)| TextPaint::Fill { color: c, path: if one { all.clone() } else { Arc::new(p) }, letters: letters.map(Arc::new) }).collect();
         paints.extend(color_paints);
         // The furthest any run reaches: parley's own width under-counts a
         // ZWJ ligature (its joined clusters measure partly as trailing
@@ -660,7 +690,7 @@ impl Inner {
             width: width.unwrap_or(content_w).max(1.0),
             widest: content_w.max(1.0),
             height: (layout.height() as f64).max(size as f64 * 1.2),
-            outline: Arc::new(all),
+            outline: all,
             paints: Arc::new(paints),
             pending,
             missing,
@@ -769,6 +799,35 @@ mod tests {
         let a = engine().layout("same", &TextStyle::default(), &[], None);
         let b = engine().layout("same", &TextStyle::default(), &[], None);
         assert!(Arc::ptr_eq(&a, &b));
+    }
+
+    #[test]
+    fn a_readout_that_never_repeats_leaves_only_what_is_recent_or_in_use() {
+        inter();
+        // Not the engine's own, which other tests empty as they add fonts.
+        let mut cache = Layouts::default();
+        let mut ask = |text: &str| {
+            let key = LayoutKey { text: text.to_owned(), style: (&TextStyle::default()).into(), runs: Default::default(), width: None };
+            cache.get(&key).unwrap_or_else(|| {
+                let l = Arc::new(engine().lock().build(text, &TextStyle::default(), &[], None));
+                cache.insert(key, l.clone());
+                l
+            })
+        };
+        let (used, often) = (ask("in use"), Arc::downgrade(&ask("often")));
+        let made: Vec<_> = (0..3 * Layouts::TURN)
+            .map(|i| {
+                ask("often");
+                Arc::downgrade(&ask(&format!("n{i}")))
+            })
+            .collect();
+        let alive = made.iter().filter(|l| l.strong_count() > 0).count();
+        assert!((Layouts::TURN / 2..=2 * Layouts::TURN).contains(&alive), "{alive}");
+        assert!(often.strong_count() > 0);
+        assert!(Arc::ptr_eq(&used, &ask("in use")));
+        // One colour, so one outline.
+        let TextPaint::Fill { path, .. } = &used.paints[0] else { panic!("no colour glyphs") };
+        assert!(Arc::ptr_eq(path, &used.outline));
     }
 
     #[test]

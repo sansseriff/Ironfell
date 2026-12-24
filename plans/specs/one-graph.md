@@ -352,7 +352,21 @@ Solar's own work varied by 0.7 ms between runs, so read its row by the cutting. 
 
 The doublet's drawing is now 2.2 ms, and the aim is 2.
 
-**Next:** packing and sending (0.4 to 0.9 ms), then what is read to draw a shape (Ising 1.7).
+### `OG-6`, third part: memory is used again (23 December)
+
+**The engine's memory grew through a drag:** on the doublet from 47 to 171 MB in 20 seconds, and on. It was the cache of laid-out texts, up to 4,096 of them at about 30 KB, which took one more for every new number a label showed. It now keeps those asked for lately (at most 1,024) and those in use, and a text of one colour holds its outline once. The doublet settles at 58 MB and Ising at 51.
+
+A frame of the doublet made 146 buffers and 25 textures and threw them away. Meshes now take their buffer from a pool (`core/render/pool.rs`), which gives one out again only after what was drawn with it has been submitted. The targets for parts of a page outlive a drag's trims, and go when the page rests. That leaves 2 buffers and 10 textures (the layers of see-through groups).
+
+| ms a drawn frame, two runs of each | airflow | beam | doublet | filter | solar | Ising |
+|---|---:|---:|---:|---:|---:|---:|
+| Composing and sending, before | 0.53 | 0.55 | 0.87 | 0.53 | 0.52 | 0.33 |
+| After | 0.48 | 0.43 | 0.59 | 0.44 | 0.53 | 0.33 |
+| Engine's own work, before and after | 5.1, 5.0 | 6.6, 6.4 | 3.7, 3.3 | 5.3, 5.2 | 5.3, 5.45 | 4.7, 4.55 |
+
+The pictures are the same to the pixel, still and after a drag. **The doublet's drawing is 1.8 ms, within the aim of 2.**
+
+**Next:** what is read to draw a shape (Ising 1.75).
 
 **Each step is worth having alone.** After `OG-1` every formula in Iron is faster, even if nothing else is built.
 

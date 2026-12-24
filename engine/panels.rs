@@ -1398,7 +1398,7 @@ impl Panels {
             self.worlds.clear();
             self.pages.clear();
             self.geometry.collect();
-            self.renderer.trim_scratch(&[]);
+            self.renderer.trim_scratch(&[], true);
             work.live_panels = 0;
             work.live_worlds = 0;
             work.shadow_maps = 0;
@@ -1415,6 +1415,8 @@ impl Panels {
             }
             _ => false,
         };
+        // All that was drawn before has been submitted.
+        self.geometry.pool.turn();
         let mut enc = self.d.create_command_encoder(&Default::default());
         let mut outputs = Vec::new();
         let mut previous = std::mem::take(&mut self.panels);
@@ -1747,7 +1749,7 @@ impl Panels {
         if collect {
             self.geometry.collect();
         }
-        if collect || resized || trim {
+        if collect || resized || trim || refining {
             let active: Vec<_> = self
                 .panels
                 .values()
@@ -1758,7 +1760,7 @@ impl Panels {
                         .chain(p.chrome.iter().map(|c| extent(&c.image)))
                 })
                 .collect();
-            self.renderer.trim_scratch(&active);
+            self.renderer.trim_scratch(&active, !collect);
         }
         work.live_panels = self.panels.len() as u64;
         work.shadow_maps = self.worlds.values().filter(|w| w.buffers.has_map()).count() as u64;
@@ -2382,9 +2384,10 @@ impl Painter<'_> {
         let list = Arc::new(outline);
         let mut scene = mesh::Scene::default();
         let mut geometry = mesh::Geometry::default();
+        geometry.pool = self.geometry.pool.clone();
         let m = Affine::translate(-bounds.origin().to_vec2());
         replay((self.d, self.q), &mut geometry, &mut scene, &list, None, m, None);
-        scene.pack(self.d, kurbo::Vec2::ZERO);
+        scene.pack((self.d, self.q, &geometry.pool), kurbo::Vec2::ZERO);
         self.work.overlay_pixels += u64::from(pixels[0]) * u64::from(pixels[1]);
         self.renderer.fine = 1;
         self.renderer.render(
@@ -2498,7 +2501,7 @@ impl Painter<'_> {
             *loading = *drawn < page.items.len();
             self.work.placements += *drawn as u64;
             cameras.truncate(embeds.len());
-            self.work.batch_bytes += scene.pack(self.d, view.transform.translation()) as u64;
+            self.work.batch_bytes += scene.pack((self.d, self.q, &self.geometry.pool), view.transform.translation()) as u64;
             self.work.prepared_draws += scene.draw_count() as u64;
             if complete {
                 scene.retain(self.d, self.q, view.transform);
@@ -2732,7 +2735,7 @@ impl Painter<'_> {
                 }
             }
             self.work.placements += (next - first) as u64;
-            self.work.batch_bytes += scene.append(self.d, first..next, fresh) as u64;
+            self.work.batch_bytes += scene.append((self.d, self.q, &self.geometry.pool), first..next, fresh) as u64;
         }
         scene.retain(self.d, self.q, anchor);
         // During a rough zoom the kept list is already placed.
@@ -2768,7 +2771,7 @@ impl Painter<'_> {
                     Rect::ZERO,
                 );
             }
-            self.work.batch_bytes += scene.replace(self.d, index, fresh) as u64;
+            self.work.batch_bytes += scene.replace((self.d, self.q, &self.geometry.pool), index, fresh) as u64;
         }
         if changed {
             scene.retain(self.d, self.q, anchor);
@@ -2789,7 +2792,9 @@ impl Painter<'_> {
         let doc = self.doc;
         let started = now_ms();
         let world = self.worlds.entry(page).or_insert_with(|| {
-            Scene3d::new(doc, page, &self.planes.regions, self.work)
+            let mut world = Scene3d::new(doc, page, &self.planes.regions, self.work);
+            world.buffers.pool = self.geometry.pool.clone();
+            world
         });
         world.used = true;
         self.hang(page);

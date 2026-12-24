@@ -6,6 +6,8 @@ use glam::UVec2;
 mod display_list;
 #[path = "../../core/render/mesh.rs"]
 mod mesh;
+#[path = "../../core/render/pool.rs"]
+mod pool;
 #[path = "../../core/render/retained_buffer.rs"]
 mod retained_buffer;
 use display_list::Recorded;
@@ -157,7 +159,7 @@ fn record(scene: &mut mesh::Scene, d: &Device, q: &Queue, list: Recorded, moving
         }
         i += 1;
     }
-    scene.pack(d, Default::default());
+    scene.pack((d, q, &geometry.pool), Default::default());
 }
 /// Every pixel, four bytes each.
 fn draw(Gpu(d, q): &Gpu, list: Recorded, fine: u32, kept: bool) -> Vec<u8> {
@@ -398,6 +400,30 @@ fn a_line_drawn_along_its_length_is_its_outline_filled() {
             assert!(along.0 < filled.0 + 0.2 && along.1 <= filled.1 + 2);
         }
     }
+}
+
+/// A buffer is written again only when no draw that has yet to be submitted
+/// can be reading it.
+#[test]
+fn a_buffer_given_back_waits_for_what_was_drawn_with_it() {
+    let Some(Gpu(d, _)) = gpu() else { return };
+    let pool = pool::Pool::default();
+    let first = pool.take(&d, 1000);
+    let (was, copy) = ((*first).clone(), first.clone());
+    drop(first);
+    pool.turn();
+    assert!(*pool.take(&d, 1000) != was, "a copy is still drawn");
+    drop(copy);
+    assert!(*pool.take(&d, 1000) != was, "nothing was submitted since");
+    pool.turn();
+    let small = pool.take(&d, 200);
+    assert!(*small != was && small.size() < was.size());
+    // Of three that came back, one of them again, and then no longer.
+    let again = [(); 3].map(|_| pool.take(&d, 1000));
+    assert!(again.iter().any(|b| **b == was));
+    drop(again);
+    (0..200).for_each(|_| pool.turn());
+    assert!((0..9).all(|_| *pool.take(&d, 1000) != was), "long unused");
 }
 
 /// A page drawn finely a tile a frame may be made anew before its last tile.

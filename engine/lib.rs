@@ -17,6 +17,8 @@ mod pen;
 mod photos;
 mod picture;
 mod projection;
+#[path = "../core/render/pool.rs"]
+mod pool;
 #[path = "../core/render/retained_buffer.rs"]
 mod retained_buffer;
 mod shapes;

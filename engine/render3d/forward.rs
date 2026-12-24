@@ -1,6 +1,7 @@
 //! Retained indexed forward pass shared by editor cameras and renderer probes.
 #[path = "../../core/render/gather.rs"]
 mod gather;
+use crate::pool::{Lent, Pool};
 use gather::Gather;
 use std::rc::Rc;
 use wgpu::*;
@@ -57,8 +58,8 @@ pub struct Frame {
 struct Slot {
     data: Rc<Geometry>,
     tinted_alpha: bool,
-    streams: [Buffer; 3],
-    indices: Buffer,
+    streams: [Lent; 3],
+    indices: Lent,
 }
 // The page owns rows and geometry. A camera owns only the view uniforms,
 // attachments and pipelines. Order is independent of stable slot numbers.
@@ -72,6 +73,8 @@ pub struct Buffers {
     pages: Vec<Page>,
     slots: Vec<Option<Rc<Slot>>>,
     cache: std::collections::HashMap<*const Geometry, std::rc::Weak<Slot>>,
+    /// Where the buffers of its meshes come from.
+    pub pool: Pool,
 }
 pub const SHADOW_SIZE: u32 = 2048;
 // Matching Lighting and Light in forward.wgsl. The shadow index is one
@@ -462,8 +465,8 @@ impl CameraPass {
             let slot = buffers.cache.entry(key).or_default();
             let next = slot.upgrade().unwrap_or_else(|| {
                 let old = prior.as_ref();
-                let mut upload = |data: &[u8], usage| {
-                    let b = buffer(d, data.len() as u64, usage);
+                let mut upload = |data: &[u8]| {
+                    let b = buffers.pool.take(d, data.len() as u64);
                     q.write_buffer(&b, 0, data);
                     self.upload.geometry_bytes += data.len();
                     b
@@ -480,11 +483,11 @@ impl CameraPass {
                     for v in &geo.vertices {
                         column.extend_from_slice(&v[range.clone()]);
                     }
-                    upload(bytemuck::cast_slice(&column), BufferUsages::VERTEX)
+                    upload(bytemuck::cast_slice(&column))
                 });
                 let indices = match old {
                     Some(prev) if prev.data.indices == geo.indices => prev.indices.clone(),
-                    _ => upload(bytemuck::cast_slice(&geo.indices), BufferUsages::INDEX),
+                    _ => upload(bytemuck::cast_slice(&geo.indices)),
                 };
                 let slot_data =
                     Rc::new(Slot { data: geo.clone(), tinted_alpha: geo.vertices.iter().any(|v| v[9] < 1.), streams, indices });
@@ -580,7 +583,7 @@ impl CameraPass {
                 self.gather = Some((n, gather::pipeline(d, format, n)));
             }
             // The tiles are a little larger where the target is not whole blocks.
-            let tiles = Gather::new(d, whole, Gather::area(whole, n), n, format);
+            let tiles = Gather::new(whole, n, gather::tile(d, Gather::area(whole, n), format));
             let own = tiles.tile.texture().size() != self.depth.texture().size();
             let kept = own.then(|| {
                 let samples = self.depth.texture().sample_count();

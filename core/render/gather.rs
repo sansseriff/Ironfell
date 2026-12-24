@@ -28,19 +28,7 @@ impl Gather {
     pub fn most(d: &Device, [w, h]: [u32; 2], n: u32) -> u32 {
         n.min(d.limits().max_texture_dimension_2d / w.max(h).max(1)).max(1)
     }
-    pub fn new(d: &Device, target: [u32; 2], [width, height]: [u32; 2], n: u32, format: TextureFormat) -> Self {
-        let tile = d
-            .create_texture(&TextureDescriptor {
-                label: Some("Iron tile"),
-                size: Extent3d { width, height, depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: TextureDimension::D2,
-                format,
-                usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            })
-            .create_view(&Default::default());
+    pub fn new(target: [u32; 2], n: u32, tile: TextureView) -> Self {
         Self { n, target, tile }
     }
     pub fn count(&self) -> u32 {
@@ -97,6 +85,20 @@ impl Gather {
         let corner = x | y << 16;
         pass.draw(0..3, corner..corner + 1);
     }
+}
+
+pub fn tile(d: &Device, [width, height]: [u32; 2], format: TextureFormat) -> TextureView {
+    d.create_texture(&TextureDescriptor {
+        label: Some("Iron tile"),
+        size: Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format,
+        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    })
+    .create_view(&Default::default())
 }
 
 pub fn pipeline(d: &Device, format: TextureFormat, n: u32) -> RenderPipeline {

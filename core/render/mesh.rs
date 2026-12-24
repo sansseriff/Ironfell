@@ -19,6 +19,7 @@ use wgpu::{util::DeviceExt, *};
 mod gather;
 #[path = "strip.rs"]
 mod strip;
+use crate::pool::{Lent, Pool};
 use gather::Gather;
 pub(super) use gather::Part;
 
@@ -220,8 +221,9 @@ pub(super) fn stretch(m: Affine) -> f64 {
 
 struct Mesh {
     bounds: Rect,
-    vertices: Buffer,
-    indices: Buffer,
+    /// The vertices, then from `split` on the indices.
+    buffer: Lent,
+    split: u64,
     range: std::ops::Range<u32>,
 }
 fn vertex_bounds(vertices: impl Iterator<Item = Vertex>) -> Rect {
@@ -230,25 +232,24 @@ fn vertex_bounds(vertices: impl Iterator<Item = Vertex>) -> Rect {
         .reduce(|a, b| a.union(b))
         .unwrap()
 }
-fn upload(d: &Device, t: &Triangles) -> Option<Arc<Mesh>> {
+fn upload((d, q, pool): Gpu, t: &Triangles) -> Option<Arc<Mesh>> {
     if t.indices.is_empty() {
         return None;
     }
-    let buffer = |usage, contents| {
-        d.create_buffer_init(&util::BufferInitDescriptor {
-            label: Some("Iron retained triangles"),
-            usage,
-            contents,
-        })
-    };
-    let bounds = vertex_bounds(t.vertices.iter().copied());
-    Some(Arc::new(Mesh {
-        bounds,
-        vertices: buffer(BufferUsages::VERTEX, bytemuck::cast_slice(&t.vertices)),
-        indices: buffer(BufferUsages::INDEX, bytemuck::cast_slice(&t.indices)),
-        range: 0..t.indices.len() as u32,
-    }))
+    let split = size_of_val(&t.vertices[..]) as u64;
+    let buffer = pool.take(d, split + size_of_val(&t.indices[..]) as u64);
+    q.write_buffer(&buffer, 0, bytemuck::cast_slice(&t.vertices));
+    q.write_buffer(&buffer, split, bytemuck::cast_slice(&t.indices));
+    Some(Arc::new(Mesh::new(buffer, split, t)))
 }
+impl Mesh {
+    fn new(buffer: Lent, split: u64, t: &Triangles) -> Self {
+        let bounds = vertex_bounds(t.vertices.iter().copied());
+        Self { bounds, buffer, split, range: 0..t.indices.len() as u32 }
+    }
+}
+/// What uploads, and where buffers come from.
+pub(super) type Gpu<'a> = (&'a Device, &'a Queue, &'a Pool);
 
 /// Cumulative queue traffic. A second view of the same revision only adds a draw.
 #[derive(Default, Clone, Copy)]
@@ -363,6 +364,7 @@ pub(super) struct Geometry {
     tess: FillTessellator,
     letters: Letters,
     ramps: Ramps,
+    pub pool: Pool,
 }
 
 #[derive(Clone, Default)]
@@ -886,8 +888,8 @@ impl Batch {
         // Isolated filters need tight bounds even after hiding an occurrence.
         let bounds = vertex_bounds(sources.iter().flat_map(placed_vertices));
         Arc::new(Mesh {
-            vertices: self.mesh.vertices.clone(),
-            indices: self.mesh.indices.clone(),
+            buffer: self.mesh.buffer.clone(),
+            split: self.mesh.split,
             range: first..first + count,
             bounds,
         })
@@ -895,7 +897,7 @@ impl Batch {
 }
 
 fn pack_run(
-    d: &Device,
+    gpu: Gpu,
     ops: Vec<Op>,
     translation: kurbo::Vec2,
     old: &[Batch],
@@ -952,7 +954,7 @@ fn pack_run(
                         .extend(source.0.indices.iter().map(|i| base + i));
                 }
                 uploads += piece.bytes;
-                upload(d, &combined).unwrap()
+                upload(gpu, &combined).unwrap()
             };
             packed.push(Op::Draw(Draw {
                 mesh: Some(mesh.clone()),
@@ -1073,7 +1075,7 @@ impl Scene {
             });
         }
     }
-    pub fn pack(&mut self, d: &Device, translation: kurbo::Vec2) -> usize {
+    pub fn pack(&mut self, gpu: Gpu, translation: kurbo::Vec2) -> usize {
         let old = std::mem::take(&mut self.batches);
         let mut lookup = Locations::of(&old);
         let ops = std::mem::take(&mut self.ops);
@@ -1093,7 +1095,7 @@ impl Scene {
             let end = std::mem::replace(&mut segment.ops, 0);
             let run = ops.by_ref().take(end - start).collect();
             start = end;
-            let (packed, batches, bytes) = pack_run(d, run, translation, &old, &mut lookup);
+            let (packed, batches, bytes) = pack_run(gpu, run, translation, &old, &mut lookup);
             segment.ops = packed.len();
             segment.batches = batches.len();
             segment.cover = Cover::of(&packed, frame);
@@ -1143,17 +1145,17 @@ impl Scene {
         self.stack.is_empty()
     }
     /// Add the page's next `items` to a kept list. Call `retain` afterwards.
-    pub fn append(&mut self, d: &Device, items: std::ops::Range<usize>, fresh: Scene) -> usize {
+    pub fn append(&mut self, gpu: Gpu, items: std::ops::Range<usize>, fresh: Scene) -> usize {
         self.segments.push(Segment {
             items,
             ops: 0,
             batches: 0,
             cover: Cover::default(),
         });
-        self.replace(d, self.segments.len() - 1, fresh)
+        self.replace(gpu, self.segments.len() - 1, fresh)
     }
     /// Replace one segment with newly recorded ops. Call `retain` afterwards.
-    pub fn replace(&mut self, d: &Device, index: usize, fresh: Scene) -> usize {
+    pub fn replace(&mut self, gpu: Gpu, index: usize, fresh: Scene) -> usize {
         let translation = self.anchor.expect("kept list").translation();
         let before = &self.segments[..index];
         let first = before.iter().map(|s| s.ops).sum::<usize>();
@@ -1165,7 +1167,7 @@ impl Scene {
             .splice(batch..batch + segment.batches, [])
             .collect();
         let mut lookup = Locations::of(&old);
-        let (ops, batches, bytes) = pack_run(d, fresh.ops, translation, &old, &mut lookup);
+        let (ops, batches, bytes) = pack_run(gpu, fresh.ops, translation, &old, &mut lookup);
         let range = first..first + segment.ops;
         // Layers never cross segments, so later ones only change index.
         for layers in [&mut self.kept, &mut self.held] {
@@ -1280,19 +1282,6 @@ impl Scene {
         self.stack.push(Some(draw.clone()));
         self.ops.push(Op::Draw(draw));
     }
-    pub fn clip_path(&mut self, d: &Device, p: &BezPath) {
-        let mut t = Triangles::new();
-        triangulate(
-            &mut t,
-            &mut FillTessellator::new(),
-            p,
-            Fill::NonZero,
-            Affine::IDENTITY,
-            Color::WHITE,
-            0.1,
-        );
-        self.clip(upload(d, &t), Affine::IDENTITY);
-    }
     pub fn image(
         &mut self,
         id: TextureId,
@@ -1401,7 +1390,7 @@ impl Geometry {
                         Color::WHITE,
                         scale,
                     );
-                    stream.marker = upload(d, &t).map(|mesh| (style.clone(), scale, mesh));
+                    stream.marker = upload((d, q, &self.pool), &t).map(|mesh| (style.clone(), scale, mesh));
                 }
                 if let Some((_, _, mesh)) = &stream.marker {
                     let count = stream.positions.len();
@@ -1555,7 +1544,7 @@ impl Geometry {
                 && !t.indices.is_empty()
                 && source_bytes(&t) <= BATCH_BYTES;
             Run {
-                mesh: if pack { None } else { upload(d, &t) },
+                mesh: if pack { None } else { upload((d, q, &self.pool), &t) },
                 local: pack.then(|| Arc::new(t)),
                 end,
                 paint,
@@ -1718,6 +1707,18 @@ fn surface(d: &Device, size: Extent3d, format: TextureFormat, sample_count: u32)
     })
     .create_view(&Default::default())
 }
+/// Targets of one size that hold nothing between passes.
+struct Scratch {
+    color: TextureView,
+    stencil: Option<TextureView>,
+    /// What an enlarged picture is resolved into.
+    tile: Option<TextureView>,
+    /// Trims since it was last drawn into.
+    idle: u32,
+}
+/// Trims a target outlives its last use. What is redrawn of a page in a drag
+/// comes in a few sizes that change places.
+const SCRATCH_IDLE: u32 = 20;
 pub(super) struct Renderer {
     /// Times larger each way to draw, then average (`gather.rs`).
     pub fine: u32,
@@ -1736,7 +1737,7 @@ pub(super) struct Renderer {
     solid: [BindGroup; PIPELINES],
     linear: Sampler,
     nearest: Sampler,
-    scratch: Vec<(TextureView, Option<TextureView>)>,
+    scratch: Vec<Scratch>,
     words: Vec<f32>,
     styles: Vec<f32>,
     offsets: Vec<(u64, u64)>,
@@ -1915,16 +1916,19 @@ impl Renderer {
         let nearest = d.create_sampler(&Default::default());
         let empty = surface(d, Extent3d::default(), COLOR, 1);
         let solid = std::array::from_fn(|i| bind(d, &pipelines[i], &empty, &nearest, &empty));
-        let unit = upload(
-            d,
-            &Triangles {
-                vertices: [(0., 0.), (1., 0.), (0., 1.), (1., 1.)]
-                    .map(|p| vertex(p.into(), p.into(), Color::WHITE))
-                    .to_vec(),
-                indices: vec![0, 1, 2, 2, 1, 3],
-            },
-        )
-        .unwrap();
+        let unit = Triangles {
+            vertices: [(0., 0.), (1., 0.), (0., 1.), (1., 1.)]
+                .map(|p| vertex(p.into(), p.into(), Color::WHITE))
+                .to_vec(),
+            indices: vec![0, 1, 2, 2, 1, 3],
+        };
+        let split = size_of_val(&unit.vertices[..]) as u64;
+        let buffer = d.create_buffer_init(&util::BufferInitDescriptor {
+            label: Some("Iron unit square"),
+            usage: Pool::USES,
+            contents: &[bytemuck::cast_slice::<_, u8>(&unit.vertices), bytemuck::cast_slice(&unit.indices)].concat(),
+        });
+        let unit = Mesh::new(buffer.into(), split, &unit);
         Self {
             fine: 1,
             only: None,
@@ -1934,7 +1938,7 @@ impl Renderer {
             point_pipelines: [None, None, None, None],
             pan_pipeline: std::array::from_fn(|_| None),
             pipelines,
-            unit,
+            unit: Arc::new(unit),
             solid,
             linear: d.create_sampler(&SamplerDescriptor {
                 min_filter: FilterMode::Linear,
@@ -1948,11 +1952,16 @@ impl Renderer {
             offsets: Vec::new(),
         }
     }
-    /// Release transient attachments when their last matching view goes away.
+    /// Release transient attachments when their last matching view goes away,
+    /// and those of parts of one a little later, or `now`.
     /// Submitted commands retain their own references through WebGPU.
-    pub fn trim_scratch(&mut self, active: &[[u32; 2]]) {
-        self.scratch
-            .retain(|(v, _)| active.contains(&[v.texture().width(), v.texture().height()]));
+    pub fn trim_scratch(&mut self, active: &[[u32; 2]], now: bool) {
+        self.scratch.retain_mut(|s| {
+            s.idle += 1;
+            s.tile.take_if(|_| now);
+            let t = s.color.texture();
+            active.contains(&[t.width(), t.height()]) || !now && s.idle <= SCRATCH_IDLE
+        });
     }
 
     pub fn render(
@@ -2297,16 +2306,20 @@ impl Renderer {
             let slot = self
                 .scratch
                 .iter()
-                .position(|(v, _)| v.texture().size() == area);
-            let mut pair = slot
+                .position(|s| s.color.texture().size() == area);
+            let mut targets = slot
                 .map(|i| self.scratch.swap_remove(i))
-                .unwrap_or_else(|| (surface(d, area, COLOR, 4), None));
+                .unwrap_or_else(|| Scratch { color: surface(d, area, COLOR, 4), stencil: None, tile: None, idle: 0 });
+            targets.idle = 0;
             if common.is_none() {
-                pair.1.get_or_insert_with(|| surface(d, area, STENCIL, 4));
+                targets.stencil.get_or_insert_with(|| surface(d, area, STENCIL, 4));
             }
-            self.scratch.push(pair);
-            let texels = self.scratch.iter().map(|(v, _)| {
-                let t = v.texture();
+            if fine > 1 || self.part.is_some() {
+                targets.tile.get_or_insert_with(|| gather::tile(d, [width, height], COLOR));
+            }
+            self.scratch.push(targets);
+            let texels = self.scratch.iter().map(|s| {
+                let t = s.color.texture();
                 t.width() as u64 * t.height() as u64
             });
             for i in surplus(&texels.collect::<Vec<_>>()).into_iter().rev() {
@@ -2314,11 +2327,13 @@ impl Renderer {
             }
             self.scratch.last()
         };
-        let tiles = (fine > 1 || self.part.is_some())
-            .then(|| Gather::new(d, [size.width, size.height], [width, height], fine, COLOR));
+        let tiles = (fine > 1 || self.part.is_some()).then(|| {
+            let kept = attachments.and_then(|s| s.tile.clone());
+            Gather::new([size.width, size.height], fine, kept.unwrap_or_else(|| gather::tile(d, [width, height], COLOR)))
+        });
         let count = if self.part.is_some() { 1 } else { fine * fine };
         let stencil = attachments
-            .and_then(|(_, v)| v.as_ref())
+            .and_then(|s| s.stencil.as_ref())
             .filter(|_| common.is_none());
         self.words.clear();
         self.styles.clear();
@@ -2465,7 +2480,7 @@ impl Renderer {
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
             label: Some("Iron retained 2D"),
             color_attachments: &[Some(RenderPassColorAttachment {
-                view: attachments.map_or(dst, |(v, _)| v),
+                view: attachments.map_or(dst, |s| &s.color),
                 resolve_target: attachments.map(|_| tiles.as_ref().map_or(dst, |t| &t.tile)),
                 depth_slice: None,
                 ops: Operations {
@@ -2511,7 +2526,7 @@ impl Renderer {
                         $out.set_bind_group(0, &groups[i], &[]);
                         previous = Some((index(draw), &groups[i]));
                     }
-                    $out.set_vertex_buffer(0, mesh.vertices.slice(..));
+                    $out.set_vertex_buffer(0, mesh.buffer.slice(..mesh.split));
                     let offsets = self.offsets[i];
                     if last.1 != offsets.1 {
                         $out.set_vertex_buffer(
@@ -2530,7 +2545,7 @@ impl Renderer {
                         last = offsets;
                         1
                     };
-                    $out.set_index_buffer(mesh.indices.slice(..), IndexFormat::Uint32);
+                    $out.set_index_buffer(mesh.buffer.slice(mesh.split..), IndexFormat::Uint32);
                     $out.draw_indexed(mesh.range.clone(), 0, 0..count);
                 }
             }};

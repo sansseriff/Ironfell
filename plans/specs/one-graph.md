@@ -283,7 +283,9 @@ The API runs, outside the engine. Nothing in the app imports it. The trial by ag
 - **Building it mended the check.** It never shortened, reordered or emptied a list, so it found 88 of the 136 freezes that show in the 30 references. It now finds 132 of 137. What is left is mostly state that should have started again when an input changed, which it cannot know.
 - **The signal arm hears more than the run arm,** by design: the check is part of the API. "Right at the first try" is before any of it.
 
-Next: a pilot of two tasks in each style for the real cost, then the trial, each once the user has agreed.
+**Pilot (23 December):** checklist and pendulum in each style, Opus 5.6 at high effort. All four right at the first try, one round each. $0.40 in all, about $0.10 and 14 s a run, 8,000 tokens read and 1,400 written. Too few to compare the styles. The other 56 runs should cost about $6.
+
+Next: the trial, once the user has agreed.
 
 **Each step is worth having alone.** After `OG-1` every formula in Iron is faster, even if nothing else is built.
 

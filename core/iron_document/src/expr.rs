@@ -178,6 +178,45 @@ impl Expr {
         out
     }
 
+    /// For each of `leaves`, the fields this reads of it if fields are all it
+    /// reads: `#4.value.x` needs only `x` of a record. A function keeps the
+    /// values it closes over whole, so an expression that makes one says
+    /// nothing.
+    pub(crate) fn fields_of(&self, leaves: impl Iterator<Item = Leaf>) -> Vec<Option<Box<[&'static str]>>> {
+        let mut uses: Vec<(Leaf, usize)> = Vec::new();
+        let mut fields: Vec<(Leaf, &'static str)> = Vec::new();
+        let mut makes = false;
+        self.walk(&mut |e| match e {
+            Expr::Ref(l) => match uses.iter_mut().find(|u| u.0 == *l) {
+                Some(u) => u.1 += 1,
+                None => uses.push((*l, 1)),
+            },
+            Expr::Get(of, field) => {
+                if let Expr::Ref(l) = **of {
+                    fields.push((l, *field));
+                }
+            }
+            Expr::Call(name, args) if name == "get" => {
+                if let [Expr::Ref(l), Expr::Lit(Value::Str(field)), ..] = &args[..] {
+                    fields.push((*l, crate::sym::intern(field)));
+                }
+            }
+            Expr::Lambda(..) => makes = true,
+            _ => {}
+        });
+        leaves
+            .map(|l| {
+                let mut of: Vec<&'static str> = fields.iter().filter(|f| f.0 == l).map(|f| f.1).collect();
+                if makes || of.is_empty() || uses.iter().any(|u| u.0 == l && u.1 != of.len()) {
+                    return None;
+                }
+                of.sort_unstable();
+                of.dedup();
+                Some(of.into())
+            })
+            .collect()
+    }
+
     /// The colour tokens (`@name`) this reads.
     pub fn tokens(&self) -> Vec<String> {
         let mut out = Vec::new();

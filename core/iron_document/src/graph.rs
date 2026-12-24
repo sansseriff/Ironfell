@@ -727,6 +727,8 @@ struct Formula {
     tracks: bool,
     /// How many of `inputs` its text names; the rest are tracked.
     fixed: usize,
+    /// For each of those, the fields it reads of a record if it reads no more.
+    fields: Vec<Option<Box<[&'static str]>>>,
     inputs: Vec<In>,
 }
 
@@ -1415,16 +1417,35 @@ impl Reactive {
 
     /// What leaf cell `l` reads as has changed: poke its readers.
     fn touch(&mut self, l: u32, but: u32) {
+        self.touch_from(l, but, None);
+    }
+
+    /// `touch`, for a cell whose value was `was`. When one record follows
+    /// another of its shape, a formula that reads only fields that are the
+    /// same is left alone.
+    fn touch_from(&mut self, l: u32, but: u32, was: Option<&Value>) {
         self.clock += 1;
         let clock = self.clock;
         self.leaf_mut(l).moved = clock;
         let n = self.leaf(l).readers.len();
         crate::work::visit_map(crate::work::GRAPH_READERS, n);
         for i in 0..n {
-            let r = self.leaf(l).readers[i].cell;
-            if r != but {
+            let Out { cell: r, slot } = self.leaf(l).readers[i];
+            if r != but && !was.is_some_and(|was| self.same_to(l, was, r, slot)) {
                 self.poke(r);
             }
+        }
+    }
+
+    /// Whether input `slot` of `r`, leaf cell `l`, is to it what it was when
+    /// `l` held `was`.
+    fn same_to(&self, l: u32, was: &Value, r: u32, slot: u32) -> bool {
+        let Body::Leaf(x) = &self.cells[r as usize].body else { return false };
+        let Some(f) = x.formula.as_ref().filter(|f| !f.tracks) else { return false };
+        let Some(Some(fields)) = f.fields.get(slot as usize) else { return false };
+        match (was, &self.leaf(l).value) {
+            (Value::Record { shape: a, .. }, Some(now @ Value::Record { shape: b, .. })) if std::sync::Arc::ptr_eq(a, b) || a == b => fields.iter().all(|k| was.field(k) == now.field(k)),
+            _ => false,
         }
     }
 
@@ -1811,12 +1832,13 @@ impl Reactive {
         self.clock += 1;
         self.cells[c as usize].ran = self.clock;
         let leaf = self.leaf(c).leaf;
+        let mut was = None;
         let changed = match result {
             Ok(v) => {
                 self.unblock(c);
                 let recovered = self.clear_error(c);
                 if self.leaf(c).value.as_ref() != Some(&v) {
-                    self.leaf_mut(c).value = Some(v);
+                    was = self.leaf_mut(c).value.replace(v).filter(|_| !recovered);
                     self.note(leaf, c);
                     true
                 } else {
@@ -1826,7 +1848,7 @@ impl Reactive {
             Err(e) => self.set_error(c, e),
         };
         if changed {
-            self.touch(c, NONE);
+            self.touch_from(c, NONE, was.as_ref());
         }
         changed
     }
@@ -2134,7 +2156,7 @@ impl Reactive {
     /// of it and the leaf's holder drives it, whichever asked first; the other
     /// waits. A bound leaf is the binding's: every request on it waits.
     /// Whether the driven value changed, and whether it had not asked before.
-    fn offer(&mut self, l: u32, producer: ProducerId, value: Value) -> (bool, bool) {
+    fn offer(&mut self, l: u32, producer: ProducerId, value: Value) -> (bool, bool, Option<Value>) {
         let x = self.leaf_mut(l);
         let wait = |x: &mut LeafCell, p: ProducerId, v: Value| match x.waiting.binary_search_by_key(&p, |w| w.0) {
             Ok(i) => {
@@ -2147,15 +2169,12 @@ impl Reactive {
             }
         };
         if x.formula.is_none() && x.by == Some(producer) {
-            let changed = x.value.as_ref() != Some(&value);
-            if changed {
-                x.value = Some(value);
-            }
-            return (changed, false);
+            let was = if x.value.as_ref() != Some(&value) { x.value.replace(value) } else { None };
+            return (was.is_some(), false, was);
         }
         let out = match x.by {
-            _ if x.formula.is_some() => (false, wait(x, producer, value)),
-            Some(by) if rank(by) < rank(producer) => (false, wait(x, producer, value)),
+            _ if x.formula.is_some() => (false, wait(x, producer, value), None),
+            Some(by) if rank(by) < rank(producer) => (false, wait(x, producer, value), None),
             by => {
                 let asked = x.waiting.iter().position(|w| w.0 == producer).map(|i| x.waiting.remove(i)).is_some();
                 let old = x.value.replace(value);
@@ -2166,7 +2185,7 @@ impl Reactive {
                     let leaf = x.leaf;
                     self.prime_key(crate::structure::Key::Wiring(leaf));
                 }
-                (true, !asked)
+                (true, !asked, None)
             }
         };
         self.conflict(l);
@@ -2247,6 +2266,7 @@ impl Reactive {
         let mut deps = expr.deps();
         deps.extend(ctx.values().copied());
         self.index_cell_keys(leaf, rec_keys);
+        let fields = expr.fields_of(deps.iter().copied());
         let inputs: Vec<In> = deps.into_iter().map(|l| In { cell: self.cell(l), at: NONE }).collect();
         for i in &inputs {
             self.leaf_mut(i.cell).named += 1;
@@ -2261,7 +2281,7 @@ impl Reactive {
         }
         x.value = last;
         let fixed = inputs.len();
-        x.formula = Some(Box::new(Formula { expr, compiled: crate::vm::EvalCache::new(), ctx, tracks, fixed, inputs }));
+        x.formula = Some(Box::new(Formula { expr, compiled: crate::vm::EvalCache::new(), ctx, tracks, fixed, fields, inputs }));
         self.prime_key(crate::structure::Key::Wiring(leaf));
         self.conflict(c);
         self.edge_changed.insert(CellId::Leaf(leaf));
@@ -2809,17 +2829,17 @@ impl Reactive {
         let was = self.held.remove(&producer).unwrap_or_default();
         let same = was.len() == values.len() && was.iter().eq(values.keys());
         let now: BTreeSet<Leaf> = if same { was.clone() } else { values.keys().copied().collect() };
-        let mut changed: Vec<Leaf> = Vec::new();
+        let mut changed: Vec<(Leaf, Option<Value>)> = Vec::new();
         for (leaf, value) in values {
             let l = self.cell(leaf);
-            if self.offer(l, producer, value).0 {
-                changed.push(leaf);
+            if let (true, _, was) = self.offer(l, producer, value) {
+                changed.push((leaf, was));
             }
         }
         if !same {
             for leaf in was.difference(&now) {
                 if let Some(l) = self.find(*leaf) && self.withdraw(l, producer) {
-                    changed.push(*leaf);
+                    changed.push((*leaf, None));
                 }
             }
         }
@@ -2834,34 +2854,35 @@ impl Reactive {
     /// everything else it publishes stands. What a stepper that changes a
     /// few leaves a frame uses, rather than replacing its whole map (DS-2).
     pub fn publish_delta(&mut self, doc: Tree<'_>, producer: ProducerId, set: BTreeMap<Leaf, Value>, unset: &[Leaf]) {
-        let mut changed: Vec<Leaf> = Vec::new();
+        let mut changed: Vec<(Leaf, Option<Value>)> = Vec::new();
         for (leaf, value) in set {
             let l = self.cell(leaf);
-            let (moved, new) = self.offer(l, producer, value);
+            let (moved, new, was) = self.offer(l, producer, value);
             if new {
                 self.held.entry(producer).or_default().insert(leaf);
             }
             if moved {
-                changed.push(leaf);
+                changed.push((leaf, was));
             }
         }
         for &leaf in unset {
             if self.held.get(&producer).is_some_and(|h| h.contains(&leaf)) {
                 self.unhold(producer, leaf);
                 if let Some(l) = self.find(leaf) && self.withdraw(l, producer) {
-                    changed.push(leaf);
+                    changed.push((leaf, None));
                 }
             }
         }
         self.driven(doc, changed);
     }
 
-    /// What drives `leaves` changed: say so, and run what reads them.
-    fn driven(&mut self, doc: Tree<'_>, leaves: Vec<Leaf>) {
+    /// What drives `leaves` changed from what each held, if that is known:
+    /// say so, and run what reads them.
+    fn driven(&mut self, doc: Tree<'_>, leaves: Vec<(Leaf, Option<Value>)>) {
         if leaves.is_empty() {
             return;
         }
-        for &leaf in &leaves {
+        for &(leaf, _) in &leaves {
             if let Some(l) = self.find(leaf)
                 && !self.is(l, PREVIEWED)
                 && self.shown(doc, l).is_some()
@@ -2869,7 +2890,7 @@ impl Reactive {
                 self.note(leaf, l);
             }
         }
-        self.invalidate(doc, leaves);
+        self.moved_from(doc, leaves);
     }
 
     /// Release everything `producer` publishes.
@@ -3152,7 +3173,7 @@ impl Reactive {
         for &leaf in &touched_leaves {
             self.wake(leaf);
             let Some(l) = self.find(leaf) else { continue };
-            self.touch_all(l);
+            self.touch_all(l, None);
             again.extend(self.leaf(l).readers.iter().map(|o| o.cell));
         }
 
@@ -3227,8 +3248,8 @@ impl Reactive {
     /// readers, the rules that read it beneath their claim, and the rule that
     /// may write it but does not (a claim another producer held may have
     /// been released, and it claims the leaf again).
-    fn touch_all(&mut self, l: u32) {
-        self.touch(l, NONE);
+    fn touch_all(&mut self, l: u32, was: Option<&Value>) {
+        self.touch_from(l, NONE, was);
         for i in 0..self.leaf(l).beneath.len() {
             self.poke(self.leaf(l).beneath[i].cell);
         }
@@ -3241,14 +3262,18 @@ impl Reactive {
     /// The values of `changed` leaves moved (a constant was set, or the
     /// overlay changed): run what reads them.
     pub fn invalidate(&mut self, doc: Tree<'_>, changed: impl IntoIterator<Item = Leaf>) {
-        for leaf in changed {
+        self.moved_from(doc, changed.into_iter().map(|l| (l, None)));
+    }
+
+    fn moved_from(&mut self, doc: Tree<'_>, changed: impl IntoIterator<Item = (Leaf, Option<Value>)>) {
+        for (leaf, was) in changed {
             // A player waiting on it (a query's constant input, a trace's
             // delay) hears of it as of a value a cell wrote (council review
             // of DS-2).
             self.wake(leaf);
             if let Some(l) = self.find(leaf) {
                 self.leaf_mut(l).stored = None;
-                self.touch_all(l);
+                self.touch_all(l, was.as_ref());
                 self.release(l);
             }
         }
@@ -3577,8 +3602,8 @@ impl Reactive {
                 && self.leaf(l).by == Some(ProducerId::LAYOUT)
                 && self.leaf(l).value.as_ref() != Some(&v)
             {
-                self.leaf_mut(l).value = Some(v);
-                changed.push(leaf);
+                let was = self.leaf_mut(l).value.replace(v);
+                changed.push((leaf, was));
             }
         }
         self.driven(doc, changed);
@@ -4333,6 +4358,42 @@ mod tests {
         assert!(s.reactive.errors.get(&leaf(c, "size.w")).is_some_and(|e| e.contains("depends on")), "{:?}", s.reactive.errors);
         let _ = native(&mut s, 0, vec![leaf(a, "size.w")], vec![leaf(b, "size.h")], Mode::Sum, true);
         assert!(s.reactive.errors.is_empty(), "{:?}", s.reactive.errors);
+    }
+
+    #[test]
+    fn a_formula_reruns_when_the_fields_it_reads_change() {
+        let (mut s, n) = doc(
+            r#"<let id="$i" value="0"/><rect id="$x" w="{= $i.let.value.x + 1}" h="{= $i.let.value.at.y}"/><rect id="$g" w="{= get($i.let.value, 'x', 5) + get($i.let.value, 'z', 7)}" h="{= with(v = $i.let.value, v.x + v.y)}"/>"#,
+        );
+        let (i, x, g) = (n["$i"], n["$x"], n["$g"]);
+        let host = s.register_producer("host");
+        let rec = |fields: &[(&str, f64)], at: f64| {
+            let mut f: Vec<(&str, Value)> = fields.iter().map(|(k, v)| (*k, Value::Number(*v))).collect();
+            f.push(("at", Value::record("record", vec![("y", Value::Number(at))])));
+            BTreeMap::from([(leaf(i, "let.value"), Value::record("record", f))])
+        };
+        let all = |s: &StoreCore| [num(s, leaf(x, "size.w")), num(s, leaf(x, "size.h")), num(s, leaf(g, "size.w")), num(s, leaf(g, "size.h"))];
+        let mut step = |s: &mut StoreCore, v, runs: u64| {
+            let before = s.reactive.evaluations;
+            s.publish(host, v);
+            assert_eq!(s.reactive.evaluations - before, runs);
+            all(s)
+        };
+        step(&mut s, rec(&[("x", 1.0), ("y", 2.0)], 3.0), 4);
+        assert_eq!(step(&mut s, rec(&[("x", 1.0), ("y", 9.0)], 3.0), 1), [Some(2.0), Some(3.0), Some(8.0), Some(10.0)], "only the one that reads it whole");
+        assert_eq!(step(&mut s, rec(&[("x", 1.0), ("y", 9.0)], 4.0), 2)[1], Some(4.0));
+        assert_eq!(step(&mut s, rec(&[("x", 2.0), ("y", 9.0)], 4.0), 3)[0], Some(3.0));
+        // Another shape: everything looks again.
+        assert_eq!(step(&mut s, rec(&[("x", 2.0), ("y", 9.0), ("z", 1.0)], 4.0), 4)[2], Some(3.0));
+        // Asleep, it hears of the same changes and of no others.
+        let c = s.reactive.cells_of(&BTreeSet::from([x]));
+        s.reactive.rest(c.clone());
+        step(&mut s, rec(&[("x", 2.0), ("y", 8.0), ("z", 1.0)], 4.0), 1);
+        assert!(!s.reactive.is_stale(leaf(x, "size.w")));
+        step(&mut s, rec(&[("x", 3.0), ("y", 8.0), ("z", 1.0)], 4.0), 2);
+        assert!(s.reactive.is_stale(leaf(x, "size.w")) && !s.reactive.is_stale(leaf(x, "size.h")));
+        s.reactive.wake_cells(Tree::of(&s.docs), c);
+        assert_eq!(all(&s)[0], Some(4.0));
     }
 
     #[test]

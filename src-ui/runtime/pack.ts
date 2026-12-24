@@ -11,6 +11,7 @@
  *               ORDER   u32, id: text *
  *               OUTPUTS value (a record, the fields that changed)
  *               SIZE    f64, f64
+ *               RUNS    nothing: its clock runs, and it is to be given time
  *     item    = id: text, 0 (gone) | 1 + list, value (a whole item) | 4, value (some fields)
  *     value   = a tag and what it needs (`T`)
  *     text    = u32, 0 for a new one: u32 length, UTF-8; else 1 + its place among those before
@@ -19,7 +20,7 @@
 import type { Change, Rec } from '../model/live';
 
 export const T = { none: 0, no: 1, yes: 2, number: 3, text: 4, list: 5, record: 6, series: 7, f32: 8, u32: 9 } as const;
-export const F = { FRESH: 1, FAILED: 2, WRITES: 4, ITEMS: 8, ORDER: 16, OUTPUTS: 32, SIZE: 64 } as const;
+export const F = { FRESH: 1, FAILED: 2, WRITES: 4, ITEMS: 8, ORDER: 16, OUTPUTS: 32, SIZE: 64, RUNS: 128 } as const;
 
 export type ModelAnswer = {
   node: string;
@@ -32,6 +33,7 @@ export type ModelAnswer = {
   change?: Pick<Change, 'items' | 'order'>;
   outputs?: Record<string, unknown>;
   size?: { w: number; h: number };
+  runs?: boolean;
 };
 
 const encoder = new TextEncoder();
@@ -144,7 +146,7 @@ export class Packer {
   model(m: ModelAnswer) {
     const { items, order } = m.change ?? {};
     const flags = (m.fresh ? F.FRESH : 0) | (m.failed !== undefined ? F.FAILED : 0) | (m.action ? F.WRITES : 0) | (items?.size ? F.ITEMS : 0)
-      | (order ? F.ORDER : 0) | (m.outputs ? F.OUTPUTS : 0) | (m.size ? F.SIZE : 0);
+      | (order ? F.ORDER : 0) | (m.outputs ? F.OUTPUTS : 0) | (m.size ? F.SIZE : 0) | (m.runs ? F.RUNS : 0);
     this.u8(1);
     this.text(m.node);
     this.int(m.seq);

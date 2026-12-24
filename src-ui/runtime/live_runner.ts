@@ -1,7 +1,7 @@
 /**
  * The engine worker's side of the live models (`live_models.ts`). One run is
  * out at a time: what is asked meanwhile goes in the next, only its newest
- * inputs but every action. It knows all each model was told, so a new worker
+ * inputs but every action, and its time in one step. It knows all each model was told, so a new worker
  * can be told again when one has to be stopped.
  */
 import type { LiveAsk, LiveRun } from './live_models';
@@ -35,10 +35,10 @@ export class LiveRunner {
   ask(asks: LiveAsk[], rest: string[]) {
     for (const n of rest) { this.told.delete(n); this.asks.delete(n); this.rest.add(n); }
     for (const a of asks) {
-      const all = this.told.get(a.node), waits = this.asks.get(a.node);
-      this.told.set(a.node, a.source !== undefined ? { ...a, actions: undefined } : { ...all!, input: { ...all!.input, ...a.input }, seq: a.seq, data: a.data === undefined || a.data === 'once' ? all!.data : a.data });
-      this.asks.set(a.node, !waits ? a : a.source !== undefined ? { ...a, actions: [...(waits.actions ?? []), ...(a.actions ?? [])] }
-        : { ...waits, input: { ...waits.input, ...a.input }, seq: a.seq, data: a.data ?? waits.data, actions: [...(waits.actions ?? []), ...(a.actions ?? [])] });
+      const all = this.told.get(a.node), waits = this.asks.get(a.node), dt = (waits?.dt ?? 0) + (a.dt ?? 0) || undefined;
+      this.told.set(a.node, a.source !== undefined ? { ...a, actions: undefined, dt: undefined } : { ...all!, input: { ...all!.input, ...a.input }, seq: a.seq, data: a.data === undefined || a.data === 'once' ? all!.data : a.data });
+      this.asks.set(a.node, !waits ? a : a.source !== undefined ? { ...a, dt, actions: [...(waits.actions ?? []), ...(a.actions ?? [])] }
+        : { ...waits, input: { ...waits.input, ...a.input }, seq: a.seq, data: a.data ?? waits.data, dt, actions: [...(waits.actions ?? []), ...(a.actions ?? [])] });
     }
     this.go();
   }

@@ -92,6 +92,29 @@ test('an action answers with what it sets, and its state survives hiding', () =>
   expect(has(w.all(), '2 1 1')).toBe(true);
 });
 
+test('a clock: time comes with the ask, one step for all that passed, and the answer says whether it runs', () => {
+  const w = world(), clock = `defineModel(({ on }, ui) => { const t = ui.state(0), n = ui.state(0); ui.tick(dt => { t.update(x => x + dt); n.update(x => x + 1); }, { while: on });
+    return { outputs: { t }, scene: [ui.text({ key: 't', x: 0, y: 0, content: () => 'step ' + n() + ' at ' + t().toFixed(3) })] }; })`;
+  // The flags of a packet with one model: after its name and number.
+  const runs = (p: Uint8Array[]) => (p.at(-1)![1 + 8 + 2 + 4] & 128) > 0;
+  w.ask({ node: '#c', seq: 1, source: clock, input: { on: false } });
+  expect(runs(w.all())).toBe(false);
+  w.ask({ node: '#c', seq: 2, input: { on: true } });
+  expect(runs(w.all())).toBe(true);
+  w.ask({ node: '#c', seq: 3, input: {}, dt: 0.02 });
+  w.ask({ node: '#c', seq: 4, input: {}, dt: 0.02 });
+  w.ask({ node: '#c', seq: 5, input: {}, dt: 0.03 });
+  expect(has(w.all(), 'step 2 at 0.070')).toBe(true);
+  // An hour away is one short step.
+  w.ask({ node: '#c', seq: 6, input: {}, dt: 3600 });
+  expect(has(w.all(), 'step 3 at 0.170')).toBe(true);
+  // Told all again after a stop, it is not given that time twice.
+  w.runner.restart();
+  expect(has(w.all(), 'step 0 at 0.000') || has(w.all(), 'step 3')).toBe(false);
+  w.ask({ node: '#c', seq: 12, input: { on: false } });
+  expect(runs(w.all())).toBe(false);
+});
+
 test('a stuck model is stopped and named; the others are told everything again', async () => {
   const w = world();
   w.ask(...both());

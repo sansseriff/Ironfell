@@ -129,6 +129,8 @@ pub struct Told {
     pub links: Vec<Link>,
     pub data: Data,
     pub action: Option<Action>,
+    /// The seconds since it was last given time, when its clock runs.
+    pub dt: Option<f64>,
 }
 
 /// Whether a live model sends its outputs, which cost what they hold.
@@ -144,6 +146,9 @@ pub enum Data {
 /// How long nothing has moved when outputs nobody follows are asked for.
 const QUIET: f64 = 0.1;
 
+/// A frame, in seconds.
+const FRAME: f64 = 1. / 60.;
+
 #[derive(Clone, Default)]
 struct Live {
     /// The program, inputs and links the worker has. `None`: it holds nothing.
@@ -153,7 +158,23 @@ struct Live {
     data: bool,
     unsent: bool,
     look: bool,
+    /// Its clock runs, and when it was last given time.
+    runs: bool,
+    ticked: Option<f64>,
     picture: live::Picture,
+}
+
+impl Live {
+    /// The time to give it at `now`, once a frame.
+    fn tick(&mut self, now: f64) -> Option<f64> {
+        if !self.runs {
+            self.ticked = None;
+            return None;
+        }
+        let last = self.ticked.replace(now);
+        // The first step is a frame's.
+        last.map_or(Some(FRAME), |t| Some(now - t).filter(|dt| *dt > 0.))
+    }
 }
 
 #[derive(Clone, Default)]
@@ -464,7 +485,8 @@ impl Queries {
         };
         let input: Vec<_> = now_shape.keys().iter().zip(now_vals.iter()).enumerate().filter(|(i, (k, v))| !linked(k) && was.is_none_or(|w| w[*i] != **v)).map(|(_, (k, v))| (*k, v.clone())).collect();
         let fresh = was.is_none();
-        if !fresh && input.is_empty() && r.action.is_none() && data == live.data {
+        let dt = live.tick(now).filter(|_| !fresh);
+        if !fresh && input.is_empty() && r.action.is_none() && data == live.data && dt.is_none() {
             live.told = Some((r.source, r.input, links));
             st.answers = st.asked.clone();
             st.pending = st.pending.filter(|p| *p != r.seq);
@@ -472,13 +494,18 @@ impl Queries {
             return None;
         }
         let look = std::mem::take(&mut live.look);
-        let ask = Told { node: r.node, seq: r.seq, source: fresh.then(|| r.source.clone()), input: Value::record("record", input), links: links.clone(), data: if data { Data::Always } else if look { Data::Once } else { Data::Never }, action: r.action };
+        let ask = Told { node: r.node, seq: r.seq, source: fresh.then(|| r.source.clone()), input: Value::record("record", input), links: links.clone(), data: if data { Data::Always } else if look { Data::Once } else { Data::Never }, action: r.action, dt };
         live.told = Some((r.source, r.input, links));
         live.data = data;
         self.held.insert(r.node);
         live.unsent = !data && !look;
-        // What follows it may change too.
-        let mut moved = vec![r.node];
+        self.stir(r.node, now);
+        Some(ask)
+    }
+
+    /// Live model `n` may change what follows it too.
+    fn stir(&mut self, n: NodeId, now: f64) {
+        let mut moved = vec![n];
         let mut next = 0;
         while let Some(&up) = moved.get(next) {
             next += 1;
@@ -491,14 +518,21 @@ impl Queries {
             }
         }
         self.unsent = Some(now);
-        Some(ask)
+    }
+
+    /// The held live models whose clock runs.
+    pub(crate) fn ticking(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.held.iter().copied().filter(|n| self.states.get(n).and_then(|s| s.live.as_ref()).is_some_and(|l| l.runs))
     }
 
     /// Ask held live models for their outputs: those `wants` says are read
-    /// now and were not, and once nothing moves the others too.
+    /// now and were not, and once nothing moves the others too. And give
+    /// those whose clock runs their time, unless they are still at the last:
+    /// one that is slow gets one longer step, not many.
     pub(crate) fn tell_data(&mut self, wants: &dyn Fn(NodeId) -> bool, now: f64) -> Vec<Told> {
         let quiet = self.unsent.is_some_and(|t| now - t >= QUIET);
         let mut out = Vec::new();
+        let mut ran = Vec::new();
         for &n in &self.held {
             let st = self.states.get_mut(&n).expect("held");
             let live = st.live.as_mut().expect("held");
@@ -507,11 +541,19 @@ impl Queries {
                 (true, false) => Data::Always,
                 (false, true) => Data::Never,
                 (false, false) if live.unsent && (quiet || live.look) => Data::Once,
-                _ => continue,
+                (true, true) => Data::Always,
+                (false, false) => Data::Never,
             };
+            let dt = if st.pending.is_none() { live.tick(now) } else { None };
+            if dt.is_none() && want == live.data && data != Data::Once {
+                continue;
+            }
             live.data = want;
             live.look = false;
             live.unsent = data == Data::Never;
+            if dt.is_some() {
+                ran.push(n);
+            }
             self.seq += 1;
             if st.pending.is_none() {
                 st.asked_frame = self.frame;
@@ -519,10 +561,13 @@ impl Queries {
             st.pending = Some(self.seq);
             self.waiting.insert(n);
             self.dirty.insert(n);
-            out.push(Told { node: n, seq: self.seq, source: None, input: Value::record("record", [] as [(&str, Value); 0]), links: Vec::new(), data, action: None });
+            out.push(Told { node: n, seq: self.seq, source: None, input: Value::record("record", [] as [(&str, Value); 0]), links: Vec::new(), data, action: None, dt });
         }
         if quiet {
             self.unsent = None;
+        }
+        for n in ran {
+            self.stir(n, now);
         }
         out
     }
@@ -536,6 +581,7 @@ impl Queries {
     pub(crate) fn answer(&mut self, node: NodeId, mut a: live::Answer) -> bool {
         let Some(st) = self.states.get_mut(&node) else { return false };
         let Some(live) = st.live.as_mut().filter(|l| l.told.is_some()) else { return false };
+        live.runs = a.runs;
         let failed = match a.failed.take() {
             Some(why) => Err(why),
             None => live.picture.apply(&mut a),

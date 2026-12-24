@@ -16,6 +16,7 @@ const ITEMS: u8 = 8;
 const ORDER: u8 = 16;
 const OUTPUTS: u8 = 32;
 const SIZE: u8 = 64;
+const RUNS: u8 = 128;
 
 /// One model's part of an answer.
 #[derive(Debug, Default)]
@@ -32,6 +33,8 @@ pub struct Answer {
     order: Option<Vec<String>>,
     outputs: Option<Value>,
     size: Option<[f64; 2]>,
+    /// It has a clock that runs: it is to be given time.
+    pub runs: bool,
 }
 
 #[derive(Debug)]
@@ -271,6 +274,7 @@ impl<'a> Reader<'a> {
         if flags & OUTPUTS != 0 {
             a.outputs = Some(self.value()?);
         }
+        a.runs = flags & RUNS != 0;
         if flags & SIZE != 0 {
             a.size = Some([self.float()?, self.float()?]);
         }

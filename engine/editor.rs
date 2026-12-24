@@ -305,6 +305,9 @@ fn tell(host: &Host, asks: Vec<query::Told>, rest: Vec<NodeId>, work: &mut Work)
                 ask["source"] = json!(source);
                 ask["links"] = a.links.iter().map(|l| json!({"field": l.field, "node": l.node, "path": l.path})).collect();
             }
+            if let Some(dt) = a.dt {
+                ask["dt"] = json!(dt);
+            }
             if let Some(x) = a.action {
                 ask["actions"] = json!([{"name": x.name, "args": x.args, "seq": a.seq}]);
             }

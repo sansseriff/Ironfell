@@ -260,3 +260,145 @@ fn a_hidden_page_s_models_rest_and_wake_to_what_changed() {
     assert!(looked.len() <= 4 && looked.iter().all(|l| l.1 == Data::Once), "{looked:?}");
     assert!(w.store.pending_queries().is_empty());
 }
+
+/// `bytes`, one model's part, saying that its clock runs.
+fn runs(node: NodeId, mut bytes: Vec<u8>) -> Vec<u8> {
+    bytes[1 + 8 + node.to_string().len() + 4] |= 128;
+    bytes
+}
+
+#[test]
+fn a_clock_that_runs_gives_time_once_a_frame_and_a_slow_model_one_longer_step() {
+    let mut w = answered();
+    let (a, b, still) = (w.names["$a"], w.names["$b"], 0.016);
+    let step = |asks: &[Told]| asks.iter().map(|x| (x.node, x.dt.map(|d| (d * 1000.).round()))).collect::<Vec<_>>();
+    w.set("$p", 2.);
+    let seq = w.frame().0[0].seq;
+    w.answer(runs(a, Packet::new(a, seq, false, &[], None, None)));
+    assert!(w.store.advance(w.now).wake.continuous, "frames keep coming");
+    let asks = w.frame().0;
+    assert_eq!(step(&asks), [(a, Some(17.))], "a frame's, at first");
+    // It is slow: no step waits behind another.
+    assert!(w.frame().0.is_empty() && w.frame().0.is_empty());
+    w.answer(runs(a, Packet::new(a, asks[0].seq, false, &[], None, None)));
+    let asks = w.frame().0;
+    assert_eq!(step(&asks), [(a, Some(3. * still * 1000.))]);
+    w.answer(runs(a, Packet::new(a, asks[0].seq, false, &[], None, None)));
+    // An input that moves goes with the time, in one ask.
+    w.set("$q", 9.);
+    let asks = w.frame().0;
+    assert_eq!(step(&asks), [(a, Some(16.)), (b, None)]);
+    // It stops by itself, and time with it.
+    w.answer([Packet::new(a, asks[0].seq, false, &[], None, None), Packet::new(b, asks[1].seq, false, &[], None, None)].concat());
+    for _ in 0..12 {
+        for x in w.frame().0 {
+            assert_eq!((x.dt, x.data), (None, Data::Once));
+            w.answer(Packet::new(x.node, x.seq, false, &[], None, Some(&[("m", 1.)])));
+        }
+    }
+    assert!(!w.store.query_tick_due() && !w.store.advance(w.now).wake.continuous, "and it rests");
+}
+
+#[test]
+fn a_hidden_model_is_given_no_time() {
+    let mut w = answered();
+    let (a, here) = (w.names["$a"], w.names["$c"]);
+    w.answer(runs(a, Packet::new(a, 0, false, &[], None, None)));
+    w.store.set_observe_all(false);
+    w.store.observe(Interest::Nodes(vec![w.names["$other"]]));
+    assert!(w.frame().1.contains(&a));
+    assert!(w.frame().0.is_empty() && !w.store.advance(w.now).wake.continuous);
+    w.now += 60.;
+    w.store.observe(Interest::Nodes(vec![here]));
+    let seq = w.frame().0.iter().find(|x| x.node == a && x.source.is_some() && x.dt.is_none()).unwrap().seq;
+    w.answer(runs(a, Packet::new(a, seq, true, &[], Some(&[]), None)));
+    let dt = w.frame().0.iter().find(|x| x.node == a).unwrap().dt.unwrap();
+    assert!(dt < 0.02, "the minute it was hidden has not passed for it: {dt}");
+}
+
+/// Items come, go and change in one answer, some of them some fields at a
+/// time, some of them set up anew: what is drawn is what was answered.
+#[test]
+fn any_history_of_answers_draws_what_the_last_one_says() {
+    let mut w = answered();
+    let mut held: Vec<(String, f64, f64)> = vec![("i".into(), 1., 2.), ("j".into(), 3., 4.)];
+    let mut s = 7u64;
+    let mut random = move |n: u64| {
+        s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (s >> 33) % n
+    };
+    // What a view knows, which looks again only at what it is told changed.
+    let mut seen = std::collections::BTreeMap::new();
+    w.store.take_changes();
+    let look = |w: &World, r: NodeId| ["transform2d.x", "transform2d.y"].map(|l| w.store.resolved(r, l.parse().unwrap()).and_then(|v| v.as_f64()));
+    for r in rects(&w) {
+        seen.insert(r, look(&w, r));
+    }
+    for step in 0..300 {
+        let fresh = random(5) == 0;
+        let was = held.clone();
+        held.retain(|_| random(6) != 0);
+        for _ in 0..random(4) {
+            let id = format!("k{}", random(12));
+            if !held.iter().any(|h| h.0 == id) && !was.iter().any(|h| h.0 == id) {
+                let at = random(held.len() as u64 + 1) as usize;
+                held.insert(at, (id, random(9) as f64, random(9) as f64));
+            }
+        }
+        for h in &mut held {
+            if random(3) == 0 {
+                h.1 = random(9) as f64;
+            }
+            if random(3) == 0 {
+                h.2 = random(9) as f64;
+            }
+        }
+        let fields: Vec<(String, u8, Vec<(&str, f64)>)> = held
+            .iter()
+            .filter_map(|h| match was.iter().find(|w| w.0 == h.0).filter(|_| !fresh) {
+                None => Some((h.0.clone(), 1, vec![("id", h.0.bytes().fold(0., |a, b| a * 256. + b as f64)), ("x", h.1), ("y", h.2)])),
+                Some(w) => {
+                    let f: Vec<_> = [("x", w.1, h.1), ("y", w.2, h.2)].into_iter().filter(|(_, a, b)| a != b).map(|(k, _, b)| (k, b)).collect();
+                    (!f.is_empty()).then(|| (h.0.clone(), 4, f))
+                }
+            })
+            .collect();
+        let items: Vec<(&str, u8, &[(&str, f64)])> = fields.iter().map(|(id, how, f)| (id.as_str(), *how, f.as_slice())).collect();
+        let order: Vec<&str> = held.iter().map(|h| h.0.as_str()).collect();
+        w.set("$q", step as f64);
+        let (asks, _) = w.frame();
+        let seq = |n: &str| asks.iter().find(|a| a.node == w.names[n]).unwrap().seq;
+        let mut bytes = Packet::new(w.names["$a"], seq("$a"), false, &[], None, None);
+        bytes.extend(Packet::new(w.names["$b"], seq("$b"), fresh, &items, Some(&order), None));
+        w.answer(bytes);
+        assert_eq!(w.drawn(), held.iter().map(|h| (h.1, h.2)).collect::<Vec<_>>(), "after step {step}");
+        let changes = w.store.take_changes();
+        let told = changes.nodes();
+        for r in rects(&w) {
+            if told.contains(&r) || !seen.contains_key(&r) {
+                seen.insert(r, look(&w, r));
+            }
+            assert_eq!(seen[&r], look(&w, r), "{r} changed and nothing said so, step {step}");
+        }
+        seen.retain(|r, _| w.store.tree().is_live(*r));
+    }
+}
+
+fn rects(w: &World) -> Vec<NodeId> {
+    w.store.tree().children(w.names["$s"]).iter().filter(|k| k.is_expanded()).map(|k| w.store.tree().children(*k)[0]).collect()
+}
+
+#[test]
+fn a_move_and_a_release_are_told_to_the_model_as_it_stands() {
+    let mut w = answered();
+    for (k, preview) in [true, true, false].into_iter().enumerate() {
+        w.store.call_action(w.names["$b"], "drag", serde_json::json!({"at": k}), preview).unwrap();
+        let mut due = w.store.take_action_batch();
+        let mut asks = w.store.live_asks(&mut due, w.now);
+        asks.extend(w.frame().0);
+        assert_eq!(told(&asks), [("".into(), false, serde_json::json!({}), Data::Never)], "nothing but the action, call {k}");
+        assert!(asks[0].action.is_some());
+        w.answer(Packet::new(w.names["$b"], asks[0].seq, false, &[("i", 4, &[("x", k as f64)])], None, None));
+        assert_eq!(w.drawn()[0], (k as f64, 2.));
+    }
+}

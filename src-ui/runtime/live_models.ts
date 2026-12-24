@@ -19,13 +19,15 @@ export type LiveAsk = {
   links?: Link[];
   /** Whether it sends its outputs: always, never, or this once. */
   data?: boolean | 'once';
+  /** The seconds that have passed for it, when its clock runs. */
+  dt?: number;
   /** A button with nothing to say calls with no arguments. */
   actions?: { name: string; args: { phase?: 'move' | 'end' | 'cancel' } | null; seq: number }[];
 };
 /** `owners`: the number each node's functions are timed under. */
 export type LiveRun = { run: number; asks: LiveAsk[]; rest: string[]; owners: Record<string, number> };
 
-type Held = { model: Wired; source: string; kinds: unknown; data: boolean; failed?: string };
+type Held = { model: Wired; source: string; kinds: unknown; data: boolean; runs: boolean; failed?: string };
 
 const text = (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` : String(e));
 
@@ -78,7 +80,7 @@ export class LiveModels {
     const o: Options = { owner, outputs: ask.data === true, links: Object.fromEntries((ask.links ?? []).map((l) => [l.field, this.link(l)])) };
     if (was?.source === source) o.states = was.states;
     const model = wire(setup, { ...inputsOf(ask.input, kinds), _ui: ask.input._ui }, o);
-    this.held.set(ask.node, { model, source, kinds, data: ask.data === true });
+    this.held.set(ask.node, { model, source, kinds, data: ask.data === true, runs: false });
     this.place(ask.node)(model);
   }
 
@@ -105,6 +107,7 @@ export class LiveModels {
           // Each action's answer goes with it: what it sets is the person's.
           (a.act ??= []).push({ node: ask.node, seq, action: { name, set: set ?? {} } });
         }
+        if (ask.dt) h.model.tick(ask.dt);
       } catch (e) {
         a.failed = text(e);
       }
@@ -113,12 +116,15 @@ export class LiveModels {
     for (const [node, h] of this.held) {
       const a = answers.get(node) ?? { node, seq: 0 };
       answers.delete(node);
-      for (const x of a.act ?? []) this.pack.model(x);
-      const f = h.model.flush();
+      const f = h.model.flush(), ran = h.runs;
+      // Whether it wants time follows its signals, and is said when it turns.
+      try { h.runs = h.model.running(); } catch { h.runs = false; }
+      const runs = h.runs, turned = runs !== ran;
+      for (const x of a.act ?? []) this.pack.model({ ...x, runs });
       if (a.failed !== undefined || f.errors) {
         const failed = a.failed ?? f.errors!.join('\n');
         // Said once, and to whoever asks.
-        if (a.seq || h.failed !== failed) this.pack.model({ node, seq: a.seq, failed });
+        if (a.seq || turned || h.failed !== failed) this.pack.model({ node, seq: a.seq, failed, runs });
         h.failed = failed;
         continue;
       }
@@ -127,7 +133,7 @@ export class LiveModels {
       const { items, order, outputs } = f, sent = Object.keys(outputs).length > 0, size = sizeOf(h.model.size.value);
       const changed = items.size > 0 || !!order || sent;
       h.model.send(h.data);
-      if (a.seq || changed || recovered) this.pack.model({ ...a, change: { items, order }, outputs: sent ? outputs : undefined, size });
+      if (a.seq || changed || recovered || turned) this.pack.model({ ...a, change: { items, order }, outputs: sent ? outputs : undefined, size, runs });
     }
     // One that could not be set up holds nothing, and is told everything next time.
     for (const [node, a] of answers) this.pack.model({ node, seq: a.seq, fresh: true, failed: a.failed ?? 'it was never set up' });

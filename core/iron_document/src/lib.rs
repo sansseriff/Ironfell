@@ -3847,9 +3847,7 @@ impl StoreCore {
         if !due.iter().any(|r| query::is_code(&r.model)) {
             return due;
         }
-        let doc = Tree::of(&self.docs);
-        let input = LeafPath::new(facet::FacetKind::Query, "input").expect("declared leaf");
-        let links_of = |n: NodeId| -> Vec<query::Link> { doc.leaf(n, input).and_then(|s| s.expr()).map(query::links).unwrap_or_default() };
+        let input = LeafPath::new(FacetKind::Query, "input").expect("declared leaf");
         let value = LeafPath::new(FacetKind::Query, "value").expect("declared leaf");
         // Downstream of the batch, breadth first.
         let mut asked: BTreeSet<NodeId> = due.iter().map(|r| r.node).collect();
@@ -3863,7 +3861,7 @@ impl StoreCore {
             for cell in self.reactive.readers_of_leaf(Leaf { node: up, path: value }) {
                 let graph::CellId::Leaf(Leaf { node: q, path }) = cell else { continue };
                 if path != input || asked.contains(&q) || self.is_live(q) || (self.model_asleep(q) && !self.queries.requested(q)) { continue; }
-                if self.owner_index.query_owner.contains_key(&q) && links_of(q).iter().any(|l| l.node == up) {
+                if self.owner_index.query_owner.contains_key(&q) && self.model_links(q).iter().any(|l| l.node == up) {
                     asked.insert(q);
                     frontier.push(q);
                     extra.push(q);
@@ -3877,7 +3875,7 @@ impl StoreCore {
         }
         for r in &mut due {
             if query::is_code(&r.model) {
-                r.links = links_of(r.node);
+                r.links = self.model_links(r.node);
             }
         }
         // Upstream first: a request after every batch member it links to.
@@ -3887,6 +3885,12 @@ impl StoreCore {
             ordered.push(due.remove(ready));
         }
         ordered
+    }
+
+    /// The inputs of code model `n` that are another model's data.
+    fn model_links(&self, n: NodeId) -> Vec<query::Link> {
+        let input = LeafPath::new(FacetKind::Query, "input").expect("declared leaf");
+        Tree::of(&self.docs).leaf(n, input).and_then(|s| s.expr()).map(query::links).unwrap_or_default()
     }
 
     fn is_live(&self, n: NodeId) -> bool {
@@ -3902,8 +3906,9 @@ impl StoreCore {
 
     /// Take the live models' requests out of `requests`: what each is told.
     pub fn live_asks(&mut self, requests: &mut Vec<query::Request>, now: f64) -> Vec<query::Told> {
-        requests.extract_if(.., |r| r.model == query::LIVE).collect::<Vec<_>>().into_iter().filter_map(|mut r| {
-            let links = std::mem::take(&mut r.links).into_iter().filter(|l| self.is_live(l.node)).collect();
+        requests.extract_if(.., |r| r.model == query::LIVE).collect::<Vec<_>>().into_iter().filter_map(|r| {
+            // Its own, whatever sent it: with others it would be set up anew.
+            let links = self.model_links(r.node).into_iter().filter(|l| self.is_live(l.node)).collect();
             let data = self.reads_data(r.node);
             self.queries.tell(r, links, data, now)
         }).collect()
@@ -5269,9 +5274,10 @@ impl StoreCore {
             self.settle(SettleMode::Live { clusters: true });
         }
         let waiting = self.pending_queries();
+        let ticking: Vec<_> = self.queries.ticking().collect();
         let doc = Tree::of(&self.docs);
         let comp = |n: NodeId| composition::composition_of(doc, n);
-        let mut live: BTreeSet<NodeId> = moving.iter().chain(&stepping).chain(&waiting).chain(&entering).filter_map(|&n| comp(n)).collect();
+        let mut live: BTreeSet<NodeId> = moving.iter().chain(&stepping).chain(&waiting).chain(&entering).chain(&ticking).filter_map(|&n| comp(n)).collect();
         // A machine is drawn where its entity is pictured.
         for r in &running {
             live.extend(doc.relations_to(r.entity).filter(|x| x.rel == RelKind::Figures).filter_map(|x| comp(x.from)));
@@ -5285,7 +5291,7 @@ impl StoreCore {
         // composition (a trace at the root driving a shape in one; the
         // playhead with nothing animated). Unneeded cells stay at rest until
         // observed or pulled, tracked via epoch version stamps (`EN-8a`).
-        let continuous = !moving.is_empty() || !running.is_empty() || !stepping.is_empty() || !entering.is_empty() || playing;
+        let continuous = !moving.is_empty() || !running.is_empty() || !stepping.is_empty() || !entering.is_empty() || !ticking.is_empty() || playing;
         let active = continuous || !waiting.is_empty();
         let changed = active || read || !was_live.is_empty() || waiting != was_waiting;
         let next = active.then_some(now);

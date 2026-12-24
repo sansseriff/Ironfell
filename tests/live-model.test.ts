@@ -5,6 +5,7 @@ import { check } from '../src-ui/model/live-check';
 import { LIVE_EXAMPLES } from '../src-ui/model/live-prompt';
 import { compile, same, wire, type Setup } from '../src-ui/model/live';
 import { normaliseScene, tokensOf, ui } from '../src-ui/model/scene';
+import { LiveModels, type LiveAsk } from '../src-ui/runtime/live_models';
 import { StrokeInputs } from '../src-ui/runtime/stroke_inputs';
 import demo from '../src-ui/demo/demo.json';
 
@@ -13,9 +14,14 @@ const facets = (demo as any).facets;
 const text = (v: any): string | undefined => (typeof v === 'string' ? (v.length > 200 ? v : undefined) : v && typeof v === 'object' ? Object.values(v).map(text).find(Boolean) : undefined);
 const tokens = [...new Set(JSON.stringify(facets.query).match(/list\('([a-z0-9-]+)', @/g)!.map((m) => m.slice(6, -4)))].map((k, i) => [k, [(i * 37 % 256) / 255, (i * 91 % 256) / 255, (i * 53 % 256) / 255, 1]]);
 const _ui = { tokens, size: [0, 0] };
+/** As `same`, but numbers may differ in the last places: a rewrite may add in another order. */
+const near = (a: any, b: any): boolean => typeof a === 'number' && typeof b === 'number' ? Object.is(a, b) || Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a), Math.abs(b))
+  : Array.isArray(a) && Array.isArray(b) ? a.length === b.length && a.every((x, i) => near(x, b[i]))
+  : a && b && typeof a === 'object' && typeof b === 'object' ? Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => k in b && near(a[k], b[k]))
+  : typeof a === 'string' && typeof b === 'string' && a !== b && /^M /.test(a) ? near(a.split(' ').map((x) => +x || x), b.split(' ').map((x) => +x || x)) : a === b;
 
 /** A demo model as the worker runs it today. */
-function original(id: string) {
+function original(id: string, size: number[] = [0, 0]) {
   let model: any;
   const run = new Function('defineModel', `${text(facets.query[id].source)!}\nreturn typeof run === 'function' ? run : null`)((m: any) => (model = m));
   model ??= { run };
@@ -23,7 +29,7 @@ function original(id: string) {
   return {
     act: (name: string, args: any, inputs: Inputs) => strokes.apply(job, { args, preview: ['move', 'cancel'].includes(args.phase) }, model.actions[name](args, inputs, state)?.set) as Inputs | undefined,
     run(inputs: Inputs) {
-      const all = { ...inputs, ...strokes.current(job) }, r = model.run(all, Object.assign(Object.create(ui), { size: { width: 0, height: 0 } }), state);
+      const all = { ...inputs, ...strokes.current(job) }, r = model.run(all, Object.assign(Object.create(ui), { size: { width: size[0], height: size[1] } }), state);
       const n = normaliseScene(r.scene, Object.keys(inputs), model.actions, tokensOf(tokens));
       return { items: new Map<string, any>([...n.scene, ...n.lines, ...n.rasters].map((x: any) => [x.id, x])), order: n.scene.map((x) => x.id), data: r.data ?? {} };
     },
@@ -36,9 +42,9 @@ const random = () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
 const pick = <T,>(a: T[]) => a[Math.floor(random() * a.length)];
 
 /** Both, side by side. `step` moves the inputs and may tick, `drags` are the strokes. */
-function together(id: string, inputs: Inputs, steps: number, step: (i: Inputs) => Inputs, drags: [string, string][], clock?: string) {
-  const old = original(id), source = compile(require('fs').readFileSync(`${import.meta.dir}/fixtures/live/${id.slice(1)}.js`, 'utf8'));
-  const live = wire(source, { ...inputs, _ui });
+function together(id: string, inputs: Inputs, steps: number, step: (i: Inputs) => Inputs, drags: [string, string][], { clock, size = [0, 0] }: { clock?: string; size?: number[] } = {}) {
+  const old = original(id, size), source = compile(require('fs').readFileSync(`${import.meta.dir}/fixtures/live/${id.slice(1)}.js`, 'utf8'));
+  const live = wire(source, { ...inputs, _ui: { tokens, size } });
   let now: Inputs = { ...inputs, ...(clock ? { [clock]: 0 } : {}) };
   // What a reader that takes only the changes sees.
   const seen = new Map<string, any>();
@@ -53,10 +59,10 @@ function together(id: string, inputs: Inputs, steps: number, step: (i: Inputs) =
     }
     if (f.order) order = f.order;
     const o = old.run(now);
-    for (const [k, r] of o.items) for (const x in r) if (!same(plain(r[x]), plain(seen.get(k)?.[x]))) throw new Error(`${what}: ${k}.${x} is ${JSON.stringify(plain(seen.get(k)?.[x]))?.slice(0, 120)}, was ${JSON.stringify(plain(r[x]))?.slice(0, 120)}`);
+    for (const [k, r] of o.items) for (const x in r) if (!near(plain(r[x]), plain(seen.get(k)?.[x]))) throw new Error(`${what}: ${k}.${x} is ${JSON.stringify(plain(seen.get(k)?.[x]))?.slice(0, 120)}, was ${JSON.stringify(plain(r[x]))?.slice(0, 120)}`);
     expect([...seen.keys()].sort()).toEqual([...o.items.keys()].sort());
     expect(order.filter((k) => o.order.includes(k))).toEqual(o.order);
-    for (const k in o.data) if (!same(plain(o.data[k]), plain(live.outputs[k]))) throw new Error(`${what}: output ${k} is ${JSON.stringify(live.outputs[k])?.slice(0, 120)}, was ${JSON.stringify(o.data[k])?.slice(0, 120)}`);
+    for (const k in o.data) if (!near(plain(o.data[k]), plain(live.outputs[k]))) throw new Error(`${what}: output ${k} is ${JSON.stringify(live.outputs[k])?.slice(0, 120)}, was ${JSON.stringify(o.data[k])?.slice(0, 120)}`);
   };
   if (clock) live.tick(0); // the original steps once at the start
   compare('at first');
@@ -85,7 +91,16 @@ function together(id: string, inputs: Inputs, steps: number, step: (i: Inputs) =
 
 test('the Ising simulation: a buffer, a clock, a painted raster, a scan', () => {
   const step = (i: Inputs): Inputs => pick([{}, {}, { T: 1.5 + random() * 2 }, { h: random() - 0.5 }, { running: !i.running }]);
-  together('#6I', { T: 2.2, h: 0, running: true }, 60, step, [['paint', 'lattice']], 't');
+  together('#6I', { T: 2.2, h: 0, running: true }, 60, step, [['paint', 'lattice']], { clock: 't' });
+});
+
+test('the Ising page: its controls, readouts and plots, before a scan and during one', () => {
+  const sim = (i: Inputs) => {
+    const n = 2 + Math.floor(random() * 5), row = (k: number) => Array.from({ length: n }, () => random() * k), field = Math.abs(i.h) > 1e-9;
+    return { now: i.T, scanning: false, m: random() * 2 - 1, e: -2 * random(), h: i.h, sweep: Math.floor(random() * 3000), xs: [1, 2, 3], ms: row(1), es: row(1).map((v) => 0.5 - 3 * v), Tc: 2.269,
+      exactM: field ? null : pick([0, 0.8]), exactE: field ? null : -1.4, scan: pick([null, { Ts: row(4), C: row(4), chi: row(90), T: 2 }]) };
+  };
+  page({ T: 2.27, h: 0 }, () => pick([{ T: random() * 5 }, { h: random() * 2.4 - 1.2 }, { h: 0 }]), (i) => ({ sim: sim(i) }), 60, [['#6P', ['T', 'h', 'sim']], ['#6W', ['sim']], ['#8B', []]]);
 });
 
 const curves = (k: number) => [0, 1].map((m) => Array.from({ length: 12 }, (_, i) => [0.02 * k * (m + 1) * (4 + 3 * i), (900 * k) / (4 + 3 * i) / (m * 6 + 1), 4 + 3 * i]));
@@ -109,10 +124,38 @@ test('the doublet: the trace and what is drawn from it', () => {
   }
 });
 
+/** Each of a page's models beside its original, through `steps` random changes of the page's inputs. `above` is what the models give one another. */
+function page(all: Inputs, move: (i: Inputs) => Inputs, above: (i: Inputs) => Inputs, steps: number, models: [string, string[], number[]?][]) {
+  for (const [id, names, size] of models) {
+    const now = () => { const a: Inputs = { ...all, ...above(all) }; return Object.fromEntries(names.map((k) => [k, a[k]])); };
+    together(id, now(), steps, () => { all = { ...all, ...move(all) }; return now(); }, [], { size });
+  }
+}
+test('the heatsink: ten models, two of them meshes', () => {
+  const move = (): Inputs => pick([{ airflow: random() * 6 }, { airflow: random() * 6 }, { pins: 3 + random() * 10 }, { cut: random() * 64 - 32 }]);
+  page({ airflow: 2, pins: 8, cut: 0 }, move, (i) => ({ th: original('#X').run(i).data }), 25, [
+    ['#X', ['airflow', 'pins']], ['#z', [], [1600, 96]], ['#16', ['th', 'cut'], [948, 868]], ['#1E', ['airflow', 'pins', 'cut'], [568, 292]], ['#1L', ['th'], [568, 168]],
+    ['#1S', ['th', 'airflow'], [568, 368]], ['#1Z', [], [900, 690]], ['#f', ['th', 'cut']], ['#AH', ['pins']], ['#AW', ['th']]]);
+});
+
+test('the beam: bent, coloured by its stress, with two plots on one axis', () => {
+  page({ P: 5, a: 1.5 }, () => pick([{ P: random() * 11 }, { a: random() * 2.2 }]), (i) => ({ beam: original('#2J').run(i).data }), 40, [
+    ['#2J', ['P', 'a']], ['#2c', ['P', 'a'], [560, 64]], ['#2q', ['beam'], [860, 92]], ['#2y', ['beam'], [0, 132]], ['#37', ['beam', 'a']], ['#2R', ['a', 'beam']]]);
+});
+
+test('the filter: a page, two handles with a held one, a design in steps', () => {
+  const L = original('#3o').run({}).data, run = (id: string, i: Inputs) => original(id).run(i).data;
+  page({ fc: 1000, Q: 0.707, L }, (i) => pick([{ fc: 10 ** (2 + random() * 2.3) }, { fc: i.fc * (1 + random() / 50) }, { Q: 0.5 + random() * 1.5 }, { Q: pick([0.5, 0.577, 0.707]) }]),
+    (i) => { const ctl = { fc: i.fc, Q: i.Q, active: pick([null, 'fc']) }; return { ctl, d: run('#42', { ctl }) }; }, 40,
+    [['#3o', []], ['#42', ['ctl']], ['#49', ['d', 'L']], ['#4G', ['d', 'L']], ['#4N', ['d', 'L']], ['#4U', ['d', 'L']]]);
+  together('#3v', { fc: 1000, Q: 0.707, L }, 60, () => pick([{ fc: 10 ** (2 + random() * 2.3) }, { Q: 0.5 + random() * 1.5 }]), [['drag', 'fc-pill'], ['drag', 'fc-hit'], ['drag', 'q-chip']]);
+});
+
 test('the planner page: scrubbed numbers, labels, bands and a legend', () => {
   let simulate: any;
   new Function('defineModel', 'out', `${text(facets.query['#5b'].source)}\nout(simulate)`)(() => {}, (f: any) => (simulate = f));
   const step = (i: Inputs) => { const n = { peak: 2 + Math.round(random() * 60) / 10, cap: 5 + Math.round(random() * 30) / 2, ...pick([{ peak: i.peak }, { cap: i.cap }]) }; return { ...n, sim: simulate(n.peak, n.cap) }; };
+  together('#5U', { peak: 5, cap: 10 }, 40, () => pick([{ peak: random() * 8 }, { cap: 5 + random() * 15 }]), []);
   together('#5b', { peak: 5, cap: 10, sim: simulate(5, 10) }, 60, step, [['scrub', 'peak-handle'], ['scrub', 'peak-pill'], ['scrub', 'cap-pill']]);
 });
 
@@ -201,6 +244,13 @@ test('the converted models pass the check', () => {
   expect(check(read('6I'), { T: 2.2, h: 0, running: true, _ui })).toEqual([]);
   expect(check(read('96'), { d: { curves: curves(1), f: 5, loss: 0.5, heat: 40 }, L: 12, cable: 0, _ui })).toEqual([]);
   expect(check(read('5b'), { peak: 5, cap: 10, sim: null, _ui })).toEqual([]);
+  // The rest, each fed what the ones above it give.
+  const out = (id: string, i: Inputs) => { const m = wire(read(id), { ...i, _ui }); m.flush(); return structuredClone(m.outputs); };
+  const th = out('X', { airflow: 2, pins: 8 }), beam = out('2J', { P: 5, a: 1.5 }), L = out('3o', {}), d = out('42', { ctl: { fc: 1000, Q: 0.9, active: null } }), sim = out('6I', { T: 2.2, h: 0, running: true });
+  const of: Record<string, Inputs> = { X: { airflow: 2, pins: 8 }, z: {}, 16: { th, cut: 0 }, '1E': { airflow: 2, pins: 8, cut: 0 }, '1L': { th }, '1S': { th, airflow: 2 }, '1Z': {}, f: { th, cut: 0 }, AH: { pins: 8 }, AW: { th },
+    '2J': { P: 5, a: 1.5 }, '2c': { P: 5, a: 1.5 }, '2q': { beam }, '2y': { beam }, 37: { beam, a: 1.5 }, '2R': { beam, a: 1.5 },
+    '3o': {}, '3v': { fc: 1000, Q: 0.9, L }, 42: { ctl: { fc: 1000, Q: 0.9, active: null } }, 49: { d, L }, '4G': { d, L }, '4N': { d, L }, '4U': { d, L }, '5U': { peak: 5, cap: 10 }, '6P': { T: 2.2, h: 0, sim }, '6W': { sim }, '8B': {} };
+  for (const id in of) expect([id, check(read(id), { ...of[id], _ui: { tokens, size: [900, 700] } })]).toEqual([id, []]);
 });
 
 test('the examples in the instructions run, move and pass the check', () => {
@@ -215,4 +265,61 @@ test('the examples in the instructions run, move and pass the check', () => {
   expect([turn('move'), (dials.flush() as any).outputs.sum]).toEqual([undefined, Math.PI / 2]);
   expect([turn('cancel'), (dials.flush() as any).outputs.sum]).toEqual([undefined, 0]);
   expect(turn('end')).toEqual({ tilt: Math.PI / 2 });
+});
+
+/** The demo's converted models wired as its document wires them, told what a person does there in any order: what stands is what models set up anew would draw. */
+test('any history of a page leaves what a fresh one shows', () => {
+  const read = (n: string) => require('fs').readFileSync(`${import.meta.dir}/fixtures/live/${n.slice(1)}.js`, 'utf8') as string;
+  const ids = (require('fs').readdirSync(`${import.meta.dir}/fixtures/live`) as string[]).filter((f) => f.endsWith('.js') && !['6I.js', '6P.js', '6W.js', '96.js'].includes(f)).map((f) => '#' + f.slice(0, -3));
+  const wiring = Object.fromEntries(ids.map((n) => {
+    const bind: string = facets.query[n].input.bind.replace(/_ui: .*/, '');
+    return [n, { links: [...bind.matchAll(/(\w+): get\((#\w+)\.query\.value, 'data'/g)].map(([, field, node]) => ({ field, node, path: [] })), lets: [...bind.matchAll(/(\w+): (#\w+)\.let\.value/g)].map(([, field, id]) => [field, id]) }];
+  }));
+  const values: Record<string, number> = Object.fromEntries(ids.flatMap((n) => wiring[n].lets.map(([, id]) => [id, facets.let[id].value])));
+  const input = (n: string, only?: string[]) => Object.fromEntries(wiring[n].lets.filter(([, id]) => !only || only.includes(id)).map(([field, id]) => [field, values[id]]));
+  let seq = 0;
+  const all = (n: string): LiveAsk => ({ node: n, seq: ++seq, source: read(n), input: { ...input(n), _ui: { tokens, size: [900, 700] } }, links: wiring[n].links });
+  // Upstream first, or last: a model set up before what it reads follows it once it comes.
+  const run = (m: LiveModels, asks: LiveAsk[], rest: string[] = []) => m.run({ run: ++seq, asks, rest, owners: {} });
+  const drawn = (m: LiveModels) => new Map([...(m as any).held].flatMap(([n, h]: any) => { expect([n, h.failed]).toEqual([n, undefined]); return [...h.model.records].map(([k, r]: any) => [`${n} ${k}`, plain(r)] as [string, any]); }));
+  const page = new LiveModels(), awake = new Set(ids);
+  run(page, ids.map(all).reverse());
+  const strokes: [string, string, string][] = [['#5b', 'scrub', 'peak-handle'], ['#5b', 'scrub', 'cap-pill'], ['#3v', 'drag', 'fc-pill'], ['#3v', 'drag', 'q-chip'], ['#7c', 'lens1', 'lens1'], ['#7c', 'rim2', 'rim2']];
+  const move = (changed: string[]) => {
+    const asks = ids.filter((n) => awake.has(n) && wiring[n].lets.some(([, id]) => changed.includes(id))).map((n) => ({ node: n, seq: ++seq, input: input(n, changed) }));
+    // Now and then what one drag moved comes in two answers.
+    const cut = random() < 0.3 ? Math.floor(random() * asks.length) : asks.length;
+    for (const part of [asks.slice(0, cut), asks.slice(cut)]) if (part.length) run(page, part);
+  };
+  for (let i = 0; i < 40; i++) {
+    const r = random();
+    if (r < 0.45) {
+      const changed = [pick(Object.keys(values)), pick(Object.keys(values))];
+      for (const id of changed) values[id] = facets.let[id].value * (0.8 + 0.4 * random()) + (facets.let[id].value ? 0 : random() * 4 - 2);
+      move(changed);
+    } else if (r < 0.8) {
+      const [node, name, key] = pick(strokes), at = [600, 400];
+      if (!awake.has(node)) continue;
+      for (const phase of ['move', 'move', random() < 0.3 ? 'cancel' : 'end'] as const) {
+        const by = [random() * 60 - 30, random() * 60 - 30];
+        run(page, [{ node, seq: ++seq, input: {}, actions: [{ name, seq, args: { key, phase, start: at, current: [at[0] + by[0], at[1] + by[1]], delta: by, points: [], shift: false } as any }] }]);
+        if (phase !== 'end') continue;
+        const of = (page as any).held.get(node).model.now();
+        const changed = wiring[node].lets.filter(([field, id]) => of[field] !== values[id]);
+        for (const [field, id] of changed) values[id] = of[field];
+        move(changed.map(([, id]) => id));
+      }
+    } else {
+      // A page is left, and shown again.
+      const n = pick(ids);
+      if (awake.delete(n)) run(page, [], [n]);
+      for (const n of ids) if (!awake.has(n) && random() < 0.6) { awake.add(n); run(page, [all(n)]); }
+    }
+    for (const n of ids) if (!awake.has(n) && ids.some((d) => wiring[d].links.some((l) => l.node === n))) { awake.add(n); run(page, [all(n)]); }
+    if (i % 4) continue;
+    const fresh = new LiveModels();
+    run(fresh, ids.map(all));
+    const now = drawn(page);
+    for (const [k, r] of drawn(fresh)) if (awake.has(k.split(' ')[0]) && !same(now.get(k), r)) throw new Error(`step ${i}: ${k} is ${JSON.stringify(now.get(k))?.slice(0, 200)}, afresh ${JSON.stringify(r).slice(0, 200)}`);
+  }
 });

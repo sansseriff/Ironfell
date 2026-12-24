@@ -1,0 +1,1 @@
+defineModel((_, ui) => ({ scene: [ui.rect({ key: 'mask', x: 0, y: 0, width: () => ui.size().width, height: () => ui.size().height, fill: 'none', stroke: '@surface', strokeWidth: 3, inert: true })] }));

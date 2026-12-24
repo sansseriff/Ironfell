@@ -322,7 +322,28 @@ Three quiet runs of the live side: 6.12, 6.21, 6.15. The step's limit was 8.5. *
 - **Checked:** the six models equal their originals field by field through random edits and strokes. `live-models.mjs` finds the same pixels as today's models at rest, in a drag, after an undo, a native drag, a hidden page and a button, at 1× and 2×.
 - **Lines:** about +1,150 without tests and converted models, against +1,100. Nothing is deleted before `OG-5`.
 
-**Not done:** `ui.tick` (nothing gives a live model time yet, so Ising waits for it), the filter and the heatsink, warnings, the opt-in model trace, the long random history test, and one slow model still holds up the others in its run. Native says nothing to live models (`OG-4`).
+**Not done then:** `ui.tick`, the other pages and the long random history test, which are the second half, and warnings, the opt-in model trace, and one slow model holding up the others in its run. Native says nothing to live models (`OG-4`).
+
+### `OG-3`, second half: five more pages, and time (23 December)
+
+The heatsink, beam, filter, solar and Ising pages have live models too: 29 more, 35 in all. As before the check and the bench put them in, and `demo.json` keeps today's, because the native app cannot run live ones until `OG-4`.
+
+| Engine, ms a drawn frame, 2×, two runs of each in turn | airflow | beam | doublet | filter | solar | Ising |
+|---|---:|---:|---:|---:|---:|---:|
+| Today's models, all of it | 7.8 | 7.6 | 8.85 | 7.0 | 7.8 | 4.9 |
+| Live, all of it | **4.7** | **5.4** | **5.1** | **3.6** | **5.5** | **3.5** |
+| Its own work, today's | 5.25 | 6.6 | 6.6 | 5.4 | 5.2 | 3.2 |
+| Its own work, live | 3.5 | 4.35 | 3.35 | 2.9 | 4.15 | 2.1 |
+
+**The filter and solar also draw half as often,** 57 and 29 times in a drag, from 112 and 58. One step of the drag used to come in two answers, the page's and then the simulation's.
+
+- **Time.** An answer says whether the model's `ui.tick` runs. If so the engine gives it the seconds since the last frame, once a frame, with whatever input changed. A model that is not done gets one longer step, and a hidden one none.
+- **Found on the way, in the engine as it is:** a shape that changed in the same edit that rearranged its list could keep its old drawing until the page was drawn anew. The solar page showed it, on letting go: a new axis, and curves on the old one. Any list could. Fixed, with a test of random edits to a list of 400.
+- **Letting go set the page's model up twice,** once without its links, since the release was asked for without them. A live ask now works out its own links.
+- **Checked:** each model equals its original through random inputs and strokes. The models of all the pages but Ising's together, told what a person does in any order, some of them left and shown again, end as fresh ones do. In the app `live-models.mjs` finds the same pictures in a drag, let go and undone, at 1× and 2×, but for a pixel of the heatsink one shade off. Ising runs, pauses, is painted, and gets no time when hidden. Its lattice is not today's flip for flip, since time comes at other moments.
+- **Lines:** +67 without tests and converted models, so the step is at about +1,220 against +1,100.
+
+**Not done:** warnings, the opt-in model trace, and one slow model still holds up the others in its run.
 
 ### `OG-6`, first part: letters are cut once (23 December)
 
@@ -377,7 +398,7 @@ Ising's 1.6 ms of reading was not slow lookup. **An image whose pixels changed m
 
 A test gives an image new pixels, more and fewer rows, and none, and holds the page against a fresh one. It found that the first version left the old picture standing, since an image's drawing command does not say what is in it. After a drag, all six pages are the same as when drawn from nothing, but for one pixel of Ising (6 in 255) that was there before.
 
-**Drawing is done as planned.** What is left of it in Ising is making the changed numbers' texts and colouring the image's cells, 0.15 ms each. The engine's own work in the six drags is now 3.3 to 6.5 ms, and on the five pages whose models are not live yet 1.4 to 2.6 of it, a third to a half, is the exchange with them. On the doublet, whose models are, that is 0.07. Moving the rest is `OG-3`.
+**Drawing is done as planned.** What is left of it in Ising is making the changed numbers' texts and colouring the image's cells, 0.15 ms each. The engine's own work in the six drags is now 3.3 to 6.5 ms, and on the five pages whose models are not live yet 1.4 to 2.6 of it, a third to a half, is the exchange with them. On the doublet, whose models are, that is 0.07. Moving the rest is `OG-3`, second half.
 
 **Each step is worth having alone.** After `OG-1` every formula in Iron is faster, even if nothing else is built.
 

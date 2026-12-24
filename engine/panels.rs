@@ -221,6 +221,8 @@ struct Parts {
     gone: Vec<(Vec<NodeId>, std::ops::Range<usize>)>,
     /// Which parents hold a mask.
     masked: HashMap<NodeId, bool>,
+    /// Images with new pixels, and the textures to put them in.
+    pixels: HashMap<NodeId, Option<Raster>>,
 }
 impl Parts {
     fn any(&self) -> bool {
@@ -645,7 +647,8 @@ impl Page {
             let mut next = Vec::with_capacity(items.len());
             for (k, mut item) in items.into_iter().enumerate() {
                 let cmds = item.take_commands();
-                self.picture(doc, item.id, &cmds, None, gpu);
+                let prior = parts.pixels.get_mut(&item.id).and_then(Option::take);
+                self.picture(doc, item.id, &cmds, prior, gpu);
                 let same = |i: &usize| {
                     let (old, list) = &self.items[*i];
                     old.id == item.id && list.cmds() == cmds
@@ -681,7 +684,8 @@ impl Page {
             if aligned {
                 touched.retain(|&k| {
                     let ((a, x), (b, y)) = (&was[k], &next[k]);
-                    !Arc::ptr_eq(x, y) || !b.same_place(a)
+                    // An image is drawn the same whatever its pixels.
+                    !Arc::ptr_eq(x, y) || !b.same_place(a) || parts.pixels.contains_key(&b.id)
                 });
             }
             let page = around(&self.motions, &path[..path.len() - 1])
@@ -782,8 +786,7 @@ impl Page {
             let commands = item.take_commands();
             let prior = old
                 .as_deref_mut()
-                .and_then(|p| p.rasters.remove(&item.id))
-                .filter(|r| !r.pixels.is_empty());
+                .and_then(|p| p.rasters.remove(&item.id));
             page.picture(doc, item.id, &commands, prior, gpu);
             let list = old
                 .as_deref()
@@ -843,7 +846,6 @@ impl Page {
             // Metadata drives other graph leaves. The resolved drawing
             // consumers, including newly materialized repeats, report changes.
             match leaf.path.facet {
-                FacetKind::Raster => return Err((leaf.node, "raster source")),
                 FacetKind::Track
                 | FacetKind::Args
                 | FacetKind::Query
@@ -851,6 +853,9 @@ impl Page {
                 | FacetKind::Item
                 | FacetKind::Port => continue,
                 facet => {
+                    if facet == FacetKind::Raster && !roots.pixels.contains_key(&leaf.node) {
+                        roots.pixels.insert(leaf.node, self.rasters.remove(&leaf.node));
+                    }
                     let state = ids.entry(&leaf.node).or_insert((true, false));
                     state.0 &= !projection::encloses(facet) || facet == FacetKind::Appearance;
                     state.1 |= facet == FacetKind::Appearance;
@@ -940,14 +945,18 @@ impl Page {
         gpu.work.leaf_patches += edits.len() as u64;
         for (i, mut item) in edits {
             let moved = self.moved(i);
-            let (old, list) = &mut self.items[i];
-            for r in [&*old, &item].into_iter().filter(|i| !i.hidden).map(projection::Item::covers) {
+            let old = &self.items[i].0;
+            for r in [old, &item].into_iter().filter(|i| !i.hidden).map(projection::Item::covers) {
                 for m in self.motions.iter_mut().filter(|m| m.range.contains(&i)) {
                     m.bounds = m.bounds.union(r);
                 }
                 self.damage.add(moved.transform_rect_bbox(r));
             }
             let cmds = item.take_commands();
+            if let Some(prior) = roots.pixels.get_mut(&item.id) {
+                self.picture(doc, item.id, &cmds, prior.take(), gpu);
+            }
+            let (old, list) = &mut self.items[i];
             if list.cmds() != cmds {
                 gpu.work.recordings += 1;
                 *list = Arc::new(Recorded::of(cmds));
@@ -2130,7 +2139,7 @@ impl Painter<'_> {
             }
         }
         let mut raster = prior
-            .filter(|r| extent(&r.view) == [w, h])
+            .filter(|r| !r.pixels.is_empty() && extent(&r.view) == [w, h])
             .unwrap_or_else(|| {
                 let tex = self.d.create_texture(&TextureDescriptor {
                     label: Some("Iron raster"),

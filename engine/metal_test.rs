@@ -136,3 +136,53 @@ fn metal_drag_and_undo_match_fresh_editor() {
         eprintln!("iron_engine Metal {scale}x {stats}");
     }
 }
+
+/// New pixels go into the image that is there, whatever its size becomes, and
+/// the rest of the page is not read again.
+#[test]
+fn metal_an_image_with_new_pixels_matches_a_fresh_editor() {
+    use iron_document::{Op, Slot, Value};
+    let adapter =
+        pollster::block_on(Instance::default().request_adapter(&Default::default())).unwrap();
+    let (d, q) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+    let mut doc = Store::new();
+    let plan = iron_document::edit::plan(
+        &doc,
+        r##"<edit><composition id="$page" name="page" dims="2d">
+            <rect x="10" y="10" w="90" h="90" color="#2266ff"/>
+            <raster id="$image" x="40" y="30" w="120" h="80" raster.cols="4" raster.rows="3" raster.lo="0" raster.hi="1"/>
+            <rect x="130" y="80" w="60" h="50" color="#ff8800"/>
+        </composition></edit>"##,
+        None,
+    )
+    .unwrap_or_else(|e| panic!("{}", e.message()));
+    let image = plan.aliases["$image"];
+    let write = |ops| TransactionInput {
+        label: "test".into(),
+        actor: Actor::Human,
+        ts: 0,
+        idempotency_key: None,
+        exact: false,
+        ops,
+    };
+    doc.apply(write(plan.ops)).unwrap();
+    let mut editor = open(&d, &q, 1, &doc.save());
+    pixels(&mut editor);
+    let mut last = vec![];
+    // More rows, fewer, none, and some again.
+    for (step, rows) in [3, 3, 5, 2, 0, 3].into_iter().enumerate() {
+        let cells = (0..4 * rows).map(|i| Value::Number(((i * 7 + step * 3) % 11) as f64 / 10.)).collect();
+        let set = |path: &str, value| Op::Set { id: image, path: path.parse().unwrap(), slot: Slot::Const(value) };
+        let stats = |e: &mut Editor| e.dispatch("frame_stats", &[]).unwrap();
+        let count = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap()["work"]["projections"].as_u64().unwrap();
+        let before = count(&stats(&mut editor));
+        let ops = vec![set("raster.values", Value::List(cells)), set("raster.rows", Value::Number(rows as f64))];
+        editor.doc.apply(write(ops)).unwrap();
+        let now = pixels(&mut editor);
+        assert_eq!(count(&stats(&mut editor)), before, "step {step}: the page was read again");
+        assert!(now != last, "step {step}: nothing changed");
+        let saved = editor.dispatch("save", &[]).unwrap();
+        assert!(now == pixels(&mut open(&d, &q, 1, &saved)), "step {step}, {rows} rows");
+        last = now;
+    }
+}

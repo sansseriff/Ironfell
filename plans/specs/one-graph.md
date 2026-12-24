@@ -366,7 +366,18 @@ A frame of the doublet made 146 buffers and 25 textures and threw them away. Mes
 
 The pictures are the same to the pixel, still and after a drag. **The doublet's drawing is 1.8 ms, within the aim of 2.**
 
-**Next:** what is read to draw a shape (Ising 1.75).
+### `OG-6`, fourth part: an image changes in place (23 December)
+
+Ising's 1.6 ms of reading was not slow lookup. **An image whose pixels changed made the engine read its whole page again,** every shape, each frame. It now takes the way every other change does: its pixels go into the texture that is there, and only where it lies is drawn again. No drag of the six demos reads a whole page any more.
+
+| Ising, ms a drawn frame, two runs of each | before | after |
+|---|---:|---:|
+| Reading and recording | 1.62 | 0.42 |
+| Engine's own work | 4.5 | 3.3 |
+
+A test gives an image new pixels, more and fewer rows, and none, and holds the page against a fresh one. It found that the first version left the old picture standing, since an image's drawing command does not say what is in it. After a drag, all six pages are the same as when drawn from nothing, but for one pixel of Ising (6 in 255) that was there before.
+
+**Drawing is done as planned.** What is left of it in Ising is making the changed numbers' texts and colouring the image's cells, 0.15 ms each. The engine's own work in the six drags is now 3.3 to 6.5 ms, and most of that is the exchange with the models, which is the rest of `OG-3`.
 
 **Each step is worth having alone.** After `OG-1` every formula in Iron is faster, even if nothing else is built.
 

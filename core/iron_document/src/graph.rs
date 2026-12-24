@@ -1220,9 +1220,10 @@ impl Reactive {
     }
 
     /// Cut a link found by running on the way from `from` to `to`, and have
-    /// its reader run again, to find the loop itself. False if the way is all
-    /// links the document fixes.
-    fn cut(&mut self, from: u32, to: u32) -> bool {
+    /// its reader run again, to find the loop itself: that reader, for the
+    /// caller to put at its height once no loop is left. None if the way is
+    /// all links the document fixes.
+    fn cut(&mut self, from: u32, to: u32) -> Option<u32> {
         let mut came: HashMap<u32, (u32, u32)> = HashMap::new();
         let mut stack = vec![from];
         while let Some(c) = stack.pop() {
@@ -1250,13 +1251,12 @@ impl Reactive {
             if found {
                 self.unlink(c, slot, Lane::Above);
                 self.note_edge_gone();
-                self.relevel(c);
                 self.poke(c);
-                return true;
+                return Some(c);
             }
             c = up;
         }
-        false
+        None
     }
 
     /// Have `c` read its fixed input `slot`, cutting links found by running
@@ -1265,9 +1265,8 @@ impl Reactive {
         let l = self.inputs(c)[slot as usize].cell;
         while self.closes(c, l) {
             let r = self.runner(l);
-            if r == c || !self.cut(c, r) {
-                return false;
-            }
+            let Some(cut) = (if r == c { None } else { self.cut(c, r) }) else { return false };
+            self.relevel(cut);
         }
         self.attach(c, slot, Lane::Above);
         self.relevel(c);
@@ -1275,23 +1274,32 @@ impl Reactive {
     }
 
     /// Someone else computes leaf cell `l` now: put its readers above them.
+    /// Heights wait until every loop through it is open, or they would climb
+    /// for ever.
     fn rewired(&mut self, l: u32) {
+        if !self.blocked.is_empty() {
+            self.note_edge_gone();
+        }
+        let Body::Leaf(x) = &self.cells[l as usize].body else { return };
+        let readers = x.readers.clone();
         let r = self.runner(l);
-        let readers = self.leaf(l).readers.clone();
+        let mut moved: Vec<u32> = readers.iter().map(|o| o.cell).collect();
         for o in readers {
-            // An earlier one may have cut this.
-            if self.leaf(l).readers.iter().all(|x| x.cell != o.cell) || o.cell == r {
-                continue;
-            }
-            while r != NONE && self.height(r) >= self.height(o.cell) && self.reaches(o.cell, r) {
-                if !self.cut(o.cell, r) {
-                    let slot = self.inputs(o.cell).iter().position(|i| i.cell == l).expect("reads it") as u32;
-                    self.detach(o.cell, slot, Lane::Above);
-                    self.poke(o.cell);
-                    break;
+            while r != NONE && o.cell != r && self.height(r) >= self.height(o.cell) && self.reaches(o.cell, r) {
+                // The way may be this very link's: it is looked for each time.
+                let Some(slot) = self.inputs(o.cell).iter().position(|i| i.cell == l && i.at != NONE) else { break };
+                match self.cut(o.cell, r) {
+                    Some(c) => moved.push(c),
+                    None => {
+                        self.detach(o.cell, slot as u32, Lane::Above);
+                        self.poke(o.cell);
+                        break;
+                    }
                 }
             }
-            self.relevel(o.cell);
+        }
+        for c in moved {
+            self.relevel(c);
         }
     }
 
@@ -2071,7 +2079,6 @@ impl Reactive {
         let producer = self.rule(c).rule.producer();
         let (values, settled_changed) = if producer == ProducerId::LAYOUT { self.glided(c, values) } else { (values, Vec::new()) };
         let mut changed: Vec<u32> = Vec::new();
-        let mut rewired: Vec<u32> = Vec::new();
         let outs = self.rule(c).outs.clone();
         let mut values = values.into_iter().peekable();
         for &o in &outs {
@@ -2086,7 +2093,7 @@ impl Reactive {
                 if !was {
                     self.flag(o, CLAIMED, true);
                     self.held.entry(producer).or_default().insert(leaf);
-                    rewired.push(o);
+                    self.rewired(o);
                 }
                 if self.offer(o, producer, value).0 {
                     changed.push(o);
@@ -2094,16 +2101,13 @@ impl Reactive {
             } else if was {
                 self.flag(o, CLAIMED, false);
                 self.unhold(producer, leaf);
-                rewired.push(o);
+                self.rewired(o);
                 if self.withdraw(o, producer) {
                     changed.push(o);
                 }
             }
         }
         debug_assert!(values.next().is_none(), "{:?} wrote outside its outputs", self.rule(c).key);
-        for o in rewired {
-            self.rewired(o);
-        }
         for &o in &changed {
             if !self.is(o, PREVIEWED) && self.shown(doc, o).is_some() {
                 let leaf = self.leaf(o).leaf;
@@ -3259,8 +3263,9 @@ impl Reactive {
     pub fn preview(&mut self, doc: Tree<'_>, leaf: Leaf, value: Value) {
         let l = self.cell(leaf);
         let before = self.shown(doc, l);
+        // What reads a failed leaf hears even if it shows its last value.
+        let same = before.as_ref() == Some(&value) && (self.is(l, PREVIEWED) || !self.is(l, FAILED));
         self.flag(l, PREVIEWED, true);
-        let same = before.as_ref() == Some(&value);
         self.gesture_preview.insert(leaf, value);
         if !same {
             self.note(leaf, l);
@@ -3303,10 +3308,11 @@ impl Reactive {
     pub fn preview_live_solve(&mut self, doc: Tree<'_>, leaf: Leaf, value: Value) {
         let l = self.cell(leaf);
         let before = self.shown(doc, l);
+        let failed = self.is(l, FAILED) && !self.is(l, PREVIEWED);
         self.live_solve_preview.insert(leaf, value);
         self.flag(l, PREVIEWED, true);
         let after = self.shown(doc, l);
-        if before != after {
+        if before != after || failed {
             self.note(leaf, l);
             self.invalidate(doc, [leaf]);
         }
@@ -3687,8 +3693,14 @@ impl Reactive {
                     continue;
                 }
                 let leaf = self.leaf(l).leaf;
+                let owner = self.leaf(l).owner;
                 for (p, _) in std::mem::take(&mut self.leaf_mut(l).waiting) {
                     self.unhold(p, leaf);
+                    // A rule that outlives this must ask again.
+                    if owner != NONE && self.rule(owner).rule.producer() == p {
+                        self.flag(l, CLAIMED, false);
+                        self.poke(owner);
+                    }
                 }
                 self.conflict(l);
                 self.release(l);
@@ -3769,6 +3781,8 @@ impl Reactive {
         // not converge keeps) when islands merge or split.
         let incoming: BTreeMap<Leaf, ProducerId> = batch.iter().filter_map(|(_, n)| n.as_ref()).flat_map(|(r, _)| r.outputs().iter().map(move |o| (*o, r.producer()))).collect();
         let mut released: Vec<u32> = Vec::new();
+        // The outputs of both, held until the end: a loop cut on the way may
+        // take the last reader of one.
         let mut loose: Vec<u32> = Vec::new();
         let mut runs_of: BTreeMap<NativeKey, u64> = BTreeMap::new();
         if batch.iter().any(|(k, _)| matches!(k, NativeKey::Component(_))) {
@@ -3821,6 +3835,7 @@ impl Reactive {
                         released.push(o);
                     }
                 }
+                self.leaf_mut(o).named += 1;
                 loose.push(o);
             }
             self.unblock(c);
@@ -3855,14 +3870,13 @@ impl Reactive {
                 let x = self.leaf_mut(o);
                 debug_assert!(x.owner == NONE || x.owner == c, "{} owned twice", x.leaf);
                 x.owner = c;
+                x.named += 1;
                 // Readers of its outputs now read through it.
                 self.touch(o, c);
                 loose.push(o);
             }
             self.queue(c);
         }
-        loose.sort_unstable();
-        loose.dedup();
         for &o in &loose {
             self.rewired(o);
         }
@@ -3875,11 +3889,87 @@ impl Reactive {
             self.touch(o, NONE);
         }
         for o in loose {
+            self.leaf_mut(o).named -= 1;
             self.release(o);
         }
         if run {
             self.run(doc);
         }
+    }
+}
+
+#[cfg(any(test, feature = "differential"))]
+impl Reactive {
+    /// What is not as it should be: links whose ends disagree, a cell no
+    /// higher than what it reads, a formula or rule that would give something
+    /// else if it ran now, and a loop reported where there is none.
+    pub(crate) fn audit(&mut self, doc: Tree<'_>) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.queued > 0 {
+            return out;
+        }
+        for c in self.runners().collect::<Vec<_>>() {
+            let name = self.name(c);
+            for (slot, i) in self.inputs(c).iter().enumerate() {
+                if i.at == NONE {
+                    if !self.is(c, BLOCKED | ASLEEP) {
+                        out.push(format!("{name:?} leaves out {} and is not blocked", self.leaf(i.cell).leaf));
+                    }
+                    continue;
+                }
+                let o = self.leaf(i.cell).readers[i.at as usize];
+                if (o.cell, o.slot as usize) != (c, slot) {
+                    out.push(format!("{name:?} and {} disagree", self.leaf(i.cell).leaf));
+                }
+                let r = self.runner(i.cell);
+                if r != NONE && r != c && self.height(r) >= self.height(c) {
+                    out.push(format!("{name:?} at {} reads {:?} at {}", self.height(c), self.name(r), self.height(r)));
+                }
+            }
+            if self.is(c, ASLEEP) || self.behind_above(c) {
+                continue;
+            }
+            let reads: Vec<u32> = if let CellId::Leaf(leaf) = name {
+                self.remember(doc, c);
+                let (now, reads, _) = self.evaluate(doc, c, true);
+                let same = match (&now, self.errors.get(&leaf)) {
+                    (Ok(v), None) => self.leaf(c).value.as_ref() == Some(v),
+                    (Err(e), Some(was)) => e == was,
+                    _ => false,
+                };
+                if !same && !self.is(c, BLOCKED) {
+                    out.push(format!("{name:?} is {:?} {:?} and should be {now:?}", self.leaf(c).value, self.errors.get(&leaf)));
+                }
+                reads.into_iter().filter_map(|l| self.find(l)).collect()
+            } else {
+                let rule = self.rule(c).rule.clone();
+                self.walk += 2;
+                let mut cx = Cx { doc, graph: &*self, me: c, producer: rule.producer(), run: self.walk, reads: Default::default(), base: Default::default(), inputs: Default::default(), marks: Default::default(), extra: Default::default(), keyed: rule.keyed(), keys: Default::default() };
+                let now = rule.compute(&mut cx);
+                let reads = cx.reads.into_inner().cells;
+                if let Ok(values) = &now
+                    && !self.is(c, BLOCKED)
+                    && !rule.history()
+                    && self.glide.is_none()
+                {
+                    for &o in &self.rule(c).outs {
+                        let x = self.leaf(o);
+                        let held = if x.by == Some(rule.producer()) { x.value.clone() } else { x.waiting.iter().find(|w| w.0 == rule.producer()).map(|w| w.1.clone()) };
+                        if held.as_ref() != values.get(&x.leaf) {
+                            out.push(format!("{name:?} holds {} at {held:?} and should at {:?}", x.leaf, values.get(&x.leaf)));
+                        }
+                    }
+                }
+                reads
+            };
+            if self.is(c, BLOCKED) {
+                let settled = self.cells[c as usize].runs <= RUNS;
+                if settled && !reads.iter().any(|l| *l == c || self.closes(c, *l)) {
+                    out.push(format!("{name:?} says it is on a loop and is not: {:?}", self.errors.get(&match name { CellId::Leaf(l) => l, CellId::Native(_) => self.rule(c).outs.first().map(|o| self.leaf(*o).leaf).unwrap_or(self.leaf(reads[0]).leaf) })));
+                }
+            }
+        }
+        out
     }
 }
 

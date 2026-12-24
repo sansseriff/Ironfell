@@ -1922,7 +1922,7 @@ impl StoreCore {
         let (values, marks, touched) = self.reactive.peek();
         c.values = values;
         c.marks = marks;
-        c.geometry = self.geometry.classify(Tree::of(&self.docs), touched);
+        c.geometry = self.geometry.classify(Tree::of(&self.docs), &touched);
         c.geometry.add_parents(&c.structure);
         c.revisions = changes::Revisions { authored: self.docs.authored.version(), session: self.session_version };
         c.sorted()
@@ -5034,7 +5034,7 @@ impl StoreCore {
         }
         let fresh = self.decide_demand_fresh(doc);
         assert_eq!(demand, &fresh, "demand kept differs from a fresh decision");
-        let awake: Vec<_> = expected.difference(resting).collect();
+        let awake: Vec<_> = expected.difference(&resting).collect();
         let woken: Vec<_> = resting.difference(&expected).collect();
         let what = |c: &&graph::CellId| match c {
             graph::CellId::Leaf(l) => format!("{l} {:?} owner {:?}", doc.leaf(l.node, l.path).map(|s| s.expr().is_some()), self.owner_index.owner_of(doc, l.node)),
@@ -5047,6 +5047,12 @@ impl StoreCore {
         let in_demand = |c: graph::CellId| self.owner_index.cell_units(doc, &self.reactive, c).iter().any(|u| demand.contains(u));
         let reads: Vec<_> = self.reactive.awake_reading_resting().into_iter().filter(|&(c, _, rooted)| !rooted || in_demand(c)).collect();
         assert!(reads.is_empty(), "awake cells read resting ones: {:?}", reads.iter().map(|(c, d, _)| (what(&c), what(&d))).collect::<Vec<_>>());
+    }
+
+    /// What of the graph is not as it should be (`Reactive::audit`).
+    #[cfg(feature = "differential")]
+    pub fn audit(&mut self) -> Vec<String> {
+        self.reactive.audit(Tree::of(&self.docs))
     }
 
     #[cfg(not(feature = "differential"))]

@@ -377,7 +377,7 @@ Ising's 1.6 ms of reading was not slow lookup. **An image whose pixels changed m
 
 A test gives an image new pixels, more and fewer rows, and none, and holds the page against a fresh one. It found that the first version left the old picture standing, since an image's drawing command does not say what is in it. After a drag, all six pages are the same as when drawn from nothing, but for one pixel of Ising (6 in 255) that was there before.
 
-**Drawing is done as planned.** What is left of it in Ising is making the changed numbers' texts and colouring the image's cells, 0.15 ms each. The engine's own work in the six drags is now 3.3 to 6.5 ms, and most of that is the exchange with the models, which is the rest of `OG-3`.
+**Drawing is done as planned.** What is left of it in Ising is making the changed numbers' texts and colouring the image's cells, 0.15 ms each. The engine's own work in the six drags is now 3.3 to 6.5 ms, and on the five pages whose models are not live yet 1.4 to 2.6 of it, a third to a half, is the exchange with them. On the doublet, whose models are, that is 0.07. Moving the rest is `OG-3`.
 
 **Each step is worth having alone.** After `OG-1` every formula in Iron is faster, even if nothing else is built.
 

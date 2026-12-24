@@ -6,7 +6,7 @@
  *   bun trial.ts --agent claude --tasks gauge,life  says what it would run; add --go to run it, which costs money
  *
  * Options: --model claude-opus-5-6, --effort high, --styles run,live, --rounds 3, --jobs 4, --budget 1 (dollars
- * a run at most), --out .agents/bench/signal-trial/<agent>. A finished run is kept: the same command goes on.
+ * a run at most), --rescore (score kept answers again, free), --out .agents/bench/signal-trial/<agent>. A finished run is kept: the same command goes on.
  */
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -115,6 +115,12 @@ await Promise.all(Array.from({ length: +option('jobs', '4') }, async () => {
     writeFileSync(file(t, s), JSON.stringify(r, null, 1));
     console.log(`${t.id.padEnd(11)} ${s.padEnd(4)} ${r.error ?? `${r.rounds[0].score.ok ? 'right at once' : l!.score.ok ? 'right in the end' : 'wrong'}, ${r.rounds.length} round${r.rounds.length > 1 ? 's' : ''}${r.cost ? `, $${r.cost.toFixed(3)}` : ''}`}`);
   }
+}));
+// Answers already paid for, scored again after a change to the tasks or the scoring.
+if (process.argv.includes('--rescore')) await Promise.all(todo.map(async ([t, s]) => {
+  const r = JSON.parse(readFileSync(file(t, s), 'utf8')) as Run;
+  for (const x of r.rounds) x.score = (await judge(t.id, s, x.source)).score;
+  writeFileSync(file(t, s), JSON.stringify(r, null, 1));
 }));
 const text = report(todo.map(([t, s]) => JSON.parse(readFileSync(file(t, s), 'utf8')) as Run));
 writeFileSync(join(out, 'report.md'), text);

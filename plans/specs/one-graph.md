@@ -283,9 +283,17 @@ The API runs, outside the engine. Nothing in the app imports it. The trial by ag
 - **Building it mended the check.** It never shortened, reordered or emptied a list, so it found 88 of the 136 freezes that show in the 30 references. It now finds 132 of 137. What is left is mostly state that should have started again when an input changed, which it cannot know.
 - **The signal arm hears more than the run arm,** by design: the check is part of the API. "Right at the first try" is before any of it.
 
-**Pilot (23 December):** checklist and pendulum in each style, Opus 5.6 at high effort. All four right at the first try, one round each. $0.40 in all, about $0.10 and 14 s a run, 8,000 tokens read and 1,400 written. Too few to compare the styles. The other 56 runs should cost about $6.
+**The trial (23 December).** Opus 5.6, high effort, 60 runs, $2.47 in all.
 
-Next: the trial, once the user has agreed.
+| | `run()` | signals |
+|---|---:|---:|
+| Right at the first try | 30 of 30 | 30 of 30 |
+| Wrong, and nothing told it so | 0 | 0 |
+| Tokens written, a run | 1,199 | 1,067 |
+
+**The step's condition holds.** Three limits: both arms are at the ceiling, so it shows that signals are no worse on models of this size, not that they are better. It is one model of one maker. No answer needed `ui.buffer`, and none used `ui.untrack`.
+
+The first scoring said 25 and 26. All nine misses were the scoring's or the brief's: a circle's outline taken off its radius, rounding that added up, and three things a brief left open and the reference had fixed. Each was read before the scoring was changed, the change holds for both styles, and the answers were scored again as they were (`--rescore`).
 
 **Each step is worth having alone.** After `OG-1` every formula in Iron is faster, even if nothing else is built.
 

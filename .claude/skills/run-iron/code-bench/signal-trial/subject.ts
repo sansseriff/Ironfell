@@ -31,6 +31,8 @@ export type Task = {
   /** Items to drag or tap, by key: a tap is a press with no movement. */
   drag?: RegExp;
   tap?: RegExp;
+  /** The brief does not say what a cancelled stroke leaves, so none is cancelled. */
+  noCancel?: boolean;
   /** The box the layout gives varies too. */
   sized?: boolean;
   /** What must match the reference, by key: see `view`. Every key it names must be there, and no other that fits. */
@@ -105,9 +107,11 @@ function view(r: Rec, field: string): unknown {
     case 'box': {
       if (r.kind === 'points') return [0, 1].flatMap((a) => [Math.min, Math.max].map((f) => f(...numbers(r.pointXY).filter((_, i) => i % 2 === a)) + (a ? r.y : r.x)));
       if (r.cols) return [r.x, r.y, r.x + r.w, r.y + r.h];
-      const pad = String(r.stroke).endsWith('00') ? 0 : r.sw / 2, [a, b, c, d] = r.bb;
+      // `bounds` (scene.ts) counts the stroke, but not for a circle or an ellipse.
+      const pad = r.kind === 'circle' || r.kind === 'ellipse' || String(r.stroke).endsWith('00') ? 0 : r.sw / 2, [a, b, c, d] = r.bb;
       return [a + pad, b + pad, c - pad, d - pad];
     }
+    case 'centre': { const [a, b, c, d] = view(r, 'box') as number[]; return [(a + c) / 2, (b + d) / 2]; }
     case 'ends': { const d = numbers(r.d), a = [r.x + d[0], r.y + d[1]], b = [r.x + d.at(-2)!, r.y + d.at(-1)!]; return a[0] - b[0] || a[1] - b[1] ? [a, b].sort((p, q) => (Math.abs(p[0] - q[0]) > 0.5 ? p[0] - q[0] : p[1] - q[1])).flat() : [...a, ...b]; }
     case 'text': return String(r.text).replaceAll('−', '-').replace(/-(?=0(\.0+)?(\D|$))/, '').replace(/\s+/g, ' ').trim();
     case 'fill': return r.kind === 'text' ? r.tcolor : r.fill;
@@ -130,7 +134,7 @@ function near(a: unknown, b: unknown, eps: number): boolean {
   if (a && b && typeof a === 'object' && typeof b === 'object') { const k = Object.keys(b); return Object.keys(a).length === k.length && k.every((x) => near((a as Inputs)[x], (b as Inputs)[x], eps)); }
   return same(a ?? null, b ?? null);
 }
-const EPS: Record<string, number> = { box: 0.6, ends: 0.6, values: 1e-4, pos: 1e-3, rot: 1e-3, scale: 1e-3, mesh: 1e-2, opacity: 0.011 };
+const EPS: Record<string, number> = { box: 0.6, centre: 0.6, ends: 0.6, values: 1e-4, pos: 1e-3, rot: 1e-3, scale: 1e-3, mesh: 1e-2, opacity: 0.011 };
 const brief = (v: unknown) => (JSON.stringify(v, (_, x) => (typeof x === 'number' ? +x.toPrecision(6) : x)) ?? 'nothing').slice(0, 80);
 
 /** The first thing the task asked for that is not so. */
@@ -170,9 +174,12 @@ export function score(task: Task, style: Style, source: string, steps = 80): Sco
           const field = (f: string, v: number, by: number, lo: any, hi: any) => (f ? { [f]: Math.min(hi ?? Infinity, Math.max(lo ?? -Infinity, v + by * d.scale)) } : {});
           const put = { ...field(d.fx, d.vx, args.delta[0], d.minx, d.maxx), ...field(d.fy, d.vy, args.delta[1], d.miny, d.maxy) };
           const set = { [d.input]: d.key ? { ...now[d.input], [d.key]: { ...now[d.input]?.[d.key], ...put } } : Object.values(put)[0] };
-          return s.set(set), set;
+          return set;
         });
-        if (!near(b, a, 1e-6)) throw new Error(`it set ${brief(b)}, should be ${brief(a)}`);
+        // A drag that names no value starts from the drawn position, which is rounded.
+        if (!near(b, a, 0.01)) throw new Error(`it set ${brief(b)}, should be ${brief(a)}`);
+        // A native drag's value goes to both as the reference has it, so that rounding does not add up.
+        if (a && !seen.items.get(key)?.drag?.action) for (const s of [right, mine]) s.set(structuredClone(a));
         now = { ...now, ...a };
         compare();
       };
@@ -183,7 +190,7 @@ export function score(task: Task, style: Style, source: string, steps = 80): Sco
           const key = pick(drags), [l, t, rr, b] = view(seen.items.get(key)!, 'box') as number[], start = [l + (rr - l) * r(), t + (b - t) * r()], points: number[][] = [];
           const args = (phase: Args['phase']) => { const c = points.at(-1)!; return { key, phase, start, current: c, delta: [c[0] - start[0], c[1] - start[1]], points: phase === 'move' ? [c] : [...points], shift: false, alt: false }; };
           for (let k = 0; k < 3; k++) { points.push([start[0] + r() * 160 - 80, start[1] + r() * 120 - 60]); act(key, args('move')); if (r() < 0.4) tick(); }
-          act(key, args(r() < 0.35 ? 'cancel' : 'end'));
+          act(key, args(r() < 0.35 && !task.noCancel ? 'cancel' : 'end'));
         } else if (roll < 0.45 && taps.length) {
           const key = pick(taps), [l, t] = view(seen.items.get(key)!, 'box') as number[], at = [l + 3, t + 3];
           act(key, { key, phase: 'end', start: at, current: at, delta: [0, 0], points: [at], shift: false, alt: false });

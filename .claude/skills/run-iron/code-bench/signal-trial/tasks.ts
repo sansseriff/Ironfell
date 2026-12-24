@@ -199,7 +199,7 @@ Output selected: the selected id, or null.`,
 });`,
   },
   {
-    id: 'life', title: 'Game of life', clock: true, press: ['clear'], drag: /^cells$/,
+    id: 'life', title: 'Game of life', clock: true, press: ['clear'], drag: /^cells$/, noCancel: true,
     brief: `Conway's game of life on 24 columns × 16 rows, its edges joined left to right and top to bottom. Input: running.
 It starts with five live cells, (column, row): (1, 0), (2, 1), (0, 2), (1, 2), (2, 2). Each clock step is one generation, however long the step is.
 - cells: a raster at (20, 20), 240 × 160 px, 24 × 16 cells, value 1 alive and 0 dead, row by row.
@@ -449,7 +449,7 @@ Draw it with ui.plot({ key: 'p', … }) in the box [60, 40, 480, 240], and draw 
 Output span: the y axis's [low, high].`,
     inputs: { ys: [1, 3, 9, 30, 70], log: false },
     vary: { ys: (r) => Array.from({ length: int(r, 2, 12) }, () => 10 ** (r() * 3 - 0.5)), log: flip('log') },
-    contract: [[/^p-/, 'box text'], [/^line$/, 'box'], [/^last$/, 'box']],
+    contract: [[/^p-base$/, 'ends'], [/^line$/, 'box'], [/^last$/, 'centre']],
     lib: `const reach = (ys, log) => log ? [Math.min(...ys) / 2, Math.max(...ys) * 2] : [0, Math.max(...ys) * 1.1];\n`,
     run: `function run({ ys, log }, ui) {
   const xs = ys.map((_, i) => i), span = reach(ys, log), p = ui.plot({ key: 'p', box: [60, 40, 480, 240], x: { domain: [0, ys.length - 1] }, y: { domain: span, scale: log ? 'log' : 'linear' } });

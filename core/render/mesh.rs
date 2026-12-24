@@ -9,6 +9,7 @@ use lyon_tessellation::{
 };
 use peniko::{Color, Fill};
 use std::{
+    borrow::Cow,
     collections::HashMap,
     sync::{Arc, Weak},
 };
@@ -16,6 +17,8 @@ use wgpu::{util::DeviceExt, *};
 
 #[path = "gather.rs"]
 mod gather;
+#[path = "strip.rs"]
+mod strip;
 use gather::Gather;
 pub(super) use gather::Part;
 
@@ -80,16 +83,22 @@ fn fill(
         return;
     }
     let path = match shape {
-        Shape::Circle(s) => s.to_path(tol),
-        Shape::RoundedRect(s) => s.to_path(tol),
-        _ => shape.to_path(),
+        Shape::Path(p) => Cow::Borrowed(&*p.0),
+        Shape::Series(s) => Cow::Borrowed(&**s.fallback().outline()),
+        Shape::Circle(s) => Cow::Owned(s.to_path(tol)),
+        Shape::RoundedRect(s) => Cow::Owned(s.to_path(tol)),
+        _ => Cow::Owned(shape.to_path()),
     };
-    let path = if let Some(style) = style {
-        stroke(&path, style, tol)
-    } else {
-        path
+    let Some(style) = style else {
+        return triangulate(out, tess, &path, rule, m, color, tol);
     };
-    triangulate(out, tess, &path, rule, m, color, tol);
+    if let Some(s) = strip::stroke(&path, style, tol, color.components[3] < 1.) {
+        let first = out.vertices.len() as u32;
+        out.vertices.extend(s.points.iter().map(|p| vertex(m * *p, *p, color)));
+        out.indices.extend(s.indices.iter().map(|i| first + i));
+        return;
+    }
+    triangulate(out, tess, &stroke(&path, style, tol), rule, m, color, tol);
 }
 
 /// Letters as triangles, at the size and slant they are drawn: each is cut

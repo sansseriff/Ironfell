@@ -360,6 +360,46 @@ fn a_text_drawn_from_its_letters_is_the_text_cut_whole() {
     assert!(all.iter().all(|n| *n <= 3), "{all:?}");
 }
 
+/// Lines are made into triangles along their length. They are to look as their
+/// outlines do: as near to the exact picture, also where a colour lets some
+/// through.
+#[test]
+fn a_line_drawn_along_its_length_is_its_outline_filled() {
+    let Some(g) = gpu() else { return };
+    let line = |points: &[(f64, f64)]| {
+        let mut p = BezPath::new();
+        points.iter().enumerate().for_each(|(i, q)| if i == 0 { p.move_to(*q) } else { p.line_to(*q) });
+        p
+    };
+    let wave: Vec<_> = (0..240).map(|i| (i as f64 * 1.5, 24. * (i as f64 * 0.07).sin() + 9. * (i as f64 * 0.31).cos())).collect();
+    let noise: Vec<_> = (0..120).map(|i| (i as f64 * 3., (i * i * 37 % 41) as f64)).collect();
+    let mut ring = line(&(0..9).map(|i| ((i as f64 * 0.7).cos() * 30., (i as f64 * 0.7).sin() * 30.)).collect::<Vec<_>>());
+    ring.close_path();
+    let style = |w: f64| kurbo::Stroke::new(w);
+    let lines = [
+        (line(&wave), style(1.6), (12.2, 40.3)),
+        (line(&wave), style(5.).with_join(kurbo::Join::Miter), (12.2, 100.3)),
+        (line(&noise), style(1.2), (12.2, 140.7)),
+        (line(&[(0., 0.), (350., 31.)]), style(1.), (12.2, 190.1)),
+        (line(&[(0., 0.), (350., 0.)]), style(1.), (12., 230.5)),
+        (line(&[(0., 0.), (350., 17.)]), style(2.).with_caps(kurbo::Cap::Butt).with_dashes(1., [6., 4.]), (12.2, 235.1)),
+        (ring, style(4.).with_join(kurbo::Join::Bevel), (330.2, 245.1)),
+    ];
+    for (k, (path, style, at)) in lines.iter().enumerate() {
+        let (at, outline) = (Affine::translate(*at), kurbo::stroke(path.iter(), style, &Default::default(), 0.001));
+        let exact = vello(&vec![(at, Ink::Fill(outline.clone()))]);
+        for (samples, alpha) in [(1, 1.), (1, 0.5), (3, 1.), (3, 0.5)] {
+            let color = Color::BLACK.with_alpha(alpha);
+            let along = draw(&g, Recorded::record(|b| b.stroke(at, style.clone(), color, path.clone())), samples, false);
+            let filled = draw(&g, Recorded::record(|b| b.fill(at, color, outline.clone())), samples, false);
+            let exact: Vec<_> = exact.iter().map(|&a| (a as f32 * alpha).round() as u8).collect();
+            let (along, filled) = (apart(&along, &exact), apart(&filled, &exact));
+            println!("line {k}, {samples} samples, alpha {alpha}: {along:?} from exact, its outline {filled:?}");
+            assert!(along.0 < filled.0 + 0.2 && along.1 <= filled.1 + 2);
+        }
+    }
+}
+
 /// A page drawn finely a tile a frame may be made anew before its last tile.
 #[test]
 fn a_page_made_anew_between_two_tiles_forgets_the_layers_kept_for_them() {

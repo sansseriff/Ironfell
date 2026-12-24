@@ -338,7 +338,21 @@ A text now says which outlines it is made of (`SharedPath`, `iron_text::Letters`
 
 Two runs of each, in alternation. Of five demo pages that hold still, two differ, by one pixel each and 4 in 255. The doublet's drawing is 2.4 ms, and the aim is 2.
 
-**Next:** strokes straight to triangles (rays, plot curves, Ising's trace), then packing and sending (0.4 to 0.9 ms), then what is read to draw a shape (Ising 1.8).
+### `OG-6`, second part: lines are cut along their length (23 December)
+
+A stroke was outlined and the outline then solved for triangles. A line of straight pieces (rays, axes, dashes, plot curves) now gives its triangles directly: two a piece, and its joins and caps (`core/render/strip.rs`). A see-through line must cover no place twice, so it takes this way only if it never turns back and its turns have room; see-through dashes only if the line is straight. Those left over, and paths with curves, are outlined as before.
+
+| Cutting, ms a drawn frame, two runs of each | airflow | beam | doublet | filter | solar | Ising |
+|---|---:|---:|---:|---:|---:|---:|
+| Before | 0.27 | 0.12 | 0.43 | 0.27 | 0.66 | 0.64 |
+| After | 0.14 | 0.08 | 0.21 | 0.14 | 0.27 | 0.08 |
+| Engine's own work, before and after | 5.3, 5.2 | 6.65, 6.55 | 3.95, 3.75 | 5.3, 5.2 | 5.2, 4.9 | 5.25, 4.7 |
+
+Solar's own work varied by 0.7 ms between runs, so read its row by the cutting. 6,000 random lines are held against the definition of a stroke, and seven kinds of line against an exact renderer, where they come as near as their outlines do. On the demo pages edges differ by at most 21 in 255, but for five pixels of Ising's trace (52).
+
+The doublet's drawing is now 2.2 ms, and the aim is 2.
+
+**Next:** packing and sending (0.4 to 0.9 ms), then what is read to draw a shape (Ising 1.7).
 
 **Each step is worth having alone.** After `OG-1` every formula in Iron is faster, even if nothing else is built.
 

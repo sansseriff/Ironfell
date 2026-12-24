@@ -700,7 +700,10 @@ impl Page {
             }
             reorder |= !aligned;
             self.renumbered |= carry_motions(&mut self.motions, &splice, &path[..path.len() - 1], next);
-            *patched = patched.iter().filter_map(|&i| splice.follow(i)).collect();
+            // A shape that stayed may be here because it was edited just now.
+            if !aligned {
+                *patched = patched.iter().filter_map(|&i| splice.follow(i)).collect();
+            }
             patched.extend(touched.into_iter().map(|k| old.start + k));
             if !aligned || !splice.open.is_empty() {
                 self.splices.push(splice);

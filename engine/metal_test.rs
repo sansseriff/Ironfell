@@ -186,3 +186,62 @@ fn metal_an_image_with_new_pixels_matches_a_fresh_editor() {
         last = now;
     }
 }
+
+/// A list whose items come, go, move and change in one edit is drawn as if
+/// the page were opened with it.
+#[test]
+fn metal_a_list_that_changes_anyhow_matches_a_fresh_editor() {
+    let adapter = pollster::block_on(Instance::default().request_adapter(&Default::default())).unwrap();
+    let (d, q) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+    let mut s = 11u64;
+    let mut random = move |n: usize| {
+        s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (s >> 33) as usize % n
+    };
+    let list = |held: &[(usize, usize, usize, usize)]| {
+        let one = |h: &(usize, usize, usize, usize)| format!("record(id: {}, x: {}, y: {}, w: {})", h.0, h.1, h.2, h.3);
+        format!("{{= list({})}}", held.iter().map(one).collect::<Vec<_>>().join(", "))
+    };
+    let mut next = 0;
+    let mut item = |random: &mut dyn FnMut(usize) -> usize| {
+        next += 1;
+        (next, random(240), random(140), 4 + random(20))
+    };
+    let mut held: Vec<_> = (0..400).map(|_| item(&mut random)).collect();
+    let mut doc = Store::new();
+    let plan = iron_document::edit::plan(&doc, &format!(r##"<edit><composition id="$page" name="page" dims="2d">
+        <rect name="paper" x="-60" y="-60" w="400" h="300" color="#ffffff"/>
+        <let id="$l" name="items" value="{}"/>
+        <group id="$g" name="scene" repeat.each="{{= $l.let.value}}">
+            <rect name="r" x="{{= $g.repeat.item.x}}" y="{{= $g.repeat.item.y}}" w="{{= $g.repeat.item.w}}" h="6" color="{{= $g.repeat.item.id % 2 == 0 ? '#cc3311' : '#1155cc'}}"/>
+            <ellipse name="e" x="{{= $g.repeat.item.x}}" y="{{= $g.repeat.item.y}}" w="5" h="5" color="#118833"/>
+        </group></composition></edit>"##, list(&held)), None).unwrap_or_else(|e| panic!("{}", e.message()));
+    let id = plan.aliases["$l"];
+    doc.apply(TransactionInput { label: "fixture".into(), actor: Actor::Human, ts: 0, idempotency_key: None, exact: plan.exact, ops: plan.ops }).unwrap();
+    let mut editor = open(&d, &q, 1, &doc.save());
+    pixels(&mut editor);
+    for step in 0..16 {
+        held.retain(|_| random(30) != 0);
+        for _ in 0..random(6) {
+            let new = item(&mut random);
+            held.insert(random(held.len() + 1), new);
+        }
+        for h in &mut held {
+            if random(4) == 0 {
+                (h.1, h.2) = (random(240), random(140));
+            }
+            if random(6) == 0 {
+                h.3 = 4 + random(20);
+            }
+        }
+        if random(4) == 0 {
+            let (a, b) = (random(held.len()), random(held.len()));
+            held.swap(a, b);
+        }
+        let (tx, _) = iron_document::edit::transaction(&editor.doc, &format!(r#"<edit><set id="{id}" value="{}"/></edit>"#, list(&held)), "test", Actor::Human).unwrap();
+        editor.doc.apply(tx).unwrap();
+        let kept = pixels(&mut editor);
+        let saved = editor.dispatch("save", &[]).unwrap();
+        assert!(kept == pixels(&mut open(&d, &q, 1, &saved)), "step {step}");
+    }
+}

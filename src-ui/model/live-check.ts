@@ -1,0 +1,126 @@
+/**
+ * What stayed still and should not have (plans/specs/one-graph.md §3.2). A
+ * model is moved every way it can be, and after each move compared with one
+ * set up afresh from the same inputs and state. A picture that froze, an array
+ * changed in place, a value kept outside the signals: all show up here.
+ */
+import { same, wire, type Setup, type Wired } from './live';
+
+/** Other values an input could have. Counts stay whole, text and lists as they are. */
+export function others(v: unknown): unknown[] {
+  if (typeof v === 'boolean') return [!v];
+  if (typeof v === 'number' && Number.isFinite(v)) return Number.isInteger(v) ? [v + 1, v - 1] : [v * 1.1, v * 0.9];
+  // A record or a list, such as another model's outputs: every number in it a little off.
+  const off = (x: unknown): unknown =>
+    typeof x === 'number' ? (Number.isInteger(x) ? x : x * 1.01) : Array.isArray(x) || ArrayBuffer.isView(x) ? Array.from(x as ArrayLike<unknown>, off)
+      : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, off(y)])) : x;
+  const w = off(v);
+  return same(v, w) ? [] : [w];
+}
+
+const FIELDS: Record<string, string> = { text: 'content', tx: 'x', ty: 'y', d: 'outline', sw: 'strokeWidth', op: 'opacity', tcolor: 'fill', size: 'fontSize', weight: 'fontWeight', dash: 'strokeDasharray', x3: 'pos', y3: 'pos', z3: 'pos', rx3: 'rot', ry3: 'rot', rz3: 'rot', sx3: 'scale', sy3: 'scale', sz3: 'scale', look: 'glass or unlit', rough: 'roughness', metal: 'metallic', w: 'width', h: 'height' };
+const brief = (v: unknown) => { const s = JSON.stringify(v, (_, x) => (ArrayBuffer.isView(x) ? Array.from(x as unknown as ArrayLike<number>) : typeof x === 'number' && Number.isFinite(x) ? +x.toPrecision(5) : x)) ?? 'nothing'; return s.length > 60 ? s.slice(0, 57) + '…' : s; };
+
+type Picture = { items: Map<string, Record<string, unknown>>; order: string[]; outputs: Record<string, unknown>; size: unknown };
+const picture = (m: Wired): Picture => ({ items: new Map([...m.records].map(([k, r]) => [k, { ...r }])), order: m.order(), outputs: { ...m.outputs }, size: m.size.value });
+
+/** The differences, in words: `was` is the picture before the move. */
+function differ(live: Picture, right: Picture, was: Picture): string[] {
+  const out: string[] = [];
+  const say = (what: string, a: unknown, b: unknown, before: unknown) => out.push(`${what} ${same(a, before) ? 'stayed at' : 'is'} ${brief(a)}, and should be ${brief(b)}`);
+  for (const [id, r] of right.items) {
+    const l = live.items.get(id), name = `${r.kind ?? 'item'} "${r.key}"`;
+    if (!l) { out.push(`${name} is missing`); continue; }
+    const told = new Set<string>();
+    for (const f in r) if (f !== 'bb' && !same(l[f], r[f])) {
+      const prop = FIELDS[f] ?? f;
+      if (!told.has(prop)) { told.add(prop); say(`${name}: ${prop}`, l[f], r[f], was.items.get(id)?.[f]); }
+    }
+  }
+  for (const [id, l] of live.items) if (!right.items.has(id)) out.push(`${l.kind ?? 'item'} "${l.key}" should have gone`);
+  if (!out.length && !same(live.order, right.order)) out.push('the items are in another order than they should be');
+  for (const k in right.outputs) if (!same(live.outputs[k], right.outputs[k])) say(`output "${k}"`, live.outputs[k], right.outputs[k], was.outputs[k]);
+  if (!same(live.size, right.size)) say('size', live.size, right.size, was.size);
+  return out;
+}
+
+/** Everything wrong with a model, in words. None: it follows its inputs, its clock and its actions. */
+export function check(setup: Setup, inputs: Record<string, unknown>): string[] {
+  const problems = new Map<string, string>();
+  const live = wire(setup, inputs);
+  const first = live.flush();
+  if (first.errors) return first.errors;
+  let was = picture(live), unsure = false;
+  const compare = (after: string) => {
+    const got = live.flush(), fresh = () => { const m = wire(setup, live.now(), live.states()); const f = m.flush(); return { errors: f.errors, picture: picture(m), stop: m.stop }; };
+    const right = fresh();
+    // A value the model does not take is no fault of the picture's.
+    if (got.errors && right.errors) return right.stop();
+    if (got.errors || right.errors) problems.set((got.errors ?? right.errors)![0], `after ${after}: ${(got.errors ?? right.errors)![0]}${got.errors ? '' : ' (set up afresh, though not while it runs)'}`);
+    else {
+      const mine = picture(live), wrong = differ(mine, right.picture, was);
+      if (wrong.length) {
+        const twin = fresh();
+        if (differ(right.picture, twin.picture, was).length) unsure = true;
+        else for (const w of wrong) { const k = w.split(/ (stayed at|is|should) /)[0]; if (!problems.has(k)) problems.set(k, `after ${after}, ${w}`); }
+        twin.stop();
+      }
+      was = mine;
+    }
+    right.stop();
+  };
+  const move = (k: string, v: unknown) => { live.set({ [k]: v }); compare(`${k} went to ${brief(v)}`); };
+
+  compare('nothing');
+  for (const k of live.inputs) {
+    for (const v of others(inputs[k])) move(k, v);
+    move(k, inputs[k]);
+  }
+  if (live.running()) for (let i = 0; i < 3; i++) { live.tick(1 / 60); compare('a ui.tick'); }
+  // What the person can drag, and every action.
+  const attempt = (name: string, args: Parameters<Wired['act']>[1], what: string): boolean => {
+    try { live.act(name, args); } catch (e) { problems.set(name, `the action "${name}" failed, ${what}: ${e instanceof Error ? e.message : String(e)}`); return false; }
+    compare(what);
+    return true;
+  };
+  type Drag = { action?: string; input?: string; key?: string; fx?: string; fy?: string; vx?: number; vy?: number };
+  const strokes = () => [...live.records.values()].filter((r) => (r.drag as Drag | undefined)?.action);
+  /** A stroke through `path`, offsets from where it starts. */
+  const stroke = (r: ReturnType<typeof strokes>[number], path: number[][], last: 'end' | 'cancel') => {
+    const from = [((r.tx || r.x) as number) + 4, ((r.ty || r.y) as number) + 4], at = ([x, y]: number[]) => [from[0] + x, from[1] + y];
+    for (const [i, d] of [...path, path.at(-1)!].entries()) {
+      const phase = i < path.length ? 'move' : last;
+      if (!attempt((r.drag as Drag).action!, { key: r.key, phase, start: from, current: at(d), delta: d, points: phase === 'move' ? [at(d)] : path.map(at), shift: false, alt: false, meta: r.meta }, `dragging "${r.key}" (${phase})`)) return;
+    }
+  };
+  for (const r of [...live.records.values()]) {
+    const d = r.drag as Drag | undefined;
+    if (d?.action) {
+      stroke(r, [[7, 5], [16, 9]], 'cancel');
+      stroke(r, [[-9, -6]], 'end');
+      live.set(inputs);
+    } else if (d?.input) {
+      const now = (live.now() as Record<string, unknown>)[d.input] as Record<string, Record<string, unknown>> | number;
+      const put = { ...(d.fx ? { [d.fx]: (d.vx ?? 0) + 3 } : {}), ...(d.fy ? { [d.fy]: (d.vy ?? 0) + 3 } : {}) };
+      move(d.input, d.key ? { ...(now as object), [d.key]: { ...(now as Record<string, object>)?.[d.key], ...put } } : ((d.fx ? d.vx : d.vy) ?? 0) + 3);
+      move(d.input, inputs[d.input]);
+    }
+  }
+  const pressed = Object.keys(live.actions).filter((k) => !strokes().some((r) => (r.drag as Drag).action === k));
+  for (const k of pressed) attempt(k, {}, `the action "${k}"`);
+  // And all of it mixed: some faults need two things at once.
+  let seed = 7;
+  const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647, pick = <T,>(a: T[]) => a[Math.floor(random() * a.length)], far = () => [random() * 300 - 150, random() * 200 - 100];
+  for (let i = 0; i < 60 && !problems.size && !unsure; i++) {
+    const roll = random(), on = strokes();
+    if (roll < 0.2 && on.length) stroke(pick(on), [far(), far()], random() < 0.3 ? 'cancel' : 'end');
+    else if (roll < 0.3 && pressed.length) { const k = pick(pressed); attempt(k, {}, `the action "${k}"`); }
+    else if (roll < 0.45 && live.running()) { live.tick(1 / 60); compare('a ui.tick'); }
+    else if (live.inputs.length) { const k = pick(live.inputs), v = inputs[k]; move(k, pick([v, ...others(v), ...(typeof v === 'number' ? [0, v * (0.5 + random())] : [])])); }
+  }
+  live.stop();
+  if (unsure) return ['this model cannot be checked: two set up from the same inputs differ. Random numbers need a seed kept in ui.state'];
+  const out = [...problems.values()];
+  if (out.some((p) => / (stayed at|should) /.test(p))) out.push('What stayed still uses something that is no signal, or that was changed in place: a value taken out during setup, a plain variable, an array pushed to. Read signals inside the function, keep what changes in ui.state, and change arrays with ui.buffer(…).edit');
+  return out;
+}

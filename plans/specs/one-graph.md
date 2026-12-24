@@ -264,6 +264,20 @@ Wasm, release, Chrome 159, M5. The demo's six drags, engine worker's working tim
 - **Names.** A formula never looks up a name for a link that did not change. A rule (layout, a solver) is Rust code that asks for leaves by name, so it still finds each one by name.
 - **Lines: +167, not −500.** The estimate was wrong: links, heights and waking are shorter, but loops that come and go, claims changing hands and sleeping need their own code, and the audit adds 68. This is past the stop-and-ask line in the table above.
 
+### `OG-2`, first half: the prototype (23 December)
+
+The API runs, outside the engine. Nothing in the app imports it. The trial by agents has not been run.
+
+- **`src-ui/model/live.ts`:** all of §3.1 on alien-signals 3.2.1, with today's `normaliseScene` for each item. `live-check.ts` is §3.2's check. `live-prompt.ts` is what an agent reads, with three worked examples.
+- **The three hard models are converted** (`tests/fixtures/live/`): Ising (`#6I`), planner (`#5b`), trade-off (`#96`). Each equals its `run()` original in every field, order and output through 60 random steps of inputs, strokes and clock ticks.
+- **Mistakes are loud:** 19 kinds throw with the fix in the message. For the silent ones, one signal read at a time was frozen in the three models, 180 in all. 46 of them ever show in a long random session, and the check finds all 46. It says nothing of the sound models.
+- **Speed:** the doublet's six programs take 0.94 ms back to back in Chrome, against 0.91 for the bare prototype of §4, same shapes and signals. (§4's 0.8 was measured on another run.)
+- **Decided while building:** `ui.state(() => …)` starts again when a signal it reads changes, which replaces `resetOn`. During a stroke an action sees the inputs as they were before it. `ui.buffer` is changed through `.edit`, so there is no mark to forget. `ui.tick` takes `{ while }`. Inside a function `ui.plot`, `ui.labels` and `ui.lathe` give plain values; in setup, with functions for options, they follow.
+- **Known gaps:** a mesh that only turns has its constant geometry copied again, as today. Nothing yet joins models in JavaScript or packs bytes; both are `OG-3`.
+- **Lines:** about 570 for the runtime and check, 140 of instructions, 200 of tests, and 407 of converted models that replace 408. The estimate was +400.
+
+Next: 30 tasks with hidden checks and a runner that gives the same task in both styles, then the trial, once the user has agreed its cost.
+
 **Each step is worth having alone.** After `OG-1` every formula in Iron is faster, even if nothing else is built.
 
 ## 7. What would stop it

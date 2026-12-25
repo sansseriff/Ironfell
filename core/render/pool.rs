@@ -74,7 +74,8 @@ impl Pool {
         // The last back is the first used, so the idle are at the front.
         for free in &mut shelf.free {
             let idle = free.partition_point(|(_, at)| at + IDLE < turn);
-            free.drain(..idle);
+            // Dropped, a browser would keep it until it collects garbage.
+            free.drain(..idle).for_each(|(buffer, _)| buffer.destroy());
         }
     }
     /// A buffer of at least `size` bytes, holding anything.

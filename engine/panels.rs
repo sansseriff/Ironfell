@@ -8,6 +8,7 @@ use display_list::{DrawCmd, Recorded};
 use crate::solids::{Model, Shape};
 use crate::damage::{self, Damage};
 use crate::stage;
+use crate::target::{Sweep, Target};
 use glam::{Mat4, Vec3};
 use iron_document::{
     Value as DocValue,
@@ -80,14 +81,14 @@ pub struct Panels {
     /// `present` and `chrome` for a texture rather than the canvas.
     stack: [RenderPipeline; 2],
     /// A picture let go when its view moved, for the next move to draw into.
-    spare: Option<TextureView>,
+    spare: Option<Target>,
 }
 
 /// The 2D pages standing in 3D ones: how much of each shows, and its picture.
 #[derive(Default)]
 struct Planes {
     regions: HashMap<NodeId, Rect>,
-    pictures: HashMap<NodeId, Rc<TextureView>>,
+    pictures: HashMap<NodeId, Rc<Target>>,
 }
 
 /// How a 3D page is seen: the camera's place, and its lens.
@@ -104,14 +105,14 @@ struct Panel {
     hover: Vec<NodeId>,
     guides: kurbo::BezPath,
     policy: iron_document::contexts::Values,
-    output: Option<TextureView>,
+    output: Option<Target>,
     rect: [u32; 4],
     stamp: Option<(NodeId, [u32; 2], Affine, [f32; 2], f64)>,
     /// The selected nodes this page draws.
     mark: Vec<NodeId>,
     chrome: Option<Chrome>,
     embeds: Vec<(NodeId, Option<NodeId>, NodeId, [u32; 2])>,
-    binding: Option<(TextureView, BindGroup)>,
+    binding: Option<(Target, BindGroup)>,
     scene: mesh::Scene,
     // When a zoom last reused `scene` at a scale it was not flattened for.
     rough: Option<f64>,
@@ -150,20 +151,20 @@ impl Panel {
 /// A finer picture of a panel, drawn a tile a frame. What changes meanwhile is
 /// drawn again once it is complete.
 struct Finer {
-    image: TextureView,
+    image: Target,
     tiles: u32,
     stale: Damage,
 }
 
 struct Chrome {
     bounds: Rect,
-    image: TextureView,
+    image: Target,
     binding: BindGroup,
 }
 
 struct Raster {
     key: mesh::TextureId,
-    view: Rc<TextureView>,
+    view: Rc<Target>,
     pixels: Vec<u8>,
 }
 /// `len` items now stand where `old` were. A layer is still open after each
@@ -984,8 +985,8 @@ impl Page {
 struct Camera {
     stamp: (NodeId, forward::CameraData, u32, Rc<()>),
     renderer: forward::CameraPass,
-    target: TextureView,
-    image: TextureView,
+    target: Target,
+    image: Target,
 }
 
 // Panel images already contain premultiplied display-space bytes.
@@ -1300,6 +1301,7 @@ impl Panels {
     ) -> (Buffer, [u8; 3]) {
         let size = [view.rect[2], view.rect[3]];
         let kept: HashSet<_> = self.worlds.keys().copied().collect();
+        let _sweep = Sweep;
         let mut enc = self.d.create_command_encoder(&Default::default());
         let mut work = Work::default();
         let boxes = &boxes::Boxes::default();
@@ -1429,6 +1431,7 @@ impl Panels {
         };
         // All that was drawn before has been submitted.
         self.geometry.pool.turn();
+        let _sweep = Sweep;
         let mut enc = self.d.create_command_encoder(&Default::default());
         let mut outputs = Vec::new();
         let mut previous = std::mem::take(&mut self.panels);
@@ -1768,7 +1771,7 @@ impl Panels {
                 .flat_map(|p| {
                     p.output
                         .iter()
-                        .map(extent)
+                        .map(|v| extent(v))
                         .chain(p.chrome.iter().map(|c| extent(&c.image)))
                 })
                 .collect();
@@ -1841,12 +1844,12 @@ impl Panels {
 /// A plane's page with its handles over it, as one picture. Without handles it
 /// is the page's own, drawn again in place, so it is wrapped anew each time to
 /// tell the 3D views that it changed.
-fn stack(d: &Device, enc: &mut CommandEncoder, pipes: &[RenderPipeline; 2], panel: &Panel, size: [u32; 2]) -> TextureView {
+fn stack(d: &Device, enc: &mut CommandEncoder, pipes: &[RenderPipeline; 2], panel: &Panel, size: [u32; 2]) -> Target {
     let page = &panel.binding.as_ref().expect("a drawn plane").0;
     let Some(c) = &panel.chrome else {
         return page.clone();
     };
-    let whole = texture(d, size, TextureFormat::Rgba8Unorm).create_view(&Default::default());
+    let whole = Target::from(texture(d, size, TextureFormat::Rgba8Unorm));
     let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
         color_attachments: &[Some(RenderPassColorAttachment {
             view: &whole,
@@ -1972,7 +1975,7 @@ struct Painter<'a> {
     worlds: &'a mut HashMap<NodeId, Scene3d>,
     planes: &'a mut Planes,
     clock: f64,
-    spare: &'a mut Option<TextureView>,
+    spare: &'a mut Option<Target>,
     /// Times larger each way to draw, then average.
     fine: u32,
     work: &'a mut Work,
@@ -2081,7 +2084,7 @@ fn frame_pixels(m: Affine, w: f64, h: f64) -> [u32; 2] {
 impl Painter<'_> {
     /// An image's pixels on the GPU, shared by all that show it, and whether
     /// any of it is see-through. Asks for one that has not arrived, once.
-    fn photo(&mut self, hash: &str, missing: &mut HashSet<String>) -> Option<(Rc<TextureView>, bool)> {
+    fn photo(&mut self, hash: &str, missing: &mut HashSet<String>) -> Option<(Rc<Target>, bool)> {
         let Some(photo) = self.photos.get_mut(hash) else {
             if missing.insert(hash.to_owned()) {
                 self.host.emit(json!({"ty":"imageNeeded","hash":hash}));
@@ -2160,7 +2163,7 @@ impl Painter<'_> {
                 });
                 Raster {
                     key: mesh::TextureId(0),
-                    view: Rc::new(tex.create_view(&Default::default())),
+                    view: Rc::new(tex.into()),
                     pixels: vec![],
                 }
             });
@@ -2376,8 +2379,7 @@ impl Painter<'_> {
         let mut layer = old
             .filter(|c| extent(&c.image) == pixels)
             .unwrap_or_else(|| {
-                let image = texture(self.d, pixels, TextureFormat::Rgba8Unorm)
-                    .create_view(&Default::default());
+                let image = Target::from(texture(self.d, pixels, TextureFormat::Rgba8Unorm));
                 let binding = self.d.create_bind_group(&BindGroupDescriptor {
                     label: Some("Interaction overlay"),
                     layout: &pipeline.get_bind_group_layout(0),
@@ -2422,7 +2424,7 @@ impl Painter<'_> {
         patch: Option<Vec<(usize, std::ops::Range<usize>)>>,
         page: Option<&Page>,
         how: How,
-    ) -> TextureView {
+    ) -> Target {
         let doc = self.doc;
         let Panel {
             scene,
@@ -2544,7 +2546,7 @@ impl Painter<'_> {
         self.fine = 1;
         if output.as_ref().is_none_or(|v| extent(v) != size) {
             *output = Some(
-                texture(self.d, size, TextureFormat::Rgba8Unorm).create_view(&Default::default()),
+                texture(self.d, size, TextureFormat::Rgba8Unorm).into(),
             );
         }
         let now = Some(now_ms());
@@ -2571,7 +2573,7 @@ impl Painter<'_> {
             if by != [0, 0] {
                 let old = output.take().unwrap();
                 let new = self.spare.take().filter(|v| extent(v) == size).unwrap_or_else(|| {
-                    texture(self.d, size, TextureFormat::Rgba8Unorm).create_view(&Default::default())
+                    texture(self.d, size, TextureFormat::Rgba8Unorm).into()
                 });
                 shift(self.enc, &old, &new, by);
                 (*output, *self.spare) = (Some(new), Some(old));
@@ -2592,7 +2594,7 @@ impl Painter<'_> {
         }
         if how.refine && !whole {
             let f = finer.get_or_insert_with(|| Finer {
-                image: texture(self.d, size, TextureFormat::Rgba8Unorm).create_view(&Default::default()),
+                image: texture(self.d, size, TextureFormat::Rgba8Unorm).into(),
                 tiles: 0,
                 stale: Damage::default(),
             });
@@ -2800,7 +2802,7 @@ impl Painter<'_> {
         cam: Option<NodeId>,
         embed: Option<NodeId>,
         view: &super::View,
-    ) -> TextureView {
+    ) -> Target {
         let doc = self.doc;
         let started = now_ms();
         let world = self.worlds.entry(page).or_insert_with(|| {
@@ -2850,19 +2852,16 @@ impl Painter<'_> {
                     | TextureUsages::TEXTURE_BINDING
                     | TextureUsages::COPY_SRC,
             });
-            let target = tex.create_view(&Default::default());
-            let image = tex.create_view(&TextureViewDescriptor {
-                format: Some(TextureFormat::Rgba8Unorm),
-                ..Default::default()
-            });
+            let target = Target::from(tex);
+            let image = target.read_as(TextureFormat::Rgba8Unorm);
             if let Some(camera) = cameras.get_mut(i) {
-                camera.renderer.resize(self.d, &tex);
+                camera.renderer.resize(self.d, target.texture());
                 camera.target = target;
                 camera.image = image;
             } else {
                 cameras.push(Camera {
                     stamp: stamp.clone(),
-                    renderer: forward::CameraPass::new(self.d, &tex, 4),
+                    renderer: forward::CameraPass::new(self.d, target.texture(), 4),
                     target,
                     image,
                 });

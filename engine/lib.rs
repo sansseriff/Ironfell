@@ -19,6 +19,8 @@ mod picture;
 mod projection;
 #[path = "../core/render/pool.rs"]
 mod pool;
+#[path = "../core/render/target.rs"]
+mod target;
 #[path = "../core/render/retained_buffer.rs"]
 mod retained_buffer;
 mod shapes;

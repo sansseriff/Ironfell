@@ -2,13 +2,14 @@
 //! one target-sized tile after another, and each block of its pixels averaged
 //! into one: 4 samples a pixel become 4 x n x n. What is aligned to pixels
 //! stays sharp, which moving the samples about would not do.
+use crate::target::Target;
 use wgpu::*;
 
 pub struct Gather {
     /// Times larger each way.
     pub n: u32,
     target: [u32; 2],
-    pub tile: TextureView,
+    pub tile: Target,
 }
 /// A box of the target, in its pixels: corner and size.
 pub type Part = [u32; 4];
@@ -28,7 +29,7 @@ impl Gather {
     pub fn most(d: &Device, [w, h]: [u32; 2], n: u32) -> u32 {
         n.min(d.limits().max_texture_dimension_2d / w.max(h).max(1)).max(1)
     }
-    pub fn new(target: [u32; 2], n: u32, tile: TextureView) -> Self {
+    pub fn new(target: [u32; 2], n: u32, tile: Target) -> Self {
         Self { n, target, tile }
     }
     pub fn count(&self) -> u32 {
@@ -87,7 +88,7 @@ impl Gather {
     }
 }
 
-pub fn tile(d: &Device, [width, height]: [u32; 2], format: TextureFormat) -> TextureView {
+pub fn tile(d: &Device, [width, height]: [u32; 2], format: TextureFormat) -> Target {
     d.create_texture(&TextureDescriptor {
         label: Some("Iron tile"),
         size: Extent3d { width, height, depth_or_array_layers: 1 },
@@ -98,7 +99,7 @@ pub fn tile(d: &Device, [width, height]: [u32; 2], format: TextureFormat) -> Tex
         usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
     })
-    .create_view(&Default::default())
+    .into()
 }
 
 pub fn pipeline(d: &Device, format: TextureFormat, n: u32) -> RenderPipeline {

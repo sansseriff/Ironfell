@@ -2,6 +2,7 @@
 #[path = "../../core/render/gather.rs"]
 mod gather;
 use crate::pool::{Lent, Pool};
+use crate::target::Target;
 use gather::Gather;
 use std::rc::Rc;
 use wgpu::*;
@@ -22,7 +23,7 @@ pub struct Draw {
 /// it is not drawn.
 #[derive(Clone, Default)]
 pub struct Picture {
-    pub view: Option<Rc<TextureView>>,
+    pub view: Option<Rc<Target>>,
     pub see_through: bool,
 }
 /// `object[26]` of an image plane (forward.wgsl).
@@ -35,7 +36,7 @@ impl Draw {
         let m = &self.object;
         m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5]) < 0.
     }
-    fn view(&self) -> *const TextureView {
+    fn view(&self) -> *const Target {
         let view = self.picture.as_ref().and_then(|p| p.view.as_ref());
         view.map_or(std::ptr::null(), Rc::as_ptr)
     }
@@ -112,19 +113,19 @@ struct LightMap {
     uniform: Buffer,
     camera: BindGroup,
     bind: BindGroup,
-    depth: TextureView,
+    depth: Target,
 }
 impl LightMap {
     fn new(d: &Device, pass: &CameraPass, cast: bool) -> Self {
         let width = if cast { SHADOW_SIZE } else { 1 };
-        let depth = d.create_texture(&TextureDescriptor {
+        let depth: Target = d.create_texture(&TextureDescriptor {
             label: Some(if cast { "page shadow" } else { "no shadow" }),
             size: Extent3d { width, height: width, ..Default::default() },
             mip_level_count: 1, sample_count: 1, dimension: TextureDimension::D2,
             format: TextureFormat::Depth32Float,
             usage: TextureUsages::TEXTURE_BINDING | if cast { TextureUsages::RENDER_ATTACHMENT } else { TextureUsages::empty() },
             view_formats: &[],
-        }).create_view(&Default::default());
+        }).into();
         let uniform = buffer(d, size_of::<Lighting>() as u64, BufferUsages::UNIFORM);
         let camera = d.create_bind_group(&BindGroupDescriptor {
             label: None, layout: &pass.pipes[SHADOW].get_bind_group_layout(0),
@@ -187,17 +188,17 @@ pub struct CameraPass {
     pub hits: usize,
     pub builds: usize,
     // The paired depth lives in self.depth. A full pass destroys its validity.
-    background: Option<TextureView>,
-    opaque_key: Option<([u32; 2], Color, Vec<(bool, *const TextureView)>)>,
+    background: Option<Target>,
+    opaque_key: Option<([u32; 2], Color, Vec<(bool, *const Target)>)>,
 
-    depth: TextureView,
-    msaa: Option<TextureView>,
+    depth: Target,
+    msaa: Option<Target>,
 
     picture_layout: BindGroupLayout,
     sampler: Sampler,
     /// Bound by every draw that shows no picture.
     blank: BindGroup,
-    pictures: std::collections::HashMap<*const TextureView, (Rc<TextureView>, BindGroup)>,
+    pictures: std::collections::HashMap<*const Target, (Rc<Target>, BindGroup)>,
     packed: bool,
     pub coalesce: bool,
     pub writes: usize,
@@ -550,7 +551,7 @@ impl CameraPass {
                         usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
                         view_formats: &[],
                     })
-                    .create_view(&Default::default())
+                    .into()
                 });
                 self.pass(enc, self.background.as_ref().unwrap(), size, frame, buffers, 0..opaque, false, true, None);
                 self.opaque_key =
@@ -664,7 +665,7 @@ impl CameraPass {
     ) {
         let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
             color_attachments: &[Some(RenderPassColorAttachment {
-                view: self.msaa.as_ref().unwrap_or(target),
+                view: self.msaa.as_deref().unwrap_or(target),
                 resolve_target: self.msaa.as_ref().map(|_| target),
                 depth_slice: None,
                 ops: Operations {
@@ -835,7 +836,7 @@ fn bind_picture(d: &Device, layout: &BindGroupLayout, sampler: &Sampler, view: &
     })
 }
 
-fn attachment(d: &Device, target: &Texture, samples: u32, format: TextureFormat) -> TextureView {
+fn attachment(d: &Device, target: &Texture, samples: u32, format: TextureFormat) -> Target {
     d.create_texture(&TextureDescriptor {
         label: None,
         size: target.size(),
@@ -846,7 +847,7 @@ fn attachment(d: &Device, target: &Texture, samples: u32, format: TextureFormat)
         usage: TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
     })
-    .create_view(&Default::default())
+    .into()
 }
 
 // Called by the native renderer harness, which owns GPU setup and readback.

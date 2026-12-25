@@ -20,14 +20,21 @@ mod gather;
 #[path = "strip.rs"]
 mod strip;
 use crate::pool::{Lent, Pool};
+use crate::target::Target;
 use gather::Gather;
 pub(super) use gather::Part;
 
 #[derive(Copy, Clone, Eq, PartialEq, Hash)]
 pub(super) struct TextureId(pub u64);
-pub(super) type TextureBindings = HashMap<TextureId, TextureView>;
+pub(super) type TextureBindings = HashMap<TextureId, Target>;
 type Vertex = [f32; 8];
 type Triangles = VertexBuffers<Vertex, u32>;
+/// To keep: they start with room for 20 KB, and a rectangle's are 150 bytes.
+fn tight(mut t: Triangles) -> Triangles {
+    t.vertices.shrink_to_fit();
+    t.indices.shrink_to_fit();
+    t
+}
 
 fn vertex(p: Point, uv: Point, c: Color) -> Vertex {
     let [r, g, b, a] = c.components;
@@ -125,7 +132,7 @@ impl Letters {
             let mut t = Triangles::new();
             let sized = Affine::new([a, b, c, d, 0., 0.]) * &**outline;
             triangulate(&mut t, tess, &sized, Fill::NonZero, Affine::IDENTITY, Color::WHITE, tol);
-            (Arc::downgrade(outline), t)
+            (Arc::downgrade(outline), tight(t))
         });
         let first = out.vertices.len() as u32;
         out.vertices.extend(t.vertices.iter().map(|v| {
@@ -372,10 +379,10 @@ enum Paint {
     #[default]
     Solid,
     Points(Buffer, u32, Color, Rect),
-    Composite(TextureView, TextureView, Composite),
+    Composite(Target, Target, Composite),
     Image(TextureId, Affine, bool),
     Ramp(Arc<TextureView>, [f32; 4], [f32; 4]),
-    Layer(TextureView, [f32; 4], [f32; 4]),
+    Layer(Target, [f32; 4], [f32; 4]),
 }
 #[derive(Clone, Copy)]
 pub(super) enum Effect {
@@ -1545,7 +1552,7 @@ impl Geometry {
                 && source_bytes(&t) <= BATCH_BYTES;
             Run {
                 mesh: if pack { None } else { upload((d, q, &self.pool), &t) },
-                local: pack.then(|| Arc::new(t)),
+                local: pack.then(|| Arc::new(tight(t))),
                 end,
                 paint,
             }
@@ -1686,7 +1693,7 @@ fn surplus(texels: &[u64]) -> Vec<usize> {
     drop
 }
 
-fn surface(d: &Device, size: Extent3d, format: TextureFormat, sample_count: u32) -> TextureView {
+fn surface(d: &Device, size: Extent3d, format: TextureFormat, sample_count: u32) -> Target {
     let mut usage = TextureUsages::RENDER_ATTACHMENT;
     if sample_count == 1 {
         usage |= TextureUsages::TEXTURE_BINDING;
@@ -1705,14 +1712,14 @@ fn surface(d: &Device, size: Extent3d, format: TextureFormat, sample_count: u32)
         usage,
         view_formats: &[],
     })
-    .create_view(&Default::default())
+    .into()
 }
 /// Targets of one size that hold nothing between passes.
 struct Scratch {
-    color: TextureView,
-    stencil: Option<TextureView>,
+    color: Target,
+    stencil: Option<Target>,
     /// What an enlarged picture is resolved into.
-    tile: Option<TextureView>,
+    tile: Option<Target>,
     /// Trims since it was last drawn into.
     idle: u32,
 }
@@ -1734,6 +1741,8 @@ pub(super) struct Renderer {
     pan_pipeline: [Option<(RenderPipeline, BindGroup)>; PIPELINES],
     pipelines: [RenderPipeline; PIPELINES],
     unit: Arc<Mesh>,
+    /// Bound by what draws no picture, as long as those bindings last.
+    empty: Target,
     solid: [BindGroup; PIPELINES],
     linear: Sampler,
     nearest: Sampler,
@@ -1939,6 +1948,7 @@ impl Renderer {
             pan_pipeline: std::array::from_fn(|_| None),
             pipelines,
             unit: Arc::new(unit),
+            empty,
             solid,
             linear: d.create_sampler(&SamplerDescriptor {
                 min_filter: FilterMode::Linear,
@@ -2364,8 +2374,8 @@ impl Renderer {
                 0.,
             ];
             let mut sampler = &self.linear;
-            let mut backdrop = None;
-            let view = match &draw.paint {
+            let mut backdrop: Option<&TextureView> = None;
+            let view: Option<&TextureView> = match &draw.paint {
                 Paint::Composite(src, back, kind) => {
                     backdrop = Some(back);
                     if upright(draw) {
@@ -2430,8 +2440,7 @@ impl Renderer {
                 let (_, group) = self.point_pipelines[slot].get_or_insert_with(|| {
                     let module = d.create_shader_module(include_wgsl!("mesh.wgsl"));
                     let pipeline = Self::pipeline(d, &module, i, Mode::Over, true, moving);
-                    let empty = surface(d, Extent3d::default(), COLOR, 1);
-                    let group = bind(d, &pipeline, &empty, &self.nearest, &empty);
+                    let group = bind(d, &pipeline, &self.empty, &self.nearest, &self.empty);
                     (pipeline, group)
                 });
                 groups.push(group.clone());
@@ -2440,8 +2449,7 @@ impl Renderer {
             if moving && self.pan_pipeline[i].is_none() {
                 let module = d.create_shader_module(include_wgsl!("mesh.wgsl"));
                 let pipeline = Self::pipeline(d, &module, i, draw.mode, false, true);
-                let empty = surface(d, Extent3d::default(), COLOR, 1);
-                let group = bind(d, &pipeline, &empty, &self.nearest, &empty);
+                let group = bind(d, &pipeline, &self.empty, &self.nearest, &self.empty);
                 self.pan_pipeline[i] = Some((pipeline, group));
             }
             groups.push(match view {

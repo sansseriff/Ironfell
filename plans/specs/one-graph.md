@@ -445,6 +445,21 @@ Before, every native answer came at least a frame late, 15 to 16 ms after it was
 - **Checked:** the demo's pictures are the same as Chrome's on six pages, the filter's but for 14 pixels one shade apart. `src-native/test/live.js`: 29 checks of drags, undo, redo, a fresh document, the simulation, a hidden page and a stuck model.
 - **Lines:** about +550 without tests, against +250. A quarter is the framework's C declarations and what a browser gives models that JavaScriptCore does not. **The branch is at about +3,760 since the plan was approved,** past the +1,500 at which it says to ask.
 
+### Web, native and a plain page, side by side (25 December)
+
+Five plain pages were made for this: each demo page's own live models on the page's one thread, drawing straight to SVG and WebGL. They leave out Iron's own shapes (sliders, headings), shadows, picking and undo. Native is built at the web's optimisation level (`wasm-bench`, 3); the table under `OG-4` is `dev-opt`, 1. One drag at 60 a second, 1600 × 1000 at 2×, M5. Iron: a drawn frame's tick, half take. Plain: the main thread's mean, with style, layout and paint. GPU work and Chrome's other processes are in none of them.
+
+| ms a frame, of which the models | airflow | beam | doublet | filter | solar |
+|---|---:|---:|---:|---:|---:|
+| Plain page | 2.5, 1.5 | 2.5, 1.5 | 2.8, 1.9 | 2.5, 1.0 | 2.0, 1.2 |
+| Iron in Chrome | 5.7, 1.6 | 6.6, 1.4 | 5.7, 2.2 | 4.6, 1.2 | 4.5, 1.8 |
+| Iron native | 5.9, 1.7 | 5.9, 1.3 | 6.7, 2.6 | 4.6, 1.5 | 5.9, 3.9 |
+
+- **Reaching the models is no longer what separates Iron from a plain page.** Waiting for them costs 0 to 0.3 ms more than calling them there (solar asks twice for each frame it draws, so its figures are higher).
+- **What is left is Iron's own:** on the web 1.4 to 3.3 ms in the graph and 1.7 to 2.7 in drawing. A plain page's whole share for that is 1 to 1.5. The beam is worst: 169 boxes move, each by up to four numbers.
+- **Native is not faster than the web.** Submitting a frame shows there (0.6 to 1.5 ms), where Chrome hands it to another process.
+- **The same model code takes 3 to 5 times longer once a frame than back to back** (JavaScriptCore, the heatsink: 3.2 and 0.6). The processor slows down and its caches go cold between frames. It holds for a plain page too.
+
 **Each step is worth having alone.** After `OG-1` every formula in Iron is faster, even if nothing else is built.
 
 ## 7. What would stop it

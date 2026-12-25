@@ -367,8 +367,9 @@ struct Layouts {
     before: HashMap<LayoutKey, Arc<TextLayout>>,
 }
 impl Layouts {
-    /// The most asked for between two turns.
-    const TURN: usize = 512;
+    /// The most asked for between two turns. Those in use stay however many
+    /// there are, and the others are only in case one comes back.
+    const TURN: usize = 128;
 
     fn get(&mut self, key: &LayoutKey) -> Option<Arc<TextLayout>> {
         if let Some(l) = self.recent.get(key) {

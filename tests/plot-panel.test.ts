@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { compile, wire } from '../src-ui/model/live';
 import { normaliseScene, ui } from '../src-ui/model/scene';
 
 const box: [number, number, number, number] = [10, 20, 120, 80];
@@ -94,19 +95,18 @@ test('fractional labels preserve their precision, explicit ticks stay in bounds 
 });
 
 // Exercise the actual demo kernels at the extremes of their controls.
-function demoModel(id: string) {
-  const doc = JSON.parse(require('node:fs').readFileSync(new URL('../src-ui/demo/demo.json', import.meta.url), 'utf8'));
-  const source = doc.facets.query[id].source;
-  return new Function('let m; const defineModel = model=>m=model;\n' + source + '\nreturn m ?? {run};')();
-}
+const source = (id: string): string => JSON.parse(require('node:fs').readFileSync(new URL('../src-ui/demo/demo.json', import.meta.url), 'utf8')).facets.query[id].source;
+const demoModel = (id: string) => new Function('let m; const defineModel = model=>m=model;\n' + source(id) + '\nreturn m ?? {run};')();
 
 test('Ising with a field keeps all 400 samples and updates the lower limit', () => {
-  const simulation = demoModel('#6I'),
-    state = simulation.state();
-  simulation.actions.cold({}, {}, state);
-  let sim;
-  for (let t = 0; t < 420; t++) sim = simulation.run({ t, T: 1, h: 1, running: true }, ui, state).data;
-  const d = demoModel('#6W').run({ sim }, ui).data;
+  const _ui = { tokens: [], size: [600, 300] };
+  const simulation = wire(compile(source('#6I')), { T: 1, h: 1, running: true, _ui });
+  simulation.act('cold', {});
+  for (let t = 0; t < 420; t++) simulation.tick(1 / 30);
+  simulation.flush();
+  const energy = wire(compile(source('#6W')), { sim: simulation.outputs, _ui });
+  energy.flush();
+  const d = energy.outputs as any;
   expect(d.floor).toBe(-3);
   expect(Math.max(...d.es)).toBeLessThan(-2);
   const scene = demoModel('#Au').run(

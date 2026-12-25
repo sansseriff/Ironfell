@@ -20,6 +20,7 @@ import { heard, write, writeBytes } from './answer_buffer';
 import { pulse } from '../model/live';
 import { LiveModels, type LiveRun } from './live_models';
 import { inputsOf } from './model_inputs';
+import { seal } from './sandbox';
 
 type Job = { node: string; source: string; input: unknown; links: { field: string; node: string; path: string[] }[]; action?: { name: string; args: unknown; preview: boolean } };
 type Batch = { batch: number; jobs: Job[]; trace?: boolean };
@@ -27,18 +28,7 @@ type Batch = { batch: number; jobs: Job[]; trace?: boolean };
 type Info = { memo: boolean; stateful: boolean; runMs: number; normaliseMs: number; bytes: number; inputBytes: number; inputHash: string; ports?: Record<string, string> };
 
 const send = postMessage.bind(globalThis);
-const steer = (name: string, instead: string) => () => {
-  throw new Error(`${name} is not available in a code model: ${instead}`);
-};
-// Nothing a model may reach outside its inputs: no network, storage or messaging.
-for (const name of ['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'importScripts', 'indexedDB', 'caches', 'BroadcastChannel', 'postMessage', 'close']) {
-  try { Object.defineProperty(globalThis, name, { value: steer(name, 'a model computes from its inputs only'), configurable: false }); } catch { /* not present */ }
-}
-for (const name of ['setInterval', 'setTimeout', 'requestAnimationFrame']) {
-  try { Object.defineProperty(globalThis, name, { value: steer(name, 'a model is a function of its inputs; it reruns when they change'), configurable: false }); } catch { /* not present */ }
-}
-(globalThis as any).window = new Proxy({}, { get: steer('window', 'return scene items from run(); there is no DOM') });
-(globalThis as any).document = new Proxy({}, { get: steer('document', 'return scene items from run(); there is no DOM') });
+seal();
 
 type Run = (inputs: unknown, ui: unknown, state: unknown) => unknown;
 type Action = (args: unknown, inputs: unknown, state: unknown) => unknown;

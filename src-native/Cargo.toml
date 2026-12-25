@@ -9,6 +9,7 @@ default-run = "iron-native"
 iron_engine = { path = "../engine" }
 wgpu = { version = "30", default-features = false, features = ["metal"] }
 pollster = "0.4"
+peniko = { version = "0.6.1", default-features = false, features = ["std"] }
 tauri = { version = "2", features = ["macos-private-api"] }
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -1,12 +1,11 @@
-// Six demo pages with their models as they are, then as live ones (tests/fixtures/live): the same pictures at rest,
+// Six demo pages with their models as they were (tests/fixtures/live/before.json), then as live ones: the same pictures at rest,
 // in a drag and after an undo; a button; a hidden page; a model that never ends; the Ising page's clock. BASE, DPR.
 import { createRequire } from 'node:module';
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 const { chromium } = createRequire(import.meta.url)('playwright-core');
 const BASE = process.env.BASE || 'http://localhost:5185/Ironfell/', DPR = +(process.env.DPR || 1);
 const root = new URL('../../../', import.meta.url).pathname, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-// All but the coax page's one.
-const MODELS = readdirSync(`${root}tests/fixtures/live`).filter((f) => f.endsWith('.js') && f !== '96.js').map((f) => f.slice(0, -3));
+const BEFORE = JSON.parse(readFileSync(`${root}tests/fixtures/live/before.json`, 'utf8'));
 // A page, and a drag on it.
 const PAGES = [['heatsink', [1197, 236], [1330, 236]], ['cantilever beam', [1405, 360], [1250, 360]], ['low-pass filter', [568, 150], [650, 150]], ['solar + battery', [648, 402], [648, 340]]];
 const b = await chromium.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] });
@@ -21,17 +20,14 @@ async function open(live) {
   await p.waitForFunction(() => globalThis.__documentOpened && globalThis.__dock);
   await sleep(800);
   await p.evaluate(() => __dock.getPanel('tour')?.api.close());
-  const src = Object.fromEntries((live ? MODELS : []).map((i) => ['#' + i, readFileSync(`${root}tests/fixtures/live/${i}.js`, 'utf8')]));
   const names = ['achromatic doublet', ...PAGES.map((x) => x[0]), 'ising model'];
-  const ids = await p.evaluate(async ([src, names]) => {
+  const ids = await p.evaluate(async ([before, names]) => {
     const d = JSON.parse(await __iron.save());
-    for (const n in src) Object.assign(d.facets.query[n], { model: 'code:live', source: src[n] });
-    // The simulation has a clock of its own.
-    if (src['#6I']) { const q = d.facets.query['#6I'].input; q.bind = q.bind.replace(/t: #\S+?\.port\.signal, /, ''); }
+    for (const n in before) { const q = d.facets.query[n]; q.model = 'code:js'; q.source = before[n].source; q.input.bind = before[n].bind; }
     await __iron.load(JSON.stringify(d));
     const page = (name) => Object.keys(d.nodes).find((k) => d.nodes[k].ty === 'composition' && d.facets.name[k]?.text === name);
     return names.map((n) => __dock.panels.find((p) => p.params?.spec?.source === page(n)).id);
-  }, [src, names]);
+  }, [live ? {} : BEFORE, names]);
   const show = async (i) => { await p.evaluate((i) => __dock.getPanel(i).api.setActive(), ids[i]); await sleep(900); };
   await sleep(1200);
   await show(0);

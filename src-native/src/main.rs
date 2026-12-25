@@ -5,6 +5,7 @@ mod display_link;
 mod drag_trace;
 mod frame_budget;
 mod gpu_timing;
+mod models;
 mod native_input;
 mod native_surface;
 mod pacing;
@@ -13,13 +14,14 @@ mod vsync_clock;
 use iron_engine::Editor;
 use bridge::{Bridge, Request};
 use serde_json::{Value, json};
-use std::{cell::RefCell, sync::Arc};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 use tauri::{Manager, RunEvent, ipc::Channel};
 thread_local! {static HOST:RefCell<Option<Host>>=const{RefCell::new(None)};}
 struct Host {
     app: Editor,
     native: tauri::WebviewWindow,
     bridge: Arc<Bridge>,
+    models: Rc<models::Models>,
     driver: display_link::DisplayDriver,
     frames: u64,
     size: [u32; 2],
@@ -46,8 +48,17 @@ impl Host {
         let size = [width, height];
         let events = bridge.clone();
         let assets = native.app_handle().asset_resolver();
+        let script = assets.get("models.js".into()).ok_or("no models.js in this build: bun run native:ui")?;
+        let models = Rc::new(models::Models::start(String::from_utf8(script.bytes)?));
+        let (asked, answering) = (models.clone(), models.clone());
         let app = pollster::block_on(Editor::on_surface(
             instance, target, size, native.scale_factor()?, move |event| {
+                if event["ty"] == "live" {
+                    return asked.ask(&event);
+                }
+                if event["ty"] == "queries" && event["reset"] == true {
+                    asked.reset();
+                }
                 if event["ty"] == "fonts" {
                     for font in event["fonts"].as_array().into_iter().flatten() {
                         if let Some(file) = font["file"].as_str()
@@ -60,6 +71,7 @@ impl Host {
                     events.send(event);
                 }
             },
+            move || answering.take(),
         ))?;
         drag_trace::install();
         let pacing = pacing::install();
@@ -76,6 +88,7 @@ impl Host {
             app,
             native,
             bridge,
+            models,
             driver,
             frames: 0,
             size,
@@ -140,6 +153,7 @@ impl Host {
         }
         self.prepare_session();
         if !self.active { return; }
+        self.models.begin();
         drag_trace::begin_tick(start);
         let mut motion = None;
         let mut input_age = None;
@@ -202,7 +216,7 @@ impl Host {
         self.pacing.begin(timing, start);
         self.pacing.set_frame_clock(&mut self.app, timing);
         let before = self.app.presents();
-        if self.app.restless() {
+        if self.app.restless() || self.models.answered() {
             self.app.tick();
         }
         let rendered = self.app.presents() != before;
@@ -310,6 +324,11 @@ fn native_test(
             let cmd = report.as_ref().and_then(|r| r["cmd"].as_str()).ok_or("drag_trace needs {cmd}")?;
             return drag_trace::control(cmd);
         }
+        // Ticks whose live models answered in time, and those that went on without.
+        "models" => {
+            use std::sync::atomic::Ordering::Relaxed;
+            return Ok(json!({"inTime": models::IN_TIME.load(Relaxed), "late": models::LATE.load(Relaxed)}));
+        }
         // Write a driver's measurement to `IRON_NATIVE_DRAG_TRACE_OUT`.
         "dump" => {
             let path = std::env::var("IRON_NATIVE_DRAG_TRACE_OUT").map_err(|_| "set IRON_NATIVE_DRAG_TRACE_OUT")?;
@@ -337,6 +356,7 @@ fn native_test(
     Ok(Value::Null)
 }
 fn main() {
+    models::Models::prepare();
     let mut expose_diagnostic = std::env::var_os("IRON_NATIVE_SELF_TEST").is_some()
         || std::env::var_os("IRON_NATIVE_PACING_TRACE").is_some()
         || std::env::var_os("IRON_NATIVE_LATENCY").is_some();
@@ -373,7 +393,11 @@ fn main() {
                         config
                     ));
                 }
-                let script = if std::env::var_os("IRON_NATIVE_COAX_FIXTURE").is_some() {
+                // A script from a file needs no rebuild: `test/live.js` runs so.
+                let named = std::env::var("IRON_NATIVE_SCRIPT").ok();
+                let script = if let Some(path) = &named {
+                    &std::fs::read_to_string(path).unwrap_or_else(|e| format!("throw Error({:?})", format!("{path}: {e}")))
+                } else if std::env::var_os("IRON_NATIVE_COAX_FIXTURE").is_some() {
                     include_str!("../test/coax-drag.js")
                 } else if std::env::var_os("IRON_NATIVE_DEMO_TEST").is_some() {
                     include_str!("../test/demo.js")

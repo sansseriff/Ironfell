@@ -4,7 +4,7 @@
 //   TRACE=1: of one scene, what the first five of nine rounds made and is still held, by where they were asked for.
 //   SCENES=tabs,panels (all)  ROUNDS=9  WASM=<a build made to count, `--features count-heap`>  JOBS=7  BASE  OUT=<json>
 import { createRequire } from 'node:module';
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 const { chromium } = createRequire(import.meta.url)('playwright-core');
 const BASE = process.env.BASE || 'http://localhost:5185/Ironfell/', ROUNDS = +(process.env.ROUNDS || 9), WARM = 3;
@@ -90,12 +90,9 @@ const shape = (t, xml) => t.edit(xml).then((r) => r.aliases);
 const SCENES = {
   ...Object.fromEntries(Object.keys(DRAGS).map((n) => [`drag ${n}`, drag(n)])),
   ...Object.fromEntries(Object.keys(TURN).map((n) => [`turn ${n}`, drag(n, TURN)])),
-  ...Object.fromEntries(['achromatic doublet', 'low-pass filter', 'ising model'].map((n) => [`live ${n}`, { ...drag(n), live: true }])),
   'run ising': { once: (t) => t.show('ising model'), round: () => sleep(3500) },
-  'live run ising': { live: true, once: (t) => t.show('ising model'), round: () => sleep(3500) },
   still: { once: (t) => t.show('achromatic doublet'), round: () => sleep(2500) },
   tabs: { round: async (t) => { for (const n of t.names) { await t.show(n); await sleep(250); } } },
-  'live tabs': { live: true, round: async (t) => { for (const n of t.names) { await t.show(n); await sleep(250); } } },
   panels: {
     once: (t) => t.show('heatsink'),
     round: async (t) => {
@@ -169,9 +166,8 @@ const SCENES = {
     round: async (t) => { for (let i = 0; i < 4; i++) { await t.p.evaluate(async (w) => { const d = JSON.parse(await __iron.save()), q = d.facets.query['#5b']; q.source = q.source.replace(/\n\/\/ take \d+$/, '') + `\n// take ${w}`; await __iron.load(JSON.stringify(d)); }, ++word); await sleep(700); } },
   },
 };
-SCENES['live models'] = { ...SCENES.models, live: true };
 
-async function open(b, live) {
+async function open(b) {
   const p = await b.newPage({ viewport: { width: 1680, height: 1000 }, deviceScaleFactor: 2 }), problems = [];
   p.on('pageerror', (e) => problems.push(e.message.slice(0, 200)));
   p.on('console', (m) => { if (/panicked/.test(m.text())) problems.push(m.text().slice(0, 300)); });
@@ -184,16 +180,6 @@ async function open(b, live) {
   await p.waitForFunction(() => globalThis.__documentOpened && globalThis.__dock, null, { timeout: 12000 }).catch(() => { throw new Error(`it did not open: ${[...problems, ...said].join(' | ')}`); });
   await sleep(1000);
   await p.evaluate(() => __dock.getPanel('tour')?.api.close());
-  if (live) {
-    const src = Object.fromEntries(readdirSync(`${root}tests/fixtures/live`).filter((f) => f.endsWith('.js') && f !== '96.js').map((f) => ['#' + f.slice(0, -3), readFileSync(`${root}tests/fixtures/live/${f}`, 'utf8')]));
-    await p.evaluate(async (src) => {
-      const d = JSON.parse(await __iron.save());
-      for (const n in src) Object.assign(d.facets.query[n], { model: 'code:live', source: src[n] });
-      const q = d.facets.query['#6I'].input; q.bind = q.bind.replace(/t: #\S+?\.port\.signal, /, '');
-      await __iron.load(JSON.stringify(d));
-    }, src);
-    await sleep(1500);
-  }
   const doc = JSON.parse(await p.evaluate(() => __iron.save()));
   const page = (name) => Object.keys(doc.nodes).find((k) => doc.nodes[k].ty === 'composition' && doc.facets.name[k]?.text === name);
   const tabs = await p.evaluate(() => Object.fromEntries(__dock.panels.filter((p) => p.params?.spec?.source?.startsWith?.('#')).map((p) => [p.params.spec.source, p.id])));
@@ -287,7 +273,7 @@ async function soak(name) {
   const scene = SCENES[name], profile = `/tmp/iron-soak-${process.pid}-${name.replace(/\W/g, '-')}`;
   const c = await chromium.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', `--iron-soak=${profile}`] });
   try {
-    const t = await open(c, scene.live);
+    const t = await open(c);
     await scene.once?.(t);
     await scene.round(t);
     const read = await reader(t, { profile }), seen = [];

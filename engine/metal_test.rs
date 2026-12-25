@@ -27,7 +27,7 @@ fn document() -> String {
 }
 
 fn open(d: &Device, q: &Queue, scale: u32, snapshot: &str) -> Editor {
-    let host = Host(Rc::new(|e| assert_ne!(e["ty"], "commandFailed", "{e}")));
+    let host = Host { emit: Rc::new(|e| assert_ne!(e["ty"], "commandFailed", "{e}")), live: Rc::new(Vec::new) };
     let size = [256 * scale, 160 * scale];
     let format = TextureFormat::Bgra8Unorm;
     let output = Output::Offscreen(texture(d, size, format));

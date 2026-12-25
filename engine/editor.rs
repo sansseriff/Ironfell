@@ -914,19 +914,22 @@ impl Editor {
         tell(&self.host, asks, rest, &mut self.work);
         // An answer may move what another model reads: ask again, a few times.
         for _ in 0..3 {
-            if self.doc.pending_queries().is_empty() {
+            let collect = now_ms();
+            let pending = !self.doc.pending_queries().is_empty();
+            let answers = if pending { self.host.collect() } else { Vec::new() };
+            // One may have come late, for what is no longer asked.
+            let live = self.host.live();
+            self.work.model_collect_ms += now_ms() - collect;
+            if !pending && live.is_empty() {
                 break;
             }
-            let collect = now_ms();
-            let answers = self.host.collect();
-            self.work.model_collect_ms += now_ms() - collect;
             for (id, seq, ok, payload) in answers {
                 let accepted = answers::take_answer(&mut self.doc, id, seq, ok, payload);
                 self.work
                     .note(|| format!("Reply {id} / {seq} · accepted {accepted} · success {ok}"));
                 self.changed |= accepted;
             }
-            for bytes in self.host.live() {
+            for bytes in live {
                 match self.doc.take_live(&bytes) {
                     Ok(taken) => self.changed |= taken,
                     Err(why) => self.work.note(|| why),

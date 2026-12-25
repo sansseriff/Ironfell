@@ -322,11 +322,11 @@ Three quiet runs of the live side: 6.12, 6.21, 6.15. The step's limit was 8.5. *
 - **Checked:** the six models equal their originals field by field through random edits and strokes. `live-models.mjs` finds the same pixels as today's models at rest, in a drag, after an undo, a native drag, a hidden page and a button, at 1× and 2×.
 - **Lines:** about +1,150 without tests and converted models, against +1,100. Nothing is deleted before `OG-5`.
 
-**Not done then:** `ui.tick`, the other pages and the long random history test, which are the second half, and warnings, the opt-in model trace, and one slow model holding up the others in its run. Native says nothing to live models (`OG-4`).
+**Not done then:** `ui.tick`, the other pages and the long random history test, which are the second half, and warnings, the opt-in model trace, and one slow model holding up the others in its run. Native came with `OG-4`.
 
 ### `OG-3`, second half: five more pages, and time (23 December)
 
-The heatsink, beam, filter, solar and Ising pages have live models too: 29 more, 35 in all. As before the check and the bench put them in, and `demo.json` keeps today's, because the native app cannot run live ones until `OG-4`.
+The heatsink, beam, filter, solar and Ising pages have live models too: 29 more, 35 in all. `demo.json` has had them since `OG-4`.
 
 | Engine, ms a drawn frame, 2×, two runs of each in turn | airflow | beam | doublet | filter | solar | Ising |
 |---|---:|---:|---:|---:|---:|---:|
@@ -416,6 +416,34 @@ A test gives an image new pixels, more and fewer rows, and none, and holds the p
 - **What still grows, by design:** undo, 6 KB an edit, and a shape made and undone, half a kilobyte, kept for peers. Neither has a limit.
 - **Speed** is as it was, within 0.1 to 0.2 ms a frame. **The pictures** are the same.
 - **Not covered:** the native app, rooms, imported images (kept until the document closes) and hours of use.
+
+### `OG-4` as built: live models in the native app (25 December)
+
+**Where they run: in macOS's own JavaScript engine, inside the app,** on a thread of their own (`src-native/src/models.rs`). The main thread asks and waits up to 8 ms, as the web's engine does. The script (`native_models.ts`) is the web's own two sides, `live_runner.ts` and `live_models.ts`, so merging, resting, failing and stopping are the same code.
+
+First tried, with throwaway programs, an answer while the main thread waits:
+
+| | Half take | |
+|---|---:|---|
+| The worker in the web view, over a local socket, once a frame | 1.4 to 2.1 ms | and an open port |
+| JavaScriptCore in the app | **0.04 to 0.19 ms** | a chain of two small models |
+
+| Native, a drag at 60 a second, 1600 × 1000 at 2×, `dev-opt` | airflow | beam | doublet | filter | solar |
+|---|---:|---:|---:|---:|---:|
+| A frame's work on the main thread, half take, ms | 5.8 | 6.5 | 7.2 | 5.0 | 4.8 |
+| of it, waiting for the models (their own work too), mean | 1.7 | 1.3 | 2.8 | 1.2 | 2.8 |
+| Frames that went on without their answer | 0 | 0 | 0 | 0 | 0 |
+
+Before, every native answer came at least a frame late, 15 to 16 ms after it was asked for.
+
+- **It needs a signature.** Without the `allow-jit` entitlement macOS only interprets JavaScript, 20 times slower and without a word. `native:build`, `native:dmg` and `native:run` sign the app for itself (`src-native/entitlements.plist`).
+- **Stopping a model that never ends** needs a setting of JavaScriptCore's that is in no public header (`JSC_usePollingTraps`), and a time limit that is not either. A test holds both. If a later macOS drops them, a model with an endless loop stops all models until the app is started again. The rest of the app goes on.
+- **Less apart than on the web.** There a model runs in the browser's sandboxed process. Here it runs in the app's own, given nothing but its inputs. A fault in JavaScriptCore itself would be a way into the app. That matters once documents come from strangers.
+- **Only macOS.** Another system needs its own engine, or the socket.
+- **Found on the way:** a change on its way to a model that had just been stopped threw, and took the other models' changes with it, on the web too. It is passed over now, and the engine asks that model anew.
+- **`demo.json` has the 35 live models.** What they replaced is in `tests/fixtures/live/before.json`, for the comparisons, until `OG-5`. The coax page's models are the old kind, and on native those still run in the web view and answer late.
+- **Checked:** the demo's pictures are the same as Chrome's on six pages, the filter's but for 14 pixels one shade apart. `src-native/test/live.js`: 29 checks of drags, undo, redo, a fresh document, the simulation, a hidden page and a stuck model.
+- **Lines:** about +550 without tests, against +250. A quarter is the framework's C declarations and what a browser gives models that JavaScriptCore does not. **The branch is at about +3,760 since the plan was approved,** past the +1,500 at which it says to ask.
 
 **Each step is worth having alone.** After `OG-1` every formula in Iron is faster, even if nothing else is built.
 

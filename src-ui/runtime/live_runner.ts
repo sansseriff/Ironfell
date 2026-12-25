@@ -32,18 +32,22 @@ export class LiveRunner {
 
   busy() { return this.out !== null; }
 
-  ask(asks: LiveAsk[], rest: string[]) {
+  ask(asks: LiveAsk[], rest: string[]) { this.hear(asks, rest); this.go(); }
+
+  /** Kept until the next run goes. */
+  hear(asks: LiveAsk[], rest: string[]) {
     for (const n of rest) { this.told.delete(n); this.asks.delete(n); this.rest.add(n); }
     for (const a of asks) {
+      // Stopped while this was on the way: the engine asks it anew.
+      if (a.source === undefined && !this.told.has(a.node)) continue;
       const all = this.told.get(a.node), waits = this.asks.get(a.node), dt = (waits?.dt ?? 0) + (a.dt ?? 0) || undefined;
       this.told.set(a.node, a.source !== undefined ? { ...a, actions: undefined, dt: undefined } : { ...all!, input: { ...all!.input, ...a.input }, seq: a.seq, data: a.data === undefined || a.data === 'once' ? all!.data : a.data });
       this.asks.set(a.node, !waits ? a : a.source !== undefined ? { ...a, dt, actions: [...(waits.actions ?? []), ...(a.actions ?? [])] }
         : { ...waits, input: { ...waits.input, ...a.input }, seq: a.seq, data: a.data ?? waits.data, dt, actions: [...(waits.actions ?? []), ...(a.actions ?? [])] });
     }
-    this.go();
   }
 
-  private go() {
+  go() {
     if (this.out || !(this.asks.size || this.rest.size)) return;
     for (const n of this.asks.keys()) this.owners[n] ??= Object.keys(this.owners).length + 1;
     this.out = { run: ++this.next, asks: [...this.asks.values()], rest: [...this.rest], owners: this.owners };
@@ -63,7 +67,8 @@ export class LiveRunner {
       const now = this.running(), was = this.seen;
       this.seen = now ?? { owner: 0, turns: -1 };
       if (now && (!now.owner || now.owner !== was.owner || now.turns !== was.turns)) return this.watch(STUCK_MS);
-      this.stop(now?.owner ?? 0, `the code model ran longer than ${STUCK_MS} ms and was stopped (an endless loop, or too much work in one function)`);
+      this.stuck(now?.owner ?? 0);
+      this.replace();
     }, ms);
   }
 
@@ -85,7 +90,8 @@ export class LiveRunner {
   /** The worker failed outside any model's own errors. */
   crashed(why: string) { if (this.out) this.blame(this.running()?.owner ?? 0, `the code model's sandbox failed: ${why}`); }
 
-  private stop(owner: number, why: string) { this.blame(owner, why); this.replace(); }
+  /** A function of `owner`'s never ended. */
+  stuck(owner: number) { this.blame(owner, `the code model ran longer than ${STUCK_MS} ms and was stopped (an endless loop, or too much work in one function)`); }
 
   /** One model fails, named (every one that was asked, if none is known). */
   private blame(owner: number, failed: string) {

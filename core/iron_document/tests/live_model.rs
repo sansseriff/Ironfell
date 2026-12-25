@@ -47,9 +47,12 @@ impl World {
     }
     /// An answer comes within the frame.
     fn answer(&mut self, bytes: Vec<u8>) {
+        assert!(self.answer_and_ask(bytes).is_empty());
+    }
+    fn answer_and_ask(&mut self, bytes: Vec<u8>) -> Vec<Told> {
         assert!(self.store.take_live(&bytes).unwrap());
         let mut due = self.store.ask_queries(self.now).0;
-        assert!(self.store.live_asks(&mut due, self.now).is_empty());
+        self.store.live_asks(&mut due, self.now)
     }
     fn get(&self, name: &str, leaf: &str) -> Value {
         self.store.resolved(self.names[name], leaf.parse().unwrap()).unwrap()
@@ -175,7 +178,9 @@ fn a_failure_keeps_the_picture_and_a_lost_model_is_told_everything() {
     w.answer(Packet::failed(w.names["$b"], seq, false, "bad"));
     assert_eq!((w.drawn(), w.get("$b", "query.error")), (vec![(1., 2.), (3., 4.)], Value::Str("bad".into())));
     w.set("$q", 7.);
-    assert!(w.frame().0.iter().all(|a| a.source.is_none()), "it is still set up");
+    let asks = w.frame().0;
+    assert!(asks.iter().all(|a| a.source.is_none()), "it is still set up");
+    w.answer(Packet::failed(w.names["$b"], asks.iter().find(|a| a.node == w.names["$b"]).unwrap().seq, false, "bad"));
     w.answer(Packet::failed(w.names["$b"], 0, true, "stopped"));
     assert!(w.frame().0.is_empty(), "not asked again until something changes");
     w.set("$q", 8.);
@@ -185,6 +190,26 @@ fn a_failure_keeps_the_picture_and_a_lost_model_is_told_everything() {
     w.answer(Packet::new(w.names["$b"], 0, false, &[("z", 4, &[("x", 1.)])], None, None));
     assert_eq!(w.get("$b", "query.error"), Value::Str("item z changed before it was there".into()));
     assert!(w.store.take_live(&[1, 2, 3]).is_err());
+}
+
+/// It is stopped, and forgotten, while a change to it is on the way.
+#[test]
+fn a_model_lost_behind_its_newest_ask_is_asked_anew() {
+    let mut w = answered();
+    let ask = |w: &mut World, q: f64| {
+        w.set("$q", q);
+        w.frame().0.into_iter().find(|a| a.node == w.names["$b"]).unwrap()
+    };
+    let (first, second) = (ask(&mut w, 6.), ask(&mut w, 7.));
+    assert!(second.source.is_none());
+    let asks = w.answer_and_ask(Packet::failed(w.names["$b"], first.seq, true, "never ends"));
+    assert_eq!(told(&asks), [("down".into(), true, serde_json::json!({"gap": 7.0}), Data::Never)]);
+    w.answer(Packet::new(w.names["$b"], asks[0].seq, true, &[("i", 1, &[("id", 0.), ("x", 7.), ("y", 2.)])], Some(&["i"]), None));
+    assert_eq!((w.drawn(), w.get("$b", "query.status")), (vec![(7., 2.)], Value::Enum("ready".into())));
+    // Lost at its newest ask, it waits for its inputs to change.
+    let third = ask(&mut w, 8.);
+    w.answer(Packet::failed(w.names["$b"], third.seq, true, "never ends"));
+    assert!(w.frame().0.is_empty());
 }
 
 #[test]

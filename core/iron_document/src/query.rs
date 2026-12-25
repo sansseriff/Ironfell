@@ -595,6 +595,11 @@ impl Queries {
                 if a.fresh {
                     live.told = None;
                     self.held.remove(&node);
+                    // What it was told since is lost with it: asked anew, whole.
+                    if st.pending.is_some_and(|p| p > a.seq) {
+                        st.pending = None;
+                        st.asked = None;
+                    }
                 }
                 st.error = Some(why);
             }

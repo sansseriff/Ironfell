@@ -8,9 +8,12 @@ import { normaliseScene, tokensOf, ui } from '../src-ui/model/scene';
 import { LiveModels, type LiveAsk } from '../src-ui/runtime/live_models';
 import { StrokeInputs } from '../src-ui/runtime/stroke_inputs';
 import demo from '../src-ui/demo/demo.json';
+import before from './fixtures/live/before.json';
 
 type Inputs = Record<string, any>;
 const facets = (demo as any).facets;
+/** A live model of the demo, or the coax page's, which the demo does not have yet. */
+const read = (id: string): string => (id === '#96' ? require('fs').readFileSync(`${import.meta.dir}/fixtures/live/96.js`, 'utf8') : facets.query[id].source);
 const text = (v: any): string | undefined => (typeof v === 'string' ? (v.length > 200 ? v : undefined) : v && typeof v === 'object' ? Object.values(v).map(text).find(Boolean) : undefined);
 const tokens = [...new Set(JSON.stringify(facets.query).match(/list\('([a-z0-9-]+)', @/g)!.map((m) => m.slice(6, -4)))].map((k, i) => [k, [(i * 37 % 256) / 255, (i * 91 % 256) / 255, (i * 53 % 256) / 255, 1]]);
 const _ui = { tokens, size: [0, 0] };
@@ -20,10 +23,10 @@ const near = (a: any, b: any): boolean => typeof a === 'number' && typeof b === 
   : a && b && typeof a === 'object' && typeof b === 'object' ? Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => k in b && near(a[k], b[k]))
   : typeof a === 'string' && typeof b === 'string' && a !== b && /^M /.test(a) ? near(a.split(' ').map((x) => +x || x), b.split(' ').map((x) => +x || x)) : a === b;
 
-/** A demo model as the worker runs it today. */
+/** The model as it was before, as the worker runs those. */
 function original(id: string, size: number[] = [0, 0]) {
   let model: any;
-  const run = new Function('defineModel', `${text(facets.query[id].source)!}\nreturn typeof run === 'function' ? run : null`)((m: any) => (model = m));
+  const run = new Function('defineModel', `${((before as Record<string, { source: string }>)[id]?.source ?? text(facets.query[id].source)!)}\nreturn typeof run === 'function' ? run : null`)((m: any) => (model = m));
   model ??= { run };
   const state = typeof model.state === 'function' ? model.state() : structuredClone(model.state ?? {}), strokes = new StrokeInputs(), job = { node: id, source: '' };
   return {
@@ -43,7 +46,7 @@ const pick = <T,>(a: T[]) => a[Math.floor(random() * a.length)];
 
 /** Both, side by side. `step` moves the inputs and may tick, `drags` are the strokes. */
 function together(id: string, inputs: Inputs, steps: number, step: (i: Inputs) => Inputs, drags: [string, string][], { clock, size = [0, 0] }: { clock?: string; size?: number[] } = {}) {
-  const old = original(id, size), source = compile(require('fs').readFileSync(`${import.meta.dir}/fixtures/live/${id.slice(1)}.js`, 'utf8'));
+  const old = original(id, size), source = compile(read(id));
   const live = wire(source, { ...inputs, _ui: { tokens, size } });
   let now: Inputs = { ...inputs, ...(clock ? { [clock]: 0 } : {}) };
   // What a reader that takes only the changes sees.
@@ -240,17 +243,17 @@ test('only what a change reaches runs, and a key keeps its item', () => {
 });
 
 test('the converted models pass the check', () => {
-  const read = (id: string) => compile(require('fs').readFileSync(`${import.meta.dir}/fixtures/live/${id}.js`, 'utf8'));
-  expect(check(read('6I'), { T: 2.2, h: 0, running: true, _ui })).toEqual([]);
-  expect(check(read('96'), { d: { curves: curves(1), f: 5, loss: 0.5, heat: 40 }, L: 12, cable: 0, _ui })).toEqual([]);
-  expect(check(read('5b'), { peak: 5, cap: 10, sim: null, _ui })).toEqual([]);
+  const model = (id: string) => compile(read('#' + id));
+  expect(check(model('6I'), { T: 2.2, h: 0, running: true, _ui })).toEqual([]);
+  expect(check(model('96'), { d: { curves: curves(1), f: 5, loss: 0.5, heat: 40 }, L: 12, cable: 0, _ui })).toEqual([]);
+  expect(check(model('5b'), { peak: 5, cap: 10, sim: null, _ui })).toEqual([]);
   // The rest, each fed what the ones above it give.
-  const out = (id: string, i: Inputs) => { const m = wire(read(id), { ...i, _ui }); m.flush(); return structuredClone(m.outputs); };
+  const out = (id: string, i: Inputs) => { const m = wire(model(id), { ...i, _ui }); m.flush(); return structuredClone(m.outputs); };
   const th = out('X', { airflow: 2, pins: 8 }), beam = out('2J', { P: 5, a: 1.5 }), L = out('3o', {}), d = out('42', { ctl: { fc: 1000, Q: 0.9, active: null } }), sim = out('6I', { T: 2.2, h: 0, running: true });
   const of: Record<string, Inputs> = { X: { airflow: 2, pins: 8 }, z: {}, 16: { th, cut: 0 }, '1E': { airflow: 2, pins: 8, cut: 0 }, '1L': { th }, '1S': { th, airflow: 2 }, '1Z': {}, f: { th, cut: 0 }, AH: { pins: 8 }, AW: { th },
     '2J': { P: 5, a: 1.5 }, '2c': { P: 5, a: 1.5 }, '2q': { beam }, '2y': { beam }, 37: { beam, a: 1.5 }, '2R': { beam, a: 1.5 },
     '3o': {}, '3v': { fc: 1000, Q: 0.9, L }, 42: { ctl: { fc: 1000, Q: 0.9, active: null } }, 49: { d, L }, '4G': { d, L }, '4N': { d, L }, '4U': { d, L }, '5U': { peak: 5, cap: 10 }, '6P': { T: 2.2, h: 0, sim }, '6W': { sim }, '8B': {} };
-  for (const id in of) expect([id, check(read(id), { ...of[id], _ui: { tokens, size: [900, 700] } })]).toEqual([id, []]);
+  for (const id in of) expect([id, check(model(id), { ...of[id], _ui: { tokens, size: [900, 700] } })]).toEqual([id, []]);
 });
 
 test('the examples in the instructions run, move and pass the check', () => {
@@ -269,8 +272,7 @@ test('the examples in the instructions run, move and pass the check', () => {
 
 /** The demo's converted models wired as its document wires them, told what a person does there in any order: what stands is what models set up anew would draw. */
 test('any history of a page leaves what a fresh one shows', () => {
-  const read = (n: string) => require('fs').readFileSync(`${import.meta.dir}/fixtures/live/${n.slice(1)}.js`, 'utf8') as string;
-  const ids = (require('fs').readdirSync(`${import.meta.dir}/fixtures/live`) as string[]).filter((f) => f.endsWith('.js') && !['6I.js', '6P.js', '6W.js', '96.js'].includes(f)).map((f) => '#' + f.slice(0, -3));
+  const ids = Object.keys(before).filter((n) => !['#6I', '#6P', '#6W'].includes(n));
   const wiring = Object.fromEntries(ids.map((n) => {
     const bind: string = facets.query[n].input.bind.replace(/_ui: .*/, '');
     return [n, { links: [...bind.matchAll(/(\w+): get\((#\w+)\.query\.value, 'data'/g)].map(([, field, node]) => ({ field, node, path: [] })), lets: [...bind.matchAll(/(\w+): (#\w+)\.let\.value/g)].map(([, field, id]) => [field, id]) }];

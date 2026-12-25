@@ -128,9 +128,13 @@ test('a stuck model is stopped and named; the others are told everything again',
   expect(w.runs[0].asks.map((a) => [a.node, a.seq, a.input, !!a.source])).toEqual([['#a', 4, { a: 3 }, true]]);
   const after = w.all();
   expect([has(after, 'ran longer than'), has(after, 'a 3')]).toEqual([true, true]);
+  // A change sent before the engine knew says nothing now, and what comes with it is heard.
+  w.ask({ node: '#d', seq: 5, input: { b: 3 } }, { node: '#a', seq: 6, input: { a: 4 } });
+  const next = w.all();
+  expect([has(next, '#d'), has(next, 'a 4')]).toEqual([false, true]);
   // Asked again, it is set up anew.
   w.ask({ ...both(5)[0] });
-  expect(has(w.all(), '6 1 0')).toBe(true);
+  expect(has(w.all(), '8 1 0')).toBe(true);
 });
 
 test('a long run of short functions is not stuck', async () => {

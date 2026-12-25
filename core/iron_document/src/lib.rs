@@ -730,8 +730,8 @@ pub struct StoreCore {
     /// How the last gesture ended, for its tool to find out.
     ended: Option<(GestureId, GestureStatus)>,
     next_gesture: u64,
-    /// What moved, for spatial consumers (`geom::Revisions`).
-    geometry: geom::Revisions,
+    /// What moved, for spatial consumers (`geom::Moves`).
+    geometry: geom::Moves,
     /// Canonical post-commit embed topology across 2D and 3D compositions (`EN-13+EN-7`).
     embed_topology: composition::EmbedTopology,
     /// Host producers of runtime signals, by id (vision 10 §4). The two
@@ -1067,7 +1067,7 @@ impl StoreCore {
             gesture: None,
             ended: None,
             next_gesture: 1,
-            geometry: geom::Revisions::default(),
+            geometry: geom::Moves::default(),
             embed_topology: composition::EmbedTopology::default(),
             producers: Default::default(),
             text_generation: iron_text::engine().generation(),
@@ -1964,9 +1964,8 @@ impl StoreCore {
         geom::local_bounds(self, id)
     }
 
-    /// Per-node placement and local revisions and the structure revision,
-    /// as of the last `take_changes`.
-    pub fn revisions(&self) -> &geom::Revisions {
+    #[cfg(feature = "differential")]
+    pub(crate) fn moves(&self) -> &geom::Moves {
         &self.geometry
     }
 
@@ -2386,6 +2385,12 @@ impl StoreCore {
         self.session_version += 1;
         if self.sync_clock() {
             self.settle(SettleMode::Live { clusters: true });
+        }
+        // Each deleted node's inverse makes it again.
+        for op in &undo {
+            if let Op::Create { id, .. } = op {
+                self.docs.authored.forget(*id);
+            }
         }
         Ok(())
     }

@@ -8,7 +8,7 @@
 //! Bevy's `Transform::compute_affine` and `GlobalTransform` propagation
 //! exactly; a test against `glam` keeps the two from drifting.
 //!
-//! [`Revisions`] separates two kinds of change so a spatial index can keep a
+//! [`GeometryChanges`] separates two kinds of change so a spatial index can keep a
 //! group's contents in the group's own space: a **placement** change (the
 //! node's own `transform2d` moved; its descendants' local-space bounds are
 //! untouched) and a **local** change (the node's own geometry or paint
@@ -304,7 +304,7 @@ pub fn local_bounds(store: &dyn crate::reads::Reads, id: NodeId) -> Option<Local
 }
 
 // ---------------------------------------------------------------------------
-// Revisions
+// Changes
 
 /// What one leaf's change means for spatial bookkeeping.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -397,16 +397,9 @@ impl GeometryChanges {
     }
 }
 
-/// Monotonic counters per node and for the tree, bumped as changes are
-/// taken. A consumer stamps what it derived with the revisions it read and
-/// re-derives when they move; a chain's placement stamp is the sum of its
-/// nodes' placement revisions, so a cached world affine stays valid until
-/// some ancestor moves.
+/// What has moved and is not yet taken.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Revisions {
-    structure: u64,
-    placement: BTreeMap<NodeId, u64>,
-    local: BTreeMap<NodeId, u64>,
+pub struct Moves {
     /// Leaves set by transactions since the last take (the reactive graph
     /// reports only re-evaluated bindings and previews).
     pending_leaves: BTreeSet<Leaf>,
@@ -418,31 +411,7 @@ pub struct Revisions {
     pending_everything: bool,
 }
 
-impl Revisions {
-    pub fn structure(&self) -> u64 {
-        self.structure
-    }
-
-    pub fn placement(&self, id: NodeId) -> u64 {
-        self.placement.get(&id).copied().unwrap_or(0)
-    }
-
-    pub fn local(&self, id: NodeId) -> u64 {
-        self.local.get(&id).copied().unwrap_or(0)
-    }
-
-    /// The placement revisions of `id` and its live ancestors, summed: a
-    /// cheap stamp for anything derived from the node's world affine.
-    pub fn chain_stamp(&self, doc: Tree<'_>, id: NodeId) -> u64 {
-        let mut stamp = 0u64;
-        let mut at = Some(id);
-        while let Some(n) = at {
-            stamp = stamp.wrapping_add(self.placement(n));
-            at = doc.live(n).and_then(|n| n.parent);
-        }
-        stamp
-    }
-
+impl Moves {
     /// Record a transaction's ops (requested, derived, and inverse: the
     /// union names everything an undo or redo touches).
     pub(crate) fn note_ops<'a>(&mut self, ops: impl IntoIterator<Item = &'a Op>) {
@@ -468,7 +437,7 @@ impl Revisions {
         }
     }
 
-    /// Record virtual view changes (`EN-13`) into geometry revisions.
+    /// Record virtual view changes (`EN-13`) into what moved.
     pub(crate) fn note_views(&mut self, delta: &crate::engine::views::ViewDelta) {
         for &(id, parent, ..) in &delta.created {
             self.pending_structure = true;
@@ -511,26 +480,17 @@ impl Revisions {
     }
 
     /// Classify everything pending plus `touched` from the reactive graph,
-    /// bump the counters, and hand the change set to the caller.
+    /// and hand the change set to the caller.
     pub(crate) fn take(&mut self, doc: Tree<'_>, touched: BTreeSet<Leaf>) -> GeometryChanges {
         let out = self.classify(doc, &touched);
         self.pending_structure = false;
         self.pending_everything = false;
         self.pending_shaped.clear();
         self.pending_leaves.clear();
-        if out.structure {
-            self.structure += 1;
-        }
-        for &n in &out.placement {
-            *self.placement.entry(n).or_insert(0) += 1;
-        }
-        for &n in &out.local {
-            *self.local.entry(n).or_insert(0) += 1;
-        }
         out
     }
 
-    /// What `take` would return now, without taking it or bumping anything.
+    /// What `take` would return now, without taking it.
     pub(crate) fn classify(&self, doc: Tree<'_>, touched: &BTreeSet<Leaf>) -> GeometryChanges {
         let shaped = if self.pending_everything { BTreeSet::new() } else { self.pending_shaped.clone() };
         let mut out = GeometryChanges { structure: self.pending_structure, shaped, ..Default::default() };
@@ -732,18 +692,14 @@ mod tests {
     }
 
     #[test]
-    fn revisions_separate_placement_from_local_and_structure() {
+    fn changes_separate_placement_from_local_and_structure() {
         let mut store = StoreCore::new();
-        let [root, group, rect] = nested(&mut store);
+        let [_, group, rect] = nested(&mut store);
         let first = store.take_changes().geometry;
         assert!(first.structure, "creation is structure");
-        let s0 = store.revisions().structure();
         assert!(store.take_changes().geometry.is_empty(), "nothing moved since");
 
-        // Rotating the group is one placement change; the rect's local
-        // revision and the chain stamp of anything outside the group stay.
-        let rect_local = store.revisions().local(rect);
-        let root_stamp = store.revisions().chain_stamp(store.tree(), root);
+        // Rotating the group is one placement change.
         store
             .apply(TransactionInput {
                 label: "rotate".into(),
@@ -757,10 +713,6 @@ mod tests {
         let c = store.take_changes().geometry;
         assert_eq!((c.structure, c.placement.len(), c.local.len()), (false, 1, 0), "{c:?}");
         assert!(c.placement.contains(&group));
-        assert_eq!(store.revisions().local(rect), rect_local);
-        assert_eq!(store.revisions().chain_stamp(store.tree(), root), root_stamp);
-        assert_ne!(store.revisions().chain_stamp(store.tree(), rect), 0, "the rect's chain includes the moved group");
-        assert_eq!(store.revisions().structure(), s0);
 
         // A size preview is a local change of the rect, through the graph.
         store.preview(rect, "size.w".parse().unwrap(), Value::Number(99.0));

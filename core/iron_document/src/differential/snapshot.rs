@@ -89,8 +89,8 @@ pub struct Other {
 pub struct Pending {
     /// `take_changes`, unless it is taken (and `changes_pending`).
     pub changes: Changes,
-    /// The revision counters `take_changes` bumps (`revisions`).
-    pub revisions: geom::Revisions,
+    /// What it is taken from (`moves`).
+    pub moves: geom::Moves,
     /// `take_emitted`.
     pub emitted: Vec<(NodeId, String)>,
 }
@@ -104,7 +104,7 @@ pub const NOT_COMPARED: &[(&str, &str)] = &[
     ("resolved", "compared for every leaf as `values`"),
     ("signals, signal_errors, problems, view", "compared as their own fields"),
     ("changes_pending", "a function of `pending.changes`"),
-    ("revisions", "compared as `pending.revisions`"),
+    ("moves", "compared as `pending.moves`"),
     ("reactive", "the graph's internals (heights, evaluation counts) are not compared (§16.1); its values, errors, signals and pending changes are"),
     ("expansion_problems", "compared in `other`"),
     ("world_affine3, local_affine, extent", "functions of the document and of values already compared, with no state of their own; `world_affine` and `local_bounds` are compared for every node"),
@@ -196,7 +196,7 @@ pub fn snapshot(s: &StoreCore) -> Snapshot {
         hover_listeners: hover_listeners(s, doc, &live),
         session_state: s.session_state.clone(),
     };
-    let pending = Pending { changes: s.peek_changes(), revisions: s.revisions().clone(), emitted: s.emitted.clone() };
+    let pending = Pending { changes: s.peek_changes(), moves: s.moves().clone(), emitted: s.emitted.clone() };
     Snapshot {
         saved: s.save(),
         nodes,
@@ -257,7 +257,7 @@ impl Snapshot {
             session_version, selection, scope, client, horizon, session_state,
         ]);
         let (pa, pb) = (&self.pending, &r.pending);
-        let p = fields!("pending", pa, pb, [changes, revisions, emitted]);
+        let p = fields!("pending", pa, pb, [changes, moves, emitted]);
         text("saved", &self.saved, &r.saved)
             .or_else(|| list("nodes", &self.nodes, &r.nodes))
             .or_else(|| list("relations", &self.relations, &r.relations))

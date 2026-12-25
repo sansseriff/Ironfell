@@ -400,6 +400,23 @@ A test gives an image new pixels, more and fewer rows, and none, and holds the p
 
 **Drawing is done as planned.** What is left of it in Ising is making the changed numbers' texts and colouring the image's cells, 0.15 ms each. The engine's own work in the six drags is now 3.3 to 6.5 ms, and on the five pages whose models are not live yet 1.4 to 2.6 of it, a third to a half, is the exchange with them. On the doublet, whose models are, that is 0.07. Moving the rest is `OG-3`, second half.
 
+### Does memory leak? (25 December)
+
+`soak.mjs` does 27 everyday things over and over (drags, tabs, panels, zoom, edits, playback, loading), each coming back to where it began, and after every round counts what is held: the engine's own blocks, each script's memory after a clean-up, every kind of GPU object, the graphics process. `TRACE=1` says where what stays was asked for.
+
+| | before | after |
+|---|---:|---:|
+| Graphics memory at its highest, MB | 1,400 to 5,500 | 240 to 330 |
+| The graphics process, MB | 360 to 4,570 | 310 to 520 |
+| Engine memory in use, the doublet / all tabs, MB | 44 / 79 | 24 / 43 |
+
+- **In a browser a dropped texture is not freed.** wgpu leaves it to JavaScript's garbage collector, which knows nothing of its size, and an idle page never collects. A page that needs 100 MB had gigabytes standing behind it. `core/render/target.rs` frees each once its last use is over and the frame is sent. A binding must not outlive its `Target`: the browser then drops the whole frame, almost silently, which the soak listens for.
+- **Two real leaks,** both in the document: what the session deletes (the timeline is made anew for each page with clips) stayed for an undo that never comes, and a counter for every node that ever moved, which nothing read. The first is forgotten now, the second deleted.
+- **Every shape's triangles kept room for 20 KB,** a rectangle's too. They are trimmed. Texts lately seen are kept to 256, from 1,024.
+- **What still grows, by design:** undo, 6 KB an edit, and a shape made and undone, half a kilobyte, kept for peers. Neither has a limit.
+- **Speed** is as it was, within 0.1 to 0.2 ms a frame. **The pictures** are the same.
+- **Not covered:** the native app, rooms, imported images (kept until the document closes) and hours of use.
+
 **Each step is worth having alone.** After `OG-1` every formula in Iron is faster, even if nothing else is built.
 
 ## 7. What would stop it

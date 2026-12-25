@@ -42,6 +42,8 @@ wgpu = { version = "30", default-features = false, features = ["metal"] }
 work = ["iron_document/work"]
 coax-probe = []
 mesh-bench = []
+# Count what the engine has allocated (`heap.rs`), for the soak test.
+count-heap = []
 
 [dev-dependencies]
 # The reference edges are measured against, and a GPU to draw ours with.

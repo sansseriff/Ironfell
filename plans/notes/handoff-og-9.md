@@ -4,10 +4,10 @@
 
 ## Order
 
-1. **`OG-9`.** Start from where the instructions go, since the matched pair says Iron does two to three times a plain page's work and nobody knows in which stage. Then the counters and the tests that may only fall.
+1. **`OG-9`.** Start from where the instructions go, since the matched pair says Iron does two to three times a plain page's work. By samples, half of the engine's thread takes in what programs changed (the table in §6); instructions by stage are still to be counted. Then the counters and the tests that may only fall.
 2. **`OG-10`,** one repair at a time, each with its count before and after.
 3. **`OG-10b`:** the settling loop. `bounce.mjs` and `diamond.mjs` in `.agents/bench/plain/` show the faults (git-ignored: make them tests).
-4. **`OG-11a`:** the survey first, then a rectangle the whole way. Stop. Show the user the counts, the pair, the lines and what was not built.
+4. **`OG-11a`:** the survey first, then a rectangle the whole way, on the item's table that later steps use (council round 3). Stop. Show the user the counts, the pair, the lines and what was not built. A changed rectangle should cost a third of today's instructions; if not half, the plan ends.
 
 After each step: the pair (`benchmarks/pair`), the counts, and what of its row was not built, said plainly.
 
@@ -15,7 +15,8 @@ After each step: the pair (`benchmarks/pair`), the counts, and what of its row w
 
 - No scanning for changes, and no asking by name for what is known. They have asked for this several times and been told it was done when it was not.
 - The same program on both sides of any comparison. Instructions, not milliseconds.
-- 20% of a plain page is the goal. No forecast without a measurement.
+- 20% of a plain page is what they want. Three council rounds found no evidence that this plan reaches it; 1.5 times the instructions is proposed. No forecast without a measurement.
+- They asked whether this is whack-a-mole. Say so if it starts to be.
 - Plain language, and why a thing was left out, not only that it was.
 
 ## Where things are

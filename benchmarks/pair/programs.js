@@ -24,5 +24,5 @@ const SOLID = `defineModel(({ a }, ui) => {
 });`;
 export const PROGRAMS = { FLAT, HANDLE, SOLID };
 /** What each page holds. The 3D picture's box is in the page's px, and its camera in the scene's units. */
-export const PAGES = { flat: ['HANDLE', 'FLAT'], solid: ['HANDLE', 'SOLID'], both: ['HANDLE', 'FLAT', 'SOLID'] };
+export const PAGES = { still: ['HANDLE'], flat: ['HANDLE', 'FLAT'], solid: ['HANDLE', 'SOLID'], both: ['HANDLE', 'FLAT', 'SOLID'] };
 export const VIEW = { x: 40, y: 480, width: 1080, height: 300, eye: [1.9, 0.9, 2.4], at: [0.95, -0.25, 0], fov: 0.6, start: 0.2 };

@@ -4,10 +4,10 @@
 
 ```sh
 (cd benchmarks/pair && bun install)            # three.js, here only
-BASE=http://localhost:5185/Ironfell/ bun benchmarks/pair/run.mjs [flat solid both] [--rounds 2] [--shots DIR] [--threads]
+BASE=http://localhost:5185/Ironfell/ bun benchmarks/pair/run.mjs [still flat solid both] [--rounds 2] [--shots DIR] [--threads]
 ```
 
-About 55 s for the three. Run it alone. It counts what macOS counts for all of Chrome's processes. **Compare instructions, not milliseconds:** the processor runs slower when it has less to do, so a page can do less and take longer (`solid` below). `--shots` saves both pictures: look at them after any change to either side.
+About 65 s for all. `still` moves the handle alone: what a frame costs before anything else changes. Run it alone. It counts what macOS counts for all of Chrome's processes. **Compare instructions, not milliseconds:** the processor runs slower when it has less to do, so a page can do less and take longer (`solid` below). `--shots` saves both pictures: look at them after any change to either side.
 
 25 December 2026, `t3/one-graph`, fast build, Chrome 159, M5, 1600 × 1000 at 2×, a frame while dragging, nothing taken off, two rounds:
 

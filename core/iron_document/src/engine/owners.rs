@@ -11,10 +11,10 @@
 
 use crate::document::{RelKind, Relation};
 use crate::engine::template::{CacheKey, Env, Item, Template, TemplateCache, Templates};
-use crate::engine::views::{ItemRecord, OwnerPlan, View, ViewDelta, VirtualViews};
+use crate::engine::views::{ItemRecord, OwnerPlan, Records, View, ViewDelta, VirtualViews};
 use crate::expand::{self, ItemKey, Items, Problem, DEPTH_MAX, DEPTH_REPORTED, NODE_BUDGET};
 use crate::facet::{Facet, FacetKind, Instance, Use};
-use crate::id::{NodeId, RelationId};
+use crate::id::{NodeId, NodeMap, NodeSet, RelationId};
 use crate::order::OrderKey;
 use crate::registry::TypeId;
 use crate::structure::{Key, Recorder};
@@ -239,7 +239,10 @@ impl Owners {
             removed_owners: Vec::new(),
         };
         let mut vdelta = ViewDelta::default();
+        // What the owners of this pass read: found by key only once another
+        // owner of the pass may have touched it.
         let mut staged_by_key: HashMap<Key, Vec<NodeId>> = HashMap::new();
+        let mut unstaged: Option<NodeId> = None;
         let mut todo = initial;
         let mut waves = 0usize;
         let use_ty = TypeId::lookup("use").expect("registered");
@@ -255,17 +258,24 @@ impl Owners {
             let mut next_wave: BTreeSet<NodeId> = BTreeSet::new();
             for (_, owner) in ordered {
                 next_wave.remove(&owner);
+                if let Some(o) = unstaged.take_if(|o| *o != owner)
+                    && let Some((keys, _)) = delta.deps.get(&o)
+                {
+                    index_list(&mut staged_by_key, keys, o);
+                }
                 let BuiltOwner { plan, problems, keys: rec_keys, templates: used_t } = self.build_one(docs, owner, counts, NODE_BUDGET);
                 delta.problems.insert(owner, problems);
 
                 // Replace any previous staged subscription for `owner`.
                 if let Some((prev_k, _)) = delta.deps.remove(&owner) {
-                    unindex_list(&mut staged_by_key, &prev_k, owner);
+                    if unstaged != Some(owner) {
+                        unindex_list(&mut staged_by_key, &prev_k, owner);
+                    }
                 }
                 let tree = Tree::of(docs);
                 if is_top_level_owner(tree, owner) {
                     let (uniq_k, uniq_t) = dedupe_deps(rec_keys, used_t);
-                    index_list(&mut staged_by_key, &uniq_k, owner);
+                    unstaged = Some(owner);
                     delta.deps.insert(owner, (uniq_k, uniq_t));
                 } else {
                     delta.removed_owners.push(owner);
@@ -373,8 +383,15 @@ impl Owners {
     }
 
     fn set_owner_deps(&mut self, owner: NodeId, uniq_k: Vec<Key>, uniq_t: Vec<CacheKey>) {
-        self.unindex_owner(owner);
-        index_list(&mut self.by_key, &uniq_k, owner);
+        // The same reads come in the same order: only what differs moves.
+        let was = self.owner_deps.remove(&owner).unwrap_or_default();
+        let head = was.iter().zip(&uniq_k).take_while(|(a, b)| a == b).count();
+        let tail = was[head..].iter().rev().zip(uniq_k[head..].iter().rev()).take_while(|(a, b)| a == b).count();
+        unindex_list(&mut self.by_key, &was[head..was.len() - tail], owner);
+        index_list(&mut self.by_key, &uniq_k[head..uniq_k.len() - tail], owner);
+        if let Some(old) = self.owner_templates.remove(&owner) {
+            unindex_list(&mut self.by_template, &old, owner);
+        }
         if !uniq_k.is_empty() {
             self.owner_deps.insert(owner, uniq_k);
         }
@@ -483,10 +500,10 @@ struct PlanBuilder<'e> {
     existing: &'e VirtualViews,
     views: Vec<Arc<View>>,
     /// Index into `views` by piece owner for O(1) lookup within this plan.
-    view_idx: HashMap<NodeId, usize>,
-    items: Vec<(NodeId, Arc<[ItemRecord]>)>,
+    view_idx: NodeMap<usize>,
+    items: Vec<(NodeId, Records)>,
     /// O(1) membership index of planned item scopes for `is_live_in_plan`.
-    item_scopes: HashSet<NodeId>,
+    item_scopes: NodeSet,
     rels: Vec<Relation>,
     /// O(1) lookup for `RelKind::Figures` emitted inside this plan (`from -> to`).
     rel_figures: HashMap<NodeId, NodeId>,
@@ -508,9 +525,9 @@ impl<'e> PlanBuilder<'e> {
             top_owner,
             existing,
             views: Vec::new(),
-            view_idx: HashMap::new(),
+            view_idx: NodeMap::default(),
             items: Vec::new(),
-            item_scopes: HashSet::new(),
+            item_scopes: NodeSet::default(),
             rels: Vec::new(),
             rel_figures: HashMap::new(),
             problems: Vec::new(),
@@ -606,6 +623,11 @@ impl<'e> PlanBuilder<'e> {
         } else {
             Arc::new(View::new(owner, self.top_owner, template, env, limit))
         };
+        self.put_view(view)
+    }
+
+    fn put_view(&mut self, view: Arc<View>) -> usize {
+        let owner = view.owner;
         let pos = self.views.len();
         self.view_idx.insert(owner, pos);
         self.views.push(view);
@@ -713,7 +735,7 @@ fn build_owner(
         }
         "group" => {
             if expand::is_item_owner(doc, owner) && !expand::in_library(doc, owner) && !expand::in_repeat_template(doc, owner) {
-                want_items(doc, owner, counts.get(&owner).map_or(&[][..], Vec::as_slice), &mut out, cache);
+                want_items(doc, owner, counts.get(&owner).map_or(&[][..], |k| k.as_slice()), &mut out, cache);
             }
         }
         _ => {}
@@ -750,7 +772,7 @@ fn build_owner(
 
     expand::sort_problems(&mut out.problems);
     BuildOut {
-        plan: OwnerPlan { views: out.views, items: out.items, rels },
+        plan: OwnerPlan { views: out.views.into(), items: out.items, rels },
         problems: out.problems,
     }
 }
@@ -917,36 +939,42 @@ fn want_items(doc: Tree<'_>, r: NodeId, keys: &[ItemKey], out: &mut PlanBuilder<
         (cache.sub(&outer_t, local), Some((outer_t, outer_env)))
     };
     let in_lib = expand::in_library(doc, out.top_owner);
-    let mut order_key = all.after.clone();
     let mut missing: BTreeSet<TypeId> = BTreeSet::new();
-    let mut recs = Vec::with_capacity(keys.len());
-    for item in keys {
-        let k = &item.key;
-        let Some(scope) = NodeId::item_scope(r, k) else { continue };
+    let recs = records(out.existing, r, keys, &all.after);
+    let bare = outer.is_none() && !cache.overridden(doc, r);
+    let mut admitted = 0;
+    // A key that names no scope has no record.
+    let named = recs.len() == keys.len();
+    for (item, rec) in keys.iter().filter(|k| named || NodeId::item_scope(r, &k.key).is_some()).zip(recs.iter()) {
+        let (k, scope) = (&rec.key, rec.scope);
         let t = item.drawn.map_or_else(|| all.clone(), |(ty, _)| cache.only(&all, ty));
         if let (Some((ty, _)), true) = (item.drawn, t.nodes.is_empty()) && missing.insert(ty) {
             out.problems.push(Problem { node: r, kind: "expansion", message: format!("no {} among its children, to draw a code model's by", ty.name()) });
         }
-        order_key = OrderKey::after(&order_key);
         if !out.admit_one(r, scope) {
             break;
         }
         out.item_scopes.insert(scope);
-        recs.push(ItemRecord {
-            scope,
-            repeat: r,
-            key: k.clone(),
-            order: order_key.clone(),
-        });
+        admitted += 1;
         let limit = out.admit_template(scope, &t);
-        let env = Arc::new(Env {
-            owner: scope,
-            entity: None,
-            sized: false,
-            item: Some(Item { repeat: r, key: k.clone(), outer: outer.clone() }),
-            overrides: t.nodes.first().and_then(|n| expand::drawn_override(item, n.target)).into_iter().chain(cache.overrides(doc, scope)).collect(),
+        let drawn = t.nodes.first().and_then(|n| expand::drawn_override(item, n.target));
+        // One that stays, with nothing overridden round it, is as it was.
+        let stays = out.existing.views.get(&scope).filter(|v| {
+            bare && v.top_owner == out.top_owner && v.limit == limit && Arc::ptr_eq(&v.template, &t) && v.env.item.as_ref().is_some_and(|i| i.outer.is_none()) && v.env.overrides.iter().eq(drawn.iter())
         });
-        let vpos = out.make_view(scope, t.clone(), env.clone(), limit);
+        let (vpos, env) = if let Some(v) = stays {
+            let (v, env) = (v.clone(), v.env.clone());
+            (out.put_view(v), env)
+        } else {
+            let env = Arc::new(Env {
+                owner: scope,
+                entity: None,
+                sized: false,
+                item: Some(Item { repeat: r, key: k.clone(), outer: outer.clone() }),
+                overrides: drawn.into_iter().chain(cache.overrides(doc, scope)).collect(),
+            });
+            (out.make_view(scope, t.clone(), env.clone(), limit), env)
+        };
         let merged = view_nested_indices(&out.views[vpos], limit);
         let idxs: &[usize] = if merged.is_empty() { &t.nested_owners } else { &merged };
         for &idx in idxs {
@@ -980,13 +1008,88 @@ fn want_items(doc: Tree<'_>, r: NodeId, keys: &[ItemKey], out: &mut PlanBuilder<
             break;
         }
     }
-    if !recs.is_empty() {
-        let arc_recs: Arc<[ItemRecord]> = match out.existing.items.get(&r) {
-            Some(prev) if prev.as_ref() == recs.as_slice() => Arc::clone(prev),
-            _ => Arc::from(recs),
-        };
-        out.items.push((r, arc_recs));
+    if admitted > 0 {
+        out.items.push((r, if admitted == recs.len() { recs } else { recs[..admitted].into() }));
     }
+}
+
+/// The records of the items `keys`, in order. One that stays keeps its order
+/// among its siblings, and one that comes gets an order between its
+/// neighbours, so an item that joins or moves changes itself and no other.
+fn records(existing: &VirtualViews, r: NodeId, keys: &[ItemKey], after: &OrderKey) -> Records {
+    /// Longer than this, the orders are given out anew.
+    const LONG: usize = 24;
+    let was: &[Arc<ItemRecord>] = existing.items.get(&r).map_or(&[], |w| w);
+    // Those that stay mostly come in the order they had.
+    let mut at = 0;
+    let mut out: Vec<Result<Arc<ItemRecord>, (NodeId, Arc<str>)>> = Vec::with_capacity(keys.len());
+    for item in keys {
+        if let Some(rec) = was.get(at).filter(|w| w.key == item.key) {
+            at += 1;
+            out.push(Ok(rec.clone()));
+            continue;
+        }
+        let Some(scope) = NodeId::item_scope(r, &item.key) else { continue };
+        let old = existing.item_scopes.get(&scope).filter(|w| w.repeat == r);
+        if old.is_some() && was.get(at + 1).is_some_and(|w| w.key == item.key) {
+            at += 2;
+        }
+        out.push(old.cloned().ok_or_else(|| (scope, item.key.clone())));
+    }
+    let orders: Vec<Option<&OrderKey>> = out.iter().map(|x| x.as_ref().ok().map(|w| &w.order).filter(|o| *o > after)).collect();
+    let stays = longest_rise(&orders);
+    if out.len() == was.len() && stays.iter().all(|s| *s) {
+        return existing.items[&r].clone();
+    }
+    let place = |fresh: bool| -> Option<Records> {
+        let mut last = after.clone();
+        let mut next = 0;
+        let mut recs = Vec::with_capacity(out.len());
+        for (i, x) in out.iter().enumerate() {
+            if let (Ok(w), true) = (x, stays[i] && !fresh) {
+                last = w.order.clone();
+                recs.push(w.clone());
+                continue;
+            }
+            next = next.max(i + 1);
+            while !fresh && next < out.len() && !stays[next] {
+                next += 1;
+            }
+            let end = if fresh { None } else { out.get(next).and_then(|x| x.as_ref().ok()).map(|w| &w.order) };
+            last = OrderKey::between(Some(&last), end).ok().filter(|o| fresh || o.as_str().len() <= LONG)?;
+            let (scope, key) = match x {
+                Ok(w) => (w.scope, w.key.clone()),
+                Err((scope, key)) => (*scope, key.clone()),
+            };
+            recs.push(Arc::new(ItemRecord { scope, repeat: r, key, order: last.clone() }));
+        }
+        Some(recs.into())
+    };
+    place(false).or_else(|| place(true)).unwrap_or_else(|| Arc::from([]))
+}
+
+/// The most of `orders` that rise as they stand: which of them.
+fn longest_rise(orders: &[Option<&OrderKey>]) -> Vec<bool> {
+    let mut out: Vec<bool> = orders.iter().map(Option::is_some).collect();
+    if orders.iter().flatten().is_sorted_by(|a, b| a < b) {
+        return out;
+    }
+    // The last of the lowest run of each length, and what comes before each.
+    let mut ends: Vec<usize> = Vec::new();
+    let mut before = vec![usize::MAX; orders.len()];
+    for (i, o) in orders.iter().enumerate() {
+        let Some(o) = o else { continue };
+        let k = ends.partition_point(|&e| orders[e].expect("has one") < *o);
+        before[i] = k.checked_sub(1).map_or(usize::MAX, |k| ends[k]);
+        if k == ends.len() { ends.push(i) } else { ends[k] = i }
+    }
+    out.fill(false);
+    let mut at = ends.last().copied().unwrap_or(usize::MAX);
+    while at != usize::MAX {
+        out[at] = true;
+        at = before[at];
+    }
+    out
 }
 
 fn want_scopes(doc: Tree<'_>, counts: &Items, out: &mut PlanBuilder<'_>, cache: &mut Templates<'_>) {
@@ -1027,7 +1130,7 @@ fn want_scopes(doc: Tree<'_>, counts: &Items, out: &mut PlanBuilder<'_>, cache: 
         }
         let Some(r) = out.pending_repeats.pop() else { break };
         if done_repeats.insert(r) && !out.in_template(doc, r) {
-            want_items(doc, r, counts.get(&r).map_or(&[][..], Vec::as_slice), out, cache);
+            want_items(doc, r, counts.get(&r).map_or(&[][..], |k| k.as_slice()), out, cache);
         }
     }
 }

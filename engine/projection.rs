@@ -242,7 +242,7 @@ pub fn drawn_children(doc: &Store, parent: NodeId) -> Vec<NodeId> {
     let tree = doc.tree();
     let repeated = expand::is_item_owner(tree, parent);
     let children = tree.children(parent);
-    let rows = children.iter().filter(|id| !repeated || id.item_of(parent).is_some());
+    let rows = children.iter().filter(|id| !repeated || id.is_item_scope());
     rows.copied().collect()
 }
 

@@ -762,26 +762,7 @@ impl Cell {
     }
 }
 
-/// Node ids are counters: spread them, no more.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Spread(u64);
-
-impl std::hash::Hasher for Spread {
-    fn finish(&self) -> u64 {
-        self.0
-    }
-    fn write(&mut self, bytes: &[u8]) {
-        for b in bytes {
-            self.write_u64(u64::from(*b));
-        }
-    }
-    fn write_u64(&mut self, v: u64) {
-        let x = (self.0.rotate_left(5) ^ v).wrapping_mul(0x517c_c1b7_2722_0a95);
-        self.0 = x ^ (x >> 32);
-    }
-}
-
-type ByNode = HashMap<NodeId, Vec<(crate::facet::LeafPath, u32)>, std::hash::BuildHasherDefault<Spread>>;
+type ByNode = HashMap<NodeId, Vec<(crate::facet::LeafPath, u32)>, std::hash::BuildHasherDefault<crate::id::Spread>>;
 
 #[derive(Clone, Debug, Default)]
 pub struct Reactive {

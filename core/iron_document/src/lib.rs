@@ -664,7 +664,7 @@ pub struct StoreCore {
     repeats: work::Counted<expand::Items, { work::STORE_REPEATS }>,
     /// What each repeat without enter or exit timing settled
     /// to last, and from what: a cache, a pure function of its key.
-    item_memo: work::Counted<BTreeMap<NodeId, (ItemsKey, ItemsOf)>, { work::STORE_ITEM_MEMO }>,
+    item_memo: work::Counted<BTreeMap<NodeId, (ItemsKey, std::sync::Arc<ItemsOf>)>, { work::STORE_ITEM_MEMO }>,
     /// Per-root Stage 2 makers for layouts/pins, across/through network
     /// islands, derived connection/anchor bindings, and drawn repeats (EN-2a..2c, EN-7),
     /// plus the x-placed nodes of each layout root (for glide specs).
@@ -2448,7 +2448,7 @@ impl StoreCore {
                 self.presence.remove(r);
                 self.presence_moving.remove(r);
                 self.repeat_problems.remove(r);
-                self.place_shapes(*r, Vec::new());
+                self.place_shapes(*r, &[]);
                 unset.extend(self.item_shown.remove(r).unwrap_or_default());
                 if self.repeats.remove(r).is_some() {
                     changed_repeats.insert(*r);
@@ -2466,13 +2466,13 @@ impl StoreCore {
             // A repeat with no enter or exit timing settles to a function
             // of its inputs: what it gave last is reused while they hold
             // (reactive-engine handoff §4.4, stage 3b).
-            let mut results: Vec<(NodeId, ItemsOf)> = Vec::with_capacity(inputs.len());
+            let mut results: Vec<(NodeId, std::sync::Arc<ItemsOf>, Option<drawn::Edit>)> = Vec::with_capacity(inputs.len());
             for (r, [each, count, key, shown, _, _, _, omit]) in &inputs {
                 let r = *r;
                 if self.restless.contains(&r)
                     && let Some((_, got)) = self.item_memo.get(&r)
                 {
-                    results.push((r, got.clone()));
+                    results.push((r, got.clone(), None));
                     continue;
                 }
                 let is_repeat = Tree::of(&self.docs).facet(r, facet::FacetKind::Repeat).is_some();
@@ -2489,10 +2489,21 @@ impl StoreCore {
                     && let Some((was, got)) = self.item_memo.get(&r)
                     && was == k
                 {
-                    results.push((r, got.clone()));
+                    results.push((r, got.clone(), None));
                     continue;
                 }
-                let mut got = ItemsOf { keys: Vec::new(), drawn: Vec::new(), values: Vec::new(), problems: Vec::new() };
+                // One of a program's shapes came, went or moved: the others stand.
+                if let Some(k) = &memo_key
+                    && let Some((was, got)) = self.item_memo.get(&r)
+                    && let Some((got, edit)) = respliced(was, got, k, r, &self.queries.places)
+                {
+                    let got = std::sync::Arc::new(got);
+                    self.item_memo.insert(r, (memo_key.expect("has one"), got.clone()));
+                    results.push((r, got, Some(edit)));
+                    continue;
+                }
+                let mut keys: Vec<expand::ItemKey> = Vec::new();
+                let mut got = ItemsOf { keys: Default::default(), drawn: Vec::new(), values: Vec::new(), problems: Vec::new() };
                 if !is_repeat {
                     let wanted = if shown { vec![("on".to_owned(), Value::Bool(true))] } else { Vec::new() };
                     let all = settle_presence(&mut self.presence, &mut self.presence_moving, r, wanted, enter_ms, exit_ms);
@@ -2501,7 +2512,7 @@ impl StoreCore {
                         got.values.push((Leaf { node: scope, path: item("value") }, element.clone()));
                         got.values.push((Leaf { node: scope, path: item("index") }, Value::Number(k as f64)));
                     }
-                    got.keys = all.into_iter().map(|(key, _)| expand::ItemKey { key, drawn: None }).collect();
+                    keys = all.into_iter().map(|(key, _)| expand::ItemKey { key: key.into(), drawn: None }).collect();
                 } else {
                     let listed = each.as_ref().and_then(|v| v.len());
                     let asked = listed.unwrap_or_else(|| count.as_ref().and_then(|v| v.as_f64()).filter(|n| n.is_finite()).map_or(0, |n| n.floor().max(0.0) as usize));
@@ -2518,8 +2529,8 @@ impl StoreCore {
                     if let Some(first) = elements.first().filter(|e| drawn::shape_of(e).is_none()) {
                         got.values.push((Leaf { node: r, path: path("item") }, first.clone()));
                     }
-                    let keys = match item_keys(&elements, listed.is_some(), key.as_ref()) {
-                        Ok(keys) => keys,
+                    let named = match item_keys(&elements, listed.is_some(), key.as_ref()) {
+                        Ok(named) => named,
                         Err(why) => {
                             got.problems.push(expand::Problem { node: r, kind: "keys", message: format!("{why}; items are keyed by index instead") });
                             (0..elements.len()).map(|k| k.to_string()).collect()
@@ -2527,14 +2538,14 @@ impl StoreCore {
                     };
                     // Copies a person deleted (`repeat.omit`) are not made.
                     let omitted: HashSet<String> = omit.as_ref().and_then(|v| v.elements()).unwrap_or_default().iter().filter_map(|v| v.as_str().map(str::to_owned)).collect();
-                    let wanted: Vec<(String, Value)> = if shown { keys.into_iter().zip(elements).filter(|(k, _)| !omitted.contains(k)).collect() } else { Vec::new() };
+                    let wanted: Vec<(String, Value)> = if shown { named.into_iter().zip(elements).filter(|(k, _)| !omitted.contains(k)).collect() } else { Vec::new() };
                     let here = wanted.len();
                     // Those leaving come after, keeping the element and index
                     // they had.
                     let all = settle_presence(&mut self.presence, &mut self.presence_moving, r, wanted, enter_ms, exit_ms);
                     for (k, (key, element)) in all.iter().enumerate() {
                         let shape = drawn::shape_of(element);
-                        got.keys.push(expand::ItemKey { key: key.clone(), drawn: shape.as_ref().and_then(|s| Some((s.ty?, s.inert))) });
+                        keys.push(expand::ItemKey { key: key.as_str().into(), drawn: shape.as_ref().and_then(|s| Some((s.ty?, s.inert))) });
                         let Some(scope) = NodeId::item_scope(r, key) else { continue };
                         // What a code model drew it writes itself (`write_shapes`).
                         if let Some(s) = shape {
@@ -2553,6 +2564,8 @@ impl StoreCore {
                         }
                     }
                 }
+                got.keys = std::sync::Arc::new(keys);
+                let got = std::sync::Arc::new(got);
                 match memo_key {
                     Some(k) => {
                         self.item_memo.insert(r, (k, got.clone()));
@@ -2561,10 +2574,10 @@ impl StoreCore {
                         self.item_memo.remove(&r);
                     }
                 }
-                results.push((r, got));
+                results.push((r, got, None));
             }
             let mut set: BTreeMap<Leaf, Value> = BTreeMap::new();
-            for ((r, input), (_, got)) in inputs.into_iter().zip(results) {
+            for ((r, input), (_, got, edit)) in inputs.into_iter().zip(results) {
                 self.repeat_inputs.insert(r, input);
                 if got.problems.is_empty() {
                     self.repeat_problems.remove(&r);
@@ -2572,19 +2585,21 @@ impl StoreCore {
                     self.repeat_problems.insert(r, got.problems.clone());
                 }
                 let leaves: Vec<Leaf> = got.values.iter().map(|(l, _)| *l).collect();
-                for (l, v) in got.values {
-                    set.insert(l, v);
-                }
+                set.extend(got.values.iter().cloned());
                 let was = self.item_shown.get(&r);
                 if was != Some(&leaves) {
                     // What it no longer gives is withdrawn below, unless another gives it.
                     unset.extend(was.into_iter().flatten());
                     self.item_shown.insert(r, leaves);
                 }
-                self.place_shapes(r, got.drawn);
-                if self.repeats.get(&r) != Some(&got.keys) {
+                let changed = edit.is_some() || self.repeats.get(&r) != Some(&got.keys);
+                match edit {
+                    Some(edit) => self.move_shapes(r, edit),
+                    None => self.place_shapes(r, &got.drawn),
+                }
+                if changed {
                     changed_repeats.insert(r);
-                    self.repeats.insert(r, got.keys);
+                    self.repeats.insert(r, got.keys.clone());
                 }
             }
             let mut truncated: Vec<expand::Problem> = self.repeat_problems.values().flatten().cloned().collect();
@@ -7377,11 +7392,43 @@ impl graph::Native for RepeatNative {
 /// it publishes, and its problems (`settle_repeats`).
 #[derive(Clone, Debug, PartialEq)]
 struct ItemsOf {
-    keys: Vec<expand::ItemKey>,
+    keys: std::sync::Arc<Vec<expand::ItemKey>>,
     /// The items that show a code model's shapes: each one's node, the model and the shape's number.
     drawn: Vec<(NodeId, NodeId, u32)>,
     values: Vec<(Leaf, Value)>,
     problems: Vec<expand::Problem>,
+}
+
+/// What `was` settled to, made into what `now` does, when both are a list of
+/// programs' shapes and nothing else: only where they differ is looked at.
+/// `None` when it is not so simple.
+fn respliced(was: &ItemsKey, got: &ItemsOf, now: &ItemsKey, r: NodeId, places: &drawn::Places) -> Option<(ItemsOf, drawn::Edit)> {
+    let (Some(Value::List(old)), Some(Value::List(new))) = (&was.inputs[0], &now.inputs[0]) else { return None };
+    let plain = now.is_repeat && now.shown && was.shown && was.is_repeat && was.max == now.max && was.inputs[1..] == now.inputs[1..] && !matches!(now.inputs[2], Some(Value::Fn(_))) && now.inputs[3].as_ref().is_none_or(|o| o.len() == Some(0));
+    if !plain || new.len() > now.max || new.is_empty() || got.drawn.len() != old.len() || !got.values.is_empty() || !got.problems.is_empty() {
+        return None;
+    }
+    let head = old.iter().zip(new.iter()).take_while(|(a, b)| a == b).count();
+    let tail = old[head..].iter().rev().zip(new[head..].iter().rev()).take_while(|(a, b)| a == b).count();
+    let (gone, came) = (head..old.len() - tail, &new[head..new.len() - tail]);
+    let went: HashSet<NodeId> = got.drawn[gone.clone()].iter().map(|d| d.0).collect();
+    let (mut keys, mut drawn, mut seen) = (Vec::with_capacity(came.len()), Vec::with_capacity(came.len()), HashSet::new());
+    for e in came {
+        let s = drawn::shape_of(e)?;
+        let key = key_text(e.field("id")?);
+        let scope = NodeId::item_scope(r, &key)?;
+        // Two of one key are for the longer way to say.
+        if !seen.insert(scope) || places.shows(r, scope) && !went.contains(&scope) {
+            return None;
+        }
+        keys.push(expand::ItemKey { key: key.into(), drawn: Some((s.ty?, s.inert)) });
+        drawn.push((scope, s.of, s.n));
+    }
+    let edit = drawn::Edit { at: gone.clone(), came: drawn.clone() };
+    let mut all = ItemsOf { keys: got.keys.clone(), drawn: got.drawn.clone(), values: Vec::new(), problems: Vec::new() };
+    std::sync::Arc::make_mut(&mut all.keys).splice(gone.clone(), keys);
+    all.drawn.splice(gone, drawn);
+    Some((all, edit))
 }
 
 /// What a repeat with no enter or exit timing settles from: its `each`,
@@ -7395,6 +7442,12 @@ struct ItemsKey {
 }
 
 fn settle_presence(all: &mut BTreeMap<NodeId, Presence>, moving: &mut BTreeSet<NodeId>, r: NodeId, wanted: Vec<(String, Value)>, enter_ms: f64, exit_ms: f64) -> Vec<(String, Value)> {
+    // Without time to come or go in, an item is there or it is not.
+    if enter_ms == 0. && exit_ms == 0. {
+        all.remove(&r);
+        moving.remove(&r);
+        return wanted;
+    }
     let first = !all.contains_key(&r);
     let p = all.entry(r).or_default();
     (p.enter_ms, p.exit_ms) = (enter_ms, exit_ms);

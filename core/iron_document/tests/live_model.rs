@@ -98,7 +98,7 @@ impl Packet {
             self.number(*v);
         }
     }
-    fn new(node: NodeId, seq: u64, fresh: bool, items: &[Says], order: Option<&[u32]>, data: Option<&[(&str, f64)]>) -> Vec<u8> {
+    fn new(node: NodeId, seq: u64, fresh: bool, items: &[Says], order: Option<(u32, u32, &[u32])>, data: Option<&[(&str, f64)]>) -> Vec<u8> {
         let mut p = Packet(vec![1]);
         p.text(&node.to_string());
         p.0.extend((seq as u32).to_le_bytes());
@@ -129,7 +129,9 @@ impl Packet {
                 leaves.iter().flatten().for_each(|v| if v.is_nan() { p.0.push(0) } else { p.number(*v) });
             }
         }
-        if let Some(order) = order {
+        if let Some((at, gone, order)) = order {
+            p.0.extend(at.to_le_bytes());
+            p.0.extend(gone.to_le_bytes());
             p.0.extend((order.len() as u32).to_le_bytes());
             order.iter().for_each(|n| p.0.extend(n.to_le_bytes()));
         }
@@ -154,7 +156,7 @@ fn answered() -> World {
     let (asks, _) = w.frame();
     let seq = |n: &str| asks.iter().find(|a| a.node == w.names[n]).unwrap().seq;
     let mut bytes = Packet::new(w.names["$a"], seq("$a"), true, &[], None, None);
-    bytes.extend(Packet::new(w.names["$b"], seq("$b"), true, &[Made(0, RECT, "i".into(), 1., 2.), Made(1, RECT, "j".into(), 3., 4.)], Some(&[0, 1]), None));
+    bytes.extend(Packet::new(w.names["$b"], seq("$b"), true, &[Made(0, RECT, "i".into(), 1., 2.), Made(1, RECT, "j".into(), 3., 4.)], Some((0, 0, &[0, 1])), None));
     w.answer(bytes);
     assert_eq!(w.drawn(), [(1., 2.), (3., 4.)]);
     w
@@ -236,7 +238,7 @@ fn a_model_lost_behind_its_newest_ask_is_asked_anew() {
     assert!(second.source.is_none());
     let asks = w.answer_and_ask(Packet::failed(w.names["$b"], first.seq, true, "never ends"));
     assert_eq!(told(&asks), [("down".into(), true, serde_json::json!({"gap": 7.0}), Data::Never)]);
-    w.answer(Packet::new(w.names["$b"], asks[0].seq, true, &[Made(0, RECT, "i".into(), 7., 2.)], Some(&[0]), None));
+    w.answer(Packet::new(w.names["$b"], asks[0].seq, true, &[Made(0, RECT, "i".into(), 7., 2.)], Some((0, 0, &[0])), None));
     assert_eq!((w.drawn(), w.get("$b", "query.status")), (vec![(7., 2.)], Value::Enum("ready".into())));
     // Lost at its newest ask, it waits for its inputs to change.
     let third = ask(&mut w, 8.);
@@ -330,7 +332,7 @@ fn a_hidden_page_s_models_rest_and_wake_to_what_changed() {
         w.store.request_models(&[b]);
         for x in w.frame().0 {
             looked.push((x.node == b, x.data));
-            w.answer(Packet::new(x.node, x.seq, x.source.is_some(), &[], x.source.is_some().then_some(&[]), Some(&[("m", 2.)])));
+            w.answer(Packet::new(x.node, x.seq, x.source.is_some(), &[], x.source.is_some().then_some((0, 0, &[])), Some(&[("m", 2.)])));
         }
     }
     assert_eq!(w.get("$b", "query.value").field("data").and_then(|d| d.field("m")), Some(&Value::Number(2.)));
@@ -388,7 +390,7 @@ fn a_hidden_model_is_given_no_time() {
     w.now += 60.;
     w.store.observe(Interest::Nodes(vec![here]));
     let seq = w.frame().0.iter().find(|x| x.node == a && x.source.is_some() && x.dt.is_none()).unwrap().seq;
-    w.answer(runs(a, Packet::new(a, seq, true, &[], Some(&[]), None)));
+    w.answer(runs(a, Packet::new(a, seq, true, &[], Some((0, 0, &[])), None)));
     let dt = w.frame().0.iter().find(|x| x.node == a).unwrap().dt.unwrap();
     assert!(dt < 0.02, "the minute it was hidden has not passed for it: {dt}");
 }
@@ -426,6 +428,10 @@ fn any_history_of_answers_draws_what_the_last_one_says() {
                 next += 1;
             }
         }
+        if held.len() > 1 && random(3) == 0 {
+            let one = held.remove(random(held.len() as u64) as usize);
+            held.insert(random(held.len() as u64 + 1) as usize, one);
+        }
         for h in &mut held {
             if random(3) == 0 {
                 // Now and then a program stops saying where one is.
@@ -449,11 +455,16 @@ fn any_history_of_answers_draws_what_the_last_one_says() {
             }
         }
         let order: Vec<u32> = held.iter().map(|h| h.0).collect();
+        // What the worker says of the order: only where it differs.
+        let stood: Vec<u32> = if fresh { vec![] } else { was.iter().map(|h| h.0).collect() };
+        let at = stood.iter().zip(&order).take_while(|(a, b)| a == b).count();
+        let end = stood[at..].iter().rev().zip(order[at..].iter().rev()).take_while(|(a, b)| a == b).count();
+        let moved = (at as u32, (stood.len() - at - end) as u32, &order[at..order.len() - end]);
         w.set("$q", step as f64);
         let (asks, _) = w.frame();
         let seq = |n: &str| asks.iter().find(|a| a.node == w.names[n]).unwrap().seq;
         let mut bytes = Packet::new(w.names["$a"], seq("$a"), false, &[], None, None);
-        bytes.extend(Packet::new(w.names["$b"], seq("$b"), fresh, &items, Some(&order), None));
+        bytes.extend(Packet::new(w.names["$b"], seq("$b"), fresh, &items, Some(moved), None));
         w.answer(bytes);
         let right = |h: &(u32, u8, String, f64, f64)| (if h.3.is_nan() { 0. } else { h.3 }, h.4);
         assert_eq!(w.drawn(), held.iter().map(right).collect::<Vec<_>>(), "after step {step}");
@@ -686,6 +697,6 @@ fn an_answer_from_before_a_new_program_is_dropped() {
     assert!(!w.store.take_live(&Packet::new(b, old, false, &[Said(0, [Some(9.), None])], None, None)).unwrap());
     w.store.ask_queries(w.now);
     assert_eq!(w.drawn()[0], (1., 2.));
-    w.answer(Packet::new(b, new, true, &[Made(0, RECT, "i".into(), 7., 2.)], Some(&[0]), None));
+    w.answer(Packet::new(b, new, true, &[Made(0, RECT, "i".into(), 7., 2.)], Some((0, 0, &[0])), None));
     assert_eq!(w.drawn(), [(7., 2.)]);
 }

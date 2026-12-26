@@ -524,7 +524,7 @@ This is not new. [Incremental models](incremental-models.md) §1 counted the sam
 
 ### The two ends of the graph: `OG-9` to `OG-12`
 
-**Status:** fifth draft, 25 December, after three council rounds (§10), the user's questions and a search that counts every line (below). **All of it approved by the user on 25 December,** with the north star below. `OG-11a`'s number is still what decides whether the way chosen is the right one: if a rectangle misses it, find out which part of Iron costs too much and replace that part before going on. Built so far: `OG-9`, part of `OG-10`, `OG-10b`, `OG-11a` and `OG-11b` ([below](#a-programs-shape-is-a-node-og-11a-and-og-11b-as-built-25-december)). The first draft gave drawing a list of its own with two writers, the document and the programs. Both reviewers turned it down for the same reason: a program's shape would exist in the renderer and not in the document, and everything that asks about shapes would have to ask twice.
+**Status:** fifth draft, 25 December, after three council rounds (§10), the user's questions and a search that counts every line (below). **All of it approved by the user on 25 December,** with the north star below. `OG-11a`'s number is still what decides whether the way chosen is the right one: if a rectangle misses it, find out which part of Iron costs too much and replace that part before going on. Built so far: `OG-9`, part of `OG-10`, `OG-10b`, `OG-11a`, `OG-11b` and `OG-11c` ([below](#a-programs-shape-is-a-node-og-11a-and-og-11b-as-built-25-december)). The first draft gave drawing a list of its own with two writers, the document and the programs. Both reviewers turned it down for the same reason: a program's shape would exist in the renderer and not in the document, and everything that asks about shapes would have to ask twice.
 
 **The north star: the tiny engine,** [`benchmarks/pair/straight.ts`](../../benchmarks/pair/straight.ts). It runs the same programs on Iron's three threads, with overrides, in half the instructions of a plain page and a sixth of Iron's. **The long-term goal is to be as fast as plain JavaScript and HTML, or faster,** and the tiny engine is why that is a goal and not a wish. It is a measure and a guide, not a second engine: nothing is built on it and Iron is not replaced by it. Iron's document, undo, overrides, editor, graph and drawing stay. What is written anew, and the old way deleted, is the way a changed value goes from a program to the screen. How to use it:
 
@@ -712,6 +712,25 @@ A bounce adds about 0.05 ms, so it is not time that ends it: `editor.rs` goes ro
 | Waiting for a chain of 8 | | 0.31 ms a frame |
 
 Tests: `core/iron_document/tests/live_model.rs` (chains of 1 to 8, both diamonds, a loop, a slow one, an old answer) and `tests/live-model.test.ts`. **Not looked through for "ready":** a size a program gives and layout then hands to another, which goes round as before.
+
+### One item joins, leaves or moves: `OG-11c` as built (25 December)
+
+**Only what differs is looked at.** Two lists that begin and end alike are compared by what is between.
+
+- **The program says** where the order differs: so many went from this place, and these are there now (`Moved`).
+- **An item keeps its order key.** One that comes gets a key between its neighbours, and one that moves changes its own and no other. When a key grows past 24 characters all are given anew (`owners.rs`, `records`).
+- **Its record and its view are the same objects as before.** What the store installs, indexes and undoes is the difference (`views.rs`, `between`).
+- **A list of programs' shapes** is mended where it changed (`lib.rs`, `respliced`): no key is made again for those that stay.
+- A repeat without time to enter or leave keeps no book of who is present.
+- The checker compares where items stand, and no longer their exact keys, which now depend on how they came.
+
+| One item among 1,000, a step on the engine's thread, native | Before | Now |
+|---|---:|---:|
+| Joins at the end | 2.35 ms, 37 million instructions | 0.87 ms, 8.7 million |
+| Joins at the front | 7.0 ms, 138 million | 0.88 ms, 8.7 million |
+| Of that, settling the document | about 1.8 ms | about 0.3 ms (aim: 0.5) |
+
+**What still grows with the list,** each a few instructions for each item: pointers compared and copied, the page's index of who is drawn where, and the walk over the group's children (`OG-12`). About 290 neighbours are placed again, those that share a buffer. **Not built:** the same mending for a list that is not a program's (a repeat over a table), whose item index changes for all that follow. It has the stable keys and views.
 
 ### Defects carried over from replaced plans
 

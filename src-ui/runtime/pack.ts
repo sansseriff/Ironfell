@@ -8,7 +8,7 @@
  *               FAILED  why: text
  *               WRITES  action: text, set: text (JSON)
  *               ITEMS   u32, item*
- *               ORDER   u32, number: u32 *
+ *               ORDER   at: u32, gone: u32, u32, number: u32 *   (those from `at` on went, and these are there)
  *               OUTPUTS value (a record, the fields that changed)
  *               SIZE    f64, f64
  *               RUNS    nothing: its clock runs, and it is to be given time
@@ -160,7 +160,7 @@ export class Packer {
       }
       for (const { it, mask } of said) { this.int(it.n); this.u8(2); this.said(it, mask); }
     }
-    if (order) { this.int(order.length); for (const n of order) this.int(n); }
+    if (order) { this.int(order.at); this.int(order.gone); this.int(order.came.length); for (const n of order.came) this.int(n); }
     if (m.outputs) this.value(m.outputs);
     if (m.size) { this.float(m.size.w); this.float(m.size.h); }
   }

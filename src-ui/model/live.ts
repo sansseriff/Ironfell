@@ -207,7 +207,9 @@ export type About = { id: string; key: string; kind: string; name?: unknown; met
 /** In a mask of leaves: what is known of it. */
 export const ABOUT = 1 << 30;
 /** What changed since the last flush: shapes made, those that went, and which leaves of others say something else. */
-export type Change = { made: Drawn[]; gone: number[]; said: { it: Drawn; mask: number }[]; order: number[] | null; outputs: Record<string, unknown> };
+export type Change = { made: Drawn[]; gone: number[]; said: { it: Drawn; mask: number }[]; order: Moved | null; outputs: Record<string, unknown> };
+/** Where the shapes stand otherwise: `gone` of them from the place `at` on, and these there now. */
+export type Moved = { at: number; gone: number; came: number[] };
 /** A place in the scene: an item's, or a list's. */
 type Slot = { it?: Drawn; kids?: Slot[]; stop(): void };
 /** What an entry inherits: its list's key, and the group it is in. */
@@ -230,7 +232,7 @@ export function wire(setup: Setup, start: Record<string, unknown>, o: Options = 
 function wired(setup: Setup, start: Record<string, unknown>, { states, links = {}, outputs: wanted = true }: Options) {
   const me = owner;
   const failing = new Map<object, string>();
-  let made: Drawn[] = [], gone: number[] = [], said: Drawn[] = [], moved = true, last = 0, outDirty = new Set<string>();
+  let made: Drawn[] = [], gone: number[] = [], said: Drawn[] = [], moved = true, stood: number[] = [], last = 0, outDirty = new Set<string>();
   const outputs: Record<string, unknown> = {};
   let placing = false;
   const held: { get(): unknown; put(v: unknown): void }[] = [], ticks: { f: (dt: number) => void; on?: () => unknown }[] = [];
@@ -523,7 +525,16 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
           by.set(it.id, it);
         }
       }
-      const out: Change = { made, gone, said: said.filter((it) => it.mask > 0).map((it) => ({ it, mask: it.mask })), order: all?.map((it) => it.n) ?? null, outputs: Object.fromEntries([...outDirty].map((k) => [k, outputs[k]])) };
+      let order: Moved | null = null;
+      if (all) {
+        const now = all.map((it) => it.n), least = Math.min(stood.length, now.length);
+        let at = 0, end = 0;
+        while (at < least && stood[at] === now[at]) at++;
+        while (end < least - at && stood[stood.length - 1 - end] === now[now.length - 1 - end]) end++;
+        if (at + end < Math.max(stood.length, now.length)) order = { at, gone: stood.length - at - end, came: now.slice(at, now.length - end) };
+        stood = now;
+      }
+      const out: Change = { made, gone, said: said.filter((it) => it.mask > 0).map((it) => ({ it, mask: it.mask })), order, outputs: Object.fromEntries([...outDirty].map((k) => [k, outputs[k]])) };
       for (const it of made) it.sent = true;
       for (const { it } of out.said) it.mask = 0;
       made = []; gone = []; said = []; outDirty = new Set(); moved = false;

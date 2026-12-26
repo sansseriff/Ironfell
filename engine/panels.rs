@@ -257,6 +257,9 @@ struct Page {
 /// Which of these children to keep so that their ranks rise and they hold the
 /// most shapes. Each is a rank and a number of shapes. No rank never stays.
 fn in_order(children: &[(Option<usize>, usize)]) -> Vec<bool> {
+    if children.iter().filter_map(|c| c.0).is_sorted_by(|a, b| a < b) {
+        return children.iter().map(|c| c.0.is_some()).collect();
+    }
     // The heaviest run ending at each rank, without those a lower rank beats.
     let mut ends = BTreeMap::<usize, (usize, usize)>::new();
     let mut last = vec![None; children.len()];

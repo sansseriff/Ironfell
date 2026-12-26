@@ -12,11 +12,11 @@
 use crate::expr::Leaf;
 use crate::facet::{FacetKind, LeafPath};
 use crate::graph::ProducerId;
-use crate::id::NodeId;
+use crate::id::{NodeId, NodeMap, NodeSet};
 use crate::registry::TypeId;
 use crate::value::{RecordShape, Value};
 use crate::{StoreCore, Tree};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
 /// A kind of shape: the type its node has, and the leaves a program says.
@@ -86,6 +86,7 @@ const NONE: u32 = u32::MAX;
 /// One copy of a shape: an item of a group that shows it.
 #[derive(Clone)]
 struct Place {
+    group: NodeId,
     of: NodeId,
     n: u32,
     /// The item, and the shape's own node in it.
@@ -103,10 +104,10 @@ struct Place {
 pub(crate) struct Places {
     all: Vec<Option<Place>>,
     free: Vec<u32>,
-    at: HashMap<NodeId, u32>,
+    at: NodeMap<u32>,
     /// Those to be looked at whole: new ones, and those whose item changed.
     due: Vec<u32>,
-    /// The items of each group that shows shapes.
+    /// The items of each group that shows shapes, in order.
     shown: BTreeMap<NodeId, Vec<NodeId>>,
     /// The models that said something since the last look.
     said: Vec<NodeId>,
@@ -114,7 +115,18 @@ pub(crate) struct Places {
     gone: Vec<u32>,
 }
 
+/// Where a group's list of shapes changed: those at `at` went, and these came
+/// in their place: the item, the program and the shape's number.
+pub(crate) struct Edit {
+    pub(crate) at: std::ops::Range<usize>,
+    pub(crate) came: Vec<(NodeId, NodeId, u32)>,
+}
+
 impl Places {
+    /// Whether `scope` is an item that shows a shape in `group`.
+    pub(crate) fn shows(&self, group: NodeId, scope: NodeId) -> bool {
+        self.at.get(&scope).and_then(|&i| self.all[i as usize].as_ref()).is_some_and(|p| p.group == group)
+    }
     pub(crate) fn said(&mut self, of: NodeId) {
         if !self.said.contains(&of) {
             self.said.push(of);
@@ -133,45 +145,49 @@ impl Places {
 
 impl StoreCore {
     /// The items of `group` that show shapes are `now`.
-    pub(crate) fn place_shapes(&mut self, group: NodeId, now: Vec<(NodeId, NodeId, u32)>) {
-        let q = &mut self.queries;
-        let scopes: Vec<NodeId> = now.iter().map(|x| x.0).collect();
-        let was = q.places.shown.get(&group);
-        if was.is_none() && scopes.is_empty() {
+    pub(crate) fn place_shapes(&mut self, group: NodeId, now: &[(NodeId, NodeId, u32)]) {
+        let was = self.queries.places.shown.get(&group);
+        if was.is_none() && now.is_empty() {
             return;
         }
-        if was != Some(&scopes) {
-            let keep: std::collections::HashSet<NodeId> = scopes.iter().copied().collect();
-            for scope in q.places.shown.remove(&group).unwrap_or_default() {
-                if keep.contains(&scope) {
-                    continue;
-                }
-                let Some(i) = q.places.at.remove(&scope) else { continue };
-                let p = q.places.all[i as usize].take().expect("placed");
-                q.places.gone.extend(p.cells.iter().chain([&p.about]).filter(|c| **c != NONE));
-                q.places.free.push(i);
-                if let Some(item) = q.picture_mut(p.of).and_then(|x| x.item_mut(p.n)) {
-                    item.places.retain(|x| *x != i);
-                }
+        let at = 0..was.map_or(0, Vec::len);
+        self.move_shapes(group, Edit { at, came: now.to_vec() });
+    }
+
+    /// `group`'s list of shapes changed in one place.
+    pub(crate) fn move_shapes(&mut self, group: NodeId, Edit { at, came }: Edit) {
+        let q = &mut self.queries;
+        let shown = q.places.shown.entry(group).or_default();
+        let went: Vec<NodeId> = shown.splice(at, came.iter().map(|x| x.0)).collect();
+        if shown.is_empty() {
+            q.places.shown.remove(&group);
+        }
+        let stay: NodeSet = came.iter().map(|x| x.0).collect();
+        for scope in went.into_iter().filter(|s| !stay.contains(s)) {
+            let Some(i) = q.places.at.remove(&scope) else { continue };
+            let p = q.places.all[i as usize].take().expect("placed");
+            q.places.gone.extend(p.cells.iter().chain([&p.about]).filter(|c| **c != NONE));
+            q.places.free.push(i);
+            if let Some(item) = q.picture_mut(p.of).and_then(|x| x.item_mut(p.n)) {
+                item.places.retain(|x| *x != i);
             }
         }
-        for (scope, of, n) in now {
+        for (scope, of, n) in came {
             let i = match q.places.at.get(&scope) {
                 Some(&i) => {
                     let p = q.places.all[i as usize].as_mut().expect("placed");
                     let (was, had) = (p.of, p.n);
-                    if (was, had) != (of, n) {
-                        (p.of, p.n) = (of, n);
-                        if let Some(item) = q.picture_mut(was).and_then(|x| x.item_mut(had)) {
-                            item.places.retain(|x| *x != i);
-                        }
-                    } else {
+                    if (was, had) == (of, n) {
                         continue;
+                    }
+                    (p.of, p.n) = (of, n);
+                    if let Some(item) = q.picture_mut(was).and_then(|x| x.item_mut(had)) {
+                        item.places.retain(|x| *x != i);
                     }
                     i
                 }
                 None => {
-                    let place = Some(Place { of, n, scope, node: scope, cells: Vec::new(), about: NONE, over: 0 });
+                    let place = Some(Place { group, of, n, scope, node: scope, cells: Vec::new(), about: NONE, over: 0 });
                     let i = match q.places.free.pop() {
                         Some(i) => {
                             q.places.all[i as usize] = place;
@@ -190,9 +206,6 @@ impl StoreCore {
             if let Some(item) = q.picture_mut(of).and_then(|x| x.item_mut(n)) {
                 item.places.push(i);
             }
-        }
-        if !scopes.is_empty() {
-            q.places.shown.insert(group, scopes);
         }
     }
 

@@ -15,7 +15,7 @@ use crate::document::{Node, Relation};
 use crate::engine::template::{Env, Template};
 use crate::expr::{Expr, Leaf};
 use crate::facet::{Facet, FacetKind, LeafPath};
-use crate::id::{NodeId, RelationId};
+use crate::id::{NodeId, NodeMap, RelationId};
 use crate::order::OrderKey;
 use crate::registry::TypeId;
 use crate::structure::{Key, Touched};
@@ -38,8 +38,21 @@ fn group_ty() -> TypeId {
 pub(crate) struct ItemRecord {
     pub(crate) scope: NodeId,
     pub(crate) repeat: NodeId,
-    pub(crate) key: String,
+    pub(crate) key: Arc<str>,
     pub(crate) order: OrderKey,
+}
+
+/// The items of a repeat, in order. One that stays is the same record.
+pub(crate) type Records = Arc<[Arc<ItemRecord>]>;
+
+/// What two lists of shared things differ in: all but what they begin and end
+/// with alike. An item that joins a long list is all there is to look at.
+fn between<'a, T: ?Sized>(old: &'a [Arc<T>], new: &'a [Arc<T>]) -> (&'a [Arc<T>], &'a [Arc<T>]) {
+    let same = |(a, b): &(&Arc<T>, &Arc<T>)| Arc::ptr_eq(a, b);
+    let head = old.iter().zip(new).take_while(same).count();
+    let (old, new) = (&old[head..], &new[head..]);
+    let tail = old.iter().rev().zip(new.iter().rev()).take_while(same).count();
+    (&old[..old.len() - tail], &new[..new.len() - tail])
 }
 
 /// One virtual view owned by a piece (`entity`, `use`, or `item_scope`).
@@ -154,15 +167,15 @@ impl View {
 /// Desired derived state produced by an owner derivation pass for one top-level
 /// owner.
 pub(crate) struct OwnerPlan {
-    pub(crate) views: Vec<Arc<View>>,
-    pub(crate) items: Vec<(NodeId, Arc<[ItemRecord]>)>,
+    pub(crate) views: Arc<[Arc<View>]>,
+    pub(crate) items: Vec<(NodeId, Records)>,
     pub(crate) rels: Arc<[Relation]>,
 }
 
 impl Default for OwnerPlan {
     fn default() -> Self {
         OwnerPlan {
-            views: Vec::new(),
+            views: Arc::from([]),
             items: Vec::new(),
             rels: Arc::from([]),
         }
@@ -217,8 +230,8 @@ impl ViewDelta {
 #[derive(Clone)]
 struct OwnerUndo {
     top_owner: NodeId,
-    views: Vec<Arc<View>>,
-    items: Vec<(NodeId, Arc<[ItemRecord]>)>,
+    views: Arc<[Arc<View>]>,
+    items: Vec<(NodeId, Records)>,
     rels: Arc<[Relation]>,
 }
 
@@ -228,15 +241,15 @@ struct OwnerUndo {
 pub(crate) struct VirtualViews {
     /// Piece owner (`entity`, `use`, or `item_scope`) -> its shared `Arc<View>`.
     pub(crate) views: BTreeMap<NodeId, Arc<View>>,
-    /// Top-level authored owner -> piece owners belonging to it.
-    pub(crate) by_top: BTreeMap<NodeId, Vec<NodeId>>,
+    /// Top-level authored owner -> the views belonging to it.
+    pub(crate) by_top: BTreeMap<NodeId, Arc<[Arc<View>]>>,
     /// Keyed `ItemTable`: repeat/when `NodeId` -> shared ordered `ItemRecord` slice.
-    pub(crate) items: BTreeMap<NodeId, Arc<[ItemRecord]>>,
+    pub(crate) items: BTreeMap<NodeId, Records>,
     /// Top-level authored owner -> repeat/when ids belonging to it that have
     /// entries in `items`.
     pub(crate) items_by_top: BTreeMap<NodeId, Vec<NodeId>>,
-    /// Reverse lookup: `item_scope` (`#r/~key`) -> `(repeat, index)`.
-    pub(crate) item_scopes: HashMap<NodeId, (NodeId, usize)>,
+    /// Each item by its scope (`#r/~key`).
+    pub(crate) item_scopes: NodeMap<Arc<ItemRecord>>,
     /// Derived relations indexed by id, from, to, and top-level owner.
     pub(crate) relations: BTreeMap<RelationId, Relation>,
     rels_from: BTreeMap<NodeId, Vec<RelationId>>,
@@ -342,8 +355,8 @@ impl VirtualViews {
 
     #[inline]
     pub(crate) fn parent_of(&self, id: NodeId) -> Option<NodeId> {
-        if let Some(&(repeat, _)) = self.item_scopes.get(&id) {
-            return Some(repeat);
+        if let Some(rec) = self.item_scopes.get(&id) {
+            return Some(rec.repeat);
         }
         let (view, idx) = self.locate(id)?;
         Some(view.parent_of_idx(idx))
@@ -351,16 +364,15 @@ impl VirtualViews {
 
     #[inline]
     pub(crate) fn order_of(&self, id: NodeId) -> Option<&OrderKey> {
-        if let Some(&(repeat, idx)) = self.item_scopes.get(&id) {
-            return self.items.get(&repeat).and_then(|v| v.get(idx)).map(|r| &r.order);
+        if let Some(rec) = self.item_scopes.get(&id) {
+            return Some(&rec.order);
         }
         let (view, idx) = self.locate(id)?;
         Some(&view.template.nodes[idx].order)
     }
 
     pub(crate) fn node(&self, id: NodeId) -> Option<Node> {
-        if let Some(&(repeat, idx)) = self.item_scopes.get(&id) {
-            let rec = self.items.get(&repeat)?.get(idx)?;
+        if let Some(rec) = self.item_scopes.get(&id) {
             return Some(Node {
                 id,
                 ty: group_ty(),
@@ -537,7 +549,7 @@ impl VirtualViews {
     // ---- Internal Raw Install / Teardown (for rollback and reconciliation) ----
 
     fn snapshot_top(&self, top_owner: NodeId) -> OwnerUndo {
-        let views = self.by_top.get(&top_owner).into_iter().flatten().filter_map(|o| self.views.get(o).cloned()).collect();
+        let views = self.by_top.get(&top_owner).cloned().unwrap_or_else(|| Arc::from([]));
         let items = self.items_by_top.get(&top_owner).into_iter().flatten().filter_map(|r| self.items.get(r).map(|v| (*r, Arc::clone(v)))).collect();
         let rels = self.rels_by_top.get(&top_owner).map(Arc::clone).unwrap_or_else(|| Arc::from([]));
         OwnerUndo { top_owner, views, items, rels }
@@ -550,10 +562,8 @@ impl VirtualViews {
     }
 
     fn clear_top_views(&mut self, top_owner: NodeId) {
-        if let Some(owners) = self.by_top.remove(&top_owner) {
-            for o in owners {
-                self.views.remove(&o);
-            }
+        for v in self.by_top.remove(&top_owner).iter().flat_map(|v| v.iter()) {
+            self.views.remove(&v.owner);
         }
     }
 
@@ -581,31 +591,30 @@ impl VirtualViews {
         }
     }
 
-    fn install_top_raw(&mut self, top_owner: NodeId, views: Vec<Arc<View>>, items: Vec<(NodeId, Arc<[ItemRecord]>)>, rels: Arc<[Relation]>) {
+    fn install_top_raw(&mut self, top_owner: NodeId, views: Arc<[Arc<View>]>, items: Vec<(NodeId, Records)>, rels: Arc<[Relation]>) {
         self.install_top_views(top_owner, views);
         self.install_top_items(top_owner, items);
         self.install_top_rels(top_owner, rels);
     }
 
-    fn install_top_views(&mut self, top_owner: NodeId, views: Vec<Arc<View>>) {
+    fn install_top_views(&mut self, top_owner: NodeId, views: Arc<[Arc<View>]>) {
         if !views.is_empty() {
-            let owners: Vec<NodeId> = views.iter().map(|v| v.owner).collect();
-            for v in views {
-                self.views.insert(v.owner, v);
+            for v in views.iter() {
+                self.views.insert(v.owner, v.clone());
             }
-            self.by_top.insert(top_owner, owners);
+            self.by_top.insert(top_owner, views);
         }
     }
 
-    fn install_top_items(&mut self, top_owner: NodeId, items: Vec<(NodeId, Arc<[ItemRecord]>)>) {
+    fn install_top_items(&mut self, top_owner: NodeId, items: Vec<(NodeId, Records)>) {
         if !items.is_empty() {
             let mut repeats = Vec::with_capacity(items.len());
             for (r, recs) in items {
                 if recs.is_empty() {
                     continue;
                 }
-                for (idx, rec) in recs.iter().enumerate() {
-                    self.item_scopes.insert(rec.scope, (r, idx));
+                for rec in recs.iter() {
+                    self.item_scopes.insert(rec.scope, rec.clone());
                 }
                 self.items.insert(r, recs);
                 repeats.push(r);
@@ -613,6 +622,30 @@ impl VirtualViews {
             if !repeats.is_empty() {
                 self.items_by_top.insert(top_owner, repeats);
             }
+        }
+    }
+
+    /// As clearing and installing, touching only the items that differ.
+    fn replace_top_items(&mut self, top_owner: NodeId, old: &[(NodeId, Records)], new: Vec<(NodeId, Records)>) {
+        for (r, recs) in old {
+            let now = new.iter().find(|(n, _)| n == r).map_or(&[][..], |(_, now)| now);
+            for rec in between(recs, now).0 {
+                self.item_scopes.remove(&rec.scope);
+            }
+            self.items.remove(r);
+        }
+        self.items_by_top.remove(&top_owner);
+        let mut repeats = Vec::with_capacity(new.len());
+        for (r, recs) in new.into_iter().filter(|(_, recs)| !recs.is_empty()) {
+            let was = old.iter().find(|(o, _)| *o == r).map_or(&[][..], |(_, was)| was);
+            for rec in between(was, &recs).1 {
+                self.item_scopes.insert(rec.scope, rec.clone());
+            }
+            self.items.insert(r, recs);
+            repeats.push(r);
+        }
+        if !repeats.is_empty() {
+            self.items_by_top.insert(top_owner, repeats);
         }
     }
 
@@ -692,10 +725,11 @@ impl VirtualViews {
         }
 
         // Index old and new views by piece owner.
-        let old_views: HashMap<NodeId, &Arc<View>> = old.views.iter().map(|v| (v.owner, v)).collect();
-        let new_views: HashMap<NodeId, &Arc<View>> = plan.views.iter().map(|v| (v.owner, v)).collect();
-        let old_items: HashMap<NodeId, &Arc<[ItemRecord]>> = old.items.iter().map(|(r, v)| (*r, v)).collect();
-        let new_items: HashMap<NodeId, &Arc<[ItemRecord]>> = plan.items.iter().map(|(r, v)| (*r, v)).collect();
+        let (was_views, now_views) = between(&old.views, &plan.views);
+        let old_views: NodeMap<&Arc<View>> = was_views.iter().map(|v| (v.owner, v)).collect();
+        let new_views: NodeMap<&Arc<View>> = now_views.iter().map(|v| (v.owner, v)).collect();
+        let old_items: NodeMap<&Records> = old.items.iter().map(|(r, v)| (*r, v)).collect();
+        let new_items: NodeMap<&Records> = plan.items.iter().map(|(r, v)| (*r, v)).collect();
 
         // Fast check: if every view, item list, and relation is identical, nothing changed!
         let views_identical = old_views.len() == new_views.len()
@@ -721,11 +755,11 @@ impl VirtualViews {
         // pieces diff ONLY their sparse/extra facet keys in O(|sparse|)!
         let mut old_nodes: BTreeMap<NodeId, NodeView<'_>> = BTreeMap::new();
         let mut new_nodes: BTreeMap<NodeId, NodeView<'_>> = BTreeMap::new();
-        let mut old_parents: HashMap<NodeId, NodeId> = HashMap::new();
-        let mut new_parents: HashMap<NodeId, NodeId> = HashMap::new();
+        let mut old_parents: NodeMap<NodeId> = NodeMap::default();
+        let mut new_parents: NodeMap<NodeId> = NodeMap::default();
         collect_changed_nodes(
-            &old.views,
-            &plan.views,
+            was_views,
+            now_views,
             &old_views,
             &new_views,
             &old.items,
@@ -874,21 +908,16 @@ impl VirtualViews {
         drop(old_nodes);
         drop(new_nodes);
         let removed_piece_owners: Vec<NodeId> = if !views_identical {
-            old.views.iter().map(|v| v.owner).filter(|o| !new_views.contains_key(o)).collect()
+            was_views.iter().map(|v| v.owner).filter(|o| !new_views.contains_key(o)).collect()
         } else {
             Vec::new()
         };
         let changed_pieces: Vec<Arc<View>> = if !views_identical {
-            plan.views
+            now_views
                 .iter()
                 .filter(|nv| old_views.get(&nv.owner).is_none_or(|ov| !Arc::ptr_eq(ov, nv)))
                 .cloned()
                 .collect()
-        } else {
-            Vec::new()
-        };
-        let new_piece_owners: Vec<NodeId> = if !views_identical {
-            plan.views.iter().map(|v| v.owner).collect()
         } else {
             Vec::new()
         };
@@ -908,15 +937,14 @@ impl VirtualViews {
             for v in changed_pieces {
                 self.views.insert(v.owner, v);
             }
-            if new_piece_owners.is_empty() {
+            if plan.views.is_empty() {
                 self.by_top.remove(&top_owner);
             } else {
-                self.by_top.insert(top_owner, new_piece_owners);
+                self.by_top.insert(top_owner, plan.views);
             }
         }
         if !items_identical {
-            self.clear_top_items(top_owner);
-            self.install_top_items(top_owner, plan.items);
+            self.replace_top_items(top_owner, &old.items, plan.items);
         }
         if !rels_identical {
             self.clear_top_rels(top_owner);
@@ -930,10 +958,11 @@ impl VirtualViews {
     /// final `OwnerUndo` snapshot for `top_owner` after all waves/rounds settle.
     fn diff_top_snapshots(&self, top_owner: NodeId, owner_depth: usize, old: &OwnerUndo, now: &OwnerUndo, template_diffs: &mut TemplateDiffs) -> ViewDelta {
         let mut delta = ViewDelta::default();
-        let old_views: HashMap<NodeId, &Arc<View>> = old.views.iter().map(|v| (v.owner, v)).collect();
-        let new_views: HashMap<NodeId, &Arc<View>> = now.views.iter().map(|v| (v.owner, v)).collect();
-        let old_items: HashMap<NodeId, &Arc<[ItemRecord]>> = old.items.iter().map(|(r, v)| (*r, v)).collect();
-        let new_items: HashMap<NodeId, &Arc<[ItemRecord]>> = now.items.iter().map(|(r, v)| (*r, v)).collect();
+        let (was_views, now_views) = between(&old.views, &now.views);
+        let old_views: NodeMap<&Arc<View>> = was_views.iter().map(|v| (v.owner, v)).collect();
+        let new_views: NodeMap<&Arc<View>> = now_views.iter().map(|v| (v.owner, v)).collect();
+        let old_items: NodeMap<&Records> = old.items.iter().map(|(r, v)| (*r, v)).collect();
+        let new_items: NodeMap<&Records> = now.items.iter().map(|(r, v)| (*r, v)).collect();
 
         let views_identical = old_views.len() == new_views.len()
             && old_views.iter().all(|(o, ov)| new_views.get(o).is_some_and(|nv| Arc::ptr_eq(ov, nv) || ov.same_as(nv)));
@@ -946,11 +975,11 @@ impl VirtualViews {
 
         let mut old_nodes: BTreeMap<NodeId, NodeView<'_>> = BTreeMap::new();
         let mut new_nodes: BTreeMap<NodeId, NodeView<'_>> = BTreeMap::new();
-        let mut old_parents: HashMap<NodeId, NodeId> = HashMap::new();
-        let mut new_parents: HashMap<NodeId, NodeId> = HashMap::new();
+        let mut old_parents: NodeMap<NodeId> = NodeMap::default();
+        let mut new_parents: NodeMap<NodeId> = NodeMap::default();
         collect_changed_nodes(
-            &old.views,
-            &now.views,
+            was_views,
+            now_views,
             &old_views,
             &new_views,
             &old.items,
@@ -1076,32 +1105,26 @@ impl TemplateDiffs {
 fn collect_changed_nodes<'a>(
     old_view_list: &'a [Arc<View>],
     new_view_list: &'a [Arc<View>],
-    old_views: &HashMap<NodeId, &'a Arc<View>>,
-    new_views: &HashMap<NodeId, &'a Arc<View>>,
-    old_item_list: &'a [(NodeId, Arc<[ItemRecord]>)],
-    new_item_list: &'a [(NodeId, Arc<[ItemRecord]>)],
-    old_items: &HashMap<NodeId, &'a Arc<[ItemRecord]>>,
-    new_items: &HashMap<NodeId, &'a Arc<[ItemRecord]>>,
+    old_views: &NodeMap<&'a Arc<View>>,
+    new_views: &NodeMap<&'a Arc<View>>,
+    old_item_list: &'a [(NodeId, Records)],
+    new_item_list: &'a [(NodeId, Records)],
+    old_items: &NodeMap<&'a Records>,
+    new_items: &NodeMap<&'a Records>,
     old_nodes: &mut BTreeMap<NodeId, NodeView<'a>>,
     new_nodes: &mut BTreeMap<NodeId, NodeView<'a>>,
-    old_parents: &mut HashMap<NodeId, NodeId>,
-    new_parents: &mut HashMap<NodeId, NodeId>,
+    old_parents: &mut NodeMap<NodeId>,
+    new_parents: &mut NodeMap<NodeId>,
     template_diffs: &mut TemplateDiffs,
 ) {
     for (r, recs) in old_item_list {
-        if new_items.get(r).is_some_and(|ni| Arc::ptr_eq(ni, recs) || ni.as_ref() == recs.as_ref()) {
-            continue;
-        }
-        for rec in recs.iter() {
+        for rec in between(recs, new_items.get(r).map_or(&[][..], |now| now)).0 {
             old_parents.insert(rec.scope, rec.repeat);
             old_nodes.insert(rec.scope, NodeView::ItemScope(rec));
         }
     }
     for (r, recs) in new_item_list {
-        if old_items.get(r).is_some_and(|oi| Arc::ptr_eq(oi, recs) || oi.as_ref() == recs.as_ref()) {
-            continue;
-        }
-        for rec in recs.iter() {
+        for rec in between(old_items.get(r).map_or(&[][..], |was| was), recs).1 {
             new_parents.insert(rec.scope, rec.repeat);
             new_nodes.insert(rec.scope, NodeView::ItemScope(rec));
         }
@@ -1164,7 +1187,7 @@ fn collect_changed_nodes<'a>(
     }
 }
 
-fn depth_in(views: &VirtualViews, top_owner: NodeId, owner_depth: usize, parents: &HashMap<NodeId, NodeId>, mut id: NodeId) -> usize {
+fn depth_in(views: &VirtualViews, top_owner: NodeId, owner_depth: usize, parents: &NodeMap<NodeId>, mut id: NodeId) -> usize {
     let mut d = 0;
     while id != top_owner {
         if let Some(&p) = parents.get(&id) {
@@ -1948,7 +1971,7 @@ mod tests {
             store.tree().leaf(overridden, LeafPath::new(FacetKind::Fill, "color").unwrap()),
             Some(&Slot::Const(blue))
         );
-        // Sibling repeat's `Arc<[ItemRecord]>` is untouched in O(1).
+        // Sibling repeat's `Records` is untouched in O(1).
         assert!(Arc::ptr_eq(&rep_items_before, store.docs.views.items.get(&rep_grp).unwrap()));
     }
 

@@ -32,11 +32,20 @@ pub struct Answer {
     /// The action it ran and what that set.
     pub action: Option<(String, serde_json::Value)>,
     items: Vec<(u32, Told)>,
-    order: Option<Vec<u32>>,
+    order: Option<Moved>,
     outputs: Option<Value>,
     size: Option<[f64; 2]>,
     /// It has a clock that runs: it is to be given time.
     pub runs: bool,
+}
+
+/// Where the shapes stand otherwise: `gone` of them from the place `at` on
+/// went, and these are there now.
+#[derive(Debug)]
+struct Moved {
+    at: usize,
+    gone: usize,
+    came: Vec<u32>,
 }
 
 #[derive(Debug)]
@@ -107,10 +116,13 @@ impl Picture {
 
     /// Whether the numbers in an answer are ones that are here.
     fn fits(&self, a: &Answer) -> Result<(), String> {
-        let mut made = HashMap::new();
+        let (mut made, mut went) = (HashMap::new(), std::collections::HashSet::new());
         for (n, t) in &a.items {
             let kind = match t {
-                Told::Gone => continue,
+                Told::Gone => {
+                    went.insert(*n);
+                    continue;
+                }
                 Told::Made(k, id, _) => {
                     made.insert(*n, ());
                     if *k >= drawn::kinds().len() {
@@ -125,7 +137,11 @@ impl Picture {
                 return Err(format!("shape {n} has no such leaf"));
             }
         }
-        if let Some(n) = a.order.iter().flatten().find(|n| !made.contains_key(n) && (a.fresh || !self.items.contains_key(&(self.base + **n)))) {
+        let len = if a.fresh { 0 } else { self.order.len() };
+        if a.order.as_ref().is_some_and(|o| o.at.saturating_add(o.gone) > len) {
+            return Err("the shapes do not stand as was said".into());
+        }
+        if let Some(n) = a.order.iter().flat_map(|o| &o.came).find(|n| !made.contains_key(n) && (a.fresh || went.contains(*n) || !self.items.contains_key(&(self.base + **n)))) {
             return Err(format!("shape {n} was never sent"));
         }
         Ok(())
@@ -139,7 +155,8 @@ impl Picture {
         if a.fresh {
             *self = Picture { value: self.value.take(), base: self.next, next: self.next, ..Default::default() };
         }
-        let mut listed = a.fresh;
+        // The elements of `scene`, in order: those that change, by their place.
+        let mut scene = self.value.as_ref().filter(|_| !a.fresh).and_then(|v| v.field("scene")).cloned().unwrap_or_else(|| Value::list(Vec::new()));
         for (n, told) in std::mem::take(&mut a.items) {
             let n = self.base + n;
             match told {
@@ -160,7 +177,9 @@ impl Picture {
                     if let Some(about) = said.about {
                         if drawn::inert(&about) != drawn::inert(&item.about) {
                             item.element = drawn::element(&item.id, &about, item.kind, node, n);
-                            listed = true;
+                            if let (Some(at), Value::List(all)) = (self.order.iter().position(|m| *m == n), &mut scene) {
+                                Arc::make_mut(all)[at] = item.element.clone();
+                            }
                         }
                         item.about = about;
                         self.said.push((n, ABOUT));
@@ -168,14 +187,15 @@ impl Picture {
                 }
             }
         }
-        if let Some(order) = a.order.take() {
-            self.order = order.into_iter().map(|n| self.base + n).collect();
-            listed = true;
+        if let (Some(Moved { at, gone, came }), Value::List(all)) = (a.order.take(), &scene) {
+            let came: Vec<u32> = came.into_iter().map(|n| self.base + n).collect();
+            let new = came.iter().map(|n| self.items.get(n).expect("fits").element.clone());
+            scene = Value::list(all[..at].iter().cloned().chain(new).chain(all[at + gone..].iter().cloned()).collect::<Vec<_>>());
+            self.order.splice(at..at + gone, came);
         }
         let old = self.value.take();
         let field = |k: &str| old.as_ref().and_then(|v| v.field(k)).cloned();
-        let scene = if listed { None } else { field("scene") };
-        let mut out: Vec<(&str, Value)> = vec![("scene", scene.unwrap_or_else(|| Value::list(self.order.iter().filter_map(|n| self.items.get(n)).map(|i| i.element.clone()).collect::<Vec<_>>())))];
+        let mut out: Vec<(&str, Value)> = vec![("scene", scene)];
         let data = field("data").filter(|_| !a.fresh);
         out.push(("data", match (data, a.outputs.take()) {
             (Some(old), Some(new)) => over(&old, new),
@@ -373,8 +393,8 @@ impl<'a> Reader<'a> {
             a.items = self.many(n, Self::item)?;
         }
         if flags & ORDER != 0 {
-            let n = self.int()?;
-            a.order = Some(self.many(n, |r| r.int().map(|n| n as u32))?);
+            let (at, gone, n) = (self.int()?, self.int()?, self.int()?);
+            a.order = Some(Moved { at, gone, came: self.many(n, |r| r.int().map(|n| n as u32))? });
         }
         if flags & OUTPUTS != 0 {
             a.outputs = Some(self.value()?);

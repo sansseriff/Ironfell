@@ -185,7 +185,7 @@ pub(crate) struct Item {
     /// The repeat whose item this is: a derived one is a copy of the
     /// template's [`Source::Collection`] node.
     pub(crate) repeat: NodeId,
-    pub(crate) key: String,
+    pub(crate) key: Arc<str>,
     /// A derived repeat's: the template that copies it and the
     /// environment of that copy's owner.
     pub(crate) outer: Option<(Arc<Template>, Arc<Env>)>,
@@ -991,6 +991,10 @@ impl<'c> Templates<'c> {
         t
     }
 
+    /// Whether any override may reach what is under `owner`.
+    pub(crate) fn overridden(&mut self, doc: Tree<'_>, owner: NodeId) -> bool {
+        owner.path().into_iter().any(|n| !self.own.entry(n).or_insert_with(|| Rc::new(expand::IndexedOverrides::from_vec(expand::own_overrides(doc, n)))).is_empty())
+    }
     /// Overrides reaching `owner`'s copies, weakest first, reading and
     /// indexing each enclosing authored node's overrides once per `Templates`
     /// pass (O(1) target-prefix bucket lookup per repeat item).

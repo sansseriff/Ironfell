@@ -84,7 +84,7 @@ function followed(setup: Setup, inputs: Inputs) {
     for (const n of f.gone) if (!seen.delete(n)) throw new Error(`${n} went and never was`);
     for (const it of f.made) seen.set(it.n, { leaves: LEAVES[it.kind.type], values: [...it.values], about: it.about });
     for (const { it, mask } of f.said) { const s = seen.get(it.n); s.leaves.forEach((_: string, i: number) => { if (mask & (1 << i)) s.values[i] = it.values[i]; }); if (mask & ABOUT) s.about = it.about; }
-    order = f.order ?? order;
+    if (f.order) order.splice(f.order.at, f.order.gone, ...f.order.came);
     const held = order.map((n) => { const s = seen.get(n); return [s.about.id, { ...s.about, ...Object.fromEntries(s.leaves.map((l: string, i: number) => [l, s.values[i]]).filter(([, v]: any) => v !== undefined)) }] as [string, any]; });
     if (seen.size !== order.length || !same(held.map((h) => h[0]), m.order())) throw new Error('other items, or another order');
     const right = m.records;
@@ -118,7 +118,7 @@ test('only what a change reaches runs, and a key keeps its item', () => {
   m.set({ list: ['c', 'a', 'd'] });
   const f = m.flush() as any;
   expect(runs).toBe(1);
-  expect([f.gone, f.made.map((it: any) => it.id), words(f), f.order]).toEqual([[1], ['d'], [], [2, 0, 3]]);
+  expect([f.gone, f.made.map((it: any) => it.id), words(f), f.order]).toEqual([[1], ['d'], [], { at: 0, gone: 3, came: [2, 0, 3] }]);
   expect(m.order()).toEqual(['c', 'a', 'd']);
   // A key that moves from one list to another in one step is one item that changed.
   const t = draw(({ left }, ui) => ({ scene: ['l', 'r'].map((side) => ui.each(() => ['p', 'q'].filter((k) => left().includes(k) === (side === 'l')), (k: string) => k, () => ui.circle({ cx: side === 'l' ? 0 : 9, cy: 0, r: 1 }))) }), { left: ['p'] });

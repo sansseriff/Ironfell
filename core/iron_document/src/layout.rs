@@ -220,8 +220,7 @@ fn kernel_size(store: &dyn Reads, id: NodeId) -> Option<[f64; 2]> {
             .or_else(|| crate::expand::use_entity(doc, id).and_then(|e| doc.children(e).iter().copied().find(|&c| doc.live(c).is_some_and(|x| x.ty.name() == "code_model"))))?,
         _ => return None,
     };
-    let val = store.resolved(model, path("query.value"))?;
-    crate::query::size_of(&val)
+    crate::query::width_height(&store.resolved(model, path("query.size"))?)
 }
 
 /// Whether `id`'s parent stretches it across its width: a column (or a
@@ -534,7 +533,7 @@ fn depth(doc: DocTree<'_>, n: NodeId) -> usize {
 /// from its top (one inside another's layout is laid out in its parent's
 /// tree), deepest first: a layout native's run.
 pub(crate) fn lay_out(store: &dyn Reads, root: NodeId) -> (BTreeMap<Leaf, Value>, BTreeMap<NodeId, crate::table::Grid>) {
-    LAY_OUTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    LAY_OUTS.set(LAY_OUTS.get() + 1);
     let mut out = BTreeMap::new();
     let mut grids = BTreeMap::new();
     let doc = store.tree();
@@ -843,13 +842,13 @@ pub fn add_ops(doc: DocTree<'_>, extent: &dyn Fn(NodeId) -> Option<Rect>, select
     Ok((ops, id))
 }
 
-/// Structural roots laid out since the process started: what RE-5.4's
-/// demonstrations count (`tests/cells_demo.rs`).
-static LAY_OUTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+// Structural roots laid out on this thread: what RE-5.4's demonstrations
+// count (`tests/cells_demo.rs`).
+thread_local!(static LAY_OUTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
 
 #[doc(hidden)]
 pub fn lay_out_count() -> u64 {
-    LAY_OUTS.load(std::sync::atomic::Ordering::Relaxed)
+    LAY_OUTS.get()
 }
 
 /// The leaves layout may write on a node: its place, and the sizes a layout

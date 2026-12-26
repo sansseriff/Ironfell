@@ -728,6 +728,9 @@ struct Formula {
     ctx: BTreeMap<String, Leaf>,
     /// Whether it finds some of its reads by running (`deref`).
     tracks: bool,
+    /// The type its leaf was declared with, which its value is checked
+    /// against, and whose arguments `like(…)` reads (`types::declared`).
+    declared: Option<Box<(crate::types::Type, NodeId)>>,
     /// How many of `inputs` its text names; the rest are tracked.
     fixed: usize,
     /// For each of those, what it reads inside a record, if it reads no more.
@@ -1790,11 +1793,11 @@ impl Reactive {
                     Ok(v)
                 }
             })
-            .and_then(|v| match crate::types::declared(doc, leaf) {
+            .and_then(|v| match f.declared.as_deref() {
                 // A boundary leaf with a declared type checks what it
                 // computes or receives (types-and-units.md §3.3, §3.5).
                 Some((ty, owner)) => ty
-                    .check(&v, &|name| crate::facet::LeafPath::new(crate::facet::FacetKind::Args, name).ok().and_then(|path| read(Leaf { node: owner, path })))
+                    .check(&v, &|name| crate::facet::LeafPath::new(crate::facet::FacetKind::Args, name).ok().and_then(|path| read(Leaf { node: *owner, path })))
                     .map_err(|e| crate::expr::EvalError::Type(format!("{}: {e}", boundary_name(doc, leaf)))),
                 None => Ok(v),
             });
@@ -2248,7 +2251,7 @@ impl Reactive {
         for n in expr.tokens() {
             self.token_readers_by.entry(n).or_default().insert(leaf);
         }
-        let (ctx, tracks, _, rec_keys) = resolve_cell_structure(doc, leaf, &expr, tokens);
+        let (ctx, tracks, declared, rec_keys) = resolve_cell_structure(doc, leaf, &expr, tokens);
         let mut deps = expr.deps();
         deps.extend(ctx.values().copied());
         self.index_cell_keys(leaf, rec_keys);
@@ -2267,7 +2270,7 @@ impl Reactive {
         }
         x.value = last;
         let fixed = inputs.len();
-        x.formula = Some(Box::new(Formula { expr, compiled: crate::vm::EvalCache::new(), ctx, tracks, fixed, fields, inputs }));
+        x.formula = Some(Box::new(Formula { expr, compiled: crate::vm::EvalCache::new(), ctx, tracks, declared, fixed, fields, inputs }));
         self.prime_key(crate::structure::Key::Wiring(leaf));
         self.conflict(c);
         self.edge_changed.insert(CellId::Leaf(leaf));
@@ -3243,16 +3246,18 @@ impl Reactive {
         for leaf in recheck {
             let Some(f) = self.formula(leaf) else { continue };
             let expr = f.expr.clone();
-            let (ctx, tracks, has_declared, rec_keys) = resolve_cell_structure(doc, leaf, &expr, tokens);
+            let (ctx, tracks, declared, rec_keys) = resolve_cell_structure(doc, leaf, &expr, tokens);
             if ctx != self.formula(leaf).expect("bound").ctx {
                 self.set_formula(doc, leaf, expr, tokens, true);
                 continue;
             }
             let c = self.find(leaf).expect("bound");
             let f = self.leaf_mut(c).formula.as_mut().expect("bound");
-            let tracks_changed = std::mem::replace(&mut f.tracks, tracks) != tracks;
+            // One that has a type is checked again: `like(…)` may read others.
+            let again_for = f.tracks != tracks || declared.is_some() || f.declared.is_some();
+            (f.tracks, f.declared) = (tracks, declared);
             self.index_cell_keys(leaf, rec_keys);
-            if tracks_changed || has_declared {
+            if again_for {
                 self.poke(c);
                 again.push(c);
             }
@@ -4094,14 +4099,14 @@ fn first_leaf(node: NodeId) -> Leaf {
 }
 
 /// Resolve a binding cell's `@name` context providers and boundary type
-/// requirement through a recording `Tree`, returning `(ctx, tracks, keys)` so
+/// through a recording `Tree`, returning `(ctx, tracks, declared, keys)` so
 /// any future touch on a recorded key re-checks this cell automatically (EN-7).
 fn resolve_cell_structure(
     doc: Tree<'_>,
     leaf: Leaf,
     expr: &Expr,
     tokens: &BTreeMap<String, Leaf>,
-) -> (BTreeMap<String, Leaf>, bool, bool, Vec<crate::structure::Key>) {
+) -> (BTreeMap<String, Leaf>, bool, Option<Box<(crate::types::Type, NodeId)>>, Vec<crate::structure::Key>) {
     let rec = crate::structure::Recorder::default();
     let rdoc = doc.recording(&rec);
     let ctx: BTreeMap<String, Leaf> = expr
@@ -4113,8 +4118,8 @@ fn resolve_cell_structure(
     expr.walk(&mut |e| has_deref |= matches!(e, Expr::Call(name, _) if name == "deref"));
     // Always call `types::declared(rdoc, leaf)` unconditionally so `args.*` and
     // `port.signal` cells record their boundary type keys even when `has_deref`.
-    let has_declared = crate::types::declared(rdoc, leaf).is_some();
-    (ctx, has_deref || has_declared, has_declared, rec.into_inner())
+    let declared = crate::types::declared(rdoc, leaf).map(Box::new);
+    (ctx, has_deref || declared.is_some(), declared, rec.into_inner())
 }
 
 /// A bound value as its leaf holds it: SVG path data on a geometry leaf

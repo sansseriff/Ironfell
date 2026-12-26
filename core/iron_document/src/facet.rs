@@ -611,6 +611,7 @@ facets! {
         value: Any = Value::Number(f64::NAN),
         error: Str = Value::Str(String::new()),
         stale: Bool = Value::Bool(false),
+        size: Any = Value::Number(f64::NAN),
     }
 
     /// A value its own formula advances once a frame (step.rs): `next`

@@ -780,6 +780,8 @@ Warmed up, in million instructions a frame, Iron and the plain page: bars 22.6 a
 
 **What stands out now:** a 3D page costs 1.4 times the plain one. A frame has four passes where the least has one, and most of what the graphics process does is Apple's driver, by the pass. A number is some 280 vertices of 32 bytes, 220 KB a frame for twelve. Memory is asked for and given back for a tenth of the engine's time.
 
+**What was left of `OG-10` is built too (26 December).** A program's size is a leaf of its own (`query.size`), so a layout with a program in it is worked out again for a new size, and not for new data (test: `a_kernel_sizes_itself…`, which counts layouts). The beam's load drag runs none. A formula's declared type is read when the formula is made, or when the declaration changes (`Formula::declared`). The page's index follows the item that joined or left (`Page::reindex`): one joining 1,000 costs 4.7 million instructions, 7.9 at the start of the day.
+
 ### Defects carried over from replaced plans
 
 A plan that is replaced must say what became of each.

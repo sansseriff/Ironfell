@@ -152,8 +152,17 @@ fn a_kernel_sizes_itself_in_a_layout_with_hysteresis_and_two_pass_cap() {
     assert!(store.resolve_query(m, due2[0].seq, Ok(query::from_plain(&answer(261.5, 140.0)))));
     assert!(store.advance_queries(0.2).is_empty(), "hysteresis suppressed a third pass");
     assert_eq!(store.resolved(fill, path("size.w")), Some(Value::Number(424.0)));
+    // What it says of anything but its size lays nothing out.
+    let set = |store: &mut Store, v: f64| store.apply(TransactionInput { label: "k".into(), actor: Actor::Human, ts: 0, idempotency_key: None, ops: vec![Op::Set { id: k, path: path("let.value"), slot: Slot::Const(Value::Number(v)) }], exact: false }).map(|_| ()).unwrap();
+    set(&mut store, 1.5);
+    let due = store.advance_queries(0.21);
+    let before = iron_document::layout::lay_out_count();
+    assert!(store.resolve_query(m, due[0].seq, Ok(query::from_plain(&serde_json::json!({ "data": { "n": 5 }, "scene": [], "size": { "w": 260.0, "h": 140.0 } })))));
+    assert!(store.advance_queries(0.22).is_empty());
+    assert_eq!(store.resolved(m, path("query.value")).unwrap().field("data").unwrap().field("n"), Some(&Value::Number(5.0)));
+    assert_eq!(iron_document::layout::lay_out_count(), before);
     // New authored edit bumps the epoch: pass 1 (300) and pass 2 (340) apply, pass 3 (400) is capped at 340.
-    store.apply(TransactionInput { label: "k".into(), actor: Actor::Human, ts: 0, idempotency_key: None, ops: vec![Op::Set { id: k, path: path("let.value"), slot: Slot::Const(Value::Number(2.0)) }], exact: false }).unwrap();
+    set(&mut store, 2.0);
     let p1 = store.advance_queries(0.3);
     assert!(store.resolve_query(m, p1[0].seq, Ok(query::from_plain(&answer(300.0, 140.0)))));
     let p2 = store.advance_queries(0.4);

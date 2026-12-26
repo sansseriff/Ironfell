@@ -305,7 +305,7 @@ fn leaf(node: NodeId, field: &'static str) -> Leaf {
 }
 
 /// The leaves a reader of a query binds to.
-pub const OUTPUTS: [&str; 4] = ["value", "status", "error", "stale"];
+pub const OUTPUTS: [&str; 5] = ["value", "status", "error", "stale", "size"];
 
 impl Queries {
     /// What changed to publish at `now` (seconds on the host's clock), and
@@ -416,6 +416,10 @@ impl Queries {
             // Before the first answer, the placeholder: readers always
             // have a value of the answer's shape.
             if let Some(v) = st.value.clone().or_else(|| read(leaf(n, "initial"))) {
+                // Its size apart: a layout reads that, and not the rest.
+                if let Some(size) = v.field("size") {
+                    put(leaf(n, "size"), size.clone());
+                }
                 put(leaf(n, "value"), v);
             }
             if st.published_seq != st.answered_seq && let Some(t) = trace.as_deref_mut() {
@@ -885,8 +889,11 @@ impl Queries {
 }
 
 /// Size reported by a kernel (`{ size: { w, h } }`, bitter-lesson `BL-17`).
-pub fn size_of(v: &Value) -> Option<[f64; 2]> {
-    let s = v.field("size")?;
+fn size_of(v: &Value) -> Option<[f64; 2]> {
+    width_height(v.field("size")?)
+}
+/// Such a size, when both are numbers above nothing.
+pub fn width_height(s: &Value) -> Option<[f64; 2]> {
     let w = s.field("w")?.as_f64().filter(|x| x.is_finite() && *x > 0.0)?;
     let h = s.field("h")?.as_f64().filter(|x| x.is_finite() && *x > 0.0)?;
     Some([w, h])

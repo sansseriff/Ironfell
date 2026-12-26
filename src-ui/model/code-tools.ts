@@ -11,7 +11,7 @@
  * intents (`tx_apply`) planned by Rust's edit planner, one transaction, one
  * undo step. Nothing here saves the whole document or writes markup.
  */
-import { bind, definition, input as inputPort, output as outputPort, node as componentNode, repeat, kernel } from '../../core/iron_document/src/std/component';
+import { bind, definition, input as inputPort, output as outputPort, node as componentNode, repeat, kernel, drawn } from '../../core/iron_document/src/std/component';
 import type { ModelImage } from './images';
 import type { Picture } from './api';
 import { fromPixel, toPixel, presentationOf, PRESENTATION, PRESENTATION_SIZE, type CaptureFrame, type CaptureOptions } from './capture-frame';
@@ -269,27 +269,6 @@ function pose3(raw: Record<string, unknown>, place = false) {
   return out;
 }
 
-function solids(group: string): Intent[] {
-  const f = (field: string) => bind(group + '.repeat.item.' + field);
-  const axes = Object.fromEntries(['x','y','z','rx','ry','rz','sx','sy','sz'].map(k => ['transform3d.' + k, f(k + '3')]));
-  return [{ type: 'mesh', props: { name: 'solid', asset: f('shape'), 'mesh.geometry': f('geometry'), 'mesh.look': f('look'), 'mesh.cast_shadow': f('castShadow'), 'mesh.roughness': f('rough'), 'mesh.metallic': f('metal'), ...axes, 'fill.color': f('fill') } }];
-}
-
-function lines(group: string): Intent[] {
-  return [{ type: 'line3', props: { name: 'line', 'line3.points': bind(group + '.repeat.item.points'), 'fill.color': bind(group + '.repeat.item.color') } }];
-}
-
-function scene2dChildren(sgAlias: string): Intent[] {
-  const item = `${sgAlias}.repeat.item`, f = (field: string) => bind(`${item}.${field}`);
-  return [
-    ...['shape', 'decoration'].map((nm) => ({ type: 'path', props: {
-      name: nm, d: bind(nm === 'shape' ? `${item}.inert ? '' : ${item}.d` : `${item}.inert ? ${item}.d : ''`), x: f('x'), y: f('y'),
-      'fill.color': f('fill'), 'stroke.color': f('stroke'), 'stroke.width': f('sw'), 'stroke.dash': f('dash'), opacity: f('op'),
-      ...(nm === 'decoration' ? { 'affords.style': 'select: inert' } : {}),
-    } })),
-    { type: 'text', props: { name: 'label', x: f('tx'), y: f('ty'), content: f('text'), 'font.size': f('size'), 'font.weight': f('weight'), 'fill.color': f('tcolor') } },
-  ];
-}
 /** Map CSS/SVG property names on `createNode` / `set` to Iron's internal leaves (`BL-19`). */
 export function cssProps(raw: Record<string, unknown>, opts: { three?: boolean; isUse?: boolean; parentLayout?: 'row' | 'column' | 'grid' } = {}): Record<string, unknown> {
   const o = normKeys(raw);
@@ -1111,11 +1090,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
         }));
         if (o.draw !== false) {
           const sg = this.ref('group', dims);
-          tmplChildren.push({ type: 'group', id: sg.alias, props: { name: `${name} scene`, ...(three ? {} : { x: 0, y: 0 }), 'repeat.each': bind(`get(${m.alias}, 'scene', list())`), 'repeat.max': 5000, 'affords.style': 'select: through' }, children: three ? solids(sg.alias) : scene2dChildren(sg.alias) });
-          if (three) {
-            const g = this.ref('group', dims);
-            tmplChildren.push({ type: 'group', id: g.alias, props: { name: name + ' lines', 'repeat.each': bind(`get(${m.alias}, 'lines', list())`), 'repeat.max': 2000 }, children: lines(g.alias) });
-          }
+          tmplChildren.push(repeat(sg.alias, `get(${m.alias}, 'scene', list())`, { name: `${name} scene`, ...(three ? {} : { x: 0, y: 0 }), 'repeat.max': 5000, 'affords.style': 'select: through' }, drawn(three ? '3d' : '2d')));
         }
         return m;
       };
@@ -1206,29 +1181,12 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       const flat = this.dimsOf(parent) !== '3d';
       this.scenes.set(m.alias, s.alias);
       this.create(parent, 'code_model', m, { name: o.name, model: 'code:js', debounce: 0, source: o.source, initial: bind('record(scene: list())'), input: this.inputs(o.inputs ?? {}, this.uiInput(flat ? s.alias : undefined)) });
-      const template = flat ? scene2dChildren(s.alias) : solids(s.alias);
       // Presses go through the group to the item under them; x/y gives it Transform2d so stacks/grids place it.
       // In 2D its box (size.w/h, 0: the size it returns) is what a stack or grid sizes, and what ui.size reads.
       this.create(parent, 'group', s, {
         name: `${o.name} scene`, ...(flat ? { x: opts.x ?? 0, y: opts.y ?? 0 } : {}), 'repeat.each': bind(`get(${m.alias}, 'scene', list())`), 'repeat.max': 5000, 'affords.style': 'select: through',
         ...(flat ? { 'size.w': opts.width ?? 0, 'size.h': opts.height ?? 0, ...layoutItemProps(opts, this.layoutOf(parent)) } : {}),
-      }, template);
-      // 3D lines (BL-6) in their own group, so meshes carry no line node each.
-      if (this.dimsOf(parent) === '3d') {
-        const g = this.ref('group');
-        this.create(parent, 'group', g, { name: `${o.name} lines`, 'repeat.each': bind(`get(${m.alias}, 'lines', list())`), 'repeat.max': 2000 }, lines(g.alias));
-      }
-      // Rasters (BL-6) in their own group, so other items carry no raster node each.
-      if (this.dimsOf(parent) !== '3d') {
-        const g = this.ref('group');
-        const ri = `${g.alias}.repeat.item`;
-        const rf = (field: string) => bind(`${ri}.${field}`);
-        this.create(parent, 'group', g, { name: `${o.name} rasters`, 'repeat.each': bind(`get(${m.alias}, 'rasters', list())`), 'repeat.max': 64, 'affords.style': 'select: through', 'layout_item.absolute': true }, [
-          { type: 'raster', props: { name: 'raster', x: rf('x'), y: rf('y'), w: rf('w'), h: rf('h'), 'raster.cols': rf('cols'), 'raster.rows': rf('rows'), 'raster.values': rf('values'),
-            // A null (no palette, no lo or hi) arrives as NaN: none.
-            'raster.colormap': rf('colormap'), 'raster.palette': rf('palette'), 'raster.lo': rf('lo'), 'raster.hi': rf('hi') } },
-        ]);
-      }
+      }, drawn(flat ? '2d' : '3d'));
       return m;
     }
     setCodeModel(id: NodeRef, o: { source?: string; inputs?: Record<string, NodeRef | Out>; rev?: string }) {

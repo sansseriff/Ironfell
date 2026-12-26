@@ -12,7 +12,7 @@
 use crate::document::{RelKind, Relation};
 use crate::engine::template::{CacheKey, Env, Item, Template, TemplateCache, Templates};
 use crate::engine::views::{ItemRecord, OwnerPlan, View, ViewDelta, VirtualViews};
-use crate::expand::{self, Items, Problem, DEPTH_MAX, DEPTH_REPORTED, NODE_BUDGET};
+use crate::expand::{self, ItemKey, Items, Problem, DEPTH_MAX, DEPTH_REPORTED, NODE_BUDGET};
 use crate::facet::{Facet, FacetKind, Instance, Use};
 use crate::id::{NodeId, RelationId};
 use crate::order::OrderKey;
@@ -905,11 +905,11 @@ fn want_use(
     }
 }
 
-fn want_items(doc: Tree<'_>, r: NodeId, keys: &[String], out: &mut PlanBuilder<'_>, cache: &mut Templates<'_>) {
+fn want_items(doc: Tree<'_>, r: NodeId, keys: &[ItemKey], out: &mut PlanBuilder<'_>, cache: &mut Templates<'_>) {
     if keys.is_empty() || !out.enter(r) {
         return;
     }
-    let (t, outer) = if !r.is_expanded() {
+    let (all, outer) = if !r.is_expanded() {
         (cache.repeat(doc, r), None)
     } else {
         let Some((outer_t, outer_env)) = out.origins.get(&r).cloned() else { return };
@@ -917,10 +917,16 @@ fn want_items(doc: Tree<'_>, r: NodeId, keys: &[String], out: &mut PlanBuilder<'
         (cache.sub(&outer_t, local), Some((outer_t, outer_env)))
     };
     let in_lib = expand::in_library(doc, out.top_owner);
-    let mut order_key = t.after.clone();
+    let mut order_key = all.after.clone();
+    let mut missing: BTreeSet<TypeId> = BTreeSet::new();
     let mut recs = Vec::with_capacity(keys.len());
-    for k in keys {
+    for item in keys {
+        let k = &item.key;
         let Some(scope) = NodeId::item_scope(r, k) else { continue };
+        let t = item.drawn.map_or_else(|| all.clone(), |(ty, _)| cache.only(&all, ty));
+        if let (Some((ty, _)), true) = (item.drawn, t.nodes.is_empty()) && missing.insert(ty) {
+            out.problems.push(Problem { node: r, kind: "expansion", message: format!("no {} among its children, to draw a code model's by", ty.name()) });
+        }
         order_key = OrderKey::after(&order_key);
         if !out.admit_one(r, scope) {
             break;
@@ -938,7 +944,7 @@ fn want_items(doc: Tree<'_>, r: NodeId, keys: &[String], out: &mut PlanBuilder<'
             entity: None,
             sized: false,
             item: Some(Item { repeat: r, key: k.clone(), outer: outer.clone() }),
-            overrides: cache.overrides(doc, scope),
+            overrides: t.nodes.first().and_then(|n| expand::drawn_override(item, n.target)).into_iter().chain(cache.overrides(doc, scope)).collect(),
         });
         let vpos = out.make_view(scope, t.clone(), env.clone(), limit);
         let merged = view_nested_indices(&out.views[vpos], limit);

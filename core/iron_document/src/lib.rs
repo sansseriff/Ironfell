@@ -33,6 +33,7 @@ pub mod reads;
 mod engine;
 mod clocks;
 mod demand;
+mod drawn;
 pub mod analysis;
 pub mod composition;
 pub mod compose;
@@ -2415,6 +2416,7 @@ impl StoreCore {
         let ran = self.reactive.take_ran_repeats();
         self.repeat_dirty.extend(ran);
         if self.repeat_dirty.is_empty() {
+            self.write_shapes();
             self.settling = false;
             return engine::views::ViewDelta::default();
         }
@@ -2446,6 +2448,7 @@ impl StoreCore {
                 self.presence.remove(r);
                 self.presence_moving.remove(r);
                 self.repeat_problems.remove(r);
+                self.place_shapes(*r, Vec::new());
                 unset.extend(self.item_shown.remove(r).unwrap_or_default());
                 if self.repeats.remove(r).is_some() {
                     changed_repeats.insert(*r);
@@ -2489,7 +2492,7 @@ impl StoreCore {
                     results.push((r, got.clone()));
                     continue;
                 }
-                let mut got = ItemsOf { keys: Vec::new(), values: Vec::new(), problems: Vec::new() };
+                let mut got = ItemsOf { keys: Vec::new(), drawn: Vec::new(), values: Vec::new(), problems: Vec::new() };
                 if !is_repeat {
                     let wanted = if shown { vec![("on".to_owned(), Value::Bool(true))] } else { Vec::new() };
                     let all = settle_presence(&mut self.presence, &mut self.presence_moving, r, wanted, enter_ms, exit_ms);
@@ -2498,7 +2501,7 @@ impl StoreCore {
                         got.values.push((Leaf { node: scope, path: item("value") }, element.clone()));
                         got.values.push((Leaf { node: scope, path: item("index") }, Value::Number(k as f64)));
                     }
-                    got.keys = all.into_iter().map(|(k, _)| k).collect();
+                    got.keys = all.into_iter().map(|(key, _)| expand::ItemKey { key, drawn: None }).collect();
                 } else {
                     let listed = each.as_ref().and_then(|v| v.len());
                     let asked = listed.unwrap_or_else(|| count.as_ref().and_then(|v| v.as_f64()).filter(|n| n.is_finite()).map_or(0, |n| n.floor().max(0.0) as usize));
@@ -2512,7 +2515,7 @@ impl StoreCore {
                     };
                     elements.truncate(n);
                     // The template reads the first item's.
-                    if let Some(first) = elements.first() {
+                    if let Some(first) = elements.first().filter(|e| drawn::shape_of(e).is_none()) {
                         got.values.push((Leaf { node: r, path: path("item") }, first.clone()));
                     }
                     let keys = match item_keys(&elements, listed.is_some(), key.as_ref()) {
@@ -2530,7 +2533,14 @@ impl StoreCore {
                     // they had.
                     let all = settle_presence(&mut self.presence, &mut self.presence_moving, r, wanted, enter_ms, exit_ms);
                     for (k, (key, element)) in all.iter().enumerate() {
+                        let shape = drawn::shape_of(element);
+                        got.keys.push(expand::ItemKey { key: key.clone(), drawn: shape.as_ref().and_then(|s| Some((s.ty?, s.inert))) });
                         let Some(scope) = NodeId::item_scope(r, key) else { continue };
+                        // What a code model drew it writes itself (`write_shapes`).
+                        if let Some(s) = shape {
+                            got.drawn.push((scope, s.of, s.n));
+                            continue;
+                        }
                         got.values.push((Leaf { node: scope, path: item("value") }, element.clone()));
                         let index = if k < here { k as f64 } else { self.presence.get(&r).and_then(|p| p.items.get(key)).map_or(k as f64, |e| e.index) };
                         got.values.push((Leaf { node: scope, path: item("index") }, Value::Number(index)));
@@ -2542,7 +2552,6 @@ impl StoreCore {
                             }
                         }
                     }
-                    got.keys = all.into_iter().map(|(k, _)| k).collect();
                 }
                 match memo_key {
                     Some(k) => {
@@ -2572,6 +2581,7 @@ impl StoreCore {
                     unset.extend(was.into_iter().flatten());
                     self.item_shown.insert(r, leaves);
                 }
+                self.place_shapes(r, got.drawn);
                 if self.repeats.get(&r) != Some(&got.keys) {
                     changed_repeats.insert(r);
                     self.repeats.insert(r, got.keys);
@@ -2621,6 +2631,7 @@ impl StoreCore {
             if !set.is_empty() || !unset.is_empty() {
                 self.reactive.publish_delta(Tree::of(&self.docs), ProducerId::ITEMS, set, &unset);
             }
+            self.write_shapes();
             // An item that has just joined starts unseen, in this same pass.
             self.publish_presence();
             if structural {
@@ -3799,9 +3810,12 @@ impl StoreCore {
             self.settle(SettleMode::Live { clusters: true });
         }
         let (values, mut due) = self.visit_queries(now);
-        let published = !values.is_empty();
+        let mut published = !values.is_empty();
         if published {
             self.reactive.publish_delta(Tree::of(&self.docs), ProducerId::QUERIES, values, &[]);
+        }
+        published |= self.write_shapes();
+        if published {
             self.settle(SettleMode::Live { clusters: true });
             // Pass 2 (`BL-17`): a published answer (e.g. a kernel's size
             // moving Taffy layout) may have changed another query's input.
@@ -6027,6 +6041,16 @@ impl StoreCore {
             self.owners.note_touched(&unconsumed_ak, &unconsumed_dk);
         }
         let keys = self.docs.take_touched();
+        // A shape's copy that is another now, or has an override more or less.
+        if !self.queries.places.is_empty() {
+            for k in &keys {
+                if let structure::Key::Node(n) | structure::Key::Facet(n, _) | structure::Key::FacetSet(n) | structure::Key::Leaf(Leaf { node: n, .. }) = k
+                    && let Some((scope, _)) = n.expanded_parts()
+                {
+                    self.queries.places.touch(scope);
+                }
+            }
+        }
         let clip_ty = TypeId::lookup("clip").expect("registered");
         let key_ty = TypeId::lookup("key").expect("registered");
         let doc = Tree::of(&self.docs);
@@ -7324,7 +7348,9 @@ impl graph::Native for RepeatNative {
 /// it publishes, and its problems (`settle_repeats`).
 #[derive(Clone, Debug, PartialEq)]
 struct ItemsOf {
-    keys: Vec<String>,
+    keys: Vec<expand::ItemKey>,
+    /// The items that show a code model's shapes: each one's node, the model and the shape's number.
+    drawn: Vec<(NodeId, NodeId, u32)>,
     values: Vec<(Leaf, Value)>,
     problems: Vec<expand::Problem>,
 }

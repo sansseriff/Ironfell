@@ -85,13 +85,13 @@ try {
     if (!created.ok) throw Error(JSON.stringify(created));
     const next = await iron.tx();
     const group = next.createNode(page, 'group', {name:'Mixed', 'repeat.each':{formula:"get(${r.one.model}.query.value, 'scene', get("+fallback.id+".query.value, 'scene', list()))"}});
-    next.createNode(group, 'rect', {x:350,y:150,width:20,height:20});
+    next.createNode(group, 'rect', {});
     const committed = await next.commit();
     if (!committed.ok) throw Error(JSON.stringify(committed));
     const items = await iron.query({type:'scene',in:group.id});
     const item = await iron.get(items[0].id);
     const explanation = await iron.explain(item.id);
-    const hits = await iron.inRect(page, [300,100,400,200]);
+    const hits = await iron.inRect(page, [0,0,100,100]);
     return {item, explanation, hits, fallback:fallback.id};
   `;
   const mixed = await host.eval(`return await __iron.code.run(${JSON.stringify(mixedScript)})`) as any;

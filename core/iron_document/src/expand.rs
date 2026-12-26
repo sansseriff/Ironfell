@@ -54,8 +54,22 @@ pub const DEPTH_MAX: usize = 128;
 /// Independent derived-node safety cap per top-level authored owner (`EN-13+EN-7`).
 pub const NODE_BUDGET: usize = 50_000;
 
+/// An item of a repeat or conditional.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ItemKey {
+    pub key: String,
+    /// A shape a code model drew: the type of the one child of the group that
+    /// is copied for it, and whether the pointer goes through it.
+    pub drawn: Option<(TypeId, bool)>,
+}
+
 /// The items each repeat and conditional has now, by key, in order.
-pub type Items = BTreeMap<NodeId, Vec<String>>;
+pub type Items = BTreeMap<NodeId, Vec<ItemKey>>;
+
+/// What an item adds beneath the overrides of its copies.
+pub(crate) fn drawn_override(item: &ItemKey, target: NodeId) -> Option<(NodeId, LeafPath, Value)> {
+    item.drawn.filter(|(_, inert)| *inert).map(|_| (target, LeafPath { facet: FacetKind::Affords, field: "style" }, Value::Str("select: inert".into())))
+}
 
 /// The definition a linked entity instantiates, if it is one.
 /// Definitions are authored (`!def.is_expanded()`).

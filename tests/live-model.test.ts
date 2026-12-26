@@ -2,8 +2,9 @@
 // set up afresh, and the mistakes the API invites are loud.
 import { expect, test } from 'bun:test';
 import { check, others } from '../src-ui/model/live-check';
+import { LEAVES } from '../src-ui/model/drawn';
 import { LIVE_EXAMPLES } from '../src-ui/model/live-prompt';
-import { compile, same, wire, type Setup } from '../src-ui/model/live';
+import { ABOUT, compile, same, wire, type Change, type Setup } from '../src-ui/model/live';
 import { LiveModels, type LiveAsk } from '../src-ui/runtime/live_models';
 import demo from '../src-ui/demo/demo.json';
 
@@ -74,23 +75,24 @@ test('what stayed still is found by moving the model', () => {
 
 /** What a reader that takes only the changes holds, beside the model's own records. */
 function followed(setup: Setup, inputs: Inputs) {
-  const m = wire(setup, inputs), seen = new Map<string, any>();
-  let order: string[] = [];
+  const m = wire(setup, inputs), seen = new Map<number, any>();
+  let order: number[] = [];
   return (change?: Inputs) => {
     if (change) m.set(change);
     const f = m.flush();
     if (f.errors) return;
-    for (const [id, c] of f.items) {
-      if (!c) seen.delete(id);
-      else if (!c.fields) seen.set(id, { ...c.rec });
-      else for (const k of c.fields) seen.get(id)[k] = c.rec[k];
-    }
+    for (const n of f.gone) if (!seen.delete(n)) throw new Error(`${n} went and never was`);
+    for (const it of f.made) seen.set(it.n, { leaves: LEAVES[it.kind.type], values: [...it.values], about: it.about });
+    for (const { it, mask } of f.said) { const s = seen.get(it.n); s.leaves.forEach((_: string, i: number) => { if (mask & (1 << i)) s.values[i] = it.values[i]; }); if (mask & ABOUT) s.about = it.about; }
     order = f.order ?? order;
-    if (!same(order, m.order())) throw new Error('another order');
-    if (!same([...seen.keys()].sort(), [...m.records.keys()].sort())) throw new Error('other items');
-    for (const [id, r] of m.records) if (!same(seen.get(id), r)) throw new Error(`${id} after ${JSON.stringify(change)?.slice(0, 80)}: ${JSON.stringify(seen.get(id))?.slice(0, 160)}, not ${JSON.stringify(r).slice(0, 160)}`);
+    const held = order.map((n) => { const s = seen.get(n); return [s.about.id, { ...s.about, ...Object.fromEntries(s.leaves.map((l: string, i: number) => [l, s.values[i]]).filter(([, v]: any) => v !== undefined)) }] as [string, any]; });
+    if (seen.size !== order.length || !same(held.map((h) => h[0]), m.order())) throw new Error('other items, or another order');
+    const right = m.records;
+    for (const [id, r] of held) if (!same(right.get(id), r)) throw new Error(`${id} after ${JSON.stringify(change)?.slice(0, 80)}: ${JSON.stringify(r)?.slice(0, 160)}, not ${JSON.stringify(right.get(id)).slice(0, 160)}`);
   };
 }
+/** Which leaves of which shapes a flush says. */
+const words = (f: Change) => f.said.map(({ it, mask }) => [it.id, LEAVES[it.kind.type].filter((_, i) => mask & (1 << i))]);
 test('the changes alone say what the picture is, also of what an item no longer has', () => {
   const go = followed(({ n }, ui) => ({ scene: [ui.points({ key: 'p', xy: () => new Float32Array(2 * n()) }), ui.circle({ key: 'c', cx: 0, cy: 0, r: 1, meta: () => (n() ? { n: n() } : undefined) })] }), { n: 3, _ui });
   for (const n of [undefined, 0, 2, 0, 5]) go(n === undefined ? undefined : { n });
@@ -105,7 +107,8 @@ test('a failure keeps the last picture, tells who failed, and mends whole', () =
   expect(m.flush().errors).toEqual(['circle "a": cx: no']);
   m.set({ D: 2 });
   const f = m.flush() as any;
-  expect([...f.items].map(([k, c]: any) => [k, c.rec.x, [...c.fields]])).toEqual([['b', 6, ['x', 'bb']], ['a', 2, ['x', 'bb']]]);
+  expect(words(f)).toEqual([['b', ['transform2d.x']], ['a', ['transform2d.x']]]);
+  expect(f.said.map(({ it }: any) => it.values[0])).toEqual([6, 2]);
 });
 
 test('only what a change reaches runs, and a key keeps its item', () => {
@@ -115,11 +118,11 @@ test('only what a change reaches runs, and a key keeps its item', () => {
   m.set({ list: ['c', 'a', 'd'] });
   const f = m.flush() as any;
   expect(runs).toBe(1);
-  expect([...f.items].map(([k, c]: any) => [k, c?.fields ?? !!c])).toEqual([['b', false], ['d', true]]);
-  expect(f.order).toEqual(['c', 'a', 'd']);
+  expect([f.gone, f.made.map((it: any) => it.id), words(f), f.order]).toEqual([[1], ['d'], [], [2, 0, 3]]);
+  expect(m.order()).toEqual(['c', 'a', 'd']);
   // A key that moves from one list to another in one step is one item that changed.
   const t = draw(({ left }, ui) => ({ scene: ['l', 'r'].map((side) => ui.each(() => ['p', 'q'].filter((k) => left().includes(k) === (side === 'l')), (k: string) => k, () => ui.circle({ cx: side === 'l' ? 0 : 9, cy: 0, r: 1 }))) }), { left: ['p'] });
-  for (const left of [['q'], ['p', 'q'], [], ['p']]) { t.set({ left }); expect((t.flush() as any).errors).toBeNull(); expect(['p', 'q'].map((k) => t.records.get(k)!.x)).toEqual(['p', 'q'].map((k) => (left.includes(k) ? 0 : 9))); }
+  for (const left of [['q'], ['p', 'q'], [], ['p']]) { t.set({ left }); expect((t.flush() as any).errors).toBeNull(); expect(['p', 'q'].map((k) => t.records.get(k)!['transform2d.x'])).toEqual(['p', 'q'].map((k) => (left.includes(k) ? 0 : 9))); }
 });
 
 test('the demo\'s models pass the check', () => {
@@ -150,7 +153,7 @@ test('the examples in the instructions run, move and pass the check', () => {
   for (const { title, inputs, source } of LIVE_EXAMPLES) {
     expect([title, check(compile(source), { ...inputs, _ui })]).toEqual([title, []]);
     const m = wire(compile(source), { ...inputs, _ui });
-    expect((m.flush() as any).items.size).toBeGreaterThan(3);
+    expect((m.flush() as any).made.length).toBeGreaterThan(3);
   }
   const dials = wire(compile(LIVE_EXAMPLES[2].source), { tilt: 0, roll: 0, _ui });
   dials.flush();

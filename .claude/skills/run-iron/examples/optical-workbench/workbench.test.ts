@@ -10,6 +10,7 @@ import { describe, expect, test } from 'bun:test';
 import { compile, wire, type Setup } from '../../../../../src-ui/model/live';
 import { check } from '../../../../../src-ui/model/live-check';
 import { ui } from '../../../../../src-ui/model/scene';
+import { measureText } from '../../../../../src-ui/model/text-measure';
 import { buildScript, checkScript, updateScript } from './build';
 import { ACTIONS, DEFAULTS, LAYOUT, MODEL_NAMES, SLIDERS, SOURCES } from './models';
 import { loadOptics } from './optics';
@@ -28,7 +29,19 @@ function runModel(setup: Setup, inputs: Record<string, unknown>) {
   const ms = performance.now() - t0;
   if (f.errors) throw new Error(f.errors[0]);
   const all = [...m.records.values()] as any[];
-  return { data: JSON.parse(JSON.stringify(m.outputs)), scene: written(setup, inputs), norm: { scene: all.filter((r) => r.kind), lines: all.filter((r) => !r.kind) }, ms };
+  return { data: JSON.parse(JSON.stringify(m.outputs)), scene: written(setup, inputs), norm: { scene: all.filter((r) => r.kind !== 'polyline3'), lines: all.filter((r) => r.kind === 'polyline3') }, ms };
+}
+/** Where a shape is drawn, half its line included. A curve counts with its handles. */
+function extent(r: any): [number, number, number, number] {
+  const x = r['transform2d.x'], y = r['transform2d.y'], d = r['path.d'], half = (r['stroke.color'] ?? '#00000000').endsWith('00') ? 0 : (r['stroke.width'] ?? 1) / 2;
+  const box = (l: number, t: number, w: number, h: number): [number, number, number, number] => [x + l - half, y + t - half, x + l + w + half, y + t + h + half];
+  if (r['size.w'] !== undefined) return box(0, 0, r['size.w'], r['size.h']);
+  if (r['radius.rx'] !== undefined) return box(-r['radius.rx'], -r['radius.ry'], 2 * r['radius.rx'], 2 * r['radius.ry']);
+  if (r['text.content'] !== undefined) { const m = measureText(r['text.content'], { fontSize: r['font.size'], fontWeight: r['font.weight'] }); return box(0, 0, m.width, m.height); }
+  if (typeof d === 'string' && /[^MLQCZ\d\s.,e+-]/.test(d)) throw new Error(`${r.key}: a path this cannot measure: ${d}`);
+  const at = typeof d === 'string' ? (d.match(/-?\d*\.?\d+(?:e[+-]?\d+)?/g) ?? []).map(Number) : d as number[];
+  const xs = at.filter((_, i) => i % 2 === 0), ys = at.filter((_, i) => i % 2 === 1), l = Math.min(...xs), t = Math.min(...ys);
+  return box(l, t, Math.max(...xs) - l, Math.max(...ys) - t);
 }
 /** The whole chain for one bench setting: optics upstream, then both views. */
 function bench(settings: Partial<Record<string, number>> = {}) {
@@ -207,7 +220,7 @@ describe('the views', () => {
       expect(b.diagram.norm.scene.length).toBeLessThan(400);
       expect(b.bench3d.norm.scene.length).toBeGreaterThan(10);
       expect(b.bench3d.norm.lines.length).toBeLessThanOrEqual(2000);
-      for (const ln of b.bench3d.norm.lines) for (const p of ln.points) expect(Number.isFinite(p)).toBe(true);
+      for (const ln of b.bench3d.norm.lines) for (const p of ln['line3.points']) expect(Number.isFinite(p)).toBe(true);
       for (const m of [b.optics, b.diagram, b.bench3d]) expect(m.ms).toBeLessThan(50);
     }
   });
@@ -216,9 +229,9 @@ describe('the views', () => {
     const V = LAYOUT.diagram;
     for (const c of cases) {
       for (const r of bench(c).diagram.norm.scene as any[]) {
-        const [x0, y0, x1, y1] = r.bb;                               // Iron's own bounds (measured text included)
+        const [x0, y0, x1, y1] = extent(r);
         if (x0 < V.x - 0.5 || x1 > V.x + V.width + 0.5 || y0 < V.y - 0.5 || y1 > V.y + V.height + 0.5) {
-          throw new Error(`${r.key} (${r.kind}) spans ${r.bb.join(', ')}: outside the panel for ${JSON.stringify(c)}`);
+          throw new Error(`${r.key} (${r.kind}) spans ${extent(r).join(', ')}: outside the panel for ${JSON.stringify(c)}`);
         }
       }
     }
@@ -250,7 +263,7 @@ describe('the views', () => {
     expect([lens.drag.min, lens.drag.max]).toEqual([spec.lens.min, spec.lens.max]);
     expect([screen.drag.min, screen.drag.max]).toEqual([spec.screen.min, spec.screen.max]);
     // The carrier is drawn where the slider says.
-    expect(items.lensCarrier.x + 12).toBeCloseTo(LAYOUT.diagram.x + 50 + DEFAULTS.lens * kx, 6);
+    expect(items.lensCarrier['transform2d.x'] + 12).toBeCloseTo(LAYOUT.diagram.x + 50 + DEFAULTS.lens * kx, 6);
   });
 
   test('the spot on the screen shrinks to a point at best focus', () => {

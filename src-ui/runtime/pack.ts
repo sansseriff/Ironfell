@@ -1,6 +1,6 @@
 /**
  * What live models answer (plans/specs/one-graph.md §3.3), as bytes: for each
- * model only the items, fields and outputs that changed. `query/live.rs`
+ * model only the shapes, leaves and outputs that changed. `query/live.rs`
  * reads it and applies it to what it holds.
  *
  *     packet  = model*
@@ -8,16 +8,18 @@
  *               FAILED  why: text
  *               WRITES  action: text, set: text (JSON)
  *               ITEMS   u32, item*
- *               ORDER   u32, id: text *
+ *               ORDER   u32, number: u32 *
  *               OUTPUTS value (a record, the fields that changed)
  *               SIZE    f64, f64
  *               RUNS    nothing: its clock runs, and it is to be given time
- *     item    = id: text, 0 (gone) | 1 + list, value (a whole item) | 4, value (some fields)
+ *     item    = number: u32, 0 (gone) | 1 (made), kind: u8, id: text, said | 2, said
+ *     said    = the leaves said, a bit for each: u32, and a value for each: the
+ *               lowest first, `ABOUT` last (`drawn.json` names a kind's leaves)
  *     value   = a tag and what it needs (`T`)
  *     text    = u32, 0 for a new one: u32 length, UTF-8; else 1 + its place among those before
  *     shape   = the same, for a record's field names: u32 count, text *
  */
-import type { Change, Rec } from '../model/live';
+import { ABOUT, type Change, type Drawn } from '../model/live';
 
 export const T = { none: 0, no: 1, yes: 2, number: 3, text: 4, list: 5, record: 6, series: 7, f32: 8, u32: 9 } as const;
 export const F = { FRESH: 1, FAILED: 2, WRITES: 4, ITEMS: 8, ORDER: 16, OUTPUTS: 32, SIZE: 64, RUNS: 128 } as const;
@@ -30,7 +32,7 @@ export type ModelAnswer = {
   fresh?: boolean;
   failed?: string;
   action?: { name: string; set: object };
-  change?: Pick<Change, 'items' | 'order'>;
+  change?: Omit<Change, 'outputs'>;
   outputs?: Record<string, unknown>;
   size?: { w: number; h: number };
   runs?: boolean;
@@ -130,22 +132,15 @@ export class Packer {
     this.fields(of, Object.keys(of).filter((k) => of[k] !== undefined));
   }
 
-  private item(rec: Rec, only: Set<string> | null) {
-    const xy = rec.pointXY as Float32Array | null | undefined;
-    // A batch of points is drawn as a series of dots: with none left, as nothing.
-    if (only?.has('pointXY')) only = new Set(only).add('d');
-    if (xy?.length && (!only || only.has('pointXY'))) {
-      const column = (i: number) => Float32Array.from({ length: xy.length / 2 }, (_, p) => xy[2 * p + i]);
-      rec = { ...rec, d: { series: { xs: column(0), ys: column(1), dots: true } } };
-    }
-    const keys: string[] = [];
-    for (const k in rec) if (rec[k] !== undefined && k !== 'pointXY' && (!only || only.has(k))) keys.push(k);
-    this.fields(rec, keys);
+  private said(it: Drawn, mask: number) {
+    this.int(mask);
+    for (let i = 0; i < it.values.length; i++) if (mask & (1 << i)) this.value(it.values[i]);
+    if (mask & ABOUT) this.value(it.about);
   }
 
   model(m: ModelAnswer) {
-    const { items, order } = m.change ?? {};
-    const flags = (m.fresh ? F.FRESH : 0) | (m.failed !== undefined ? F.FAILED : 0) | (m.action ? F.WRITES : 0) | (items?.size ? F.ITEMS : 0)
+    const { made = [], gone = [], said = [], order } = m.change ?? {}, items = made.length + gone.length + said.length;
+    const flags = (m.fresh ? F.FRESH : 0) | (m.failed !== undefined ? F.FAILED : 0) | (m.action ? F.WRITES : 0) | (items ? F.ITEMS : 0)
       | (order ? F.ORDER : 0) | (m.outputs ? F.OUTPUTS : 0) | (m.size ? F.SIZE : 0) | (m.runs ? F.RUNS : 0);
     this.u8(1);
     this.text(m.node);
@@ -153,17 +148,19 @@ export class Packer {
     this.u8(flags);
     if (m.failed !== undefined) this.text(m.failed);
     if (m.action) { this.text(m.action.name); this.text(JSON.stringify(m.action.set)); }
-    if (items?.size) {
-      this.int(items.size);
-      for (const [id, change] of items) {
-        this.text(id);
-        if (!change) { this.u8(0); continue; }
-        // The list it is in: rasters hold values, 3D lines points.
-        this.u8(change.fields ? 4 : 'values' in change.rec ? 2 : 'points' in change.rec ? 3 : 1);
-        this.item(change.rec, change.fields);
+    if (items) {
+      this.int(items);
+      for (const n of gone) { this.int(n); this.u8(0); }
+      for (const it of made) {
+        this.int(it.n);
+        this.u8(1);
+        this.u8(it.kind.at);
+        this.text(it.id);
+        this.said(it, it.values.reduce((mask: number, v, i) => (v === undefined ? mask : mask | (1 << i)), ABOUT));
       }
+      for (const { it, mask } of said) { this.int(it.n); this.u8(2); this.said(it, mask); }
     }
-    if (order) { this.int(order.length); for (const id of order) this.text(id); }
+    if (order) { this.int(order.length); for (const n of order) this.int(n); }
     if (m.outputs) this.value(m.outputs);
     if (m.size) { this.float(m.size.w); this.float(m.size.h); }
   }

@@ -29,7 +29,9 @@ export function others(v: unknown): unknown[] {
   return out.filter((w, i) => !same(v, w) && !out.slice(0, i).some((u) => same(u, w))).slice(0, 14);
 }
 
-const FIELDS: Record<string, string> = { text: 'content', tx: 'x', ty: 'y', d: 'outline', sw: 'strokeWidth', op: 'opacity', tcolor: 'fill', size: 'fontSize', weight: 'fontWeight', dash: 'strokeDasharray', x3: 'pos', y3: 'pos', z3: 'pos', rx3: 'rot', ry3: 'rot', rz3: 'rot', sx3: 'scale', sy3: 'scale', sz3: 'scale', look: 'glass or unlit', rough: 'roughness', metal: 'metallic', w: 'width', h: 'height' };
+/** A leaf of Iron's as a program names it: what is not here has the last part of its own name. */
+const NAMES: Record<string, string> = { 'size.w': 'width', 'size.h': 'height', 'corners.tl': 'borderRadius', 'corners.tr': 'borderRadius', 'corners.br': 'borderRadius', 'corners.bl': 'borderRadius', 'fill.color': 'fill', 'stroke.color': 'stroke', 'stroke.width': 'strokeWidth', 'stroke.dash': 'strokeDasharray', 'path.d': 'outline', 'font.size': 'fontSize', 'font.weight': 'fontWeight', 'mesh.look': 'glass or unlit', 'mesh.cast_shadow': 'castShadow', 'mesh.asset': 'shape' };
+const named = (leaf: string) => NAMES[leaf] ?? (leaf.startsWith('transform3d.') ? { r: 'rot', s: 'scale' }[leaf.length > 13 ? leaf[12] : ''] ?? 'pos' : leaf.split('.').at(-1)!);
 const brief = (v: unknown) => { const s = JSON.stringify(v, (_, x) => (ArrayBuffer.isView(x) ? Array.from(x as unknown as ArrayLike<number>) : typeof x === 'number' && Number.isFinite(x) ? +x.toPrecision(5) : x)) ?? 'nothing'; return s.length > 60 ? s.slice(0, 57) + '…' : s; };
 
 type Picture = { items: Map<string, Record<string, unknown>>; order: string[]; outputs: Record<string, unknown>; size: unknown };
@@ -43,8 +45,8 @@ function differ(live: Picture, right: Picture, was: Picture): string[] {
     const l = live.items.get(id), name = `${r.kind ?? 'item'} "${r.key}"`;
     if (!l) { out.push(`${name} is missing`); continue; }
     const told = new Set<string>();
-    for (const f in r) if (f !== 'bb' && !same(l[f], r[f])) {
-      const prop = FIELDS[f] ?? f;
+    for (const f of new Set([...Object.keys(r), ...Object.keys(l)])) if (!same(l[f], r[f])) {
+      const prop = named(f);
       if (!told.has(prop)) { told.add(prop); say(`${name}: ${prop}`, l[f], r[f], was.items.get(id)?.[f]); }
     }
   }
@@ -100,7 +102,7 @@ export function check(setup: Setup, inputs: Record<string, unknown>): string[] {
   const strokes = () => [...live.records.values()].filter((r) => (r.drag as Drag | undefined)?.action);
   /** A stroke through `path`, offsets from where it starts. */
   const stroke = (r: ReturnType<typeof strokes>[number], path: number[][], last: 'end' | 'cancel') => {
-    const from = [((r.tx || r.x) as number) + 4, ((r.ty || r.y) as number) + 4], at = ([x, y]: number[]) => [from[0] + x, from[1] + y];
+    const from = ['x', 'y'].map((k) => ((r[`transform2d.${k}`] as number) ?? 0) + 4), at = ([x, y]: number[]) => [from[0] + x, from[1] + y];
     for (const [i, d] of [...path, path.at(-1)!].entries()) {
       const phase = i < path.length ? 'move' : last;
       if (!attempt((r.drag as Drag).action!, { key: r.key, phase, start: from, current: at(d), delta: d, points: phase === 'move' ? [at(d)] : path.map(at), shift: false, alt: false, meta: r.meta }, `dragging "${r.key}" (${phase})`)) return;

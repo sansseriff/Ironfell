@@ -524,7 +524,7 @@ This is not new. [Incremental models](incremental-models.md) §1 counted the sam
 
 ### The two ends of the graph: `OG-9` to `OG-12`
 
-**Status:** fifth draft, 25 December, after three council rounds (§10), the user's questions and a search that counts every line (below). **All of it approved by the user on 25 December,** with the north star below. `OG-11a`'s number is still what decides whether the way chosen is the right one: if a rectangle misses it, find out which part of Iron costs too much and replace that part before going on. **Approved by the user up to `OG-11a`,** 25 December ([where to start](../notes/handoff-og-9.md)). Nothing here is built. The first draft gave drawing a list of its own with two writers, the document and the programs. Both reviewers turned it down for the same reason: a program's shape would exist in the renderer and not in the document, and everything that asks about shapes would have to ask twice.
+**Status:** fifth draft, 25 December, after three council rounds (§10), the user's questions and a search that counts every line (below). **All of it approved by the user on 25 December,** with the north star below. `OG-11a`'s number is still what decides whether the way chosen is the right one: if a rectangle misses it, find out which part of Iron costs too much and replace that part before going on. Built so far: `OG-9`, part of `OG-10`, `OG-11a` and `OG-11b` ([below](#a-programs-shape-is-a-node-og-11a-and-og-11b-as-built-25-december)). The first draft gave drawing a list of its own with two writers, the document and the programs. Both reviewers turned it down for the same reason: a program's shape would exist in the renderer and not in the document, and everything that asks about shapes would have to ask twice.
 
 **The north star: the tiny engine,** [`benchmarks/pair/straight.ts`](../../benchmarks/pair/straight.ts). It runs the same programs on Iron's three threads, with overrides, in half the instructions of a plain page and a sixth of Iron's. **The long-term goal is to be as fast as plain JavaScript and HTML, or faster,** and the tiny engine is why that is a goal and not a wish. It is a measure and a guide, not a second engine: nothing is built on it and Iron is not replaced by it. Iron's document, undo, overrides, editor, graph and drawing stay. What is written anew, and the old way deleted, is the way a changed value goes from a program to the screen. How to use it:
 
@@ -669,7 +669,35 @@ A bounce adds about 0.05 ms, so it is not time that ends it: `editor.rs` goes ro
 
 **Each step** deletes what it replaces before it is called done, and lists the parts of its row that were not built.
 
-**Defects carried over from replaced plans.** A plan that is replaced must say what became of each.
+### A program's shape is a node: `OG-11a` and `OG-11b` as built (25 December)
+
+**What it is now.** A shape a program draws is one node of its own kind (`rect`, `ellipse`, `path`, `text`, `raster`, `mesh`, `line3`), without a formula in it. [`drawn.json`](../../core/iron_document/src/drawn.json) lists each kind's leaves, and both sides read it.
+
+- **In JavaScript** each leaf of each shape has one watcher (`drawn.ts`, `live.ts`). A property that changes runs the watchers that read it and no others. An answer says (shape's number, leaf's number, value).
+- **In Rust** a shape keeps its cells by those numbers (`drawn.rs`, `Places`). The value is written to the cell, and what reads that cell hears of it. Nothing is found by name on the way.
+- **A person's change wins,** and the program's value stays beneath it: programs are the lowest of the writers of a leaf (`ProducerId::PROGRAMS`). Take the change away, and the program's value is there again.
+- **The list a group repeats** is light: who is there, what kind, in which order. It changes when a shape comes, goes or moves in the list, and not when one changes.
+- **Gone:** `normaliseScene`, scene records and their boxes, the templates of 25 formulas (`shape`, `decoration`, `label`), and the groups apart for 3D lines and for images. The file format is 32.
+
+| Million instructions a frame, all of Chrome | At the start | Now | Plain | The least |
+|---|---:|---:|---:|---:|
+| `still`, the handle alone | 19.6 | 20.2 | 7.1 | 13.5 |
+| `bars`, 120 rectangles | 54.4 | 28.7 | 27.5 | 13.9 |
+| `flat` | 75 | 42.9 | 25.7 | 13 to 15 |
+| `both` | 117 | 55.4 | 34.0 | |
+| **One changed rectangle** | **288,000** | **71,000** | 170,000 | 3,000 |
+
+The aim was 60,000, and above 100,000 the dear part was to be replaced first. It is between them. In the scan `shapes`, `texts` and `nodes` are level from the small page to the large one. A step on 2,000 shapes was 36 million instructions and is 1.7. `solids` went from 88 million to 3.1 on the large page, and still grows a little.
+
+**What looks different,** each less than a pixel or put right: dashes round a circle or a rounded box begin where SVG has them. Centred text is no longer rounded to a thousandth of a pixel. A group's opacity was applied twice and is applied once. An image is drawn at its place in the scene and inside its group, where it was always on top and in the page's own pixels. The inspector shows a shape's own values and not formulas.
+
+**A press finds a shape by what is painted,** and not by its box: an unfilled rectangle over the page took presses meant for what was under it.
+
+**Not built of these rows:** one group holding some of the rectangles as a real group, and a neighbour that is not placed again when one joins, which are `OG-11c` and `OG-11e`. A group is still worked into its shapes' own places and opacity.
+
+### Defects carried over from replaced plans
+
+A plan that is replaced must say what became of each.
 
 | Found | Where | Now |
 |---|---|---|

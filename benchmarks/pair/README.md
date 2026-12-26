@@ -9,7 +9,16 @@ BASE=http://localhost:5185/Ironfell/ bun benchmarks/pair/run.mjs [still flat sol
 
 About 65 s for all. `still` moves the handle alone: what a frame costs before anything else changes. Run it alone. It counts what macOS counts for all of Chrome's processes. **Compare instructions, not milliseconds:** the processor runs slower when it has less to do, so a page can do less and take longer (`solid` below). `--shots` saves both pictures: look at them after any change to either side.
 
-25 December 2026, `t3/one-graph`, fast build, Chrome 159, M5, 1600 × 1000 at 2×, a frame while dragging, nothing taken off, two rounds:
+**Now,** after `OG-11b` ([the plan](../../plans/specs/one-graph.md)), million instructions a frame, one round with `--floor`:
+
+| | Iron | plain | the least |
+|---|---:|---:|---:|
+| `still` | 20.2 | 7.1 | 13.5 |
+| `bars`: 120 bars alone | 28.7 | 27.5 | 13.9 |
+| `flat` | 42.9 | 25.7 | |
+| `both` | 55.4 | 34.0 | |
+
+**At the start,** 25 December 2026, `t3/one-graph`, fast build, Chrome 159, M5, 1600 × 1000 at 2×, a frame while dragging, nothing taken off, two rounds:
 
 | | Iron, million instructions | plain | Iron, ms | plain |
 |---|---:|---:|---:|---:|

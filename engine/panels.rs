@@ -1020,14 +1020,18 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
 fn path_hit(commands: &[DrawCmd], point: kurbo::Point, screen: Affine, reach: f64) -> bool {
     use display_list::Shape;
     use kurbo::{ParamCurveNearest, Shape as _};
+    let outline = |shape: &Shape| match shape {
+        Shape::Path(path) => path.0.clone(),
+        other => std::sync::Arc::new(other.to_path()),
+    };
     commands.iter().any(|cmd| match cmd {
         DrawCmd::Fill {
             transform,
-            shape: Shape::Path(path),
+            shape,
             fill_rule,
             ..
-        } => {
-            let winding = path.winding(transform.inverse() * point);
+        } if !matches!(shape, Shape::Series(_)) => {
+            let winding = outline(shape).winding(transform.inverse() * point);
             match fill_rule {
                 peniko::Fill::NonZero => winding != 0,
                 peniko::Fill::EvenOdd => winding % 2 != 0,
@@ -1045,23 +1049,17 @@ fn path_hit(commands: &[DrawCmd], point: kurbo::Point, screen: Affine, reach: f6
                 Shape::Series(series) => series.contains(p, radius),
                 // Only a round solid stroke is a constant-radius envelope.
                 // For dashes, caps and corners use the renderer's stroker.
-                Shape::Path(path)
-                    if !style.dash_pattern.is_empty()
-                        || style.start_cap != kurbo::Cap::Round
-                        || style.end_cap != kurbo::Cap::Round
-                        || style.join != kurbo::Join::Round =>
-                {
-                    mesh::stroke(path, style, 0.1).contains(p)
+                _ if !style.dash_pattern.is_empty() || style.start_cap != kurbo::Cap::Round || style.end_cap != kurbo::Cap::Round || style.join != kurbo::Join::Round => {
+                    mesh::stroke(&outline(shape), style, 0.1).contains(p)
                 }
-                Shape::Path(path) => {
+                _ => {
                     // Give fine round strokes a CSS-pixel target even under nonuniform transforms.
                     let m = screen * *transform;
-                    path.segments().any(|seg| {
+                    outline(shape).segments().any(|seg| {
                         seg.nearest(p, 0.1).distance_sq <= radius * radius
                             || (m * seg).nearest(m * p, 0.1).distance_sq <= reach * reach
                     })
                 }
-                _ => false,
             }
         }
         _ => false,
@@ -1178,10 +1176,11 @@ impl Panels {
                 if !near.inflate(reach, reach).contains(view.transform * at) {
                     return false;
                 }
-                let path = doc
-                    .tree()
-                    .ty_of(item.id)
-                    .is_some_and(|t| t.name() == "path");
+                // A copy's shape is hit where it is painted, as a path is: a
+                // code model's frame does not catch what is meant for inside it.
+                let path = doc.tree().ty_of(item.id).is_some_and(|t| {
+                    t.name() == "path" || (matches!(t.name(), "rect" | "ellipse") && item.id.repeat_item().is_some())
+                });
                 item.hit(doc, point, if path { Some((screen, reach)) } else { None })
                     && list.cmds().iter().all(|cmd| match cmd {
                         DrawCmd::PushClip { transform, shape } => shape

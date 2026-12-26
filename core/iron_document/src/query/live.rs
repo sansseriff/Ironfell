@@ -1,12 +1,14 @@
-//! What a live model answers (plans/specs/one-graph.md §3.3): the items,
-//! fields and outputs that changed, as the bytes `src-ui/runtime/pack.ts`
+//! What a live model answers (plans/specs/one-graph.md §3.3): the shapes,
+//! leaves and outputs that changed, as the bytes `src-ui/runtime/pack.ts`
 //! writes (its head says how), and the picture they are applied to. Unlike
 //! an answer to a query, one of these is never dropped: the next builds on
 //! it.
 
+use crate::drawn;
+use crate::id::NodeId;
 use crate::units::Dim;
 use crate::value::{RecordShape, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 const FRESH: u8 = 1;
@@ -29,8 +31,8 @@ pub struct Answer {
     pub failed: Option<String>,
     /// The action it ran and what that set.
     pub action: Option<(String, serde_json::Value)>,
-    items: Vec<(String, Item)>,
-    order: Option<Vec<String>>,
+    items: Vec<(u32, Told)>,
+    order: Option<Vec<u32>>,
     outputs: Option<Value>,
     size: Option<[f64; 2]>,
     /// It has a clock that runs: it is to be given time.
@@ -38,76 +40,142 @@ pub struct Answer {
 }
 
 #[derive(Debug)]
-enum Item {
+enum Told {
     Gone,
-    /// The list it is in, and all of it.
-    Whole(usize, Value),
-    Fields(Value),
+    /// Its kind, its id, and what is said of it.
+    Made(usize, String, Said),
+    Said(Said),
 }
 
-/// The lists a model's items are in, as `query.value` names them.
-const LISTS: [&str; 3] = ["scene", "rasters", "lines"];
+/// Leaves of a shape by their number in its kind, and what each is: `None`
+/// is that the program no longer says.
+#[derive(Debug)]
+struct Said {
+    leaves: Vec<(u8, Option<Value>)>,
+    about: Option<Value>,
+}
 
-/// What a live model shows: `query.value`, and where each item is in it.
+/// In place of a leaf's number: what is known of a shape and not drawn.
+pub(crate) const ABOUT: u8 = 30;
+
+/// A shape as its program last said it.
+#[derive(Clone)]
+pub(crate) struct Item {
+    pub(crate) id: String,
+    pub(crate) kind: usize,
+    /// By leaf (`drawn::Kind`).
+    pub(crate) values: Vec<Option<Value>>,
+    /// Its key, name, `meta` and `drag`.
+    pub(crate) about: Value,
+    /// Where it stands in the document (`drawn::Places`).
+    pub(crate) places: Vec<u32>,
+    element: Value,
+}
+
+/// What a live model shows: `query.value`, and each shape by its number.
 #[derive(Clone, Default)]
 pub struct Picture {
-    lists: [Vec<Value>; 3],
-    at: HashMap<String, (usize, usize)>,
+    items: HashMap<u32, Item>,
+    order: Vec<u32>,
     value: Option<Value>,
+    /// Numbers are given anew at each set up, from one: here they go on.
+    base: u32,
+    next: u32,
+    /// What was said and is not written yet.
+    said: Vec<(u32, u8)>,
+    /// What could not be drawn as it was said.
+    wrong: BTreeMap<(u32, u8), String>,
 }
 
 impl Picture {
     pub fn value(&self) -> Option<&Value> {
         self.value.as_ref()
     }
+    pub(crate) fn item_mut(&mut self, n: u32) -> Option<&mut Item> {
+        self.items.get_mut(&n)
+    }
+    pub(crate) fn take_said(&mut self) -> Vec<(u32, u8)> {
+        std::mem::take(&mut self.said)
+    }
+    pub(crate) fn has_said(&self) -> bool {
+        !self.said.is_empty()
+    }
+    /// What is wrong with a shape, which else shows what it last did.
+    pub(crate) fn wrong(&self) -> Option<&String> {
+        self.wrong.values().next()
+    }
 
-    /// Apply an answer that did not fail. Items and fields that did not
-    /// change stay the same objects, so what compares them sees it at once.
-    pub fn apply(&mut self, a: &mut Answer) -> Result<(), String> {
-        if a.fresh {
-            *self = Picture { value: self.value.take(), ..Default::default() };
+    /// Whether the numbers in an answer are ones that are here.
+    fn fits(&self, a: &Answer) -> Result<(), String> {
+        let mut made = HashMap::new();
+        for (n, t) in &a.items {
+            let kind = match t {
+                Told::Gone => continue,
+                Told::Made(k, id, _) => {
+                    made.insert(*n, ());
+                    if *k >= drawn::kinds().len() {
+                        return Err(format!("{id} is of no kind there is"));
+                    }
+                    *k
+                }
+                Told::Said(_) => self.items.get(&(self.base + n)).filter(|_| !a.fresh).ok_or_else(|| format!("shape {n} changed before it was there"))?.kind,
+            };
+            let (Told::Made(.., said) | Told::Said(said)) = t else { continue };
+            if said.leaves.iter().any(|(l, _)| *l as usize >= drawn::kinds()[kind].leaves.len()) {
+                return Err(format!("shape {n} has no such leaf"));
+            }
         }
-        let mut touched = [a.fresh; 3];
-        let mut whole: HashMap<String, (usize, Value)> = HashMap::new();
-        for (id, item) in std::mem::take(&mut a.items) {
-            match (item, self.at.get(&id).copied()) {
-                (Item::Fields(new), Some((l, i))) => {
-                    self.lists[l][i] = with(&self.lists[l][i], new)?;
-                    touched[l] = true;
+        if let Some(n) = a.order.iter().flatten().find(|n| !made.contains_key(n) && (a.fresh || !self.items.contains_key(&(self.base + **n)))) {
+            return Err(format!("shape {n} was never sent"));
+        }
+        Ok(())
+    }
+
+    /// Apply an answer that did not fail, all of it or none. A shape, and an
+    /// output, that did not change stays the same object, so what compares
+    /// them sees it at once.
+    pub fn apply(&mut self, a: &mut Answer, node: NodeId) -> Result<(), String> {
+        self.fits(a)?;
+        if a.fresh {
+            *self = Picture { value: self.value.take(), base: self.next, next: self.next, ..Default::default() };
+        }
+        let mut listed = a.fresh;
+        for (n, told) in std::mem::take(&mut a.items) {
+            let n = self.base + n;
+            match told {
+                Told::Gone => {
+                    self.items.remove(&n);
+                    self.wrong.retain(|(m, _), _| *m != n);
                 }
-                (Item::Whole(l, new), Some((was, i))) if was == l => {
-                    self.lists[l][i] = kept(&self.lists[l][i], new);
-                    touched[l] = true;
+                Told::Made(kind, id, said) => {
+                    self.next = self.next.max(n + 1);
+                    let about = said.about.clone().unwrap_or_else(|| Value::record("record", [("key", Value::Str(id.clone()))]));
+                    let element = drawn::element(&id, &about, kind, node, n);
+                    self.items.insert(n, Item { id, kind, values: vec![None; drawn::kinds()[kind].leaves.len()], about, places: Vec::new(), element });
+                    self.say(n, said.leaves);
                 }
-                (Item::Whole(l, new), _) => {
-                    whole.insert(id, (l, new));
+                Told::Said(said) => {
+                    self.say(n, said.leaves);
+                    let item = self.items.get_mut(&n).expect("fits");
+                    if let Some(about) = said.about {
+                        if drawn::inert(&about) != drawn::inert(&item.about) {
+                            item.element = drawn::element(&item.id, &about, item.kind, node, n);
+                            listed = true;
+                        }
+                        item.about = about;
+                        self.said.push((n, ABOUT));
+                    }
                 }
-                (Item::Gone, _) => {}
-                (Item::Fields(_), None) => return Err(format!("item {id} changed before it was there")),
             }
         }
         if let Some(order) = a.order.take() {
-            let mut lists: [Vec<Value>; 3] = Default::default();
-            let mut at = HashMap::with_capacity(order.len());
-            for id in order {
-                let (l, v) = match (whole.remove(&id), self.at.get(&id)) {
-                    (Some(new), _) => new,
-                    (None, Some(&(l, i))) => (l, self.lists[l][i].clone()),
-                    (None, None) => return Err(format!("item {id} was never sent")),
-                };
-                lists[l].push(v);
-                at.insert(id, (l, lists[l].len() - 1));
-            }
-            for l in 0..3 {
-                touched[l] |= lists[l] != self.lists[l];
-            }
-            (self.lists, self.at) = (lists, at);
-        } else if let Some(id) = whole.keys().next() {
-            return Err(format!("item {id} came without its place"));
+            self.order = order.into_iter().map(|n| self.base + n).collect();
+            listed = true;
         }
         let old = self.value.take();
         let field = |k: &str| old.as_ref().and_then(|v| v.field(k)).cloned();
-        let mut out: Vec<(&str, Value)> = LISTS.iter().enumerate().map(|(l, k)| (*k, if touched[l] { None } else { field(k) }.unwrap_or_else(|| Value::list(self.lists[l].clone())))).collect();
+        let scene = if listed { None } else { field("scene") };
+        let mut out: Vec<(&str, Value)> = vec![("scene", scene.unwrap_or_else(|| Value::list(self.order.iter().filter_map(|n| self.items.get(n)).map(|i| i.element.clone()).collect::<Vec<_>>())))];
         let data = field("data").filter(|_| !a.fresh);
         out.push(("data", match (data, a.outputs.take()) {
             (Some(old), Some(new)) => over(&old, new),
@@ -118,18 +186,25 @@ impl Picture {
         self.value = Some(Value::record("record", out));
         Ok(())
     }
-}
 
-/// `old` with the fields of `new`, all of which it has.
-fn with(old: &Value, new: Value) -> Result<Value, String> {
-    let (Value::Record { shape, vals }, Value::Record { shape: of, vals: new }) = (old, new) else { return Err("an item is a record".into()) };
-    let mut vals = vals.clone();
-    let slots = Arc::make_mut(&mut vals);
-    for (k, v) in of.keys().iter().zip(new.iter()) {
-        let i = shape.index(k).ok_or_else(|| format!("an item has no field {k}"))?;
-        slots[i] = kept(&slots[i], v.clone());
+    /// Hold what is said of shape `n`, as its leaves have it.
+    fn say(&mut self, n: u32, leaves: Vec<(u8, Option<Value>)>) {
+        let item = self.items.get_mut(&n).expect("held");
+        for (l, v) in leaves {
+            let path = drawn::kinds()[item.kind].leaves[l as usize];
+            let v = match v.map(|v| crate::graph::as_leaf_kind(path, v, item.values[l as usize].as_ref())).transpose() {
+                Ok(v) => v,
+                Err(why) => {
+                    let key = item.about.field("key").map(|k| k.to_string()).unwrap_or_default();
+                    self.wrong.insert((n, l), format!("{} {key}: {path}: {why}", drawn::kinds()[item.kind].name));
+                    continue;
+                }
+            };
+            self.wrong.remove(&(n, l));
+            item.values[l as usize] = v;
+            self.said.push((n, l));
+        }
     }
-    Ok(Value::Record { shape: shape.clone(), vals })
 }
 
 /// `old` with the fields of `new`, some of which it may not have.
@@ -149,6 +224,24 @@ fn kept(old: &Value, new: Value) -> Value {
         (old, new) if *old == new => old.clone(),
         (_, new) => new,
     }
+}
+
+/// A packet of one model's whole answer, kept without saying whose it is, as
+/// the answer to `seq` of `node`: what a baked preview or a test answers with.
+pub fn addressed(node: NodeId, seq: u64, kept: &[u8]) -> Vec<u8> {
+    // 1, an empty text (a new one, of no length), and the number of the ask.
+    let of = node.to_string();
+    let mut out = vec![1, 0, 0, 0, 0];
+    out.extend((of.len() as u32).to_le_bytes());
+    out.extend(of.bytes());
+    out.extend((seq as u32).to_le_bytes());
+    out.extend(&kept[13..]);
+    out
+}
+
+/// Bytes written as hexadecimal digits.
+pub fn unhex(text: &str) -> Vec<u8> {
+    (0..text.len() / 2).filter_map(|i| u8::from_str_radix(text.get(2 * i..2 * i + 2)?, 16).ok()).collect()
 }
 
 /// Every model's part of a packet.
@@ -241,12 +334,24 @@ impl<'a> Reader<'a> {
             _ => return None,
         })
     }
-    fn item(&mut self) -> Option<(String, Item)> {
-        let id = self.text()?.to_owned();
-        Some((id, match self.u8()? {
-            0 => Item::Gone,
-            l @ 1..=3 => Item::Whole(l as usize - 1, self.value()?),
-            4 => Item::Fields(self.value()?),
+    fn said(&mut self) -> Option<Said> {
+        let mask = self.int()?;
+        let leaves = (0..ABOUT).filter(|l| mask & (1 << l) != 0).map(|l| {
+            // Nothing in place of a value: the program no longer says it.
+            if self.rest.first()? == &0 {
+                self.rest = &self.rest[1..];
+                return Some((l, None));
+            }
+            Some((l, Some(self.value()?)))
+        }).collect::<Option<Vec<_>>>()?;
+        Some(Said { leaves, about: if mask & (1 << ABOUT) != 0 { Some(self.value()?) } else { None } })
+    }
+    fn item(&mut self) -> Option<(u32, Told)> {
+        let n = self.int()? as u32;
+        Some((n, match self.u8()? {
+            0 => Told::Gone,
+            1 => Told::Made(self.u8()? as usize, self.text()?.to_owned(), self.said()?),
+            2 => Told::Said(self.said()?),
             _ => return None,
         }))
     }
@@ -269,7 +374,7 @@ impl<'a> Reader<'a> {
         }
         if flags & ORDER != 0 {
             let n = self.int()?;
-            a.order = Some(self.many(n, |r| r.text().map(str::to_owned))?);
+            a.order = Some(self.many(n, |r| r.int().map(|n| n as u32))?);
         }
         if flags & OUTPUTS != 0 {
             a.outputs = Some(self.value()?);
@@ -290,31 +395,40 @@ mod tests {
     #[test]
     fn it_reads_what_the_worker_writes_and_applies_it() {
         let packets: Vec<String> = serde_json::from_str(include_str!("../../../../tests/fixtures/live/packets.json")).unwrap();
-        let bytes = |hex: &str| (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect::<Vec<u8>>();
+        let node = NodeId::from_raw(7);
         let mut p = Picture::default();
         let mut shown = Vec::new();
         for hex in &packets[..packets.len() - 1] {
-            let raw = bytes(hex);
+            let raw = unhex(hex);
             for cut in 0..raw.len() {
                 assert!(read(&raw[..cut]).is_ok() == (cut == 0), "cut at {cut} of {}", raw.len());
             }
             let mut all = read(&raw).unwrap();
+            let order = all[0].order.is_some();
             let last = p.value().cloned();
-            p.apply(&mut all[0]).unwrap();
-            // What did not change is the same object.
-            if let (Some(Value::List(a)), Some(Value::List(b))) = (last.as_ref().and_then(|v| v.field("scene")), p.value().unwrap().field("scene")) {
-                for (x, y) in a.iter().zip(b.iter()).filter(|(x, y)| x == y) {
-                    let (Value::Record { vals: x, .. }, Value::Record { vals: y, .. }) = (x, y) else { panic!() };
-                    assert!(Arc::ptr_eq(x, y));
-                }
+            p.apply(&mut all[0], node).unwrap();
+            assert_eq!(p.wrong(), None);
+            // The list is the same object while no shape comes, goes or moves.
+            if let (Some(Value::List(a)), Some(Value::List(b)), false) = (last.as_ref().and_then(|v| v.field("scene")), p.value().unwrap().field("scene"), order) {
+                assert!(Arc::ptr_eq(a, b));
             }
-            shown.push(super::super::to_plain(p.value().unwrap()));
+            shown.push(p.clone());
         }
         let want: Vec<serde_json::Value> = serde_json::from_str(packets.last().unwrap()).unwrap();
         for (i, (a, b)) in shown.iter().zip(&want).enumerate() {
-            let b = super::super::to_plain(&super::super::from_plain(b));
-            for list in ["data", "size", "rasters", "lines", "scene"] {
-                assert_eq!(a[list], b[list], "{list} after packet {i}");
+            let value = super::super::to_plain(a.value().unwrap());
+            for part in ["data", "size"] {
+                assert_eq!(value[part], super::super::to_plain(&super::super::from_plain(&b[part])), "{part} after packet {i}");
+            }
+            let scene = b["scene"].as_array().unwrap();
+            assert_eq!(a.order.len(), scene.len());
+            for (n, b) in a.order.iter().zip(scene) {
+                let item = &a.items[n];
+                assert_eq!(super::super::to_plain(&item.about), super::super::to_plain(&super::super::from_plain(&b["about"])));
+                for (path, v) in drawn::kinds()[item.kind].leaves.iter().zip(&item.values) {
+                    let want = b["leaves"].get(path.to_string()).map(|j| crate::graph::as_leaf_kind(*path, super::super::from_plain(j), None).unwrap());
+                    assert_eq!(v, &want, "{path} of {} after packet {i}", item.id);
+                }
             }
         }
         assert_eq!(shown.len(), want.len());

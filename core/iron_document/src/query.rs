@@ -144,7 +144,7 @@ const QUIET: f64 = 0.1;
 const FRAME: f64 = 1. / 60.;
 
 #[derive(Clone, Default)]
-struct Live {
+pub(crate) struct Live {
     /// The program, inputs and links the worker has. `None`: it holds nothing.
     told: Option<(String, Value, Vec<Link>)>,
     /// Whether it sends its outputs, or they may have changed unsent, or
@@ -155,7 +155,7 @@ struct Live {
     /// Its clock runs, and when it was last given time.
     runs: bool,
     ticked: Option<f64>,
-    picture: live::Picture,
+    pub(crate) picture: live::Picture,
 }
 
 impl Live {
@@ -172,7 +172,7 @@ impl Live {
 }
 
 #[derive(Clone, Default)]
-struct State {
+pub(crate) struct State {
     /// The model and input last seen, and when they last changed.
     seen: Option<Ask>,
     changed_at: f64,
@@ -197,7 +197,7 @@ struct State {
     published_seq: u64,
     /// The frame of the newest request.
     asked_frame: u64,
-    live: Option<Box<Live>>,
+    pub(crate) live: Option<Box<Live>>,
 }
 
 impl State {
@@ -222,7 +222,9 @@ impl State {
 
 #[derive(Clone, Default)]
 pub struct Queries {
-    states: crate::work::Counted<BTreeMap<NodeId, State>, { crate::work::QUERIES }>,
+    pub(crate) states: crate::work::Counted<BTreeMap<NodeId, State>, { crate::work::QUERIES }>,
+    /// Where the shapes of live models stand (`drawn.rs`).
+    pub(crate) places: crate::drawn::Places,
     seq: u64,
     /// The actions called and not answered yet, by sequence number.
     acting: std::collections::BTreeSet<u64>,
@@ -363,7 +365,7 @@ impl Queries {
                 put(leaf(n, "value"), v);
             }
             if st.published_seq != st.answered_seq && let Some(t) = trace.as_deref_mut() {
-                let outcome = if st.error.is_some() { "error" } else if out.contains_key(&leaf(n, "value")) { "changed" } else { "equal" };
+                let outcome = if st.error.is_some() { "error" } else if out.contains_key(&leaf(n, "value")) || st.live.as_ref().is_some_and(|l| l.picture.has_said()) { "changed" } else { "equal" };
                 t.model(doc, n, "answer", st.answered_seq, outcome);
             }
             st.published_seq = st.answered_seq;
@@ -500,6 +502,10 @@ impl Queries {
         out
     }
 
+    pub(crate) fn picture_mut(&mut self, n: NodeId) -> Option<&mut live::Picture> {
+        self.states.get_mut(&n).and_then(|s| s.live.as_mut()).map(|l| &mut l.picture)
+    }
+
     pub(crate) fn take_rest(&mut self) -> Vec<NodeId> {
         std::mem::take(&mut self.rest)
     }
@@ -512,12 +518,16 @@ impl Queries {
         live.runs = a.runs;
         let failed = match a.failed.take() {
             Some(why) => Err(why),
-            None => live.picture.apply(&mut a),
+            None => live.picture.apply(&mut a, node),
         };
         match failed {
             Ok(()) => {
-                let v = live.picture.value().cloned().expect("applied");
+                let (v, wrong) = (live.picture.value().cloned().expect("applied"), live.picture.wrong().cloned());
+                if live.picture.has_said() {
+                    self.places.said(node);
+                }
                 st.keep(v, self.epoch);
+                st.error = wrong;
             }
             Err(why) => {
                 if a.fresh {

@@ -11,7 +11,7 @@ const PAGE: &str = r##"<edit>
   <let id="$p" name="pitch" value="1"/><let id="$q" name="gap" value="5"/>
   <code_model in="$c" id="$a" name="up" model="code:js" source="up" debounce="0" initial="{= record(scene: list())}" input="{= record(pitch: $p, gap: $q)}"/>
   <code_model in="$c" id="$b" name="down" model="code:js" source="down" debounce="0" initial="{= record(scene: list())}" input="{= record(of: get($a, 'data', 0), gap: $q)}"/>
-  <group in="$c" id="$s" name="scene" repeat.each="{= get($b, 'scene', list())}"><rect name="r" x="{= $s.repeat.item.x}" y="{= $s.repeat.item.y}" w="5" h="5"/></group>
+  <group in="$c" id="$s" name="scene" repeat.each="{= get($b, 'scene', list())}"><rect id="$r" name="r" x="0" y="0" w="5" h="5"/><ellipse name="e" x="0" y="0" rx="5" ry="5"/></group>
 </edit>"##;
 
 struct World {
@@ -63,6 +63,18 @@ impl World {
     }
 }
 
+/// What an answer says of shape `n`: that it went, came (its kind, its id, x
+/// and y), or that its x or y is another. NaN: the program no longer says.
+#[derive(Clone)]
+enum Says {
+    Gone(u32),
+    Made(u32, u8, String, f64, f64),
+    Said(u32, [Option<f64>; 2]),
+}
+use Says::*;
+const ELLIPSE: u8 = 0;
+const RECT: u8 = 5;
+
 /// An answer as the worker writes one (`pack.ts`), every text spelled out.
 struct Packet(Vec<u8>);
 impl Packet {
@@ -70,6 +82,10 @@ impl Packet {
         self.0.extend(0u32.to_le_bytes());
         self.0.extend((s.len() as u32).to_le_bytes());
         self.0.extend(s.bytes());
+    }
+    fn number(&mut self, v: f64) {
+        self.0.push(3);
+        self.0.extend(v.to_le_bytes());
     }
     fn fields(&mut self, of: &[(&str, f64)]) {
         self.0.push(6);
@@ -79,27 +95,43 @@ impl Packet {
             self.text(k);
         }
         for (_, v) in of {
-            self.0.push(3);
-            self.0.extend(v.to_le_bytes());
+            self.number(*v);
         }
     }
-    /// `items`: id, how (1 whole, 4 some fields), fields.
-    fn new(node: NodeId, seq: u64, fresh: bool, items: &[(&str, u8, &[(&str, f64)])], order: Option<&[&str]>, data: Option<&[(&str, f64)]>) -> Vec<u8> {
+    fn new(node: NodeId, seq: u64, fresh: bool, items: &[Says], order: Option<&[u32]>, data: Option<&[(&str, f64)]>) -> Vec<u8> {
         let mut p = Packet(vec![1]);
         p.text(&node.to_string());
         p.0.extend((seq as u32).to_le_bytes());
         p.0.push(fresh as u8 | (!items.is_empty() as u8) << 3 | (order.is_some() as u8) << 4 | (data.is_some() as u8) << 5);
         if !items.is_empty() {
             p.0.extend((items.len() as u32).to_le_bytes());
-            for (id, how, fields) in items {
-                p.text(id);
-                p.0.push(*how);
-                p.fields(fields);
+            for item in items {
+                let (n, leaves) = match item {
+                    Gone(n) => {
+                        p.0.extend(n.to_le_bytes());
+                        p.0.push(0);
+                        continue;
+                    }
+                    Made(n, kind, id, x, y) => {
+                        p.0.extend(n.to_le_bytes());
+                        p.0.extend([1, *kind]);
+                        p.text(id);
+                        (n, [Some(*x), Some(*y)])
+                    }
+                    Said(n, leaves) => {
+                        p.0.extend(n.to_le_bytes());
+                        p.0.push(2);
+                        (n, *leaves)
+                    }
+                };
+                let _ = n;
+                p.0.extend(leaves.iter().enumerate().map(|(i, v)| (v.is_some() as u32) << i).sum::<u32>().to_le_bytes());
+                leaves.iter().flatten().for_each(|v| if v.is_nan() { p.0.push(0) } else { p.number(*v) });
             }
         }
         if let Some(order) = order {
             p.0.extend((order.len() as u32).to_le_bytes());
-            order.iter().for_each(|id| p.text(id));
+            order.iter().for_each(|n| p.0.extend(n.to_le_bytes()));
         }
         if let Some(data) = data {
             p.fields(data);
@@ -122,7 +154,7 @@ fn answered() -> World {
     let (asks, _) = w.frame();
     let seq = |n: &str| asks.iter().find(|a| a.node == w.names[n]).unwrap().seq;
     let mut bytes = Packet::new(w.names["$a"], seq("$a"), true, &[], None, None);
-    bytes.extend(Packet::new(w.names["$b"], seq("$b"), true, &[("i", 1, &[("id", 0.), ("x", 1.), ("y", 2.)]), ("j", 1, &[("id", 1.), ("x", 3.), ("y", 4.)])], Some(&["i", "j"]), None));
+    bytes.extend(Packet::new(w.names["$b"], seq("$b"), true, &[Made(0, RECT, "i".into(), 1., 2.), Made(1, RECT, "j".into(), 3., 4.)], Some(&[0, 1]), None));
     w.answer(bytes);
     assert_eq!(w.drawn(), [(1., 2.), (3., 4.)]);
     w
@@ -143,7 +175,7 @@ fn a_live_model_is_told_all_of_it_once_and_then_what_changed() {
     let (asks, _) = w.frame();
     assert_eq!(told(&asks), [(String::new(), false, json(r#"{"pitch":2.0}"#), Data::Never)]);
     // The one that follows it answers unasked, with the field that moved.
-    w.answer([Packet::new(w.names["$a"], asks[0].seq, false, &[], None, None), Packet::new(w.names["$b"], 0, false, &[("j", 4, &[("y", 9.)])], None, None)].concat());
+    w.answer([Packet::new(w.names["$a"], asks[0].seq, false, &[], None, None), Packet::new(w.names["$b"], 0, false, &[Said(1, [None, Some(9.)])], None, None)].concat());
     assert_eq!(w.drawn(), [(1., 2.), (3., 9.)]);
     assert_eq!((w.get("$a", "query.status"), w.get("$a", "query.stale")), (Value::Enum("ready".into()), Value::Bool(false)));
     // Another program is told everything again.
@@ -164,9 +196,9 @@ fn a_late_answer_is_shown_and_never_dropped() {
     assert_eq!((w.get("$b", "query.status"), w.get("$b", "query.stale")), (Value::Enum("pending".into()), Value::Bool(true)));
     let of = |a: &[Told], w: &World| a.iter().find(|a| a.node == w.names["$b"]).unwrap().seq;
     // The answer to the ask that was passed: the next one builds on it.
-    w.answer(Packet::new(w.names["$b"], of(&first, &w), false, &[("i", 4, &[("x", 6.)])], None, None));
+    w.answer(Packet::new(w.names["$b"], of(&first, &w), false, &[Said(0, [Some(6.), None])], None, None));
     assert_eq!((w.drawn(), w.get("$b", "query.status")), (vec![(6., 2.), (3., 4.)], Value::Enum("pending".into())));
-    w.answer(Packet::new(w.names["$b"], of(&second, &w), false, &[("i", 4, &[("y", 7.)])], None, None));
+    w.answer(Packet::new(w.names["$b"], of(&second, &w), false, &[Said(0, [None, Some(7.)])], None, None));
     assert_eq!((w.drawn(), w.get("$b", "query.status")), (vec![(6., 7.), (3., 4.)], Value::Enum("ready".into())));
 }
 
@@ -187,8 +219,8 @@ fn a_failure_keeps_the_picture_and_a_lost_model_is_told_everything() {
     let asks = w.frame().0;
     assert_eq!(asks.iter().map(|a| (a.node == w.names["$b"], a.source.is_some())).collect::<Vec<_>>(), [(false, false), (true, true)]);
     // A packet that does not fit what is held is an error, not a crash.
-    w.answer(Packet::new(w.names["$b"], 0, false, &[("z", 4, &[("x", 1.)])], None, None));
-    assert_eq!(w.get("$b", "query.error"), Value::Str("item z changed before it was there".into()));
+    w.answer(Packet::new(w.names["$b"], 0, false, &[Said(9, [Some(1.), None])], None, None));
+    assert_eq!(w.get("$b", "query.error"), Value::Str("shape 9 changed before it was there".into()));
     assert!(w.store.take_live(&[1, 2, 3]).is_err());
 }
 
@@ -204,7 +236,7 @@ fn a_model_lost_behind_its_newest_ask_is_asked_anew() {
     assert!(second.source.is_none());
     let asks = w.answer_and_ask(Packet::failed(w.names["$b"], first.seq, true, "never ends"));
     assert_eq!(told(&asks), [("down".into(), true, serde_json::json!({"gap": 7.0}), Data::Never)]);
-    w.answer(Packet::new(w.names["$b"], asks[0].seq, true, &[("i", 1, &[("id", 0.), ("x", 7.), ("y", 2.)])], Some(&["i"]), None));
+    w.answer(Packet::new(w.names["$b"], asks[0].seq, true, &[Made(0, RECT, "i".into(), 7., 2.)], Some(&[0]), None));
     assert_eq!((w.drawn(), w.get("$b", "query.status")), (vec![(7., 2.)], Value::Enum("ready".into())));
     // Lost at its newest ask, it waits for its inputs to change.
     let third = ask(&mut w, 8.);
@@ -219,7 +251,7 @@ fn a_model_that_goes_is_let_go_and_its_answer_is_nothing() {
     let seq = w.frame().0[0].seq;
     let b = w.names["$b"];
     w.edit(&format!(r#"<delete id="{b}"/>"#));
-    assert!(!w.store.take_live(&Packet::new(b, seq, false, &[("i", 4, &[("x", 6.)])], None, None)).unwrap());
+    assert!(!w.store.take_live(&Packet::new(b, seq, false, &[Said(0, [Some(6.), None])], None, None)).unwrap());
     assert_eq!(w.frame().1, [b]);
     w.store.undo(1).unwrap().unwrap();
     assert!(w.frame().0.iter().any(|a| a.node == b && a.source.is_some()), "back, it is set up anew");
@@ -366,7 +398,9 @@ fn a_hidden_model_is_given_no_time() {
 #[test]
 fn any_history_of_answers_draws_what_the_last_one_says() {
     let mut w = answered();
-    let mut held: Vec<(String, f64, f64)> = vec![("i".into(), 1., 2.), ("j".into(), 3., 4.)];
+    // Each shape's number, kind, id, x and y.
+    let mut held: Vec<(u32, u8, String, f64, f64)> = vec![(0, RECT, "i".into(), 1., 2.), (1, RECT, "j".into(), 3., 4.)];
+    let mut next = 2;
     let mut s = 7u64;
     let mut random = move |n: u64| {
         s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
@@ -384,39 +418,47 @@ fn any_history_of_answers_draws_what_the_last_one_says() {
         let was = held.clone();
         held.retain(|_| random(6) != 0);
         for _ in 0..random(4) {
+            // A key may come back at once, as another shape and of another kind.
             let id = format!("k{}", random(12));
-            if !held.iter().any(|h| h.0 == id) && !was.iter().any(|h| h.0 == id) {
+            if !held.iter().any(|h| h.2 == id) {
                 let at = random(held.len() as u64 + 1) as usize;
-                held.insert(at, (id, random(9) as f64, random(9) as f64));
+                held.insert(at, (next, if random(3) == 0 { ELLIPSE } else { RECT }, id, random(9) as f64, random(9) as f64));
+                next += 1;
             }
         }
         for h in &mut held {
             if random(3) == 0 {
-                h.1 = random(9) as f64;
+                // Now and then a program stops saying where one is.
+                h.3 = if random(8) == 0 { f64::NAN } else { random(9) as f64 };
             }
             if random(3) == 0 {
-                h.2 = random(9) as f64;
+                h.4 = random(9) as f64;
             }
         }
-        let fields: Vec<(String, u8, Vec<(&str, f64)>)> = held
-            .iter()
-            .filter_map(|h| match was.iter().find(|w| w.0 == h.0).filter(|_| !fresh) {
-                None => Some((h.0.clone(), 1, vec![("id", h.0.bytes().fold(0., |a, b| a * 256. + b as f64)), ("x", h.1), ("y", h.2)])),
-                Some(w) => {
-                    let f: Vec<_> = [("x", w.1, h.1), ("y", w.2, h.2)].into_iter().filter(|(_, a, b)| a != b).map(|(k, _, b)| (k, b)).collect();
-                    (!f.is_empty()).then(|| (h.0.clone(), 4, f))
-                }
-            })
-            .collect();
-        let items: Vec<(&str, u8, &[(&str, f64)])> = fields.iter().map(|(id, how, f)| (id.as_str(), *how, f.as_slice())).collect();
-        let order: Vec<&str> = held.iter().map(|h| h.0.as_str()).collect();
+        if fresh {
+            // Set up anew, the numbers start again.
+            held.iter_mut().zip(0..).for_each(|(h, n)| h.0 = n);
+            next = held.len() as u32;
+        }
+        let differ = |a: f64, b: f64| (a != b && !(a.is_nan() && b.is_nan())).then_some(b);
+        let mut items: Vec<Says> = if fresh { Vec::new() } else { was.iter().filter(|w| !held.iter().any(|h| h.0 == w.0)).map(|w| Gone(w.0)).collect() };
+        for h in &held {
+            match was.iter().find(|w| w.0 == h.0).filter(|_| !fresh) {
+                None => items.push(Made(h.0, h.1, h.2.clone(), h.3, h.4)),
+                Some(w) => items.push(Said(h.0, [differ(w.3, h.3), differ(w.4, h.4)])),
+            }
+        }
+        let order: Vec<u32> = held.iter().map(|h| h.0).collect();
         w.set("$q", step as f64);
         let (asks, _) = w.frame();
         let seq = |n: &str| asks.iter().find(|a| a.node == w.names[n]).unwrap().seq;
         let mut bytes = Packet::new(w.names["$a"], seq("$a"), false, &[], None, None);
         bytes.extend(Packet::new(w.names["$b"], seq("$b"), fresh, &items, Some(&order), None));
         w.answer(bytes);
-        assert_eq!(w.drawn(), held.iter().map(|h| (h.1, h.2)).collect::<Vec<_>>(), "after step {step}");
+        let right = |h: &(u32, u8, String, f64, f64)| (if h.3.is_nan() { 0. } else { h.3 }, h.4);
+        assert_eq!(w.drawn(), held.iter().map(right).collect::<Vec<_>>(), "after step {step}");
+        let kinds: Vec<_> = rects(&w).iter().map(|r| w.store.tree().ty_of(*r).unwrap().name()).collect();
+        assert_eq!(kinds, held.iter().map(|h| if h.1 == RECT { "rect" } else { "ellipse" }).collect::<Vec<_>>());
         let changes = w.store.take_changes();
         let told = changes.nodes();
         for r in rects(&w) {
@@ -443,7 +485,56 @@ fn a_move_and_a_release_are_told_to_the_model_as_it_stands() {
         asks.extend(w.frame().0);
         assert_eq!(told(&asks), [("".into(), false, serde_json::json!({}), Data::Never)], "nothing but the action, call {k}");
         assert!(asks[0].action.is_some());
-        w.answer(Packet::new(w.names["$b"], asks[0].seq, false, &[("i", 4, &[("x", k as f64)])], None, None));
+        w.answer(Packet::new(w.names["$b"], asks[0].seq, false, &[Said(0, [Some(k as f64), None])], None, None));
         assert_eq!(w.drawn()[0], (k as f64, 2.));
     }
+}
+
+/// A person's value stands over the program's, which goes on beneath it.
+#[test]
+fn an_override_wins_and_the_program_goes_on_beneath_it() {
+    let mut w = answered();
+    let (scene, rect, b) = (w.names["$s"], w.names["$r"], w.names["$b"]);
+    let over = |w: &mut World, x: f64| w.edit(&format!(r##"<override in="{scene}" id="$o" override.target="{{= #x}}" override.leaf="transform2d.x" override.value="{x}"/>"##).replace("{= #x}", &format!("#~i/{}", rect.to_string().trim_start_matches('#'))));
+    over(&mut w, 40.);
+    assert_eq!(w.drawn(), [(40., 2.), (3., 4.)]);
+    let say = |w: &mut World, says: Says| w.answer(Packet::new(b, 0, false, &[says], None, None));
+    say(&mut w, Said(0, [Some(8.), Some(9.)]));
+    assert_eq!(w.drawn(), [(40., 9.), (3., 4.)]);
+    // One undo takes it away, and the newest is there.
+    w.store.undo(0).unwrap().unwrap();
+    assert_eq!(w.drawn(), [(8., 9.), (3., 4.)]);
+    w.store.redo(0).unwrap().unwrap();
+    assert_eq!(w.drawn(), [(40., 9.), (3., 4.)]);
+}
+
+/// Another group that shows the same shapes, or a group whose deletion is
+/// undone, has them as they are, and the program is not asked.
+#[test]
+fn a_shape_shown_twice_or_brought_back_is_as_the_program_last_said() {
+    let mut w = answered();
+    let b = w.names["$b"];
+    w.edit(&format!(r#"<set id="{}" repeat.omit="{{= list('i')}}"/>"#, w.names["$s"]));
+    assert_eq!(w.drawn(), [(3., 4.)]);
+    w.answer(Packet::new(b, 0, false, &[Said(0, [Some(8.), None])], None, None));
+    w.store.undo(0).unwrap().unwrap();
+    assert_eq!(w.drawn(), [(8., 2.), (3., 4.)]);
+    w.edit(&format!(r#"<delete id="{}"/>"#, w.names["$s"]));
+    w.answer(Packet::new(b, 0, false, &[Said(1, [None, Some(7.)])], None, None));
+    w.store.undo(0).unwrap().unwrap();
+    assert_eq!(w.drawn(), [(8., 2.), (3., 7.)]);
+    assert!(w.frame().0.iter().all(|a| a.source.is_none()), "nothing is set up again");
+}
+
+/// What a program changes costs one write for each leaf, however many shapes there are.
+#[test]
+fn a_change_writes_its_leaves_and_runs_nothing_else() {
+    let mut w = answered();
+    let b = w.names["$b"];
+    w.store.take_changes();
+    let before = w.store.reactive().evaluations;
+    w.answer(Packet::new(b, 0, false, &[Said(0, [Some(8.), None])], None, None));
+    assert_eq!(w.store.reactive().evaluations - before, 0, "no formula");
+    let changes = w.store.take_changes();
+    assert!(changes.nodes().contains(&rects(&w)[0]) && !changes.nodes().contains(&rects(&w)[1]));
 }

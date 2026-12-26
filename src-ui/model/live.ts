@@ -9,7 +9,8 @@
  */
 import { computed, effect, endBatch, setActiveSub, signal, startBatch } from 'alien-signals';
 import { arrow, lathe, tube, tubeColors } from './revolve';
-import { normaliseScene, tokensOf, ui as base, type DragTarget, type SceneItem, type Tokens } from './scene';
+import { camel, checked, dragFrom, dragOf, LEAVES, type Kind, type Now, type Props, type Within } from './drawn';
+import { itemId, tokensOf, ui as base, type DragTarget, type SceneItem, type Tokens } from './scene';
 
 /** What is going on: a model being set up reads no signal, a function that draws writes none. */
 type Phase = 'setup' | 'draw' | 'act';
@@ -198,13 +199,18 @@ const shared = {
 type Args = { phase?: 'move' | 'end' | 'cancel'; [k: string]: unknown };
 type Definition = { outputs?: Record<string, unknown>; actions?: Record<string, (args: Args) => { set?: Record<string, unknown> } | void>; scene?: Entry; size?: Live<[number, number]> };
 export type Setup = (inputs: Record<string, Signal<any>>, ui: any) => Definition;
-export type Rec = Record<string, unknown> & { id: string; key: string; kind?: string };
-/** What changed since the last flush: a whole new item, some of its fields, or null for one that went. */
-export type Change = { items: Map<string, { rec: Rec; fields: Set<string> | null } | null>; order: string[] | null; outputs: Record<string, unknown> };
+/** A shape as Iron holds it: its number in this setup, never used twice, and what was last said of each of its leaves (`drawn.ts`). */
+export type Drawn = { n: number; id: string; kind: Kind; values: unknown[]; about: About; mask: number; sent: boolean };
+/** What is known of a shape and not drawn. */
+export type About = { id: string; key: string; kind: string; name?: unknown; meta?: unknown; drag?: Props; inert: boolean };
+/** In a mask of leaves: what is known of it. */
+export const ABOUT = 1 << 30;
+/** What changed since the last flush: shapes made, those that went, and which leaves of others say something else. */
+export type Change = { made: Drawn[]; gone: number[]; said: { it: Drawn; mask: number }[]; order: number[] | null; outputs: Record<string, unknown> };
 /** A place in the scene: an item's, or a list's. */
-type Slot = { id?: string; kids?: Slot[]; stop(): void };
+type Slot = { it?: Drawn; kids?: Slot[]; stop(): void };
 /** What an entry inherits: its list's key, and the group it is in. */
-type Frame = { key?: string; group?: () => { x: number; y: number; opacity: number } };
+type Frame = { key?: string; group?: () => Within; moves?: boolean };
 
 export type Options = {
   /** Another's (`states()`), to go on from. */
@@ -223,8 +229,7 @@ export function wire(setup: Setup, start: Record<string, unknown>, o: Options = 
 function wired(setup: Setup, start: Record<string, unknown>, { states, links = {}, outputs: wanted = true }: Options) {
   const me = owner;
   const failing = new Map<object, string>();
-  const records = new Map<string, Rec>(), sent = new Set<string>();
-  let dirty = new Map<string, Set<string> | null>(), moved = true, outDirty = new Set<string>();
+  let made: Drawn[] = [], gone: number[] = [], said: Drawn[] = [], moved = true, last = 0, outDirty = new Set<string>();
   const outputs: Record<string, unknown> = {};
   let placing = false;
   const held: { get(): unknown; put(v: unknown): void }[] = [], ticks: { f: (dt: number) => void; on?: () => unknown }[] = [];
@@ -297,28 +302,92 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
   const actions = def.actions ?? {};
   for (const [k, f] of Object.entries(actions)) if (!isFn(f)) throw new Error(`the action "${k}" is not a function`);
 
-  function item(key: unknown, kind: string, raw: () => Record<string, unknown>, frame: Frame): Slot {
+  function make(key: string, kind: Kind, name: string): Drawn {
+    const id = itemId(key), it: Drawn = { n: last++, id, kind, values: [], about: { id, key, kind: name, inert: false }, mask: 0, sent: false };
+    made.push(it);
+    moved = true;
+    return it;
+  }
+  function drop(it: Drawn) {
+    if (it.sent) gone.push(it.n); else made = made.filter((m) => m !== it);
+    it.mask = -1;
+    moved = true;
+  }
+  function mark(it: Drawn, bit: number) {
+    if (!it.sent || it.mask === -1) return;
+    if (!it.mask) said.push(it);
+    it.mask |= bit;
+  }
+  /** Leaf `i` of a shape is `v` now. */
+  function put(it: Drawn, i: number, v: unknown) {
+    if (same(it.values[i], v)) return;
+    it.values[i] = v;
+    mark(it, 1 << i);
+  }
+  function tell(it: Drawn, p: Now) {
+    const about: About = { id: it.id, key: it.about.key, kind: it.about.kind, inert: false };
+    const name = p.get('name'), meta = p.get('meta'), drag = dragOf(about.kind, p.get('drag'), p, names);
+    if (name) about.name = name;
+    if (meta !== undefined) about.meta = meta;
+    if (drag) about.drag = drag; else about.inert = !!p.get('inert');
+    if (same(it.about, about)) return;
+    it.about = about;
+    mark(it, ABOUT);
+  }
+  const keyed = (key: unknown, kind: string) => {
     if (isFn(key)) throw new Error(`a ${kind} has a function as its key: a key is an item's identity and never changes. In a ui.each, use the key it hands you: (x, key) => …`);
     if (key === undefined || key === null || key === '') throw new Error(`a ${kind} has no key: every item needs a stable, unique key`);
-    const where = `${kind} "${key}"`, slot: Slot = { stop() { stop(); drop(); } };
-    let was: Rec | null = null;
-    const drop = () => { if (was) { if (records.get(was.id) === was) records.delete(was.id); dirty.set(was.id, null); was = null; slot.id = undefined; moved = true; } };
-    const stop = watch(where, () => {
-      let it: Record<string, unknown> = raw();
-      if (frame.group) it = { kind: 'group', key: ' ', ...frame.group(), children: [it] };
-      const n = normaliseScene([it], names, actions, theme), rec = (n.scene[0] ?? n.lines[0] ?? n.rasters[0]) as unknown as Rec;
-      if (n.pointXY) rec.pointXY = n.pointXY;
-      const id = (slot.id = rec.id), before = was;
-      was = rec;
-      records.set(id, rec);
-      if (!before) { dirty.set(id, null); moved = true; return; }
-      // What it no longer has is said too: a cloud with no points left, a meta that went.
-      for (const f in before) if (!(f in rec)) (rec as Record<string, unknown>)[f] = null;
-      for (const f in rec) if (!same(rec[f], before[f])) {
-        let on = dirty.get(id);
-        if (on === undefined) dirty.set(id, (on = new Set()));
-        on?.add(f);
+    return String(key);
+  };
+  const saying = <T>(what: string, f: () => T): T => { try { return f(); } catch (e) { throw new Error(`${what}: ${e instanceof Error ? e.message : String(e)}`); } };
+
+  /** A shape whose properties are values and functions: each of its leaves is watched by itself, or said once. */
+  function shape(name: string, key: string, raw: Props, frame: Frame): Slot {
+    const p = Object.fromEntries(Object.entries(raw).map(([k, v]) => [camel(k), v])), where = `${name} "${key}"`;
+    const kind = checked(name, key, p, actions), it = make(key, kind, name), stops: (() => void)[] = [];
+    const leaves = kind.leaves.map((l) => (l && (l.always || l.of.some((k) => p[k] !== undefined) || (l.within && frame.group)) ? l : undefined));
+    const uses = new Map<string, number>(), moves = new Set<string>(), read: Record<string, () => unknown> = {};
+    for (const l of leaves) for (const k of l?.of ?? []) uses.set(k, (uses.get(k) ?? 0) + 1);
+    for (const [k, v] of Object.entries(p)) {
+      // A theme's colour is the theme's to change.
+      const themed = (c: unknown) => typeof c === 'string' && c.startsWith('@');
+      if (isLive(v)) {
+        const f = () => saying(k, () => now(v));
+        read[k] = (uses.get(k) ?? 0) > 1 ? derive(f) : f;
+        moves.add(k);
+      } else {
+        read[k] = () => v;
+        if (themed(v) || (Array.isArray(v) && v.some(themed))) moves.add(k);
       }
+    }
+    const at: Now = { get: (k) => read[k]?.(), within: frame.group, tokens: theme };
+    const follow = (moves: boolean, f: () => void) => {
+      if (moves) stops.push(watch(where, f));
+      // Said once: what is wrong with it stays wrong.
+      else try { during('draw', f); } catch (e) { const no = {}; failing.set(no, `${where}: ${(e as Error).message}`); stops.push(() => failing.delete(no)); }
+    };
+    leaves.forEach((l, i) => { if (l) follow(l.of.some((k) => moves.has(k)) || !!(l.within && frame.moves), () => put(it, i, l.value(at))); });
+    const from = p.drag && !('action' in (p.drag as object)) && (p.drag as Props).value === undefined;
+    follow(['name', 'meta', 'drag', 'inert', ...(from ? dragFrom(name) : [])].some((k) => moves.has(k)) || !!(from && frame.moves), () => tell(it, at));
+    return { it, stop() { stops.forEach((s) => s()); drop(it); } };
+  }
+
+  /** A shape handed over finished, again each time it changes: it is compared with the last, leaf by leaf. */
+  function finished(key: string, raw: () => SceneItem, frame: Frame): Slot {
+    const slot: Slot = { stop() { stop(); if (slot.it) drop(slot.it); slot.it = undefined; } };
+    const stop = watch(`item "${key}"`, () => {
+      const given = raw() as unknown as Props & { kind: string }, name = given.kind, own = keyed(given.key ?? key, name);
+      const p: Props = {};
+      for (const k in given) p[camel(k)] = given[k];
+      const kind = checked(name, own, p, actions), at: Now = { get: (k) => p[k], within: frame.group, tokens: theme };
+      let it = slot.it;
+      if (it && (it.kind.type !== kind.type || it.about.key !== own)) { drop(it); it = undefined; }
+      it ??= slot.it = make(own, kind, name);
+      it.about.kind = name;
+      saying(`${name} "${own}"`, () => {
+        kind.leaves.forEach((l, i) => put(it, i, l && (l.always || l.of.some((k) => p[k] !== undefined) || (l.within && frame.group)) ? l.value(at) : undefined));
+        tell(it, at);
+      });
     });
     return slot;
   }
@@ -331,7 +400,7 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
       try { for (const e of entry) kids.push(place(e, frame)); } catch (e) { stop(); throw e; }
       return { kids, stop };
     }
-    if (entry instanceof Whole) return item(entry.key, 'item', entry.item as unknown as () => LiveItem, frame);
+    if (entry instanceof Whole) return finished(keyed(entry.key, 'item'), entry.item, frame);
     if (entry instanceof Each) return list(entry, frame);
     const { kind, key = frame.key } = entry;
     if (typeof kind !== 'string') throw new Error(`${JSON.stringify(entry)?.slice(0, 80)} is not an item: make one with ui.rect, ui.text, …`);
@@ -342,17 +411,10 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
         const [x, y, opacity] = [entry.x ?? 0, entry.y ?? 0, entry.opacity ?? 1].map((v) => now(v) as number), up = frame.group?.();
         return up ? { x: up.x + x, y: up.y + y, opacity: up.opacity * opacity } : { x, y, opacity };
       };
-      return place((entry.children ?? []) as Entry, { group: live ? derive(at) : at });
+      const moves = live || !!frame.moves;
+      return place((entry.children ?? []) as Entry, { group: moves ? derive(at) : at, moves });
     }
-    // Which properties are live is known now; the rest are read once.
-    const live = Object.entries(entry).filter(([, v]) => isLive(v)), fixed = { ...entry, key };
-    return item(key, kind, () => {
-      const it: Record<string, unknown> = { ...fixed };
-      for (const [k, v] of live) {
-        try { it[k] = now(v); } catch (e) { throw new Error(`${k}: ${e instanceof Error ? e.message : String(e)}`); }
-      }
-      return it;
-    }, frame);
+    return shape(kind, keyed(key, kind), entry, frame);
   }
 
   function list(e: Each, frame: Frame): Slot {
@@ -403,9 +465,13 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
   const size: { value?: unknown } = {};
   if (def.size) stops.push(follow('size', def.size, (v) => { size.value = v; }));
 
-  const ids = (s: Slot): string[] => (s.kids ? s.kids.flatMap(ids) : s.id ? [s.id] : []);
+  const items = (s: Slot, out: Drawn[] = []): Drawn[] => { if (s.it) out.push(s.it); s.kids?.forEach((k) => items(k, out)); return out; };
   return {
-    records, outputs, actions, size, inputs: names,
+    outputs, actions, size, inputs: names,
+    /** Every shape by its id, as words and numbers: what a check or a test reads. */
+    get records() {
+      return new Map(items(root).map((it) => [it.id, { ...it.about, ...Object.fromEntries(LEAVES[it.kind.type].map((l, i) => [l, it.values[i]]).filter(([, v]) => v !== undefined)) } as About & Record<string, unknown>]));
+    },
     /** Bring the outputs with each flush, or no longer. */
     send,
     /** An output, or with no name all of them, for a function that follows it. */
@@ -447,23 +513,22 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
     flush(): { errors: string[] } | (Change & { errors: null }) {
       settle();
       if (failing.size) return { errors: [...failing.values()] };
-      const order = moved ? ids(root) : null;
-      if (order && new Set(order).size < order.length) {
-        const twice = records.get(order.find((k, i) => order.indexOf(k) < i)!)!;
-        return { errors: [`two items share the key "${twice.key}": a key is unique in the whole scene. In a ui.each, make each item's from the key it hands you: key + '-label'`] };
+      const all = moved ? items(root) : null;
+      if (all) {
+        const by = new Map<string, Drawn>();
+        for (const it of all) {
+          const other = by.get(it.id);
+          if (other) return { errors: [other.about.key === it.about.key ? `two items share the key "${it.about.key}": a key is unique in the whole scene. In a ui.each, make each item's from the key it hands you: key + '-label'` : `the keys "${other.about.key}" and "${it.about.key}" name one item (${it.id}); use letters, digits, _ and - in keys`] };
+          by.set(it.id, it);
+        }
       }
-      const items: Change['items'] = new Map();
-      for (const [id, fields] of dirty) {
-        const rec = records.get(id);
-        if (rec) items.set(id, { rec, fields: sent.has(id) ? fields : null });
-        else if (sent.has(id)) items.set(id, null);
-        if (rec) sent.add(id); else sent.delete(id);
-      }
-      const out: Change = { items, order, outputs: Object.fromEntries([...outDirty].map((k) => [k, outputs[k]])) };
-      dirty = new Map(); outDirty = new Set(); moved = false;
+      const out: Change = { made, gone, said: said.filter((it) => it.mask > 0).map((it) => ({ it, mask: it.mask })), order: all?.map((it) => it.n) ?? null, outputs: Object.fromEntries([...outDirty].map((k) => [k, outputs[k]])) };
+      for (const it of made) it.sent = true;
+      for (const { it } of out.said) it.mask = 0;
+      made = []; gone = []; said = []; outDirty = new Set(); moved = false;
       return { errors: null, ...out };
     },
-    order: () => ids(root),
+    order: () => items(root).map((it) => it.id),
     states: () => held.map((s) => structuredClone(during('act', s.get))),
     now: () => ({ ...authored, ...preview, _ui }),
     stop() { root.stop(); send(false); stops.forEach((s) => s()); },

@@ -18,7 +18,9 @@ use std::fmt;
 
 /// The format's version. Only this one loads: there are no saved files
 /// from earlier versions to keep (decided 2026-11-02), so a format change
-/// bumps it and drops the old reader rather than migrating. Schema 31 has one kind
+/// bumps it and drops the old reader rather than migrating. In schema 32 a code
+/// model's shapes are nodes of their own kinds, copied from one child of each
+/// in its one scene group (`drawn.rs`), with no formulas. Schema 31 has one kind
 /// of code model: a `code:js` source calls `defineModel` with signals, and
 /// `run()` is gone (plans/specs/one-graph.md OG-5). Schema 30 adds light
 /// nodes and composition.ground. Schema 29 stores
@@ -51,7 +53,7 @@ use std::fmt;
 /// (background, grid); 9 named
 /// the scope in the header (scopes.md §3); 8 packed paths' outlines into
 /// `path.d`; history before that is in git.
-pub const SCHEMA: u64 = 31;
+pub const SCHEMA: u64 = 32;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoadError(pub String);

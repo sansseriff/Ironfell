@@ -417,6 +417,7 @@ fn handle_in(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf, depth: usize) -> Ha
             ProducerId::CLIPS => format!("{leaf} is driven by a clip at the current time"),
             ProducerId::NETWORK => format!("{leaf} is solved by its across/through network; change a source or a parameter instead"),
             ProducerId::LAYOUT => format!("{leaf} is placed by its group's layout; change the layout, or make it absolute"),
+            ProducerId::PROGRAMS => format!("{leaf} is drawn by a code model; change its inputs or its program"),
             p => format!("{leaf} is published by producer {} at runtime; freeze it to edit", p.0),
         });
     }

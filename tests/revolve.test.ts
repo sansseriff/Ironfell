@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { ui, normaliseScene } from '../src-ui/model/scene';
+import { ui } from '../src-ui/model/scene';
+import { drawn } from './draw-scene';
 
 function check(g: ReturnType<typeof ui.lathe>) {
   // Every triangle winds toward its vertex normals.
@@ -51,15 +52,14 @@ test('a lathe keeps sharp edges and rejects invalid resolutions', () => {
 test('arrow copies share their geometry and keep distinct keys and poses', () => {
   const g = ui.arrow({ length: 4, shaftRadius: 0.3, headRadius: 0.6, headLength: 1 });
   check(g);
-  const { scene } = normaliseScene(
+  const scene = drawn(
     ui.copies(g, [
       { key: 'a', pos: [1, 2, 3] },
       { key: 'b', pos: [3, 2, 1] },
     ]),
-    [],
   );
   expect(scene[1].key).toBe('b');
-  expect([scene[1].x3, scene[1].y3, scene[1].z3]).toEqual([3, 2, 1]);
-  const [a, b] = scene.map((r) => r.geometry as any);
-  expect([a.positions === b.positions, a.indices === b.indices]).toEqual([true, true]);
+  expect(['x', 'y', 'z'].map((k) => scene[1][`transform3d.${k}`])).toEqual([3, 2, 1]);
+  const [a, b] = scene.map((r) => r['mesh.geometry']);
+  expect(a).toEqual(b);
 });

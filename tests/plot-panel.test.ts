@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { compile, wire } from '../src-ui/model/live';
-import { normaliseScene, ui } from '../src-ui/model/scene';
+import { ui } from '../src-ui/model/scene';
+import { drawn } from './draw-scene';
 
 const box: [number, number, number, number] = [10, 20, 120, 80];
 const frame = () =>
@@ -39,7 +40,7 @@ test('bands share a boundary, right-axis data and reference lines meet the same 
   expect(p.reference('target', 'y', 5)).toMatchObject({ y1: 60, y2: 60 });
   const pt = p.point('pt', 10, 5, { stroke: 'blue', fill: 'white', drag: { action: 'move' } });
   expect(pt).toMatchObject({ cx: 70, cy: 60, inert: false });
-  expect(normaliseScene([pt], [], { move() {} }).scene[0].drag).toBeDefined();
+  expect(drawn([pt], { actions: { move() {} } })[0].drag).toBeDefined();
 });
 test('linked live histories use a moving window without joining clipped endpoints', () => {
   const panel = (last: number) =>
@@ -62,7 +63,7 @@ test('a moving window with no visible samples keeps its axes, and null splits a 
     frame().reference('zero', 'x', 0),
     p.reference('missing', 'y', gap[2]),
   ];
-  expect(normaliseScene(empty, []).scene.map((row) => row.d)).toEqual(empty.map(() => ''));
+  expect(drawn(empty).map((row) => row['path.d'])).toEqual(empty.map(() => ''));
 });
 
 test('bands clip both boundaries, skip log zero and do not bridge gaps', () => {
@@ -113,7 +114,7 @@ test('Ising with a field keeps all 400 samples and updates the lower limit', () 
   expect(Math.max(...d.es)).toBeLessThan(-2);
   const panel = demoModel('#Au', { kind: 'panel', w: 292, h: 128, x: [d.from, d.last], y: [d.floor, 0], sx: 'linear', sy: 'linear', dx: 0, dy: 0, xlabel: '', ylabel: '', labels: true, xs: d.xs, ys: d.es, lines: d.energy });
   const curve = panel.records.get(panel.order().at(-1)!) as any;
-  expect(curve.d.length).toBe(800);
+  expect(curve['path.d'].length).toBe(800);
 });
 
 test('the 40 inch brass cable stays on its trade-off curve at 10 GHz', () => {
@@ -121,8 +122,8 @@ test('the 40 inch brass cable stays on its trade-off curve at 10 GHz', () => {
   const d = demoModel('#8l', inputs).outputs;
   const model = demoModel('#96', { d, L: 40, cable: 0 });
   const at = (key: string) => [...model.records.values()].find((r) => r.key === key) as any;
-  const dot = at('dot'), centre = [dot.x, dot.y];
+  const dot = at('dot'), centre = [dot['transform2d.x'], dot['transform2d.y']];
   expect(centre[0]).toBeLessThanOrEqual(1544);
-  expect(at('curve0').d.at(-2)).toBeCloseTo(centre[0]);
+  expect(at('curve0')['path.d'].at(-2)).toBeCloseTo(centre[0]);
   expect(model.act('slide', { current: centre, phase: 'end' } as any)).toEqual({ L: 40, cable: 0 });
 });

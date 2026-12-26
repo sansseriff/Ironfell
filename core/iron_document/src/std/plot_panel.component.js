@@ -1,10 +1,9 @@
-import { bind, definition, input, kernel, node, repeat } from './component.ts';
+import { bind, definition, drawn, input, kernel, node, repeat } from './component.ts';
 
 // A fixed data rectangle. Adjacent panels can read the same series and
 // limits without sharing a navigation state or measuring a new layout.
 const option = (name, value, datatype, group = 'Data') =>
   input(name, value, { id: '$' + name, datatype, show: 'auto', group });
-const row = (name) => bind('$rows.repeat.item.' + name);
 export default definition('plot_panel', [
   option('xs', '0 1 2 3 4', 'series'),
   option('ys', '0 0.6 0.2 0.9 0.4', 'series'),
@@ -34,27 +33,7 @@ export default definition('plot_panel', [
       '$rows',
       "get($k,'scene',list())",
       { name: 'panel layers', 'repeat.max': 2000, 'affords.style': 'select: inert' },
-      [
-        node('path', {
-          name: 'layer',
-          x: row('x'),
-          y: row('y'),
-          d: row('d'),
-          'fill.color': row('fill'),
-          'stroke.color': row('stroke'),
-          'stroke.width': row('sw'),
-          'stroke.dash': row('dash'),
-        }),
-        node('text', {
-          name: 'label',
-          x: row('tx'),
-          y: row('ty'),
-          content: row('text'),
-          'font.size': row('size'),
-          'font.weight': row('weight'),
-          'fill.color': row('tcolor'),
-        }),
-      ],
+      drawn('2d'),
     ),
   ]),
 ]);

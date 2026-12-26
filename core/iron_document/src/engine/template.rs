@@ -457,6 +457,30 @@ impl Template {
         Template::collection(l, nodes, rels)
     }
 
+    /// The part of a collection that draws a shape of type `ty`: the first
+    /// child of that type, and what is in it.
+    pub(crate) fn only(outer: &Template, ty: TypeId) -> Template {
+        let mut under = BTreeSet::new();
+        let mut nodes = Vec::new();
+        if let Some(&i) = outer.top_children.iter().find(|&&i| outer.nodes[i].ty == ty) {
+            under.insert(outer.nodes[i].local);
+        }
+        for n in &outer.nodes {
+            if under.contains(&n.local) || under.contains(&n.parent) {
+                under.insert(n.local);
+                nodes.push(TNode::new(n.local, n.parent, n.ty, n.order.clone(), n.facets.clone()));
+            }
+        }
+        let rels = outer.rels.iter().filter(|x| under.contains(&x.from)).cloned().collect();
+        Template::collection(outer.source_root(), nodes, rels)
+    }
+
+    /// Whether an override reaching `env`'s copies sets `path` of node `i`.
+    pub(crate) fn overrides(&self, env: &Env, i: usize, path: LeafPath) -> bool {
+        env.overrides.iter().any(|(t, l, _)| *l == path && *t == self.nodes[i].target)
+            || matches!(&env.item, Some(Item { outer: Some((_, outer)), .. }) if self.overrides(outer, i, path))
+    }
+
     fn collection(r: NodeId, nodes: Vec<TNode>, rels: Vec<Relation>) -> Template {
         let after = nodes.iter().filter(|t| t.parent == r).map(|t| t.order.clone()).max().unwrap_or_else(OrderKey::first);
         let inside: BTreeSet<NodeId> = nodes.iter().map(|t| t.local).collect();
@@ -707,6 +731,8 @@ pub(crate) struct TemplateCache {
     bodies: HashMap<NodeId, Arc<Template>>,
     pictures: HashMap<(NodeId, String, crate::composition::Dims), Option<Arc<Template>>>,
     repeats: HashMap<NodeId, Arc<Template>>,
+    /// Parts of a template, by its revision and the node they are of: what
+    /// is under a repeat, or a shape a code model draws (`only`).
     subs: HashMap<(u64, NodeId), Arc<Template>>,
     subs_by_rev: HashMap<u64, Vec<NodeId>>,
     deps: HashMap<CacheKey, Vec<Key>>,
@@ -944,11 +970,24 @@ impl<'c> Templates<'c> {
         if let Some(t) = self.cache.subs.get(&key) {
             return t.clone();
         }
-        let mut t = Template::sub(outer, l);
+        self.part(key, Template::sub(outer, l))
+    }
+
+    /// `Template::only`, kept as `sub`'s are.
+    pub(crate) fn only(&mut self, outer: &Template, ty: TypeId) -> Arc<Template> {
+        let l = outer.top_children.iter().map(|&i| &outer.nodes[i]).find(|n| n.ty == ty).map_or(outer.source_root(), |n| n.local);
+        let key = (outer.rev, l);
+        if let Some(t) = self.cache.subs.get(&key) {
+            return t.clone();
+        }
+        self.part(key, Template::only(outer, ty))
+    }
+
+    fn part(&mut self, key: (u64, NodeId), mut t: Template) -> Arc<Template> {
         t.rev = self.cache.alloc_rev();
         let t = Arc::new(t);
         self.cache.subs.insert(key, t.clone());
-        self.cache.subs_by_rev.entry(outer.rev).or_default().push(l);
+        self.cache.subs_by_rev.entry(key.0).or_default().push(key.1);
         t
     }
 

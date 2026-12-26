@@ -130,11 +130,11 @@ export class LiveModels {
       }
       const recovered = h.failed !== undefined;
       h.failed = undefined;
-      const { items, order, outputs } = f, sent = Object.keys(outputs).length > 0, size = sizeOf(h.model.size.value);
-      const changed = items.size > 0 || !!order || sent || size?.w !== h.size?.w || size?.h !== h.size?.h;
+      const { outputs, ...change } = f, sent = Object.keys(outputs).length > 0, size = sizeOf(h.model.size.value);
+      const changed = change.made.length + change.gone.length + change.said.length > 0 || !!change.order || sent || size?.w !== h.size?.w || size?.h !== h.size?.h;
       h.size = size;
       h.model.send(h.data);
-      if (a.seq || changed || recovered || turned) this.pack.model({ ...a, change: { items, order }, outputs: sent ? outputs : undefined, size, runs });
+      if (a.seq || changed || recovered || turned) this.pack.model({ ...a, change, outputs: sent ? outputs : undefined, size, runs });
     }
     // One that could not be set up holds nothing, and is told everything next time.
     for (const [node, a] of answers) this.pack.model({ node, seq: a.seq, fresh: true, failed: a.failed ?? 'it was never set up' });

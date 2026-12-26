@@ -21,8 +21,8 @@ const source = `defineModel(({ n, w, words }, ui) => ({
 
 test('the packets the store reads are the ones the worker writes', () => {
   const m = wire(compile(source), { n: 1, w: 30, words: ['μ', 'b'] }), pack = new Packer();
-  const packets: string[] = [], held = new Map<string, any>(), shown: any[] = [];
-  let order: string[] = [], outputs = {}, size: any;
+  const packets: string[] = [], shown: any[] = [];
+  let outputs = {}, size: any;
   const step = (change: object, seq: number) => {
     m.set(change as any);
     const f = m.flush();
@@ -31,14 +31,10 @@ test('the packets the store reads are the ones the worker writes', () => {
     pack.start();
     pack.model({ node: '#7j', seq, fresh: seq === 1, change: f, outputs: Object.keys(f.outputs).length ? f.outputs : undefined, size: { w, h } });
     packets.push(Buffer.from(pack.taken()).toString('hex'));
-    // What a reader of the changes alone holds, in the shape of today's `query.value`.
-    for (const [id, c] of f.items) if (!c) held.delete(id); else held.set(id, c.fields ? { ...held.get(id), ...Object.fromEntries([...c.fields].map((k) => [k, c.rec[k]])) } : c.rec);
-    order = f.order ?? order;
+    // What a store that took them holds: the outputs and the size, and each shape by its id.
     Object.assign(outputs, f.outputs);
     size = { h, w };
-    const rows = order.map((id) => { const { pointXY: xy, ...r } = held.get(id); return xy ? { ...r, d: { series: { xs: [xy[0], xy[2]], ys: [xy[1], xy[3]], dots: true } } } : r; });
-    shown.push(JSON.parse(JSON.stringify({ data: outputs, scene: rows.filter((r) => !r.values && !r.points), rasters: rows.filter((r) => r.values), lines: rows.filter((r) => r.points), size },
-      (_, v) => (ArrayBuffer.isView(v) ? Array.from(v as any) : v))));
+    shown.push(JSON.parse(JSON.stringify({ data: outputs, size, scene: [...m.records.values()].map(({ id, key, kind, inert, meta, drag, ...leaves }) => ({ about: { id, key, kind, inert, meta, drag }, leaves })) }, (_, v) => (ArrayBuffer.isView(v) ? Array.from(v as any) : v))));
   };
   step({}, 1);
   step({ n: 2 }, 2);
@@ -49,5 +45,5 @@ test('the packets the store reads are the ones the worker writes', () => {
   if (process.env.UPDATE) writeFileSync(file, now);
   expect(now).toBe(readFileSync(file, 'utf8'));
   // One number changed: what it is in, and nothing else.
-  expect(packets[1].length / 2).toBeLessThan(600);
+  expect(packets[1].length / 2).toBeLessThan(420);
 });

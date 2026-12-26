@@ -62,7 +62,9 @@ impl ProducerId {
     pub const PRESENCE: ProducerId = ProducerId(10);
     /// What the last drag or wheel event carried, on its `on` nodes.
     pub const EVENTS: ProducerId = ProducerId(11);
-    pub const FIRST_HOST: ProducerId = ProducerId(12);
+    /// What code models say of the shapes they draw (drawn.rs).
+    pub const PROGRAMS: ProducerId = ProducerId(12);
+    pub const FIRST_HOST: ProducerId = ProducerId(13);
 }
 
 /// Which of two producers asking for one leaf drives it: the lower rank
@@ -1796,7 +1798,7 @@ impl Reactive {
         let out = f
             .compiled
             .eval(&f.expr, &read, Some(&f.ctx))
-            .and_then(|v| as_leaf_kind(leaf, v, x.value.as_ref()))
+            .and_then(|v| as_leaf_kind(leaf.path, v, x.value.as_ref()))
             .and_then(|v| {
                 if leaf.path.is_structural() {
                     Err(crate::expr::EvalError::Type(format!("{} decides structure and is read as its set value; a formula here is not used yet", leaf.path)))
@@ -2874,6 +2876,48 @@ impl Reactive {
             }
         }
         self.driven(doc, changed);
+    }
+
+    /// The number of `leaf`'s cell, for `publish_cells`: it holds while the
+    /// producer drives or waits for the leaf.
+    pub(crate) fn cell_of(&mut self, leaf: Leaf) -> u32 {
+        self.cell(leaf)
+    }
+
+    /// `publish_delta`, of cells known by their number.
+    pub(crate) fn publish_cells(&mut self, doc: Tree<'_>, producer: ProducerId, set: Vec<(u32, Value)>, unset: Vec<u32>) {
+        let mut changed: Vec<(u32, Option<Value>)> = Vec::with_capacity(set.len() + unset.len());
+        for l in unset {
+            let leaf = self.leaf(l).leaf;
+            self.unhold(producer, leaf);
+            if self.withdraw(l, producer) {
+                changed.push((l, None));
+            } else {
+                self.release(l);
+            }
+        }
+        for (l, value) in set {
+            let (moved, new, was) = self.offer(l, producer, value);
+            if new {
+                let leaf = self.leaf(l).leaf;
+                self.held.entry(producer).or_default().insert(leaf);
+            }
+            if moved {
+                changed.push((l, was));
+            }
+        }
+        for (l, _) in &changed {
+            if !self.is(*l, PREVIEWED) && self.shown(doc, *l).is_some() {
+                self.note(self.leaf(*l).leaf, *l);
+            }
+        }
+        for (l, was) in changed {
+            self.wake(self.leaf(l).leaf);
+            self.leaf_mut(l).stored = None;
+            self.touch_all(l, was.as_ref());
+            self.release(l);
+        }
+        self.run(doc);
     }
 
     /// What drives `leaves` changed from what each held, if that is known:
@@ -4041,9 +4085,9 @@ fn resolve_cell_structure(
 /// A bound value as its leaf holds it: SVG path data on a geometry leaf
 /// (`path.d`) becomes geometry (plans/specs/plot.md §2), and a quoted word
 /// on a text leaf is text.
-fn as_leaf_kind(leaf: Leaf, v: Value, last: Option<&Value>) -> Result<Value, crate::expr::EvalError> {
+pub(crate) fn as_leaf_kind(path: crate::facet::LeafPath, v: Value, last: Option<&Value>) -> Result<Value, crate::expr::EvalError> {
     match v {
-        Value::Record { .. } if leaf.path.kind() == crate::value::ValueKind::Geometry && v.field("series").is_some() => {
+        Value::Record { .. } if path.kind() == crate::value::ValueKind::Geometry && v.field("series").is_some() => {
             let previous = match last {
                 Some(Value::Geometry(g)) => g.series().map(|s| s.as_ref()),
                 _ => None,
@@ -4053,12 +4097,12 @@ fn as_leaf_kind(leaf: Leaf, v: Value, last: Option<&Value>) -> Result<Value, cra
                 .ok_or_else(|| crate::expr::EvalError::Type("Invalid series columns or projection".into()))
         }
         // Text on a path is SVG path data.
-        Value::Str(text) | Value::Enum(text) if leaf.path.kind() == crate::value::ValueKind::Geometry => crate::geometry::Geometry::from_svg_path(&text)
+        Value::Str(text) | Value::Enum(text) if path.kind() == crate::value::ValueKind::Geometry => crate::geometry::Geometry::from_svg_path(&text)
             .map(|g| Value::Geometry(std::sync::Arc::new(g)))
             .map_err(crate::expr::EvalError::Type),
         // Numbers on a path are its points, x and y interleaved (a code
         // model's `xy`, bitter-lesson BL-6): one polyline; a NaN pair breaks it.
-        Value::Series { data, .. } if leaf.path.kind() == crate::value::ValueKind::Geometry => {
+        Value::Series { data, .. } if path.kind() == crate::value::ValueKind::Geometry => {
             let mut path = kurbo::BezPath::new();
             let mut open = false;
             for p in data.chunks_exact(2) {
@@ -4075,14 +4119,14 @@ fn as_leaf_kind(leaf: Leaf, v: Value, last: Option<&Value>) -> Result<Value, cra
         }
         // Text on a choice leaf names the option (`{= 'evenodd'}`), and a
         // choice on a text leaf is its word.
-        Value::Str(text) if leaf.path.kind() == crate::value::ValueKind::Enum => Ok(Value::Enum(text)),
-        Value::Enum(text) if leaf.path.kind() == crate::value::ValueKind::Str => Ok(Value::Str(text)),
+        Value::Str(text) if path.kind() == crate::value::ValueKind::Enum => Ok(Value::Enum(text)),
+        Value::Enum(text) if path.kind() == crate::value::ValueKind::Str => Ok(Value::Str(text)),
         // `#rrggbb[aa]` on a colour leaf is that colour (a code model's
         // scene says its colours in text).
-        Value::Str(text) if leaf.path.kind() == crate::value::ValueKind::Color => crate::compose::hex_color(&text).ok_or_else(|| crate::expr::EvalError::Type(format!("\"{text}\" is not a #rrggbb colour"))),
+        Value::Str(text) if path.kind() == crate::value::ValueKind::Color => crate::compose::hex_color(&text).ok_or_else(|| crate::expr::EvalError::Type(format!("\"{text}\" is not a #rrggbb colour"))),
         // Three numbers on a vector leaf are that vector (a code model's
         // scene gives 3D poses as arrays).
-        Value::Series { data, .. } if leaf.path.kind() == crate::value::ValueKind::Vec3 && data.len() == 3 => Ok(Value::Vec3([data[0], data[1], data[2]])),
+        Value::Series { data, .. } if path.kind() == crate::value::ValueKind::Vec3 && data.len() == 3 => Ok(Value::Vec3([data[0], data[1], data[2]])),
         v => Ok(v),
     }
 }

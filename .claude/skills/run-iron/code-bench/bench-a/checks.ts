@@ -13,6 +13,7 @@
  * drawn, whatever the agent called it; "synchronized" means its drawing changes when the
  * optics change (L2 moved again, the beam widened), and a static picture does not.
  */
+import { SHAPES_JS } from "../shapes";
 import { ORACLE, relay, type Mount, type Moves } from "./oracle";
 
 export type Rec = { model: string; key: string; sig: string; kind: string; text?: string };
@@ -41,35 +42,19 @@ export type Snapshot = {
 };
 
 /**
- * Page and test JS: the keyed records every code model's evaluated answer draws, as
- * `{ records, texts }` for a Snapshot. `values` maps model id → its `query.value`, the
- * worker's `normaliseScene` output (src-ui/model/scene.ts): `scene` holds 2D items and
- * meshes, while `polyline3` items (the bench's rays) go to `lines` and `raster` items to
- * `rasters`. All three are read; reading `scene` alone hid every ray, so widening the
- * beam changed nothing the checks could see (bench-a.test.ts, "evaluated records").
+ * Page and test JS: the keyed shapes every code model draws (`shapes.ts`), as `{ records, texts }`
+ * for a Snapshot. Every kind counts, the bench's rays (`polyline3`) with the rest: a first draft
+ * missed them, so widening the beam changed nothing the checks could see.
  */
-export const RECORDS_JS = String.raw`
+export const RECORDS_JS = SHAPES_JS + String.raw`
 const hash = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36) + ':' + s.length; };
-function evaluatedRecords(values, models) {
+function evaluatedRecords(shapes) {
   const records = {}, texts = [];
-  const walk = (comp, model, recs, kind) => {
-    for (const r of recs ?? []) {
-      if (!r || typeof r !== 'object') continue;
-      const { children, ...own } = r;
-      const k = String(r.kind ?? kind);
-      if (r.key !== undefined) {
-        (records[comp] ??= {})[model + '|' + String(r.key)] = { model, key: String(r.key), sig: hash(JSON.stringify(own)), kind: k, ...(k === 'text' ? { text: String(r.content ?? r.text ?? '') } : {}) };
-        if (k === 'text') texts.push({ comp, content: String(r.content ?? r.text ?? '') });
-      }
-      walk(comp, model, children, kind);
-    }
-  };
-  for (const m of models) {
-    if (!m.composition) continue;
-    const v = values?.[m.id];
-    walk(m.composition, m.id, v?.scene, '');
-    walk(m.composition, m.id, v?.lines, 'polyline3');
-    walk(m.composition, m.id, v?.rasters, 'raster');
+  for (const { composition, model, key, kind, about, leaves } of shapes) {
+    if (!composition || !model) continue;
+    const text = kind === 'text' ? { text: String(leaves['text.content'] ?? '') } : {};
+    (records[composition] ??= {})[model + '|' + key] = { model, key, sig: hash(JSON.stringify([about, leaves])), kind, ...text };
+    if (kind === 'text') texts.push({ comp: composition, content: text.text });
   }
   return { records, texts };
 }
@@ -93,9 +78,9 @@ for (const m of idx.codeModels) {
   for (const [k, v] of Object.entries(full?.data ?? {})) if (['number', 'boolean', 'string'].includes(typeof v)) data[k] = v;
   models.push({ id: m.id, name: m.name, composition: m.composition ?? null, status: m.status, error: m.error, srcHash: hash(src), srcLen: src.length, data });
 }
-const values = await window.__iron.command({ op: 'leaf_json', nodes: idx.codeModels.map((m) => m.id), leaf: 'query.value' }).catch(() => ({}));
-const { records, texts } = evaluatedRecords(values, idx.codeModels);
-const items = (await iron.sceneItems()).map((s) => ({ comp: s.composition, model: s.model, key: s.key, kind: s.kind, bounds: s.bounds }));
+const drawn = await iron.sceneItems();
+const { records, texts } = evaluatedRecords(await shapesOf(drawn));
+const items = drawn.map((s) => ({ comp: s.composition, model: s.model, key: s.key, kind: s.kind, bounds: s.bounds }));
 const meshes = [];
 for (const c of idx.compositions.filter((c) => c.dims === '3d')) {
   for (const m of await window.__iron.command({ op: 'spatial_query', query: { in: c.id, scene3d: true } })) {

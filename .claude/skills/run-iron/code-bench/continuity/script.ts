@@ -136,7 +136,7 @@ export const TURNS: Turn[] = [
     prompt: "Make floorplan drags snap to whole millimetres.",
     checks: [
       // A 1 mm grid is 10 px: snap detents 10 px apart (in the driven field's units, px = field / scale), or a model that rounds positions.
-      { id: "t14-snap", about: "c1's drag snaps on a 1 mm (10 px) grid", how: "page", sticky: true, js: `const d = (await H.sceneRecord('c1'))?.drag; const snaps = Array.isArray(d?.snap) ? [...d.snap].sort((a, b) => a - b) : []; const steps = snaps.slice(1).map((v, i) => (v - snaps[i]) / (d?.scale ?? 1)); const grid = steps.length >= 9 && steps.every((s) => Math.abs(s - 10) < 1e-6); const rounds = H.models.some((m) => m.page && /Math\\.round\\([^;]*(\\/\\s*10\\b|mm)/.test(m.src)); return { pass: grid || rounds, detail: (d ? snaps.length + ' snaps, px steps ' + JSON.stringify(steps.slice(0, 3)) : 'c1 has no drag') + (rounds ? '; a model rounds positions' : '') };` },
+      { id: "t14-snap", about: "c1's drag snaps on a 1 mm (10 px) grid", how: "page", sticky: true, js: `const d = (await H.drawnShape('c1'))?.about.drag; const snaps = Array.isArray(d?.snap) ? [...d.snap].sort((a, b) => a - b) : []; const steps = snaps.slice(1).map((v, i) => (v - snaps[i]) / (d?.scale ?? 1)); const grid = steps.length >= 9 && steps.every((s) => Math.abs(s - 10) < 1e-6); const rounds = H.models.some((m) => m.page && /Math\\.round\\([^;]*(\\/\\s*10\\b|mm)/.test(m.src)); return { pass: grid || rounds, detail: (d ? snaps.length + ' snaps, px steps ' + JSON.stringify(steps.slice(0, 3)) : 'c1 has no drag') + (rounds ? '; a model rounds positions' : '') };` },
     ],
   },
   {

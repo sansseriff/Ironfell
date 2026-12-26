@@ -1,6 +1,7 @@
 //! One thing changes on a page of many, and every line that ran is counted
 //! (`benchmarks/scan`). Run by its script, never by itself.
 use super::*;
+use iron_document::{Op, Slot, value::Value};
 use std::io::{BufRead, BufReader, Read, Write};
 
 #[cfg(iron_count)]
@@ -65,20 +66,50 @@ fn one_change() {
     let at = |x: f64, y: f64| ((w as f64 / 2. + (x - view["x"].as_f64().unwrap()) * view["zoom"].as_f64().unwrap()) as f32, (h as f64 / 2. + (y - view["y"].as_f64().unwrap()) * view["zoom"].as_f64().unwrap()) as f32);
     let was = value(&mut editor);
     let (x, y) = at(100. + 600. * was, 30.);
+    // What changes in a step: a handle is dragged, the mouse passes over the
+    // shapes, or a node of the page's own is edited, added, or undone and redone.
+    let act = std::env::var("SCAN_ACT").unwrap_or("drag".into());
+    let page: iron_document::NodeId = "#1".parse().unwrap();
+    let last = editor.doc.authored().children(page).last().copied().unwrap();
+    let write = |editor: &mut Editor, ops| {
+        editor.doc.apply(iron_document::TransactionInput { label: "scan".into(), actor: iron_document::Actor::Human, ts: 0, idempotency_key: None, exact: false, ops }).unwrap();
+        editor.changed = true;
+    };
+    let y = if act == "hover" { at(0., 150.).1 } else { y };
     editor.message(Request::Mousemove { x, y });
-    editor.message(Request::LeftBtDown { x: Some(x), y: Some(y) });
+    if act == "drag" {
+        editor.message(Request::LeftBtDown { x: Some(x), y: Some(y) });
+    }
+    if act == "undo" {
+        write(&mut editor, vec![Op::Delete { id: last }]);
+    }
     // The card finishes each step before the next, outside what is timed.
     let mut timed = std::time::Duration::ZERO;
     let mut step = |editor: &mut Editor, i: usize| {
         let began = std::time::Instant::now();
-        editor.message(Request::Mousemove { x: x + 3. * i as f32, y });
+        match act.as_str() {
+            "drag" | "hover" => {
+                editor.message(Request::Mousemove { x: x + 3. * i as f32, y });
+            }
+            "edit" => write(editor, vec![Op::Set { id: last, path: "transform2d.x".parse().unwrap(), slot: Slot::Const(Value::Number(20. + i as f64)) }]),
+            "add" => {
+                let doc = editor.doc.authored();
+                let (id, end) = (doc.next_id(), *doc.children(page).last().unwrap());
+                let (ty, order) = doc.live(end).map(|n| (n.ty, iron_document::OrderKey::after(&n.order))).unwrap();
+                let facets = doc.facets_of(end).cloned().collect();
+                write(editor, vec![Op::Create { id, ty, parent: Some(page), order, facets }]);
+            }
+            _ => {
+                editor.dispatch(if i % 2 == 1 { "undo" } else { "redo" }, &[]).unwrap();
+            }
+        }
         editor.tick();
         timed += began.elapsed();
         d.poll(PollType::wait_indefinitely()).unwrap();
     };
     (1..=10).for_each(|i| step(&mut editor, i));
     let before = value(&mut editor);
-    assert!(before > was, "the handle was not taken: {was} {before}");
+    assert!(act != "drag" || before > was, "the handle was not taken: {was} {before}");
     let stats = |e: &mut Editor| read(e, "frame_stats", &[])["work"].clone();
     let work = stats(&mut editor);
     // Lines are counted over ten steps; time is sampled over many, back and forth.
@@ -94,7 +125,7 @@ fn one_change() {
         __llvm_profile_dump()
     };
     let done = stats(&mut editor);
-    assert!(value(&mut editor) > before);
+    assert!(act != "drag" || value(&mut editor) > before);
     let of = |k: &str| (done[k].as_f64().unwrap_or(0.) - work[k].as_f64().unwrap_or(0.)) / steps as f64;
     println!("SCAN ms {ms:.2} presents {} shapes changed {} placed {} asks {}", of("presents"), of("leaf_patches"), of("placements"), of("asks"));
     // `dump` writes once: a second at the exit would be added to the first.

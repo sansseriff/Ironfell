@@ -7,7 +7,9 @@ benchmarks/scan/run.sh              # every page
 benchmarks/scan/run.sh solids joins # some
 ```
 
-About 20 s once built, over a minute the first time. It needs macOS, Chrome and the command line tools. Builds and results stay in `/tmp/iron-scan` (`IRON_SCAN` moves them). The pages are made in the app, once: with a server running, `BASE=http://localhost:5185/Ironfell/ bun benchmarks/scan/pages.mjs /tmp/iron-scan/pages`. Remake them after a change of format.
+`SCAN_ACT=hover` passes the mouse over the shapes instead. `edit`, `add` and `undo` change a node of the page's own: use them with `nodes`.
+
+About 20 s once built, over a minute the first time. It needs macOS, Chrome and the command line tools. Builds stay in `/tmp/iron-scan` (`IRON_SCAN` moves them), with the results of each act in a folder of its own. The pages are made in the app, once: with a server running, `BASE=http://localhost:5185/Ironfell/ bun benchmarks/scan/pages.mjs /tmp/iron-scan/pages`. Remake them after a change of format.
 
 | File | What it says |
 |---|---|

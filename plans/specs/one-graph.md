@@ -522,9 +522,9 @@ This is not new. [Incremental models](incremental-models.md) §1 counted the sam
 
 **Corrections after council (25 December).** The table is good for finding waste and is no score: the beam has the best ratio and the worst time. "Properties that really change" comes from a separate run of the programs, not from the drag that gave the other rows. 59, 82 and 24 of them are a shape's bounds (`bb`), sent for picking as this page said, and read by nothing but tests: without them the ratios are 64, 32 and 99. And it missed the largest count of all, two list searches that grow with the square of the items (`lib.rs:2570` and `settle_presence`): about 24,000 comparisons on the doublet, worked out from the code. **The heatsink's plain page is not a fair one.** It draws what the programs' scenes hold, and the heatsink's body and its 18,000 colours are meshes of the document, which it never draws. Its 3.1 ms must not be compared with Iron's 7.4.
 
-### The two ends of the graph: `OG-9` to `OG-13`
+### The two ends of the graph: `OG-9` to `OG-14`
 
-**Status:** third draft, 25 December, after two council rounds (§10), changed after the user's questions. **Approved by the user up to `OG-11a`,** 25 December ([where to start](../notes/handoff-og-9.md)). Nothing here is built. The first draft gave drawing a list of its own with two writers, the document and the programs. Both reviewers turned it down for the same reason: a program's shape would exist in the renderer and not in the document, and everything that asks about shapes would have to ask twice.
+**Status:** fourth draft, 25 December: two council rounds (§10), the user's questions, and then a search that counts every line (below), which added `OG-11c` and gave each open defect a step. **Approved by the user up to `OG-11a`,** 25 December ([where to start](../notes/handoff-og-9.md)). Nothing here is built. The first draft gave drawing a list of its own with two writers, the document and the programs. Both reviewers turned it down for the same reason: a program's shape would exist in the renderer and not in the document, and everything that asks about shapes would have to ask twice.
 
 **The rule:** once it is known which property changed, that is never widened to a record, a shape, a node, an answer or its neighbours.
 
@@ -574,6 +574,14 @@ A bounce adds about 0.05 ms, so it is not time that ends it: `editor.rs` goes ro
 
 **A group is a shape like another.** It has its own place, opacity and clip, and what it holds is placed within it. Moving it is one write and wakes nothing inside. It hides nothing: hiding is what a component is for, with its inputs, outputs, named parts and slots.
 
+**One item joins, leaves or moves.** Today the whole list is made again, five times over: the program sends the order of its scene, `Picture::apply` builds its lists anew, `settle_repeats` its keys, `want_items` a view and an order key for each item, and the page its index. 4.2 ms for one item among 1,000, where a node added to the document's own page costs 0.62. The document's way is the one to follow: a node holds its own order key, and one that comes gets a key between its neighbours (`OrderKey::between`). So:
+
+- An answer says *item 41, before item 7*, *item 12 gone*. The program's own list may still be an array it makes anew, matched by key in `ui.each`, as Svelte and Solid do.
+- **A repeat's item holds its order key,** made once, between its neighbours. `want_items` gives keys by counting from the start, so an item put first renames the order of all. The keys of a repeat are an ordered set.
+- **One view is made or removed,** with its scope, its place in `presence` and its own undo record. The owner's other views are not built, compared or put back. The change of structure names that item, which is what drawing and the 3D page already take for a node of the document.
+- `item.index` is worked out for those that read it. With nodes that have no formulas nobody does.
+- **What may still grow:** moving a block of numbers up by one place. Not a lookup, a comparison or an allocation for each item.
+
 **Nothing works out what changed.** A change arrives as (item, property, value), is written, and marks what draws it. What is left of settling is reading the message, the writes, the page's own formulas that read them, and layout when a size changed. Two comparisons stay, and Svelte and Solid have both: a formula that gives an equal value stops there, and a list made anew by a formula is matched by key.
 
 **Drawing follows cells.** The graph's log of changes holds each cell's number and drops it when it is read (`graph.rs`, `drain`). It is kept. Each drawn node holds the numbers of the cells it draws from, made when it is first drawn, so a change says which property moved and no name is looked up. A cell that drawing holds is counted as named, so it is not freed and its number is not given to another leaf (`release`). A constant that nothing reads has no cell and needs none: when it gets one, the node's numbers are made again. A place moves triangles that exist.
@@ -592,16 +600,17 @@ A bounce adds about 0.05 ms, so it is not time that ends it: `editor.rs` goes ro
 | Step | What | Done when | Net lines |
 |---|---|---|---:|
 | `OG-9` | **Count, and compare fairly.** Fixed counters for each stage, each reported apart and never added: lookups, readers visited, list entries, formulas, layouts, items projected and placed, outlines cut, allocations, bytes copied and uploaded. Instructions in a native test, as the total that hides nothing. A program's rectangle moves by `x` among 100, 1,000 and 10,000: first, middle and last, and an equal write. Also text, outline, 3D pose, an output, and a page with a 3D picture. The values, bounds and picture equal a fresh store's. **Controls that must fail:** a list walk, a stale answer and a needless outline put in on purpose. Compose split into placing and the rest. **The matched pair** ([`benchmarks/pair`](../../benchmarks/pair/README.md), built 25 December): one program text, in Iron and on a plain page. Its instructions are the measure against a web page, and the demo's plain pages are no longer used for that | They run on today's engine. What fails today is recorded with its number, and may only fall | +450 |
-| `OG-10` | **Small repairs, after the baselines.** **The 3D page places only what moved** when a program's list is written. The three searches in a list for each item (`settle_repeats` twice, `settle_presence`). A formula's inputs found by position (`evaluate`). `bb` no longer sent, its check for finite numbers kept. **A program's size is a leaf of its own,** and the beam's readouts state theirs | List searches grow with the items. Formulas with 1, 4, 5 and 100 inputs find no cell by name, tracked reads as before. The beam's load drag runs layout 0 times. A box that hugs a program of no stated size is still measured | +100 |
+| `OG-10` | **Small repairs, after the baselines.** **The 3D page places only what moved** when a program's list is written. The three searches in a list for each item (`settle_repeats` twice, `settle_presence`). A formula's inputs found by position (`evaluate`), and its port's declared type read when it is compiled, not each run (`types::declared`). `bb` no longer sent, its check for finite numbers kept. **A program's size is a leaf of its own,** and the beam's readouts state theirs | List searches grow with the items, and `shapes`, `texts` and `solids` of the scan fall. One solid moved: one placed. Formulas with 1, 4, 5 and 100 inputs find no cell by name, tracked reads as before. The beam's load drag runs layout 0 times. A box that hugs a program of no stated size is still measured | +100 |
 | `OG-10b` | **The settling loop of §1:** programs asked when they are ready, round after round until nothing is due or the time is spent | A chain of 1 to 8 programs with formulas between is right in the frame of the move. In the diamond the last program runs once a frame and never on a mix. A slow program, a loop, and a size that feeds back behave as §1 says | +150 |
 | `OG-11a` | **Programs write leaves: one kind of shape, the whole way.** First the survey of what treats a program's shape as a node: selection, overrides, omission, timeline, convert to path, contexts, inspector, snapping, SVG export, `sceneItems`, scene inspection, model status, templates. Then a rectangle: drawn, picked, selected, overridden through several hidden updates, previewed, gliding, undone, omitted, exported, asleep, in two groups | One property changed: 1 leaf written, 0 formulas, 0 list entries, no shape made again in the program, at every N. The random history test (`live_model.rs`) is given failure, a late answer, a restart, omission, override, undo and hiding, and passes. **Stop here, and show the user** the counts, the time and the lines | +350 |
-| `OG-11b` | **Every kind,** 2D and 3D, with inputs, records and order as above. The templates, the merged record, `query.value` and `normaliseScene` are deleted | Settle at most 0.3 ms on the doublet (1.25 now, of which 0.6 is the list walk) and 0.5 on the beam. Pictures equal | −100 |
-| `OG-12` | **Drawing follows cells, and neighbours stay,** on pages with a 3D picture too | Project at most half. One shape moved: 0 finds by name, 0 neighbours placed, 0 triangles made, at every N. `Paint`'s reads by text are gone | +300 |
+| `OG-11b` | **Every kind,** 2D and 3D, with inputs and records as above. The templates, the merged record, `query.value` and `normaliseScene` are deleted. Only programs that were told something are looked at: `stir`'s search and the flush of every held program go | Settle at most 0.3 ms on the doublet (1.25 now, of which 0.6 is the list walk) and 0.5 on the beam. Pictures equal. **In the scan `shapes`, `texts`, `solids`, `outputs`, `inputs` and `programs` cost the same small and large,** but for the 256 neighbours that are `OG-12`'s | −100 |
+| `OG-11c` | **One item joins, leaves or moves,** as above, 2D and 3D, first, in the middle and last | `joins` at most 0.5 ms with 1,000 items (4.2 now), and other items' views, keys and scopes not touched. Entering, leaving, omission, undo and a repeat within a repeat as before, against a fresh store | +200 |
+| `OG-12` | **Drawing follows cells, and neighbours stay,** on pages with a 3D picture too | Project at most half. One shape moved: 0 finds by name, 0 neighbours placed, 0 triangles made, at every N. `Paint`'s reads by text are gone. A 3D pose reads the number that changed. A drawing that nobody owns any more is dropped when its owner goes, not looked for each frame | +300 |
 | — | **Measure, and choose what is next** from the stages: what is left of compose and 3D, or typed columns for what drawing keeps | | 0 |
 | `OG-14` | **What Svelte and Solid already found, for programs.** A design first, tried by agents as `OG-2` was. State followed in depth by field (`$state`, `createStore`), a reactive map and set after Svelte's `SvelteMap` and `SvelteSet` (a signal for each key and one for the size, MIT), and a keyed list that moves the fewest items. In place of copying a whole list to add one | One entry of 10,000 changed: 1 reader runs, nothing copied. Agents write them right at the first try as often as now | +300 |
 | `OG-13` | Fields of records that a document's own formulas make, linked by field. Only if a page shows that it matters | Its readers alone are visited. `same_to` is gone | +100 |
 
-**It stops, and asks,** after `OG-11a`, and if `OG-11b` or `OG-12` misses its limit. The 1.5 ms of the first draft is no longer the test: compose and 3D are that much alone.
+**It stops, and asks,** after `OG-11a`, and if `OG-11b`, `OG-11c` or `OG-12` misses its limit. The 1.5 ms of the first draft is no longer the test: compose and 3D are that much alone.
 
 **Not here, each with a plan of its own:** colours of a surface worked out on the GPU, a cut's face filled by the engine, solid booleans.
 
@@ -627,19 +636,20 @@ A bounce adds about 0.05 ms, so it is not time that ends it: `editor.rs` goes ro
 | The beam's layout | `OG-6` | `OG-10` |
 | A width that changes becomes new path text, sent, read and cut again | "Why Iron is still slower" above, `scene.ts` | `OG-11`: a rectangle is a rectangle |
 | A program makes a whole shape again for one property | above, `live.ts` `item` | `OG-11a` |
-| A formula with a declared type finds the port by name and reads its type's text on every run | council, `types::declared` | open, counted by `OG-9` |
-| One changed number of a 3D pose reads all nine again | council, `scene3d.rs` | open, counted by `OG-9` |
-| Each change searches the held programs, and each run flushes them all | council, `query.rs` `stir`, `live_models.ts` | open: small with six, grows with programs |
+| A formula with a declared type finds the port by name and reads its type's text on every run | council, `types::declared` | `OG-10` |
+| One changed number of a 3D pose reads all nine again | council, `scene3d.rs` | `OG-12` |
+| Each change searches the held programs, and each run flushes them all | council, `query.rs` `stir`, `live_models.ts` | `OG-11b` |
 | A program's whole input is made and compared for one changed field | the user's question, `query.rs` `tell` | `OG-11b` |
 | What reads one output of a program runs when any changes: other programs, and formulas too, which are followed only as far as `data` (one of 100 outputs changed, 107 formulas ran) | the same, `live.ts`, `graph.rs` `same_to`; formulas by `benchmarks/scan` | `OG-11b` |
-| One item moved sends the order of the whole scene | the same, `live.ts` `flush`, `pack.ts` | `OG-11b` |
+| One item moved sends the order of the whole scene | the same, `live.ts` `flush`, `pack.ts` | `OG-11c` |
 | A fourth program in a chain is a frame late, and a program can run on a mix of new and old | the user's question, `editor.rs`, §1 | `OG-10b` |
-| A press searches the page's items from the top | council, `panels.rs` | open: once a press |
+| A press or a mouse that passes searches the page's items from the top | council, `panels.rs` `hit` | open: 0.01 ms a move with 100 shapes, 0.09 to 0.15 with 1,000. An index of boxes when a page needs it |
+| Each edit asks every child of the page whether it is a main definition | `benchmarks/scan`, `editor.rs` `view_focus` | open: small, 1,000 lookups |
 | A linked program whose size alone changed did not say so | council, 25 December | fixed, with a test |
 | One 3D solid moves and the page places all its program's solids again, since a change to `repeat.each` is taken for a change to what is in it: about 2 ms of a 4.7 ms step with 1,000 solids | `benchmarks/scan`, `scene3d.rs` 458 | `OG-10`: what was made, removed or reordered is already told apart. `OG-11b` stops the list being written at all |
-| One item joins a list and the whole list is made again: keys, order, views, the page's index, the packet. 0.9 ms with 100 items, 4.2 with 1,000 | `benchmarks/scan`, page `joins` | open. `OG-10` takes the squares out; the rest is a row to add to `OG-11b`, at most 0.5 ms at 1,000 |
+| One item joins a list and the whole list is made again: keys, order, views, the page's index, the packet. 0.9 ms with 100 items, 4.2 with 1,000 | `benchmarks/scan`, page `joins` | `OG-10` takes the squares out, `OG-11c` the rest |
 | One of 256 neighbours changes and all are placed again; seen also for plain nodes, not only for programs | `benchmarks/scan`, page `nodes` | `OG-12` |
-| Every frame looks at every kept drawing to see whether its owner lives | `benchmarks/scan`, `mesh.rs` `collect` | open: small, a pointer read each |
+| Every frame looks at every kept drawing to see whether its owner lives | `benchmarks/scan`, `mesh.rs` `collect` | `OG-12` |
 | Every 3D solid is recorded again each frame, for the picture and for its shadow | `benchmarks/scan`, `forward.rs` | left: a plain three.js page does it too |
 
 **A search for more of the same** ([`benchmarks/scan`](../../benchmarks/scan/README.md), 25 December). One thing changes on a page of many, at two sizes, and every line that ran is counted: a line that runs more on the larger page is a scan, suspected or not. Native, the engine's thread, without the card or the browser:
@@ -656,7 +666,16 @@ A bounce adds about 0.05 ms, so it is not time that ends it: `editor.rs` goes ro
 | `inputs` | 10, 100 inputs of one program | 0.29 | 0.31 |
 | `boards` | 10, 100 other pages | 0.29 | 0.28 |
 
-**The graph's middle holds: nodes, inputs and other pages cost almost nothing more.** What grows is where a program's list enters the document, and what 3D does with it. A step passes when its rows stop growing. Not searched: panels open beside the page, picking, typing, undo, loading.
+The same with other things done, on pages of the document's own nodes:
+
+| What is done | Small | Large |
+|---|---|---|
+| The mouse passes over shapes | 0.01 | 0.09 |
+| One node is edited | 0.22 | 0.28 |
+| One node is added | 0.32 | 0.62 |
+| That is undone, and done again | 0.34 | 0.57 |
+
+**The graph's middle holds: nodes, inputs and other pages cost almost nothing more.** What grows is where a program's list enters the document, and what 3D does with it. A step passes when its rows stop growing. Not searched: panels open beside the page, typing, loading, a group moved, two pages of one program.
 
 **Each step is worth having alone.** After `OG-1` every formula in Iron is faster, even if nothing else is built.
 

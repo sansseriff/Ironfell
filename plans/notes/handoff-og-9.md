@@ -23,6 +23,7 @@ After each step: the pair (`benchmarks/pair`), the counts, and what of its row w
 - **Finding what changed, today:** `src-ui/model/live.ts` `item` (one watcher for a whole shape, `normaliseScene`, then every field compared) → `pack.ts` → `query/live.rs` `Picture::apply` (merged into a record) → `lib.rs` `settle_repeats` (the list walked, `leaves.contains`, `omitted.contains`, `settle_presence`) → `graph.rs` `touch_from` and `same_to` (every reader visited) → `drain` (cell numbers dropped) → `engine/panels.rs` `Page::update` (leaves become nodes) → `projection.rs` `Paint::get` (properties read by text) → `Painter::patch` or a whole rebuild.
 - **Temporary counters** that gave the table of 25 December: `.agents/bench/plain/tally.patch` with `tally.mjs` (git-ignored, on this machine only). They take a lock and make strings: use the places, not the code. `work.rs` is where the kept ones go.
 - **Stage times:** `.agents/bench/plain/embed.mjs`. **What is in the tick:** `tickkids.mjs`. **By function:** `inside.mjs`.
+- **Scans nobody suspected:** `benchmarks/scan/run.sh`, about 20 s once built. Run it after each step: its large pages should come down to its small ones.
 - `graph_ms` holds the wait for programs: take off `model_collect_ms`.
 
 ## Easily got wrong

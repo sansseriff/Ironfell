@@ -1,0 +1,22 @@
+# Scan
+
+Finds places that look through everything because one thing changed. A handle is dragged on a page of many shapes, so one thing moves, and every line that ran is counted. The same on a page ten times larger: **a line that ran more often there is a scan.**
+
+```sh
+benchmarks/scan/run.sh              # every page
+benchmarks/scan/run.sh solids joins # some
+```
+
+About 20 s once built, over a minute the first time. It needs macOS, Chrome and the command line tools. Builds and results stay in `/tmp/iron-scan` (`IRON_SCAN` moves them). The pages are made in the app, once: with a server running, `BASE=http://localhost:5185/Ironfell/ bun benchmarks/scan/pages.mjs /tmp/iron-scan/pages`. Remake them after a change of format.
+
+| File | What it says |
+|---|---|
+| `<page>.rust.txt` | Rust lines that ran more often on the larger page, by function: runs a step on each |
+| `<page>.js.txt` | The same for the programs' side, in Chrome |
+| `SCAN ms` in the output | A step's time on the engine's thread, without the card. Native, on a build that counts nothing |
+
+Two more, by hand: `most.py <dir> <page-size>` lists the busiest lines whatever the size, which shows a change widened to a fixed number of things. `sampled.py <file>` reads what macOS `sample` saw.
+
+**It counts our own lines only.** A search inside Rust's library, such as `list.contains(x)`, counts once however long the list. The time shows those: if a page's time grows more than its lines explain, sample it. `settle_repeats` was found that way.
+
+`engine/scan_test.rs` is the test it runs. It is built only by `run.sh`.

@@ -2932,3 +2932,7 @@ fn linear(v: f32) -> f32 {
 #[cfg(all(test, target_os = "macos"))]
 #[path = "metal_test.rs"]
 mod metal_test;
+
+#[cfg(all(test, target_os = "macos", iron_scan))]
+#[path = "scan_test.rs"]
+mod scan_test;

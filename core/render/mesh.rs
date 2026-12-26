@@ -527,7 +527,8 @@ fn effect_rect(effect: Effect, draws: &[Draw], area: Rect) -> Rect {
 enum Op {
     /// What follows moves with this frame (`FIXED`, `PAGE`, or a moving group).
     Frame(u32),
-    Local(Arc<Triangles>, Affine),
+    /// Triangles, where they go, and whose they are (`Scene::of`).
+    Local(Arc<Triangles>, Affine, u32),
     Draw(Draw),
     Begin(Effect),
     End,
@@ -535,6 +536,10 @@ enum Op {
 #[derive(Default)]
 pub(super) struct Scene {
     ops: Vec<Op>,
+    /// The item being recorded, counted from its segment's first, and the
+    /// first item of a part.
+    item: u32,
+    base: usize,
     pan: Option<Pan>,
     // The view the ops were built for, and how far the view has moved since.
     anchor: Option<Affine>,
@@ -711,6 +716,19 @@ struct Segment {
     ops: usize,
     batches: usize,
     cover: Cover,
+    /// Where each of its items has its triangles, once one is written over.
+    places: Option<Vec<Option<Place>>>,
+}
+/// Where the triangles of an item that has one run of them are.
+#[derive(Clone, Copy, PartialEq)]
+struct Place {
+    /// Its batch, and the op that draws that, from the segment's first.
+    batch: usize,
+    op: usize,
+    source: usize,
+    /// Its first vertex in the buffer.
+    vertex: u32,
+    frame: u32,
 }
 /// Where a segment draws, so one out of the area being drawn is passed over.
 #[derive(Default)]
@@ -768,10 +786,12 @@ impl Cover {
 pub(super) const SEGMENT_ITEMS: usize = 256;
 // Each scene owns only its last visible sources. Slices share the original
 // buffers (at most BATCH_BYTES each), never a chain of earlier batches.
-type Source = (Arc<Triangles>, Affine);
+type Source = (Arc<Triangles>, Affine, u32);
 struct Batch {
     sources: Vec<Source>,
     mesh: Arc<Mesh>,
+    /// Its first vertex in the buffer, which it may share.
+    vertex: u32,
 }
 
 fn source_bytes(t: &Triangles) -> usize {
@@ -781,7 +801,7 @@ fn source_bytes(t: &Triangles) -> usize {
 // The old batches hold strong references for the lifetime of this lookup.
 // Equal occurrences are interchangeable, even under different stencil state.
 type SourceKey = (*const Triangles, [u64; 6]);
-fn source_key((t, m): &Source) -> SourceKey {
+fn source_key((t, m, _): &Source) -> SourceKey {
     (
         Arc::as_ptr(t),
         m.as_coeffs().map(|x| if x == 0. { 0 } else { x.to_bits() }),
@@ -873,7 +893,7 @@ fn pieces(sources: &[Source], old: &mut Locations) -> Vec<Piece> {
     out
 }
 
-fn placed_vertices((t, m): &Source) -> impl Iterator<Item = Vertex> + '_ {
+fn placed_vertices((t, m, _): &Source) -> impl Iterator<Item = Vertex> + '_ {
     t.vertices.iter().map(|v| {
         let mut v = *v;
         let p = *m * Point::new(v[0] as f64, v[1] as f64);
@@ -884,9 +904,13 @@ fn placed_vertices((t, m): &Source) -> impl Iterator<Item = Vertex> + '_ {
 }
 
 impl Batch {
-    fn slice(&self, first: u32, sources: &[Source]) -> Arc<Mesh> {
+    fn slice(&self, first: u32, sources: &[Source]) -> (Arc<Mesh>, u32) {
         if sources.len() == self.sources.len() {
-            return self.mesh.clone();
+            return (self.mesh.clone(), self.vertex);
+        }
+        let (mut at, mut vertex) = (self.mesh.range.start, self.vertex);
+        for (t, ..) in self.sources.iter().take_while(|s| (at < first).then(|| at += s.0.indices.len() as u32).is_some()) {
+            vertex += t.vertices.len() as u32;
         }
         let count = sources
             .iter()
@@ -894,12 +918,8 @@ impl Batch {
             .sum::<u32>();
         // Isolated filters need tight bounds even after hiding an occurrence.
         let bounds = vertex_bounds(sources.iter().flat_map(placed_vertices));
-        Arc::new(Mesh {
-            buffer: self.mesh.buffer.clone(),
-            split: self.mesh.split,
-            range: first..first + count,
-            bounds,
-        })
+        let mesh = Mesh { buffer: self.mesh.buffer.clone(), split: self.mesh.split, range: first..first + count, bounds };
+        (Arc::new(mesh), vertex)
     }
 }
 
@@ -937,19 +957,19 @@ fn pack_run(
     let mut ops = ordered.into_iter().peekable();
     let mut uploads = 0;
     while let Some(op) = ops.next() {
-        let Op::Local(t, m) = op else {
+        let Op::Local(t, m, of) = op else {
             packed.push(op);
             continue;
         };
-        let mut run = vec![(t, local * m)];
-        while let Some(Op::Local(t, m)) = ops.next_if(|op| matches!(op, Op::Local(..))) {
-            run.push((t, local * m));
+        let mut run = vec![(t, local * m, of)];
+        while let Some(Op::Local(t, m, of)) = ops.next_if(|op| matches!(op, Op::Local(..))) {
+            run.push((t, local * m, of));
         }
         let plan = pieces(&run, lookup);
         let mut run = run.into_iter();
         for piece in plan {
             let sources: Vec<_> = run.by_ref().take(piece.len).collect();
-            let mesh = if let Some((i, first)) = piece.reuse {
+            let (mesh, vertex) = if let Some((i, first)) = piece.reuse {
                 old[i].slice(first, &sources)
             } else {
                 let mut combined = Triangles::new();
@@ -961,7 +981,7 @@ fn pack_run(
                         .extend(source.0.indices.iter().map(|i| base + i));
                 }
                 uploads += piece.bytes;
-                upload(gpu, &combined).unwrap()
+                (upload(gpu, &combined).unwrap(), 0)
             };
             packed.push(Op::Draw(Draw {
                 mesh: Some(mesh.clone()),
@@ -970,7 +990,7 @@ fn pack_run(
                 mode: Mode::Over,
                 frame: PAGE,
             }));
-            batches.push(Batch { sources, mesh });
+            batches.push(Batch { sources, mesh, vertex });
         }
     }
     (packed, batches, uploads)
@@ -999,18 +1019,23 @@ impl Scene {
         self.groups.iter().zip(&self.details).map(ratio).fold(1., f64::max)
     }
     /// An empty scene for part of this one.
-    pub fn part(&self) -> Scene {
+    pub fn part(&self, first: usize) -> Scene {
         Scene {
+            base: first,
             details: self.details.clone(),
             ..Default::default()
         }
     }
+    /// What is recorded next is page item `i`'s.
+    pub fn of(&mut self, i: usize) {
+        self.item = (i - self.segments.last().map_or(self.base, |s| s.items.end)) as u32;
+    }
     /// The extra scale of the frame being recorded.
     fn detail(&self) -> f64 {
-        self.frame
-            .and_then(|f| self.details.get(f.checked_sub(GROUPS)? as usize))
-            .copied()
-            .unwrap_or(1.)
+        self.detail_of(self.frame.unwrap_or(PAGE))
+    }
+    fn detail_of(&self, frame: u32) -> f64 {
+        frame.checked_sub(GROUPS).and_then(|g| self.details.get(g as usize)).copied().unwrap_or(1.)
     }
     /// How far the effects round anything on the page can spread it, in all.
     pub(super) fn reach(&self) -> f64 {
@@ -1079,6 +1104,7 @@ impl Scene {
                 ops: self.ops.len(),
                 batches: 0,
                 cover: Cover::default(),
+                places: None,
             });
         }
     }
@@ -1092,6 +1118,7 @@ impl Scene {
                 ops: ops.len(),
                 batches: 0,
                 cover: Cover::default(),
+                places: None,
             });
         }
         let mut ops = ops.into_iter();
@@ -1158,6 +1185,7 @@ impl Scene {
             ops: 0,
             batches: 0,
             cover: Cover::default(),
+            places: None,
         });
         self.replace(gpu, self.segments.len() - 1, fresh)
     }
@@ -1190,10 +1218,104 @@ impl Scene {
         segment.ops = ops.len();
         segment.batches = batches.len();
         segment.cover = Cover::of(&ops, frame);
+        segment.places = None;
         self.ops.splice(range, ops);
         self.batches.splice(batch..batch, batches);
         bytes
     }
+    /// Where the items of segment `index` that have one run of triangles have
+    /// them. Its first op and batch are `op` and `batch`.
+    fn places(&self, index: usize, op: usize, batch: usize) -> Vec<Option<Place>> {
+        let s = &self.segments[index];
+        let mut out: Vec<Option<Place>> = vec![None; s.items.len()];
+        let mut twice = vec![];
+        let mut frame = index.checked_sub(1).map_or(PAGE, |i| self.segments[i].cover.last);
+        let mut batches = self.batches[batch..batch + s.batches].iter().enumerate().peekable();
+        for (at, op) in self.ops[op..op + s.ops].iter().enumerate() {
+            match op {
+                Op::Frame(f) => frame = *f,
+                Op::Draw(d) => {
+                    let mine = |(_, b): &(usize, &Batch)| d.mesh.as_ref().is_some_and(|m| Arc::ptr_eq(m, &b.mesh));
+                    let Some((k, b)) = batches.next_if(mine) else { continue };
+                    let mut vertex = b.vertex;
+                    for (source, (t, _, of)) in b.sources.iter().enumerate() {
+                        if let Some(p) = out.get_mut(*of as usize) {
+                            if p.replace(Place { batch: k, op: at, source, vertex, frame }).is_some() {
+                                twice.push(*of as usize);
+                            }
+                        }
+                        vertex += t.vertices.len() as u32;
+                    }
+                }
+                _ => {}
+            }
+        }
+        twice.into_iter().for_each(|i| out[i] = None);
+        out
+    }
+
+    /// Write items' new triangles over their old ones, where there are as many
+    /// and they join the same way: nothing else is packed, uploaded or
+    /// recorded again. What could not be is returned, and how much was sent.
+    pub fn overwrite(&mut self, q: &Queue, items: Vec<(usize, Option<(Arc<Triangles>, Affine)>)>) -> (Vec<usize>, usize) {
+        let failed = |items: &[(usize, _)]| items.iter().map(|i: &(usize, _)| i.0).collect();
+        let Some(local) = self.anchor.map(|a| Affine::translate(-a.translation())) else { return (failed(&items), 0) };
+        let (mut left, mut sent) = (vec![], 0);
+        // By batch: the sources that changed.
+        let mut touched = std::collections::BTreeMap::<usize, Vec<(usize, u32)>>::new();
+        let mut at = (0, 0, 0);
+        for (item, new) in items {
+            while self.segments.get(at.0).is_some_and(|s| s.items.end <= item) {
+                at = (at.0 + 1, at.1 + self.segments[at.0].ops, at.2 + self.segments[at.0].batches);
+            }
+            let (index, op, batch) = at;
+            // An effect needs to know exactly how far what is in it reaches.
+            let Some((t, m)) = new.filter(|_| self.segments.get(index).is_some_and(|s| !s.cover.layers)) else {
+                left.push(item);
+                continue;
+            };
+            if self.segments[index].places.is_none() {
+                self.segments[index].places = Some(self.places(index, op, batch));
+            }
+            let s = &mut self.segments[index];
+            let place = s.places.as_ref().and_then(|p| p.get(item - s.items.start).copied().flatten());
+            let Some(p) = place.filter(|p| {
+                let old = &self.batches[batch + p.batch].sources[p.source].0;
+                old.vertices.len() == t.vertices.len() && old.indices == t.indices
+            }) else {
+                left.push(item);
+                continue;
+            };
+            let b = &mut self.batches[batch + p.batch];
+            b.sources[p.source] = (t, local * m, b.sources[p.source].2);
+            let r = vertex_bounds(placed_vertices(&b.sources[p.source]));
+            if b.mesh.bounds.union(r) != b.mesh.bounds {
+                let old = &b.mesh;
+                b.mesh = Arc::new(Mesh { buffer: old.buffer.clone(), split: old.split, range: old.range.clone(), bounds: old.bounds.union(r) });
+                if let Op::Draw(d) = &mut self.ops[op + p.op] {
+                    d.mesh = Some(b.mesh.clone());
+                    let r = extent(d);
+                    s.cover.boxes.iter_mut().filter(|b| b.0 == p.frame).for_each(|b| b.1 = b.1.union(r));
+                }
+            }
+            touched.entry(batch + p.batch).or_default().push((p.source, p.vertex));
+        }
+        for (batch, mut sources) in touched {
+            sources.sort_unstable();
+            let b = &self.batches[batch];
+            let mut rest = &sources[..];
+            // Those near each other go together, with what is between them.
+            while let Some(&(first, vertex)) = rest.first() {
+                let n = rest.windows(2).take_while(|w| w[1].0 - w[0].0 <= 4).count();
+                let words: Vec<Vertex> = b.sources[first..=rest[n].0].iter().flat_map(placed_vertices).collect();
+                q.write_buffer(&b.mesh.buffer, vertex as u64 * size_of::<Vertex>() as u64, bytemuck::cast_slice(&words));
+                sent += size_of_val(&words[..]);
+                rest = &rest[n + 1..];
+            }
+        }
+        (left, sent)
+    }
+
     pub fn draw_count(&self) -> usize {
         self.ops
             .iter()
@@ -1339,6 +1461,21 @@ impl Geometry {
         self.lists.retain(|_, e| e.owner.strong_count() > 0);
         self.ramps.retain(|_, v| v.strong_count() > 0);
     }
+    /// All an item draws, when that is triangles of plain colours.
+    pub fn plain(&mut self, scene: &Scene, frame: u32, list: &Recorded, base: Affine) -> Option<Arc<Triangles>> {
+        let scale = (stretch(base) * scene.detail_of(frame)).max(1.).log2().ceil().exp2();
+        let mut t = Triangles::new();
+        for cmd in list.cmds() {
+            let (shape, transform, style, rule, color) = match cmd {
+                DrawCmd::Fill { shape, transform, brush: Brush::Solid(c), fill_rule } => (shape, *transform, None, *fill_rule, *c),
+                DrawCmd::Stroke { shape, transform, brush: Brush::Solid(c), style } if !matches!(shape, Shape::Series(_)) => (shape, *transform, Some(style), Fill::NonZero, *c),
+                _ => return None,
+            };
+            fill(&mut t, &mut self.tess, &mut self.letters, shape, style, rule, transform, color, scale);
+        }
+        (!t.indices.is_empty() && source_bytes(&t) <= BATCH_BYTES).then(|| Arc::new(tight(t)))
+    }
+
     pub fn run_item(
         &mut self,
         d: &Device,
@@ -1558,7 +1695,7 @@ impl Geometry {
             }
         });
         if let Some(t) = &run.local {
-            scene.ops.push(Op::Local(t.clone(), base));
+            scene.ops.push(Op::Local(t.clone(), base, scene.item));
         } else if is_clip {
             scene.clip(run.mesh.clone(), base);
         } else if run.mesh.is_some() {
@@ -2649,7 +2786,7 @@ mod tests {
         t.indices = vec![0, 1, 2];
         let t = Arc::new(t);
         (0..n)
-            .map(|i| (t.clone(), Affine::translate((i as f64, 0.))))
+            .map(|i| (t.clone(), Affine::translate((i as f64, 0.)), i as u32))
             .collect()
     }
 

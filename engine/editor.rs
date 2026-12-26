@@ -207,6 +207,7 @@ impl Work {
             asks,
             projections,
             placements,
+            overwritten,
             recordings,
             inserted,
             removed,

@@ -245,3 +245,61 @@ fn metal_a_list_that_changes_anyhow_matches_a_fresh_editor() {
         assert!(kept == pixels(&mut open(&d, &q, 1, &saved)), "step {step}");
     }
 }
+
+/// Shapes that change are written over in place, and drawn as if the page
+/// were opened with them: whatever changed, and whether or not they still have
+/// as many triangles.
+#[test]
+fn metal_shapes_written_over_match_a_fresh_editor() {
+    use iron_document::{Op, Slot, Value};
+    let adapter = pollster::block_on(Instance::default().request_adapter(&Default::default())).unwrap();
+    let (d, q) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+    let mut s = 5u64;
+    let mut random = move |n: usize| {
+        s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (s >> 33) as usize % n
+    };
+    let shapes: String = (0..320)
+        .map(|i| {
+            let (x, y) = (i * 37 % 240, i * 53 % 140);
+            match i % 4 {
+                0 | 1 => format!(r##"<rect id="$n{i}" x="{x}" y="{y}" w="14" h="9" color="#3366aa"/>"##),
+                2 => format!(r##"<ellipse id="$n{i}" x="{x}" y="{y}" rx="5" ry="4" color="#aa6633"/>"##),
+                _ => format!(r##"<path id="$n{i}" x="{x}" y="{y}" d="M 0 0 L 12 3 L 5 11 Z" color="#33aa66"/>"##),
+            }
+        })
+        .collect();
+    let mut doc = Store::new();
+    let plan = iron_document::edit::plan(&doc, &format!(r##"<edit><composition id="$page" name="page" dims="2d"><rect name="paper" x="-60" y="-60" w="400" h="300" color="#ffffff"/><group id="$g" x="0" y="0">{shapes}</group></composition></edit>"##), None).unwrap_or_else(|e| panic!("{}", e.message()));
+    let ids: Vec<_> = (0..320).map(|i| plan.aliases[&format!("$n{i}")]).collect();
+    let group = plan.aliases["$g"];
+    let write = |ops| TransactionInput { label: "test".into(), actor: Actor::Human, ts: 0, idempotency_key: None, exact: false, ops };
+    doc.apply(write(plan.ops)).unwrap();
+    let mut editor = open(&d, &q, 1, &doc.save());
+    pixels(&mut editor);
+    let mut over = 0;
+    for step in 0..24 {
+        let mut ops = vec![];
+        for _ in 0..1 + random(12) {
+            let i = random(ids.len());
+            let number = |path: &str, v: usize| Op::Set { id: ids[i], path: path.parse().unwrap(), slot: Slot::Const(Value::Number(v as f64)) };
+            ops.push(match (random(7), i % 4) {
+                (0, _) => number("transform2d.x", random(240)),
+                (1, _) => number("transform2d.y", random(140)),
+                (2, 0 | 1) => number("size.w", 1 + random(30)),
+                (3, 0 | 1) => number("size.h", 1 + random(20)),
+                (2 | 3, 2) => number("radius.rx", 1 + random(12)),
+                (4, _) => Op::Set { id: ids[i], path: "fill.color".parse().unwrap(), slot: Slot::Const(Value::Color([random(9) as f32 / 8., 0.4, 0.6, if random(3) == 0 { 0. } else { 1. }])) },
+                (5, _) => number("transform2d.rot", random(90)),
+                _ => Op::Set { id: group, path: "transform2d.x".parse().unwrap(), slot: Slot::Const(Value::Number(random(9) as f64)) },
+            });
+        }
+        editor.doc.apply(write(ops)).unwrap();
+        let kept = pixels(&mut editor);
+        let stats: serde_json::Value = serde_json::from_str(&editor.dispatch("frame_stats", &[]).unwrap()).unwrap();
+        over = stats["work"]["overwritten"].as_u64().unwrap();
+        let saved = editor.dispatch("save", &[]).unwrap();
+        assert!(kept == pixels(&mut open(&d, &q, 1, &saved)), "step {step}");
+    }
+    assert!(over > 60, "few were written over: {over}");
+}

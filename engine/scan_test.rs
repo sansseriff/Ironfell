@@ -139,7 +139,7 @@ fn one_change() {
     let done = stats(&mut editor);
     assert!(act != "drag" || value(&mut editor) > before);
     let of = |k: &str| (done[k].as_f64().unwrap_or(0.) - work[k].as_f64().unwrap_or(0.)) / steps as f64;
-    println!("SCAN ms {ms:.2} thousand instructions {} presents {} shapes changed {} placed {} asks {}", spent.get() / 1000 / (steps as u64 + 10), of("presents"), of("leaf_patches"), of("placements"), of("asks"));
+    println!("SCAN ms {ms:.2} thousand instructions {} presents {} shapes changed {} placed {} written over {} asks {}", spent.get() / 1000 / (steps as u64 + 10), of("presents"), of("leaf_patches"), of("placements"), of("overwritten"), of("asks"));
     // `dump` writes once: a second at the exit would be added to the first.
     std::process::exit(0);
 }

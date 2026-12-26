@@ -4,7 +4,7 @@ use super::*;
 #[path = "scene3d.rs"]
 mod scene3d;
 use scene3d::Scene as Scene3d;
-use display_list::{DrawCmd, Recorded};
+use display_list::{Brush, DrawCmd, Recorded};
 use crate::solids::{Model, Shape};
 use crate::damage::{self, Damage};
 use crate::stage;
@@ -236,6 +236,8 @@ struct Page {
     dirty: bool,
     /// The items an edit redrew, when the rest of the page kept its drawing.
     patched: Option<Vec<usize>>,
+    /// Those of them that draw plain triangles and did before, under the same clips.
+    plain: HashSet<usize>,
     /// The edits this frame that gave a stretch of items another length or
     /// other layers, in the order they were made.
     splices: Vec<Splice>,
@@ -781,6 +783,7 @@ impl Page {
             dirty: true,
             damage: Damage::all(),
             patched: None,
+            plain: HashSet::new(),
             splices: Vec::new(),
             renumbered: false,
             motions: Vec::new(),
@@ -831,6 +834,7 @@ impl Page {
     ) -> Result<(), (NodeId, &'static str)> {
         self.damage = Damage::default();
         self.patched = None;
+        self.plain.clear();
         self.dirty = delta.intersects(&self.seen.nodes);
         if !self.dirty {
             return Ok(());
@@ -839,6 +843,7 @@ impl Page {
         let mut roots = Parts::default();
         let unsettled = self.rearrange(doc, page, delta, &mut roots, gpu.work)?;
         let mut ids = BTreeMap::new();
+        let mut read = HashMap::<NodeId, Vec<iron_document::LeafPath>>::new();
         for leaf in delta.values.iter().chain(&delta.marks).chain(&delta.slots) {
             // Its background is under everything.
             if leaf.node == page {
@@ -847,6 +852,7 @@ impl Page {
             if !self.seen.nodes.contains(&leaf.node) || !doc.tree().is_live(leaf.node) {
                 continue;
             }
+            read.entry(leaf.node).or_default().push(leaf.path);
             // Metadata drives other graph leaves. The resolved drawing
             // consumers, including newly materialized repeats, report changes.
             match leaf.path.facet {
@@ -938,14 +944,17 @@ impl Page {
         let mut edits = Vec::with_capacity(affected.len());
         for i in affected {
             let page = moved.contains(&i).then(|| self.moved(i).inverse());
-            let Some(item) = self.items[i].0.refresh(doc, page) else {
+            let changed = read.get(&self.items[i].0.id).map(Vec::as_slice);
+            let changed = if moved.contains(&i) { changed.or(Some(&[])) } else { changed };
+            let Some(item) = self.items[i].0.refresh(doc, page, changed) else {
                 roots.here.insert(self.items[i].0.path(), i);
                 continue;
             };
             edits.push((i, item));
         }
         self.dirty = carried || !edits.is_empty() || roots.any();
-        marks.extend(edits.iter().map(|(i, _)| *i));
+        // What drew nothing and draws nothing is not drawn again.
+        marks.extend(edits.iter().filter(|(i, new)| !(new.hidden && self.items[*i].0.hidden)).map(|(i, _)| *i));
         gpu.work.leaf_patches += edits.len() as u64;
         for (i, mut item) in edits {
             let moved = self.moved(i);
@@ -957,6 +966,10 @@ impl Page {
                 self.damage.add(moved.transform_rect_bbox(r));
             }
             let cmds = item.take_commands();
+            let solid = |c: &DrawCmd| matches!(c, DrawCmd::Fill { brush: Brush::Solid(_), .. } | DrawCmd::Stroke { brush: Brush::Solid(_), .. });
+            if !item.hidden && !old.hidden && item.same_clips(old) && cmds.iter().all(solid) && self.items[i].1.cmds().iter().all(solid) {
+                self.plain.insert(i);
+            }
             if let Some(prior) = roots.pixels.get_mut(&item.id) {
                 self.picture(doc, item.id, &cmds, prior.take(), gpu);
             }
@@ -1457,6 +1470,7 @@ impl Panels {
         let mut collect = false;
         let mut trim = false;
         let mut refining = false;
+        let mut drew = false;
         // What stands in a 3D page is drawn before the page, the innermost first.
         let (standing, flat): (Vec<_>, Vec<_>) = views.iter().partition(|v| v.plane.is_some());
         for view in standing.into_iter().chain(flat) {
@@ -1584,16 +1598,17 @@ impl Panels {
             let translated = placed && !dirty;
             // Edits that kept every item in place redraw their segments alone,
             // and groups that only moved redraw none.
-            let patch = page
-                .filter(|_| {
-                    dirty
-                        && (same || placed)
-                        && strain <= 2.
-                        && !panel.sharpen_due()
-                        && panel.embeds.is_empty()
-                })
+            let kept_list = page.filter(|_| dirty && (same || placed) && strain <= 2. && !panel.sharpen_due());
+            // A shape whose triangles only moved has them written over, and
+            // nothing else is touched.
+            let left = kept_list.and_then(|p| {
+                let items = p.patched.as_deref()?;
+                Some(if p.splices.is_empty() { gpu.overwrite(&mut panel.scene, p, items) } else { items.to_vec() })
+            });
+            let patch = kept_list
+                .filter(|_| panel.embeds.is_empty() || left.as_ref().is_some_and(Vec::is_empty))
                 .and_then(|p| {
-                    let items = p.patched.as_deref()?;
+                    let items = left.as_deref()?;
                     if panel.loading && !p.splices.is_empty() {
                         return None;
                     }
@@ -1654,6 +1669,7 @@ impl Panels {
                 changed = true;
                 *counts.entry(view.id.clone()).or_default() += 1;
                 collect |= rebuild || more || patched.is_some_and(|n| n > 0);
+                drew = true;
                 panel.stamp = Some(stamp);
                 gpu.work.note(|| {
                     format!(
@@ -1775,7 +1791,8 @@ impl Panels {
                         .chain(p.chrome.iter().map(|c| extent(&c.image)))
                 })
                 .collect();
-            self.renderer.trim_scratch(&active, !collect);
+            // What is being drawn needs the same targets in the next frame.
+            self.renderer.trim_scratch(&active, !drew);
         }
         work.live_panels = self.panels.len() as u64;
         work.shadow_maps = self.worlds.values().filter(|w| w.buffers.has_map()).count() as u64;
@@ -2500,6 +2517,7 @@ impl Painter<'_> {
                 if !page.motions.is_empty() {
                     scene.frame(page.frame(i));
                 }
+                scene.of(i);
                 complete &= self.item(scene, embeds, page, item, list, view.transform, viewport);
                 // Replaying geometry that is already built never cuts the page short.
                 if self.geometry.tessellated != tessellated {
@@ -2733,12 +2751,13 @@ impl Painter<'_> {
         let mut more = true;
         while more && next < len {
             let first = next;
-            let mut fresh = scene.part();
+            let mut fresh = scene.part(first);
             loop {
                 if !page.motions.is_empty() {
                     fresh.frame(page.frame(next));
                 }
                 let (item, list) = &page.items[next];
+                fresh.of(next);
                 self.item(&mut fresh, &mut Vec::new(), page, item, list, anchor, Rect::ZERO);
                 next += 1;
                 more = now_ms() - started < SLICE_MS;
@@ -2757,6 +2776,27 @@ impl Painter<'_> {
         next
     }
 
+    /// Write over the triangles of those of `items` that have as many as
+    /// before. The others are returned.
+    fn overwrite(&mut self, scene: &mut mesh::Scene, page: &Page, items: &[usize]) -> Vec<usize> {
+        let Some(anchor) = scene.anchor() else { return items.to_vec() };
+        let mut items = items.to_vec();
+        items.sort_unstable();
+        items.dedup();
+        let new = items.into_iter().map(|i| {
+            let (item, list) = &page.items[i];
+            let m = anchor * item.world;
+            let plain = page.plain.contains(&i);
+            (i, plain.then(|| self.geometry.plain(scene, page.frame(i), list, m)).flatten().map(|t| (t, m)))
+        });
+        let new = new.collect::<Vec<_>>();
+        self.work.overwritten += new.len() as u64;
+        let (left, sent) = scene.overwrite(self.q, new);
+        self.work.overwritten -= left.len() as u64;
+        self.work.batch_bytes += sent as u64;
+        left
+    }
+
     /// Redraw only the parts of a kept page that hold the changed items.
     fn patch(
         &mut self,
@@ -2768,13 +2808,14 @@ impl Painter<'_> {
         let anchor = scene.anchor().expect("kept list");
         let changed = !parts.is_empty();
         for (index, items) in parts {
-            let mut fresh = scene.part();
+            let mut fresh = scene.part(items.start);
             self.work.placements += items.len() as u64;
             for i in items {
                 let (item, list) = &page.items[i];
                 if !page.motions.is_empty() {
                     fresh.frame(page.frame(i));
                 }
+                fresh.of(i);
                 self.item(
                     &mut fresh,
                     &mut Vec::new(),

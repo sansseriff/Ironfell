@@ -229,6 +229,8 @@ struct Work {
     geometry_bytes: u64,
     projections: u64,
     placements: u64,
+    /// Shapes whose triangles were written over in place.
+    overwritten: u64,
     pan_replays: u64,
     zoom_replays: u64,
     prepared_draws: u64,

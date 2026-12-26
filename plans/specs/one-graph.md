@@ -769,6 +769,15 @@ Tests: `core/iron_document/tests/live_model.rs` (chains of 1 to 8, both diamonds
 
 **A fault it had for an hour:** the spare room was not a whole number of triangles, and everything after that shape was joined wrongly. `metal_shapes_written_over_match_a_fresh_editor` has texts in it now and found it.
 
+**Second part, the same day.**
+
+- **A surface is kept as places, normals, colours and triangles apart** (`Geometry`), and its nine numbers of place, turn and size as one plain value (`Pose3`). A surface that waves sends its places and normals, and one that is recoloured only its colours.
+- **A list is kept in stretches of 64 shapes, was 256, and a shape's room goes with it** when others join or leave. One joining item costs 3.0 million instructions of 100 items and 6.0 of 1,000, from 3.4 and 7.9.
+- **A see-through shape no longer keeps its neighbours from being written over.** One with only a fill, or a fill and a line, is written over itself.
+- **A fault older than this:** a see-through shape stayed behind when a large group round it began to move. Its finished picture was kept as the page's, not the group's. `Kept::placed` now asks where the layer opens today. The same test found it, and now compares exactly for all but a moved group, where the edge of a letter may cross one of a pixel's four samples.
+
+Warmed up, in million instructions a frame, Iron and the plain page: bars 22.6 and 27.0, flat 27.6 and 26.3, both 36.9 and 47.6, solid 26.7 and 18.9. Three of the four are inside the goal, and the 3D page is not.
+
 **What stands out now:** a 3D page costs 1.4 times the plain one. A frame has four passes where the least has one, and most of what the graphics process does is Apple's driver, by the pass. A number is some 280 vertices of 32 bytes, 220 KB a frame for twelve. Memory is asked for and given back for a tenth of the engine's time.
 
 ### Defects carried over from replaced plans
@@ -799,7 +808,7 @@ A plan that is replaced must say what became of each.
 | A program linked straight to another sees its new answer beside an old value from Rust | council, `live_models.ts` `link` | `OG-10b` |
 | The runner copies all a program was told, and sends the table of owners, on each run | council, `live_runner.ts` | `OG-11d` |
 | The bounds of every solid are looked through when one moves | council, `scene3d.rs` `whole`, `lighting` | open, with 3D's passes |
-| One of 256 neighbours changes and all are placed again; seen also for plain nodes, not only for programs | `benchmarks/scan`, page `nodes` | `OG-12` |
+| One of 256 neighbours changes and all are placed again; seen also for plain nodes, not only for programs | `benchmarks/scan`, page `nodes` | fixed in `OG-12`: only the one is written |
 | Every frame looks at every kept drawing to see whether its owner lives | `benchmarks/scan`, `mesh.rs` `collect` | `OG-12` |
 | Every 3D solid is recorded again each frame, for the picture and for its shadow | `benchmarks/scan`, `forward.rs` | left: a plain three.js page does it too |
 

@@ -950,14 +950,13 @@ impl Page {
         }
         affected.extend(moved.iter().copied());
         let mut edits = Vec::with_capacity(affected.len());
-        let solid = |c: &DrawCmd| matches!(c, DrawCmd::Fill { brush: Brush::Solid(_), .. } | DrawCmd::Stroke { brush: Brush::Solid(_), .. });
         for i in affected {
             let (item, list) = &mut self.items[i];
             let was = item.covers();
             if self.motions.is_empty() && !moved.contains(&i) && read.get(&item.id).is_some_and(|c| item.go(doc, list, c)) {
                 self.damage.add(was);
                 self.damage.add(item.covers());
-                if list.cmds().iter().all(solid) {
+                if mesh::plain(list.cmds()).is_some() {
                     self.plain.insert(i, true);
                 }
                 marks.push(i);
@@ -987,7 +986,7 @@ impl Page {
                 self.damage.add(moved.transform_rect_bbox(r));
             }
             let cmds = item.take_commands();
-            if !item.hidden && !old.hidden && item.same_clips(old) && cmds.iter().all(solid) && self.items[i].1.cmds().iter().all(solid) {
+            if !item.hidden && !old.hidden && item.same_clips(old) && mesh::plain(&cmds).is_some_and(|new| mesh::plain(self.items[i].1.cmds()).is_some_and(|old| new.0 == old.0)) {
                 self.plain.insert(i, self.items[i].1.cmds() == cmds);
             }
             if let Some(prior) = roots.pixels.get_mut(&item.id) {
@@ -1616,27 +1615,25 @@ impl Panels {
             let kept_list = page.filter(|_| dirty && (same || placed) && strain <= 2. && !panel.sharpen_due());
             // A shape whose triangles only moved has them written over, and
             // nothing else is touched.
-            let left = kept_list.and_then(|p| {
-                let items = p.patched.as_deref()?;
-                Some(if p.splices.is_empty() { gpu.overwrite(&mut panel.scene, p, items) } else { items.to_vec() })
-            });
             let patch = kept_list
                 .and_then(|p| {
-                    let items = left.as_deref()?;
-                    // The picture of a 3D view is as large as it is seen, and has its place among the others.
-                    let still = p.splices.is_empty() && (items.is_empty() || same && items.iter().all(|&i| !p.items[i].0.embed));
-                    if !panel.embeds.is_empty() && !still {
-                        return None;
-                    }
-                    if panel.loading && !p.splices.is_empty() {
+                    let items = p.patched.as_deref()?;
+                    // The picture of a 3D view has its place among the others.
+                    if !p.splices.is_empty() && (panel.loading || !panel.embeds.is_empty()) {
                         return None;
                     }
                     let mut parts = BTreeSet::new();
                     for s in &p.splices {
                         parts.extend(panel.scene.splice(&s.old, s.len, &s.open)?);
                     }
-                    if !items.is_empty() {
-                        parts.extend(panel.scene.segments_of(items)?);
+                    let rest: Vec<_> = items.iter().copied().filter(|&i| parts.is_empty() || !parts.contains(&panel.scene.segment_at(i))).collect();
+                    let left = gpu.overwrite(&mut panel.scene, p, &rest);
+                    // And it is as large as it is seen.
+                    if !panel.embeds.is_empty() && !left.is_empty() && !(same && left.iter().all(|&i| !p.items[i].0.embed)) {
+                        return None;
+                    }
+                    if !left.is_empty() {
+                        parts.extend(panel.scene.segments_of(&left)?);
                     }
                     panel.scene.anchor()?;
                     Some(parts.into_iter().map(|i| (i, panel.scene.segment(i))).collect::<Vec<_>>())

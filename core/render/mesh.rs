@@ -413,9 +413,10 @@ impl Effect {
         }
     }
 }
-/// The distinct frames drawn inside a layer, and where each is.
+/// The distinct frames drawn inside a layer, and where each is. The first is
+/// the one it opened in.
 fn seen(inside: &mut Vec<u32>, frames: &[Affine]) -> Vec<(u32, Affine)> {
-    inside.sort_unstable();
+    inside[1..].sort_unstable();
     inside.dedup();
     inside.iter().map(|&f| (f, frames[f as usize])).collect()
 }
@@ -607,14 +608,14 @@ struct Kept {
 const KEPT_TEXELS: u64 = 16 << 20;
 impl Kept {
     /// The composite for another view: exact for whole-pixel pans, stretched
-    /// while a rough zoom is showing scaled geometry anyway.
-    fn placed(&self, frames: &[Affine]) -> Option<impl Iterator<Item = Draw> + '_> {
+    /// while a rough zoom is showing scaled geometry anyway. The layer opens
+    /// in `frame` now: a group that started to move took it from the page.
+    fn placed(&self, frame: u32, frames: &[Affine]) -> Option<impl Iterator<Item = Draw> + '_> {
         let still = |m: Affine| {
             let [a, b, c, d, ..] = m.as_coeffs();
             (a - 1.).abs().max(b.abs()).max(c.abs()).max((d - 1.).abs()) <= 1e-9
         };
-        let (frame, then) = self.frames[0];
-        let moved = shift(then, frames[frame as usize])?;
+        let moved = shift(self.frames[0].1, frames[frame as usize])?;
         let [.., x, y] = moved.as_coeffs();
         let whole = |v: f64| (v - v.round()).abs() < 1e-3;
         let moved = if !still(moved) {
@@ -721,6 +722,26 @@ struct Segment {
     cover: Cover,
     /// Where each of its items has its triangles, once one is written over.
     places: Option<Vec<Option<Place>>>,
+    /// Which of its items made way for how many since it was drawn, one edit
+    /// after another. None when they went over its ends.
+    edits: Option<Vec<(std::ops::Range<usize>, usize)>>,
+}
+impl Segment {
+    fn new(items: std::ops::Range<usize>, ops: usize) -> Self {
+        Self { items, ops, batches: 0, cover: Cover::default(), places: None, edits: Some(vec![]) }
+    }
+    /// Where the item it drew as `of` is now, if it stayed.
+    fn now(&self, of: u32) -> Option<u32> {
+        let mut at = of as usize;
+        for (old, len) in self.edits.as_ref()? {
+            if at >= old.end {
+                at = at - old.len() + len;
+            } else if at >= old.start {
+                return None;
+            }
+        }
+        Some(at as u32)
+    }
 }
 /// Where the triangles of an item that has one run of them are.
 #[derive(Clone, Copy, PartialEq)]
@@ -733,6 +754,8 @@ struct Place {
     vertex: u32,
     index: u32,
     frame: u32,
+    /// Whether it is in a layer that is see-through and no more.
+    faded: bool,
 }
 /// Where a segment draws, so one out of the area being drawn is passed over.
 #[derive(Default)]
@@ -787,7 +810,7 @@ impl Cover {
 }
 /// Enough items per segment that a page keeps few draws, few enough that an
 /// edit replays little.
-pub(super) const SEGMENT_ITEMS: usize = 256;
+pub(super) const SEGMENT_ITEMS: usize = 64;
 // Each scene owns only its last visible sources. Slices share the original
 // buffers (at most BATCH_BYTES each), never a chain of earlier batches.
 #[derive(Clone)]
@@ -1141,13 +1164,7 @@ impl Scene {
     pub fn cut(&mut self, end: usize, last: bool) {
         let first = self.segments.last().map_or(0, |s| s.items.end);
         if self.stack.is_empty() && (last || end - first >= SEGMENT_ITEMS) {
-            self.segments.push(Segment {
-                items: first..end,
-                ops: self.ops.len(),
-                batches: 0,
-                cover: Cover::default(),
-                places: None,
-            });
+            self.segments.push(Segment::new(first..end, self.ops.len()));
         }
     }
     pub fn pack(&mut self, gpu: Gpu, translation: kurbo::Vec2) -> usize {
@@ -1155,13 +1172,7 @@ impl Scene {
         let mut lookup = Locations::of(&old);
         let ops = std::mem::take(&mut self.ops);
         if self.segments.last().is_none_or(|s| s.ops < ops.len()) {
-            self.segments.push(Segment {
-                items: 0..0,
-                ops: ops.len(),
-                batches: 0,
-                cover: Cover::default(),
-                places: None,
-            });
+            self.segments.push(Segment::new(0..0, ops.len()));
         }
         let mut ops = ops.into_iter();
         let mut start = 0;
@@ -1182,6 +1193,10 @@ impl Scene {
         }
         uploads
     }
+    /// The segment that draws an item.
+    pub fn segment_at(&self, item: usize) -> usize {
+        self.segments.partition_point(|s| s.items.end <= item)
+    }
     /// The segments drawing `items`, when the kept list can be patched.
     pub fn segments_of(&self, items: &[usize]) -> Option<std::collections::BTreeSet<usize>> {
         self.anchor?;
@@ -1189,7 +1204,7 @@ impl Scene {
             return None;
         }
         let segment = |&item: &usize| {
-            let i = self.segments.partition_point(|s| s.items.end <= item);
+            let i = self.segment_at(item);
             (i < self.segments.len()).then_some(i)
         };
         items.iter().map(segment).collect()
@@ -1205,8 +1220,17 @@ impl Scene {
         open: &[usize],
     ) -> Option<std::ops::Range<usize>> {
         self.anchor?;
+        let starts: Vec<_> = self.segments.iter().map(|s| s.items.start).collect();
         let mut items: Vec<_> = self.segments.iter_mut().map(|s| &mut s.items).collect();
-        splice_segments(&mut items, old, len, open)
+        let touched = splice_segments(&mut items, old, len, open)?;
+        for i in touched.clone() {
+            let (s, start) = (&mut self.segments[i], starts[i]);
+            match &mut s.edits {
+                Some(e) if touched.len() == 1 => e.push((old.start - start..old.end - start, len)),
+                edits => *edits = None,
+            }
+        }
+        Some(touched)
     }
     /// The items a segment draws.
     pub fn segment(&self, index: usize) -> std::ops::Range<usize> {
@@ -1222,13 +1246,7 @@ impl Scene {
     }
     /// Add the page's next `items` to a kept list. Call `retain` afterwards.
     pub fn append(&mut self, gpu: Gpu, items: std::ops::Range<usize>, fresh: Scene) -> usize {
-        self.segments.push(Segment {
-            items,
-            ops: 0,
-            batches: 0,
-            cover: Cover::default(),
-            places: None,
-        });
+        self.segments.push(Segment::new(items, 0));
         self.replace(gpu, self.segments.len() - 1, fresh)
     }
     /// Replace one segment with newly recorded ops. Call `retain` afterwards.
@@ -1244,7 +1262,7 @@ impl Scene {
             .splice(batch..batch + segment.batches, [])
             .collect();
         let mut lookup = Locations::of(&old);
-        let rooms = old.iter().flat_map(|b| &b.sources).map(|s| (s.of, s.room)).collect();
+        let rooms = old.iter().flat_map(|b| &b.sources).filter_map(|s| Some((segment.now(s.of)?, s.room))).collect();
         let (ops, batches, bytes) = pack_run(gpu, fresh.ops, translation, &old, &mut lookup, &rooms);
         let range = first..first + segment.ops;
         // Layers never cross segments, so later ones only change index.
@@ -1262,6 +1280,7 @@ impl Scene {
         segment.batches = batches.len();
         segment.cover = Cover::of(&ops, frame);
         segment.places = None;
+        segment.edits = Some(vec![]);
         self.ops.splice(range, ops);
         self.batches.splice(batch..batch, batches);
         bytes
@@ -1274,16 +1293,25 @@ impl Scene {
         let mut twice = vec![];
         let mut frame = index.checked_sub(1).map_or(PAGE, |i| self.segments[i].cover.last);
         let mut batches = self.batches[batch..batch + s.batches].iter().enumerate().peekable();
+        // The layers it is in, and how many of them do more than let through.
+        let mut layers: Vec<bool> = vec![];
         for (at, op) in self.ops[op..op + s.ops].iter().enumerate() {
             match op {
                 Op::Frame(f) => frame = *f,
+                Op::Begin(e) => layers.push(matches!(e, Effect::Opacity(_))),
+                Op::End => drop(layers.pop()),
                 Op::Draw(d) => {
                     let mine = |(_, b): &(usize, &Batch)| d.mesh.as_ref().is_some_and(|m| Arc::ptr_eq(m, &b.mesh));
                     let Some((k, b)) = batches.next_if(mine) else { continue };
+                    // An effect needs to know exactly how far what is in it reaches.
+                    if layers.contains(&false) {
+                        continue;
+                    }
+                    let faded = !layers.is_empty();
                     let (mut vertex, mut index) = (b.vertex, b.mesh.range.start);
                     for (source, s) in b.sources.iter().enumerate() {
                         if let Some(p) = out.get_mut(s.of as usize) {
-                            if p.replace(Place { batch: k, op: at, source, vertex, index, frame }).is_some() {
+                            if p.replace(Place { batch: k, op: at, source, vertex, index, frame, faded }).is_some() {
                                 twice.push(s.of as usize);
                             }
                         }
@@ -1314,8 +1342,7 @@ impl Scene {
                 at = (at.0 + 1, at.1 + self.segments[at.0].ops, at.2 + self.segments[at.0].batches);
             }
             let (index, op, batch) = at;
-            // An effect needs to know exactly how far what is in it reaches.
-            let Some((m, t)) = new.filter(|_| self.segments.get(index).is_some_and(|s| !s.cover.layers)) else {
+            let Some((m, t)) = new.filter(|_| index < self.segments.len()) else {
                 left.push(item);
                 continue;
             };
@@ -1338,6 +1365,12 @@ impl Scene {
                 left.push(item);
                 continue;
             };
+            if p.faded {
+                // The pixels of its layer are to be made again.
+                let of = |at: &usize, k: &mut Kept| !(*at <= op + p.op && op + p.op <= k.end);
+                self.kept.retain(of);
+                self.held.retain(of);
+            }
             let joins = !Arc::ptr_eq(&old.t, &new.t) && old.t.indices != new.t.indices;
             *old = new;
             let r = vertex_bounds(old.vertices());
@@ -1495,6 +1528,16 @@ impl Scene {
     }
 }
 
+/// What an item draws, when it is of plain colours alone, and how much a layer
+/// round all of it lets through.
+pub(super) fn plain(cmds: &[DrawCmd]) -> Option<(f32, &[DrawCmd])> {
+    let solid = |c: &DrawCmd| matches!(c, DrawCmd::Fill { brush: Brush::Solid(_), .. } | DrawCmd::Stroke { brush: Brush::Solid(_), .. });
+    let (seen, inside) = match cmds {
+        [DrawCmd::PushOpacity { opacity, .. }, inside @ .., DrawCmd::PopLayer] => (*opacity, inside),
+        all => (1., all),
+    };
+    inside.iter().all(solid).then_some((seen, inside))
+}
 impl Geometry {
     #[cfg(all(feature = "mesh-bench", not(target_arch = "wasm32")))]
     pub fn gradient_widths(&self) -> Vec<u32> {
@@ -1520,11 +1563,11 @@ impl Geometry {
         self.lists.retain(|_, e| e.owner.strong_count() > 0);
         self.ramps.retain(|_, v| v.strong_count() > 0);
     }
-    /// All an item draws, when that is triangles of plain colours.
+    /// All an item draws, when that is triangles of plain colours (`plain`).
     pub fn plain(&mut self, scene: &Scene, frame: u32, list: &Recorded, base: Affine) -> Option<Arc<Triangles>> {
         let scale = (stretch(base) * scene.detail_of(frame)).max(1.).log2().ceil().exp2();
         let mut t = Triangles::new();
-        for cmd in list.cmds() {
+        for cmd in plain(list.cmds())?.1 {
             let (shape, transform, style, rule, color) = match cmd {
                 DrawCmd::Fill { shape, transform, brush: Brush::Solid(c), fill_rule } => (shape, *transform, None, *fill_rule, *c),
                 DrawCmd::Stroke { shape, transform, brush: Brush::Solid(c), style } if !matches!(shape, Shape::Series(_)) => (shape, *transform, Some(style), Fill::NonZero, *c),
@@ -2325,7 +2368,7 @@ impl Renderer {
                     if layers.is_empty()
                         && let Some(kept) =
                             scene.held.get(&at).or_else(|| scene.kept.get(&at)).filter(|k| k.fine >= self.fine)
-                        && let Some(placed) = kept.placed(&frames)
+                        && let Some(placed) = kept.placed(frame, &frames)
                     {
                         draws.extend(placed);
                         while let Some((_, op)) = ops.next_if(|(i, _)| *i <= kept.end) {

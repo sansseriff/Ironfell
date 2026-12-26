@@ -131,7 +131,6 @@ fn layout_report(
     view: kurbo::Rect,
 ) -> serde_json::Value {
     use iron_document::facet::FacetKind;
-    use kurbo::Shape;
     use serde_json::json;
     let doc = store.tree();
     let num = |id: iron_document::NodeId, leaf: &str, d: f64| {
@@ -172,8 +171,8 @@ fn layout_report(
             return None;
         }
         let m = iron_document::text::measure(store, id);
-        let local = if !m.layout.outline.elements().is_empty() {
-            m.layout.outline.bounding_box() + m.offset
+        let local = if let Some(ink) = m.layout.inks().map(|i| i.bounds()).reduce(|a, b| a.union(b)) {
+            ink + m.offset
         } else {
             let runs = m.layout.run_placements();
             if runs.is_empty() {

@@ -25,6 +25,7 @@ fn instructions() -> u64 {
 #[ignore = "benchmarks/scan/run.sh runs it, built to count lines"]
 fn one_change() {
     let env = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} is not set"));
+    iron_text::engine().register(std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../public/fonts/Inter.ttf")).unwrap());
     let adapter = pollster::block_on(Instance::default().request_adapter(&Default::default())).unwrap();
     let (d, q) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
     // The programs run in the web app's own runtime, at the other end of a pipe.

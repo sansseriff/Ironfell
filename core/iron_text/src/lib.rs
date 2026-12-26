@@ -157,17 +157,58 @@ struct LayoutKey {
 pub enum TextPaint {
     /// Outline glyphs and their underlines and strikethroughs, filled with
     /// the node's paint (`None`), or with a run's colour.
-    /// `letters` are the outlines `path` is made of, in font units, and where
-    /// each goes, unless it holds more than letters. One is shared by every
-    /// text that has it.
-    Fill { color: Option<[f32; 4]>, path: Arc<BezPath>, letters: Option<Arc<Letters>> },
+    Fill { color: Option<[f32; 4]>, ink: Arc<Ink> },
     /// A colour glyph (emoji): its ops in font units, placed by `transform`;
     /// `foreground` is what its "text colour" layers take (`None`: the
     /// node's fill).
     Color { transform: Affine, ops: Arc<Vec<ColorOp>>, foreground: Option<[f32; 4]> },
 }
 
-pub type Letters = Vec<(Arc<BezPath>, Affine)>;
+/// What a text draws in one colour: letters, whose outlines are in font units
+/// and shared by every text that has them, each with where it goes; and the
+/// lines under and through them.
+#[derive(Debug, Default)]
+pub struct Ink {
+    pub letters: Vec<(Arc<Glyph>, Affine)>,
+    pub rules: Vec<Rect>,
+    joined: OnceLock<BezPath>,
+}
+
+/// A letter's outline, in font units.
+#[derive(Debug)]
+pub struct Glyph {
+    pub outline: BezPath,
+    pub bounds: Rect,
+}
+
+impl Ink {
+    pub fn is_empty(&self) -> bool {
+        self.letters.is_empty() && self.rules.is_empty()
+    }
+    /// All of it as one outline, in the text's local space: made when asked for.
+    pub fn path(&self) -> &BezPath {
+        self.joined.get_or_init(|| {
+            let mut all = BezPath::new();
+            for (g, at) in &self.letters {
+                all.extend(g.outline.elements().iter().map(|el| *at * *el));
+            }
+            for r in &self.rules {
+                all.extend(kurbo::Shape::path_elements(r, 0.1));
+            }
+            all
+        })
+    }
+    pub fn bounds(&self) -> Rect {
+        let letters = self.letters.iter().map(|(g, at)| at.transform_rect_bbox(g.bounds));
+        letters.chain(self.rules.iter().copied()).reduce(|a, b| a.union(b)).unwrap_or(Rect::ZERO)
+    }
+}
+
+impl PartialEq for Ink {
+    fn eq(&self, o: &Self) -> bool {
+        self.rules == o.rules && self.letters.len() == o.letters.len() && self.letters.iter().zip(&o.letters).all(|(a, b)| Arc::ptr_eq(&a.0, &b.0) && a.1 == b.1)
+    }
+}
 
 /// Where one shaped run sits: for SVG export's `<tspan>`s.
 #[derive(Clone, Debug, PartialEq)]
@@ -189,9 +230,6 @@ pub struct TextLayout {
     /// Its widest line: at a wrap width narrower than a word, the longest
     /// word (CSS's min-content width), where `width` is the wrap width.
     pub widest: f64,
-    /// Every outline glyph, positioned, in the text's local space, whatever
-    /// its colour (previews and bounds use it).
-    pub outline: Arc<BezPath>,
     /// What to draw, in order.
     pub paints: Arc<Vec<TextPaint>>,
     /// Laid out in a stand-in because the requested family has not loaded.
@@ -221,6 +259,19 @@ impl PartialEq for TextLayout {
 impl TextLayout {
     pub fn bounds(&self) -> Rect {
         Rect::new(0.0, 0.0, self.width, self.height)
+    }
+
+    /// All that is drawn from outlines, whatever its colour.
+    pub fn inks(&self) -> impl Iterator<Item = &Arc<Ink>> {
+        self.paints.iter().filter_map(|p| match p {
+            TextPaint::Fill { ink, .. } => Some(ink),
+            TextPaint::Color { .. } => None,
+        })
+    }
+
+    /// That as one outline, in the text's local space.
+    pub fn outline(&self) -> BezPath {
+        self.inks().flat_map(|i| i.path().iter()).collect()
     }
 
     pub fn text(&self) -> &str {
@@ -521,7 +572,9 @@ impl Inner {
         // A run's family, and the emoji face when there are emoji, load the
         // same way: on demand, the text redrawn when they arrive.
         let mut extra: Vec<&str> = runs.iter().filter_map(|r| r.style.family.as_deref()).collect();
-        extra.extend(catalog::emoji::needed(text).into_iter().map(|f| f.name));
+        let chunks = catalog::emoji::needed(text);
+        let emoji = !chunks.is_empty();
+        extra.extend(chunks.into_iter().map(|f| f.name));
         for f in extra {
             self.want(f);
             pending |= !self.available(f) && catalog::family(f).is_some();
@@ -535,13 +588,18 @@ impl Inner {
             let widest = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as f64 * size as f64 * 0.55;
             let w = width.unwrap_or(widest).max(1.0);
             let h = lines.len() as f64 * size as f64 * 1.2;
-            return TextLayout { width: w, height: h, widest: widest.max(1.0), outline: Arc::new(BezPath::new()), paints: Arc::new(Vec::new()), pending: true, missing, generation, layout: Layout::new(), text: text.to_owned(), text_len: text.len() };
+            return TextLayout { width: w, height: h, widest: widest.max(1.0), paints: Arc::new(Vec::new()), pending: true, missing, generation, layout: Layout::new(), text: text.to_owned(), text_len: text.len() };
         }
-        // Each family falls back to the default face, then to the emoji
-        // chunks (unloaded ones are simply absent).
+        // Each family falls back to the default face, then, where there are
+        // emoji, to their chunks (unloaded ones are simply absent).
         let list = |family: &str| -> FontFamily<'static> {
-            let mut names = vec![FontFamilyName::Named(Cow::Owned(family.to_owned())), FontFamilyName::Named(Cow::Borrowed(DEFAULT_FAMILY))];
-            names.extend(catalog::emoji::families().map(|f| FontFamilyName::Named(Cow::Borrowed(f))));
+            let mut names = vec![FontFamilyName::Named(Cow::Owned(family.to_owned()))];
+            if family != DEFAULT_FAMILY {
+                names.push(FontFamilyName::Named(Cow::Borrowed(DEFAULT_FAMILY)));
+            }
+            if emoji {
+                names.extend(catalog::emoji::families().map(|f| FontFamilyName::Named(Cow::Borrowed(f))));
+            }
             FontFamily::List(Cow::Owned(names))
         };
         // Brush 0 is the node's own paint; a run's colour gets an index.
@@ -607,8 +665,7 @@ impl Inner {
 
         // Outline glyphs and decorations gather by brush; colour glyphs are
         // painted where they fall.
-        let mut fills: Vec<(BezPath, Option<Letters>)> = vec![(BezPath::new(), Some(Vec::new())); colors.len()];
-        let mut all = BezPath::new();
+        let mut fills: Vec<Ink> = colors.iter().map(|_| Ink::default()).collect();
         let mut color_paints = Vec::new();
         for line in layout.lines() {
             for item in line.items() {
@@ -647,12 +704,8 @@ impl Inner {
                         }
                     }
                     let Some((glyph, upem)) = outlines.get(font, g.id, coords) else { continue };
-                    let at = place(upem);
-                    let placed = at * &*glyph;
-                    all.extend(placed.elements().iter().copied());
-                    if let Some((f, letters)) = fills.get_mut(brush) {
-                        f.extend(placed.elements().iter().copied());
-                        letters.iter_mut().for_each(|l| l.push((glyph.clone(), at)));
+                    if let Some(ink) = fills.get_mut(brush) {
+                        ink.letters.push((glyph, place(upem)));
                     }
                 }
                 // Underline and strikethrough: rects along the run, in the
@@ -664,23 +717,13 @@ impl Inner {
                     let Some(d) = d else { continue };
                     let y = base - d.offset.unwrap_or(off) as f64;
                     let h = (d.size.unwrap_or(thick) as f64).max(0.5);
-                    let rect = kurbo::Shape::to_path(&Rect::new(x0, y, x1, y + h), 0.1);
-                    all.extend(rect.elements().iter().copied());
-                    if let Some((f, letters)) = fills.get_mut(d.brush as usize) {
-                        f.extend(rect.elements().iter().copied());
-                        *letters = None;
+                    if let Some(ink) = fills.get_mut(d.brush as usize) {
+                        ink.rules.push(Rect::new(x0, y, x1, y + h));
                     }
                 }
             }
         }
-        let mut fills: Vec<_> = fills.into_iter().zip(colors).filter(|((p, _), _)| !p.elements().is_empty()).collect();
-        // One brush draws all of it, as nearly always: the same outline.
-        let all = Arc::new(match &mut fills[..] {
-            [((only, _), _)] => std::mem::take(only),
-            _ => all,
-        });
-        let one = fills.len() == 1;
-        let mut paints: Vec<TextPaint> = fills.into_iter().map(|((p, letters), c)| TextPaint::Fill { color: c, path: if one { all.clone() } else { Arc::new(p) }, letters: letters.map(Arc::new) }).collect();
+        let mut paints: Vec<TextPaint> = fills.into_iter().zip(colors).filter(|(ink, _)| !ink.is_empty()).map(|(ink, color)| TextPaint::Fill { color, ink: Arc::new(ink) }).collect();
         paints.extend(color_paints);
         // The furthest any run reaches: parley's own width under-counts a
         // ZWJ ligature (its joined clusters measure partly as trailing
@@ -691,7 +734,6 @@ impl Inner {
             width: width.unwrap_or(content_w).max(1.0),
             widest: content_w.max(1.0),
             height: (layout.height() as f64).max(size as f64 * 1.2),
-            outline: all,
             paints: Arc::new(paints),
             pending,
             missing,
@@ -718,7 +760,7 @@ pub fn preview(name: &str, size: f32) -> Option<(BezPath, f64)> {
     }
     let style = TextStyle { family: name.to_owned(), size, ..TextStyle::default() };
     let l = engine().layout(name, &style, &[], None);
-    Some(((*l.outline).clone(), l.width))
+    Some((l.outline(), l.width))
 }
 
 /// A path as SVG path data, to a tenth of a px: compact enough to ship
@@ -774,7 +816,7 @@ mod tests {
         assert!(!l.pending && !l.missing);
         assert!(l.width > 40.0 && l.width < 90.0, "width {}", l.width);
         assert!(l.height > 24.0 && l.height < 40.0, "height {}", l.height);
-        let b = kurbo::Shape::bounding_box(&*l.outline);
+        let b = kurbo::Shape::bounding_box(&l.outline());
         assert!(b.x0 >= 0.0 && b.x1 <= l.width + 1.0 && b.y0 >= 0.0 && b.y1 <= l.height, "{b:?}");
     }
 
@@ -826,9 +868,6 @@ mod tests {
         assert!((Layouts::TURN / 2..=2 * Layouts::TURN).contains(&alive), "{alive}");
         assert!(often.strong_count() > 0);
         assert!(Arc::ptr_eq(&used, &ask("in use")));
-        // One colour, so one outline.
-        let TextPaint::Fill { path, .. } = &used.paints[0] else { panic!("no colour glyphs") };
-        assert!(Arc::ptr_eq(path, &used.outline));
     }
 
     #[test]
@@ -837,7 +876,7 @@ mod tests {
         let style = TextStyle { family: "No Such Face".into(), ..TextStyle::default() };
         let l = engine().layout("abc", &style, &[], None);
         assert!(l.missing && !l.pending);
-        assert!(!l.outline.elements().is_empty());
+        assert!(!l.outline().elements().is_empty());
     }
 
     #[test]
@@ -868,7 +907,7 @@ mod tests {
         let family = ["Helvetica", "Arial", "DejaVu Sans"].into_iter().find(|f| engine().has_family(f)).expect("a common installed face");
         let style = TextStyle { family: family.into(), ..TextStyle::default() };
         let l = engine().layout("installed", &style, &[], None);
-        assert!(!l.pending && !l.missing && !l.outline.elements().is_empty());
+        assert!(!l.pending && !l.missing && !l.outline().elements().is_empty());
     }
 
     #[test]
@@ -877,17 +916,17 @@ mod tests {
         let red = [1.0, 0.0, 0.0, 1.0];
         let runs = vec![StyleRun { start: 0, end: 5, style: RunStyle { color: Some(red), underline: Some(true), ..Default::default() } }];
         let l = engine().layout("Hello world", &TextStyle::default(), &runs, None);
-        let fills: Vec<_> = l.paints.iter().filter_map(|p| match p { TextPaint::Fill { color, path, .. } => Some((*color, path.clone())), _ => None }).collect();
+        let fills: Vec<_> = l.paints.iter().filter_map(|p| match p { TextPaint::Fill { color, ink } => Some((*color, ink.path().clone())), _ => None }).collect();
         assert_eq!(fills.len(), 2, "node paint and red");
         let (_, redpath) = fills.iter().find(|(c, _)| *c == Some(red)).unwrap();
         // The underline runs under "Hello" only: a rect below the baseline.
-        let b = kurbo::Shape::bounding_box(&**redpath);
-        let plain = kurbo::Shape::bounding_box(&*engine().layout("Hello", &TextStyle::default(), &[], None).outline);
+        let b = kurbo::Shape::bounding_box(redpath);
+        let plain = kurbo::Shape::bounding_box(&engine().layout("Hello", &TextStyle::default(), &[], None).outline());
         assert!(b.y1 > plain.y1, "underline below the glyphs: {b:?} vs {plain:?}");
         // Strikethrough over the whole node.
         let style = TextStyle { strike: true, ..TextStyle::default() };
         let struck = engine().layout("Hello", &style, &[], None);
-        assert!(struck.outline.elements().len() > engine().layout("Hello", &TextStyle::default(), &[], None).outline.elements().len());
+        assert!(struck.outline().elements().len() > engine().layout("Hello", &TextStyle::default(), &[], None).outline().elements().len());
     }
 
     #[test]

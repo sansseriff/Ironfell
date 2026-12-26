@@ -252,6 +252,7 @@ fn metal_a_list_that_changes_anyhow_matches_a_fresh_editor() {
 #[test]
 fn metal_shapes_written_over_match_a_fresh_editor() {
     use iron_document::{Op, Slot, Value};
+    iron_text::engine().register(std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../public/fonts/Inter.ttf")).unwrap());
     let adapter = pollster::block_on(Instance::default().request_adapter(&Default::default())).unwrap();
     let (d, q) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
     let mut s = 5u64;
@@ -262,7 +263,8 @@ fn metal_shapes_written_over_match_a_fresh_editor() {
     let shapes: String = (0..320)
         .map(|i| {
             let (x, y) = (i * 37 % 240, i * 53 % 140);
-            match i % 4 {
+            match i % 5 {
+                4 => format!(r##"<text id="$n{i}" x="{x}" y="{y}" content="{i}" font.size="11" color="#222222"/>"##),
                 0 | 1 => format!(r##"<rect id="$n{i}" x="{x}" y="{y}" w="14" h="9" color="#3366aa"/>"##),
                 2 => format!(r##"<ellipse id="$n{i}" x="{x}" y="{y}" rx="5" ry="4" color="#aa6633"/>"##),
                 _ => format!(r##"<path id="$n{i}" x="{x}" y="{y}" d="M 0 0 L 12 3 L 5 11 Z" color="#33aa66"/>"##),
@@ -283,7 +285,8 @@ fn metal_shapes_written_over_match_a_fresh_editor() {
         for _ in 0..1 + random(12) {
             let i = random(ids.len());
             let number = |path: &str, v: usize| Op::Set { id: ids[i], path: path.parse().unwrap(), slot: Slot::Const(Value::Number(v as f64)) };
-            ops.push(match (random(7), i % 4) {
+            ops.push(match (random(7), i % 5) {
+                (2 | 3 | 6, 4) => Op::Set { id: ids[i], path: "text.content".parse().unwrap(), slot: Slot::Const(Value::Str(random(100_000).to_string())) },
                 (0, _) => number("transform2d.x", random(240)),
                 (1, _) => number("transform2d.y", random(140)),
                 (2, 0 | 1) => number("size.w", 1 + random(30)),
@@ -294,12 +297,16 @@ fn metal_shapes_written_over_match_a_fresh_editor() {
                 _ => Op::Set { id: group, path: "transform2d.x".parse().unwrap(), slot: Slot::Const(Value::Number(random(9) as f64)) },
             });
         }
+        let said = format!("{ops:?}");
         editor.doc.apply(write(ops)).unwrap();
         let kept = pixels(&mut editor);
         let stats: serde_json::Value = serde_json::from_str(&editor.dispatch("frame_stats", &[]).unwrap()).unwrap();
         over = stats["work"]["overwritten"].as_u64().unwrap();
         let saved = editor.dispatch("save", &[]).unwrap();
-        assert!(kept == pixels(&mut open(&d, &q, 1, &saved)), "step {step}");
+        let fresh = pixels(&mut open(&d, &q, 1, &saved));
+        // A letter's edge may cross a sample of a pixel when its group is moved by the card.
+        let off: Vec<_> = kept.iter().zip(&fresh).filter(|(a, b)| a != b).map(|(a, b)| a.abs_diff(*b)).collect();
+        assert!(off.len() <= 6 && off.iter().all(|d| *d <= 8), "step {step}: {} bytes differ, {:?}, after {said}", off.len(), off.iter().max());
     }
     assert!(over > 60, "few were written over: {over}");
 }

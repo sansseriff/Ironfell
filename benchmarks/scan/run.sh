@@ -2,7 +2,7 @@
 # Which lines run more often on a larger page, for the same one change. SCAN_ACT=hover|edit|add|undo run.sh [page ...]; IRON_SCAN keeps the builds and results.
 set -e
 here=${0:A:h}; root=${here:h:h}; out=${IRON_SCAN:-/tmp/iron-scan}; act=${SCAN_ACT:-drag}; res=$out/$act; mkdir -p $out/pages $res; cd $root
-typeset -A sizes; sizes=(shapes "100 1000" texts "100 1000" nodes "100 1000" solids "100 1000" joins "100 1000" first "100 1000" linked "4 40" bars "12 120" programs "10 100" inputs "10 100" outputs "10 100" boards "10 100")
+typeset -A sizes; sizes=(shapes "100 1000" texts "100 1000" nodes "100 1000" solids "100 1000" joins "100 1000" first "100 1000" linked "4 40" bars "12 120" dots "12 120" numbers "12 120" curve "20 200" programs "10 100" inputs "10 100" outputs "10 100" boards "10 100")
 allow=; [[ $1 = --allow ]] && { allow=1; shift; }
 kinds=(${@:-${(k)sizes}})
 build() { # count | time, which is optimised as the web build is

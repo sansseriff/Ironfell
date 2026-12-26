@@ -68,7 +68,7 @@ fn words() -> Picture {
     let row = |(k, size): (usize, f64)| {
         let style = iron_text::TextStyle { size: size as f32, ..Default::default() };
         let l = iron_text::engine().layout("Handgloves, 0.25 px & quick waves", &style, &[], None);
-        (Affine::translate((8.3, 12.4 + k as f64 * 40.)), Ink::Fill((*l.outline).clone()))
+        (Affine::translate((8.3, 12.4 + k as f64 * 40.)), Ink::Fill(l.outline()))
     };
     [9., 11., 13., 16., 20.].into_iter().enumerate().map(row).collect()
 }
@@ -343,10 +343,10 @@ fn a_text_drawn_from_its_letters_is_the_text_cut_whole() {
                 let style = iron_text::TextStyle { size, letter_spacing: spacing, italic: k == 1, ..Default::default() };
                 let l = iron_text::engine().layout("AVATAR 15.9 \u{b5}m Type & fjord \u{2212}230.8", &style, &[], None);
                 for p in l.paints.iter() {
-                    let iron_text::TextPaint::Fill { path, letters, .. } = p else { panic!("only letters") };
-                    assert!(letters.as_ref().is_some_and(|l| l.len() > 20));
+                    let iron_text::TextPaint::Fill { ink, .. } = p else { panic!("only letters") };
+                    assert!(ink.letters.len() > 20);
                     let at = Affine::translate((9.3, 8.6 + k as f64 * 48.)) * Affine::rotate(k as f64 * 0.03);
-                    b.fill(at, Color::BLACK.with_alpha(alpha), display_list::Shape::Path(display_list::SharedPath(path.clone(), letters.clone().filter(|_| by_letter))));
+                    b.fill(at, Color::BLACK.with_alpha(alpha), if by_letter { ink.clone().into() } else { display_list::Shape::from(ink.path().clone()) });
                 }
             }
         })

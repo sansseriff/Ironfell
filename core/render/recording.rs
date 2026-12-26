@@ -21,10 +21,9 @@ use std::sync::Arc;
 /// A path shared with whoever made it (a packed path's cached outline, a
 /// glyph run), so building, comparing and extracting display lists never
 /// copies outlines (render-cache.md §4.2). Equal by identity first, then by
-/// content. A text's also says which letters it is made of, each of which may
-/// be in many texts.
+/// content.
 #[derive(Clone, Debug)]
-pub struct SharedPath(pub Arc<BezPath>, pub Option<Arc<iron_text::Letters>>);
+pub struct SharedPath(pub Arc<BezPath>);
 
 impl PartialEq for SharedPath {
     fn eq(&self, other: &Self) -> bool {
@@ -47,6 +46,8 @@ pub enum Shape {
     Circle(Circle),
     Line(Line),
     Path(SharedPath),
+    /// A text's letters, each of which may be in many texts.
+    Letters(Arc<iron_text::Ink>),
     Series(std::sync::Arc<iron_document::retained::Series>),
 }
 
@@ -72,16 +73,30 @@ impl From<Line> for Shape {
 }
 impl From<BezPath> for Shape {
     fn from(v: BezPath) -> Self {
-        Self::Path(SharedPath(Arc::new(v), None))
+        Self::Path(SharedPath(Arc::new(v)))
+    }
+}
+impl From<Arc<iron_text::Ink>> for Shape {
+    fn from(v: Arc<iron_text::Ink>) -> Self {
+        Self::Letters(v)
     }
 }
 impl From<Arc<BezPath>> for Shape {
     fn from(v: Arc<BezPath>) -> Self {
-        Self::Path(SharedPath(v, None))
+        Self::Path(SharedPath(v))
     }
 }
 
 impl Shape {
+    /// The outline as a path, borrowed where it is one.
+    pub fn path(&self) -> std::borrow::Cow<'_, BezPath> {
+        use std::borrow::Cow::*;
+        match self {
+            Self::Path(s) => Borrowed(&s.0),
+            Self::Letters(s) => Borrowed(s.path()),
+            other => Owned(other.to_path()),
+        }
+    }
     /// The outline as a path.
     pub fn to_path(&self) -> BezPath {
         match self {
@@ -91,6 +106,7 @@ impl Shape {
             Self::Line(s) => s.to_path(0.1),
             Self::Series(s) => (**s.fallback().outline()).clone(),
             Self::Path(s) => (*s.0).clone(),
+            Self::Letters(s) => s.path().clone(),
         }
     }
 
@@ -103,6 +119,7 @@ impl Shape {
             Self::Line(s) => s.bounding_box(),
             Self::Series(s) => s.bounds,
             Self::Path(s) => s.bounding_box(),
+            Self::Letters(s) => s.bounds(),
         }
     }
 }
@@ -218,7 +235,7 @@ pub fn fold_opacity(cmds: &mut Vec<DrawCmd>) {
         match &mut cmds[at] {
             DrawCmd::Fill { brush, shape, .. } | DrawCmd::Stroke { brush, shape, .. } => {
                 // A series can draw overlapping markers as separate instances.
-                if matches!(shape, Shape::Series(_)) || matches!(shape, Shape::Path(p) if p.elements().len() > FOLD_ELEMENTS) {
+                if matches!(shape, Shape::Series(_)) || matches!(shape, Shape::Path(p) if p.elements().len() > FOLD_ELEMENTS) || matches!(shape, Shape::Letters(l) if l.path().elements().len() > FOLD_ELEMENTS) {
                     continue;
                 }
                 match brush {

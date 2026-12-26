@@ -339,6 +339,31 @@ impl Item {
         let by = self.spread[0] + self.spread[1];
         self.world.transform_rect_bbox(self.bounds).inflate(by, by)
     }
+    /// Go where its node has gone, when that is all that changed, and draw
+    /// what it did: `list`. False, and nothing is done, when it is not all.
+    pub fn go(&mut self, doc: &Store, list: &Recorded, changed: &[LeafPath]) -> bool {
+        let moves = |p: &LeafPath| p.facet == iron_document::FacetKind::Transform2d;
+        let clips = self.clips();
+        let (Some(base), Some(bounds)) = (self.inherited, list.bounds()) else { return false };
+        if self.alone.is_none() || self.hidden || self.boundary.is_some() || clips.len() != self.scope.clips.len() || !changed.iter().all(moves) {
+            return false;
+        }
+        let mut kept = std::mem::take(&mut self.kept);
+        kept.forget(changed);
+        let paint = Paint { doc, id: self.id, kept: Some(kept) };
+        let world = base * paint.pose();
+        self.kept = paint.kept.unwrap_or_default();
+        if !world.is_finite() || world.determinant() == 0.0 {
+            return false;
+        }
+        let seen = |by: Rect, clip: &Clip| by.intersect((world.inverse() * clip.world).transform_rect_bbox(clip.shape().bounding_box()));
+        let bounds = self.scope.clips.iter().fold(bounds, seen);
+        if bounds.is_zero_area() && !self.scope.clips.is_empty() {
+            return false;
+        }
+        (self.world, self.bounds) = (world, bounds);
+        true
+    }
     /// Whether this is the node at the end of a drawing path, or under it.
     pub fn within(&self, path: &[NodeId]) -> bool {
         let around = self.ancestors();
@@ -980,10 +1005,10 @@ impl<'a> Paint<'a> {
             return;
         }
         if ty == "text" {
-            if text::content(self.doc, self.id).is_empty() {
+            let m = text::measure(self, self.id);
+            if m.layout.text().is_empty() {
                 return;
             }
-            let m = text::measure(self.doc, self.id);
             let offset = Affine::translate(m.offset);
             // Words given no colour are readable on their page.
             let fill = fill.or_else(|| {
@@ -1003,16 +1028,16 @@ impl<'a> Paint<'a> {
                         .or_else(|| self.get(leaf!("fill.color")).and_then(|v| v.as_color()))
                         .unwrap_or([0., 0., 0., 1.]);
                     color_glyph(b, offset * *transform, &mut ops.iter(), fg);
-                } else if let iron_text::TextPaint::Fill { color, path, letters } = p {
-                    let ink = match color {
+                } else if let iron_text::TextPaint::Fill { color, ink } = p {
+                    let paint = match color {
                         Some(c) => self.ink(*c),
                         None => fill,
                     };
-                    if let Some(c) = ink {
-                        b.fill(offset, c, Shape::Path(crate::display_list::SharedPath(path.clone(), letters.clone())));
+                    if let Some(c) = paint {
+                        b.fill(offset, c, ink.clone());
                     }
                     if let Some(c) = stroke {
-                        b.stroke(offset, self.style(&path.clone().into()), c, path.clone());
+                        b.stroke(offset, self.style(&ink.clone().into()), c, ink.clone());
                     }
                 }
             }

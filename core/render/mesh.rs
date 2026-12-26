@@ -1,6 +1,7 @@
 //! Immutable display-list runs become device-local triangle buffers. Placement,
 //! clipping and sampled images are per occurrence, including atlas bakes.
 use super::display_list::{Brush, DrawCmd, Recorded, Shape};
+use iron_text::Glyph;
 use iron_document::{NodeId, retained::Series};
 use kurbo::{Affine, BezPath, Point, Rect, Shape as _};
 use lyon_tessellation::{
@@ -50,6 +51,19 @@ fn vertex(p: Point, uv: Point, c: Color) -> Vertex {
     ]
 }
 
+fn square(out: &mut Triangles, r: &Rect, m: Affine, color: Color) {
+    let first = out.vertices.len() as u32;
+    for p in [
+        Point::new(r.x0, r.y0),
+        Point::new(r.x1, r.y0),
+        Point::new(r.x0, r.y1),
+        Point::new(r.x1, r.y1),
+    ] {
+        out.vertices.push(vertex(m * p, p, color));
+    }
+    out.indices.extend([0, 1, 2, 2, 1, 3].map(|i| first + i));
+}
+
 fn fill(
     out: &mut Triangles,
     tess: &mut FillTessellator,
@@ -64,34 +78,23 @@ fn fill(
     if let Shape::Rect(r) = shape
         && style.is_none()
     {
-        let first = out.vertices.len() as u32;
-        for p in [
-            Point::new(r.x0, r.y0),
-            Point::new(r.x1, r.y0),
-            Point::new(r.x0, r.y1),
-            Point::new(r.x1, r.y1),
-        ] {
-            out.vertices.push(vertex(m * p, p, color));
-        }
-        out.indices.extend([0, 1, 2, 2, 1, 3].map(|i| first + i));
-        return;
+        return square(out, r, m, color);
     }
     let tol = (0.06 / (scale * stretch(m)).max(0.0001)).clamp(1e-6, 1.);
+    // One colour over itself is itself, unless it lets some through.
     if style.is_none()
-        && let Shape::Path(p) = shape
+        && color.components[3] >= 1.
+        && let Shape::Letters(ink) = shape
     {
-        // One colour over itself is itself, unless it lets some through.
-        if let Some(parts) = p.1.as_ref().filter(|_| color.components[3] >= 1.) {
-            for (outline, at) in parts.iter() {
-                letters.put(out, tess, outline, *at, m, color, tol);
-            }
-            return;
+        for (glyph, at) in &ink.letters {
+            letters.put(out, tess, glyph, *at, m, color, tol);
         }
-        triangulate(out, tess, p, rule, m, color, tol);
+        ink.rules.iter().for_each(|r| square(out, r, m, color));
         return;
     }
     let path = match shape {
         Shape::Path(p) => Cow::Borrowed(&*p.0),
+        Shape::Letters(l) => Cow::Borrowed(l.path()),
         Shape::Series(s) => Cow::Borrowed(&**s.fallback().outline()),
         Shape::Circle(s) => Cow::Owned(s.to_path(tol)),
         Shape::RoundedRect(s) => Cow::Owned(s.to_path(tol)),
@@ -113,26 +116,26 @@ fn fill(
 /// once, however often texts that have it change.
 #[derive(Default)]
 struct Letters {
-    cut: HashMap<LetterKey, (Weak<BezPath>, Triangles)>,
+    cut: HashMap<LetterKey, (Weak<Glyph>, Triangles)>,
 }
 /// The outline, its size and slant, and how closely curves are followed.
-type LetterKey = (*const BezPath, [u64; 5]);
+type LetterKey = (*const Glyph, [u64; 5]);
 impl Letters {
     /// More than a page of text in several sizes and scripts.
     const MOST: usize = 4096;
 
-    fn put(&mut self, out: &mut Triangles, tess: &mut FillTessellator, outline: &Arc<BezPath>, at: Affine, m: Affine, color: Color, tol: f64) {
+    fn put(&mut self, out: &mut Triangles, tess: &mut FillTessellator, glyph: &Arc<Glyph>, at: Affine, m: Affine, color: Color, tol: f64) {
         let [a, b, c, d, x, y] = at.as_coeffs();
-        let key = (Arc::as_ptr(outline), [a, b, c, d, tol].map(f64::to_bits));
+        let key = (Arc::as_ptr(glyph), [a, b, c, d, tol].map(f64::to_bits));
         if self.cut.len() >= Self::MOST && !self.cut.contains_key(&key) {
             self.cut.clear();
         }
         // The weak reference keeps the address from being another's.
         let (_, t) = self.cut.entry(key).or_insert_with(|| {
             let mut t = Triangles::new();
-            let sized = Affine::new([a, b, c, d, 0., 0.]) * &**outline;
+            let sized = Affine::new([a, b, c, d, 0., 0.]) * &glyph.outline;
             triangulate(&mut t, tess, &sized, Fill::NonZero, Affine::IDENTITY, Color::WHITE, tol);
-            (Arc::downgrade(outline), tight(t))
+            (Arc::downgrade(glyph), tight(t))
         });
         let first = out.vertices.len() as u32;
         out.vertices.extend(t.vertices.iter().map(|v| {
@@ -726,8 +729,9 @@ struct Place {
     batch: usize,
     op: usize,
     source: usize,
-    /// Its first vertex in the buffer.
+    /// Its first vertex and index in the buffer.
     vertex: u32,
+    index: u32,
     frame: u32,
 }
 /// Where a segment draws, so one out of the area being drawn is passed over.
@@ -786,7 +790,49 @@ impl Cover {
 pub(super) const SEGMENT_ITEMS: usize = 256;
 // Each scene owns only its last visible sources. Slices share the original
 // buffers (at most BATCH_BYTES each), never a chain of earlier batches.
-type Source = (Arc<Triangles>, Affine, u32);
+#[derive(Clone)]
+struct Source {
+    t: Arc<Triangles>,
+    m: Affine,
+    /// The item it is of, from the segment's first.
+    of: u32,
+    /// How many vertices and indices it has place for in its buffer. One whose
+    /// outline changes gets some to spare, so the next can go where it is.
+    room: [u32; 2],
+}
+impl Source {
+    fn new(t: Arc<Triangles>, m: Affine, of: u32) -> Self {
+        let room = [t.vertices.len() as u32, t.indices.len() as u32];
+        Self { t, m, of, room }
+    }
+    fn fits(&self, room: [u32; 2]) -> bool {
+        self.t.vertices.len() as u32 <= room[0] && self.t.indices.len() as u32 <= room[1]
+    }
+    fn bytes(&self) -> usize {
+        self.room[0] as usize * size_of::<Vertex>() + self.room[1] as usize * 4
+    }
+    fn vertices(&self) -> impl Iterator<Item = Vertex> + '_ {
+        self.t.vertices.iter().map(|v| {
+            let mut v = *v;
+            let p = self.m * Point::new(v[0] as f64, v[1] as f64);
+            v[0] = p.x as f32;
+            v[1] = p.y as f32;
+            v
+        })
+    }
+    /// All its place holds, when that begins at `vertex`. What is to spare
+    /// repeats a vertex, so it draws nothing and reaches nowhere else.
+    fn fill(&self, vertex: u32, vertices: &mut Vec<Vertex>, indices: Option<&mut Vec<u32>>) {
+        let end = vertices.len() + self.room[0] as usize;
+        vertices.extend(self.vertices());
+        vertices.resize(end, vertices[end - self.room[0] as usize]);
+        if let Some(indices) = indices {
+            let end = indices.len() + self.room[1] as usize;
+            indices.extend(self.t.indices.iter().map(|i| vertex + i));
+            indices.resize(end, vertex);
+        }
+    }
+}
 struct Batch {
     sources: Vec<Source>,
     mesh: Arc<Mesh>,
@@ -801,10 +847,10 @@ fn source_bytes(t: &Triangles) -> usize {
 // The old batches hold strong references for the lifetime of this lookup.
 // Equal occurrences are interchangeable, even under different stencil state.
 type SourceKey = (*const Triangles, [u64; 6]);
-fn source_key((t, m, _): &Source) -> SourceKey {
+fn source_key(s: &Source) -> SourceKey {
     (
-        Arc::as_ptr(t),
-        m.as_coeffs().map(|x| if x == 0. { 0 } else { x.to_bits() }),
+        Arc::as_ptr(&s.t),
+        s.m.as_coeffs().map(|x| if x == 0. { 0 } else { x.to_bits() }),
     )
 }
 
@@ -813,7 +859,7 @@ fn source_key((t, m, _): &Source) -> SourceKey {
 #[derive(Default)]
 struct Locations {
     head: HashMap<SourceKey, usize>,
-    entries: Vec<((usize, u32), Option<usize>)>,
+    entries: Vec<((usize, u32), [u32; 2], Option<usize>)>,
 }
 impl Locations {
     fn of(old: &[Batch]) -> Self {
@@ -825,14 +871,16 @@ impl Locations {
     }
     fn prepend(&mut self, batch: usize, mut end: u32, sources: &[Source]) {
         for source in sources.iter().rev() {
-            end -= source.0.indices.len() as u32;
+            end -= source.room[1];
             let next = self.head.insert(source_key(source), self.entries.len());
-            self.entries.push(((batch, end), next));
+            self.entries.push(((batch, end), source.room, next));
         }
     }
-    fn take(&mut self, source: &Source) -> Option<(usize, u32)> {
+    /// Where a source is, which then has the room it has there.
+    fn take(&mut self, source: &mut Source) -> Option<(usize, u32)> {
         let head = self.head.get_mut(&source_key(source))?;
-        let (location, next) = self.entries[*head];
+        let (location, room, next) = self.entries[*head];
+        source.room = room;
         if let Some(next) = next {
             *head = next;
         }
@@ -848,13 +896,13 @@ struct Piece {
     reuse: Option<(usize, u32)>,
 }
 
-fn pieces(sources: &[Source], old: &mut Locations) -> Vec<Piece> {
+fn pieces(sources: &mut [Source], old: &mut Locations) -> Vec<Piece> {
     let mut out = Vec::<Piece>::new();
     let mut total = 0;
     let mut next = None;
     for source in sources {
-        let bytes = source_bytes(&source.0);
         let hit = old.take(source);
+        let bytes = source.bytes();
         if let Some(last) = out.last_mut()
             && hit == next
             && last.bytes + bytes <= BATCH_BYTES
@@ -869,7 +917,7 @@ fn pieces(sources: &[Source], old: &mut Locations) -> Vec<Piece> {
             });
         }
         total += bytes;
-        next = hit.map(|(batch, first)| (batch, first + source.0.indices.len() as u32));
+        next = hit.map(|(batch, first)| (batch, first + source.room[1]));
     }
     // Repeated insertions or interleaved animation can fragment a solid run.
     // Compact that run in paint order, allowing a few splits for sparse edits.
@@ -893,31 +941,18 @@ fn pieces(sources: &[Source], old: &mut Locations) -> Vec<Piece> {
     out
 }
 
-fn placed_vertices((t, m, _): &Source) -> impl Iterator<Item = Vertex> + '_ {
-    t.vertices.iter().map(|v| {
-        let mut v = *v;
-        let p = *m * Point::new(v[0] as f64, v[1] as f64);
-        v[0] = p.x as f32;
-        v[1] = p.y as f32;
-        v
-    })
-}
-
 impl Batch {
     fn slice(&self, first: u32, sources: &[Source]) -> (Arc<Mesh>, u32) {
         if sources.len() == self.sources.len() {
             return (self.mesh.clone(), self.vertex);
         }
         let (mut at, mut vertex) = (self.mesh.range.start, self.vertex);
-        for (t, ..) in self.sources.iter().take_while(|s| (at < first).then(|| at += s.0.indices.len() as u32).is_some()) {
-            vertex += t.vertices.len() as u32;
+        for s in self.sources.iter().take_while(|s| (at < first).then(|| at += s.room[1]).is_some()) {
+            vertex += s.room[0];
         }
-        let count = sources
-            .iter()
-            .map(|s| s.0.indices.len() as u32)
-            .sum::<u32>();
+        let count = sources.iter().map(|s| s.room[1]).sum::<u32>();
         // Isolated filters need tight bounds even after hiding an occurrence.
-        let bounds = vertex_bounds(sources.iter().flat_map(placed_vertices));
+        let bounds = vertex_bounds(sources.iter().flat_map(Source::vertices));
         let mesh = Mesh { buffer: self.mesh.buffer.clone(), split: self.mesh.split, range: first..first + count, bounds };
         (Arc::new(mesh), vertex)
     }
@@ -929,6 +964,8 @@ fn pack_run(
     translation: kurbo::Vec2,
     old: &[Batch],
     lookup: &mut Locations,
+    // What each item had place for, where an edit draws a segment again.
+    rooms: &HashMap<u32, [u32; 2]>,
 ) -> (Vec<Op>, Vec<Batch>, usize) {
     // A document edit following a pan must not relocate every block.
     let camera = Affine::translate(translation);
@@ -961,11 +998,19 @@ fn pack_run(
             packed.push(op);
             continue;
         };
-        let mut run = vec![(t, local * m, of)];
+        let mut run = vec![Source::new(t, local * m, of)];
         while let Some(Op::Local(t, m, of)) = ops.next_if(|op| matches!(op, Op::Local(..))) {
-            run.push((t, local * m, of));
+            run.push(Source::new(t, local * m, of));
         }
-        let plan = pieces(&run, lookup);
+        for s in &mut run {
+            match rooms.get(&s.of) {
+                Some(&room) if s.fits(room) => s.room = room,
+                // Whole triangles, or those after them would be of other corners.
+                Some(_) => s.room = s.room.map(|n| (n + n / 2).next_multiple_of(3)),
+                None => {}
+            }
+        }
+        let plan = pieces(&mut run, lookup);
         let mut run = run.into_iter();
         for piece in plan {
             let sources: Vec<_> = run.by_ref().take(piece.len).collect();
@@ -975,10 +1020,7 @@ fn pack_run(
                 let mut combined = Triangles::new();
                 for source in &sources {
                     let base = combined.vertices.len() as u32;
-                    combined.vertices.extend(placed_vertices(source));
-                    combined
-                        .indices
-                        .extend(source.0.indices.iter().map(|i| base + i));
+                    source.fill(base, &mut combined.vertices, Some(&mut combined.indices));
                 }
                 uploads += piece.bytes;
                 (upload(gpu, &combined).unwrap(), 0)
@@ -1129,7 +1171,7 @@ impl Scene {
             let end = std::mem::replace(&mut segment.ops, 0);
             let run = ops.by_ref().take(end - start).collect();
             start = end;
-            let (packed, batches, bytes) = pack_run(gpu, run, translation, &old, &mut lookup);
+            let (packed, batches, bytes) = pack_run(gpu, run, translation, &old, &mut lookup, &HashMap::new());
             segment.ops = packed.len();
             segment.batches = batches.len();
             segment.cover = Cover::of(&packed, frame);
@@ -1202,7 +1244,8 @@ impl Scene {
             .splice(batch..batch + segment.batches, [])
             .collect();
         let mut lookup = Locations::of(&old);
-        let (ops, batches, bytes) = pack_run(gpu, fresh.ops, translation, &old, &mut lookup);
+        let rooms = old.iter().flat_map(|b| &b.sources).map(|s| (s.of, s.room)).collect();
+        let (ops, batches, bytes) = pack_run(gpu, fresh.ops, translation, &old, &mut lookup, &rooms);
         let range = first..first + segment.ops;
         // Layers never cross segments, so later ones only change index.
         for layers in [&mut self.kept, &mut self.held] {
@@ -1237,14 +1280,15 @@ impl Scene {
                 Op::Draw(d) => {
                     let mine = |(_, b): &(usize, &Batch)| d.mesh.as_ref().is_some_and(|m| Arc::ptr_eq(m, &b.mesh));
                     let Some((k, b)) = batches.next_if(mine) else { continue };
-                    let mut vertex = b.vertex;
-                    for (source, (t, _, of)) in b.sources.iter().enumerate() {
-                        if let Some(p) = out.get_mut(*of as usize) {
-                            if p.replace(Place { batch: k, op: at, source, vertex, frame }).is_some() {
-                                twice.push(*of as usize);
+                    let (mut vertex, mut index) = (b.vertex, b.mesh.range.start);
+                    for (source, s) in b.sources.iter().enumerate() {
+                        if let Some(p) = out.get_mut(s.of as usize) {
+                            if p.replace(Place { batch: k, op: at, source, vertex, index, frame }).is_some() {
+                                twice.push(s.of as usize);
                             }
                         }
-                        vertex += t.vertices.len() as u32;
+                        vertex += s.room[0];
+                        index += s.room[1];
                     }
                 }
                 _ => {}
@@ -1254,15 +1298,16 @@ impl Scene {
         out
     }
 
-    /// Write items' new triangles over their old ones, where there are as many
-    /// and they join the same way: nothing else is packed, uploaded or
-    /// recorded again. What could not be is returned, and how much was sent.
-    pub fn overwrite(&mut self, q: &Queue, items: Vec<(usize, Option<(Arc<Triangles>, Affine)>)>) -> (Vec<usize>, usize) {
+    /// Write items' new triangles over their old ones, where there is room for
+    /// them: nothing else is packed, uploaded or recorded again. What could
+    /// not be is returned, and how much was sent. Without triangles, an item
+    /// has those it had, elsewhere.
+    pub fn overwrite(&mut self, q: &Queue, items: Vec<(usize, Option<(Affine, Option<Arc<Triangles>>)>)>) -> (Vec<usize>, usize) {
         let failed = |items: &[(usize, _)]| items.iter().map(|i: &(usize, _)| i.0).collect();
         let Some(local) = self.anchor.map(|a| Affine::translate(-a.translation())) else { return (failed(&items), 0) };
         let (mut left, mut sent) = (vec![], 0);
-        // By batch: the sources that changed.
-        let mut touched = std::collections::BTreeMap::<usize, Vec<(usize, u32)>>::new();
+        // By batch: the sources that changed, and whether how they join did.
+        let mut touched = std::collections::BTreeMap::<usize, Vec<(Place, bool)>>::new();
         let mut at = (0, 0, 0);
         for (item, new) in items {
             while self.segments.get(at.0).is_some_and(|s| s.items.end <= item) {
@@ -1270,7 +1315,7 @@ impl Scene {
             }
             let (index, op, batch) = at;
             // An effect needs to know exactly how far what is in it reaches.
-            let Some((t, m)) = new.filter(|_| self.segments.get(index).is_some_and(|s| !s.cover.layers)) else {
+            let Some((m, t)) = new.filter(|_| self.segments.get(index).is_some_and(|s| !s.cover.layers)) else {
                 left.push(item);
                 continue;
             };
@@ -1279,16 +1324,23 @@ impl Scene {
             }
             let s = &mut self.segments[index];
             let place = s.places.as_ref().and_then(|p| p.get(item - s.items.start).copied().flatten());
-            let Some(p) = place.filter(|p| {
-                let old = &self.batches[batch + p.batch].sources[p.source].0;
-                old.vertices.len() == t.vertices.len() && old.indices == t.indices
-            }) else {
+            let Some(p) = place else {
                 left.push(item);
                 continue;
             };
             let b = &mut self.batches[batch + p.batch];
-            b.sources[p.source] = (t, local * m, b.sources[p.source].2);
-            let r = vertex_bounds(placed_vertices(&b.sources[p.source]));
+            let old = &mut b.sources[p.source];
+            let m = local * m;
+            // Curves are cut finer once they are drawn larger.
+            let fine = |m| stretch(m).max(1e-9).log2().ceil();
+            let same = || (fine(m) <= fine(old.m)).then(|| old.t.clone());
+            let Some(new) = t.or_else(same).map(|t| Source { t, m, of: old.of, room: old.room }).filter(|s| s.fits(old.room)) else {
+                left.push(item);
+                continue;
+            };
+            let joins = !Arc::ptr_eq(&old.t, &new.t) && old.t.indices != new.t.indices;
+            *old = new;
+            let r = vertex_bounds(old.vertices());
             if b.mesh.bounds.union(r) != b.mesh.bounds {
                 let old = &b.mesh;
                 b.mesh = Arc::new(Mesh { buffer: old.buffer.clone(), split: old.split, range: old.range.clone(), bounds: old.bounds.union(r) });
@@ -1298,18 +1350,25 @@ impl Scene {
                     s.cover.boxes.iter_mut().filter(|b| b.0 == p.frame).for_each(|b| b.1 = b.1.union(r));
                 }
             }
-            touched.entry(batch + p.batch).or_default().push((p.source, p.vertex));
+            touched.entry(batch + p.batch).or_default().push((p, joins));
         }
         for (batch, mut sources) in touched {
-            sources.sort_unstable();
+            sources.sort_unstable_by_key(|s| s.0.source);
             let b = &self.batches[batch];
             let mut rest = &sources[..];
             // Those near each other go together, with what is between them.
-            while let Some(&(first, vertex)) = rest.first() {
-                let n = rest.windows(2).take_while(|w| w[1].0 - w[0].0 <= 4).count();
-                let words: Vec<Vertex> = b.sources[first..=rest[n].0].iter().flat_map(placed_vertices).collect();
-                q.write_buffer(&b.mesh.buffer, vertex as u64 * size_of::<Vertex>() as u64, bytemuck::cast_slice(&words));
-                sent += size_of_val(&words[..]);
+            while let Some(&(first, _)) = rest.first() {
+                let n = rest.windows(2).take_while(|w| w[1].0.source - w[0].0.source <= 4).count();
+                let (mut vertices, mut indices) = (vec![], vec![]);
+                let joins = rest[..=n].iter().any(|s| s.1);
+                for s in &b.sources[first.source..=rest[n].0.source] {
+                    s.fill(first.vertex + vertices.len() as u32, &mut vertices, joins.then_some(&mut indices));
+                }
+                q.write_buffer(&b.mesh.buffer, first.vertex as u64 * size_of::<Vertex>() as u64, bytemuck::cast_slice(&vertices));
+                if joins {
+                    q.write_buffer(&b.mesh.buffer, b.mesh.split + first.index as u64 * 4, bytemuck::cast_slice(&indices));
+                }
+                sent += size_of_val(&vertices[..]) + size_of_val(&indices[..]);
                 rest = &rest[n + 1..];
             }
         }
@@ -2786,7 +2845,7 @@ mod tests {
         t.indices = vec![0, 1, 2];
         let t = Arc::new(t);
         (0..n)
-            .map(|i| (t.clone(), Affine::translate((i as f64, 0.)), i as u32))
+            .map(|i| Source::new(t.clone(), Affine::translate((i as f64, 0.)), i as u32))
             .collect()
     }
 
@@ -2797,8 +2856,8 @@ mod tests {
         locations.prepend(1, 12, &old[4..]);
         locations.prepend(0, 18, &old[..4]); // Already a slice starting at 6.
         let mut visible = old[1..].to_vec();
-        visible[1].1 = Affine::translate((99., 0.));
-        let plan = pieces(&visible, &mut locations);
+        visible[1].m = Affine::translate((99., 0.));
+        let plan = pieces(&mut visible, &mut locations);
         assert_eq!(
             plan.iter().map(|p| (p.len, p.reuse)).collect::<Vec<_>>(),
             [
@@ -2809,7 +2868,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            vertex_bounds(visible[3..].iter().flat_map(placed_vertices)),
+            vertex_bounds(visible[3..].iter().flat_map(Source::vertices)),
             Rect::new(4., 0., 7., 0.)
         );
     }
@@ -2821,19 +2880,19 @@ mod tests {
         let mut locations = Locations::default();
         locations.prepend(0, 600, &old);
         assert_eq!(
-            pieces(&old, &mut locations),
+            pieces(&mut old, &mut locations),
             [Piece {
                 len: 200,
-                bytes: 200 * source_bytes(&old[0].0),
+                bytes: 200 * old[0].bytes(),
                 reuse: Some((0, 0))
             }]
         );
         old.reverse();
         assert_eq!(
-            pieces(&old, &mut locations),
+            pieces(&mut old, &mut locations),
             [Piece {
                 len: 200,
-                bytes: 200 * source_bytes(&old[0].0),
+                bytes: 200 * old[0].bytes(),
                 reuse: None
             }]
         );
@@ -2844,9 +2903,9 @@ mod tests {
         let sources = batch_sources(1300);
         let mut locations = Locations::default();
         let mut uploaded = 0;
-        let bytes = source_bytes(&sources[0].0);
+        let bytes = sources[0].bytes();
         for (step, visible) in sources.windows(1200).enumerate() {
-            let plan = pieces(visible, &mut locations);
+            let plan = pieces(&mut visible.to_vec(), &mut locations);
             assert!(plan.len() <= 3 * (1200 * bytes).div_ceil(BATCH_BYTES) + 8);
             assert_eq!(plan.iter().map(|p| p.len).sum::<usize>(), visible.len());
             locations = Locations::default();

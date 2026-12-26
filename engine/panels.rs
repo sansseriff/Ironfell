@@ -236,8 +236,9 @@ struct Page {
     dirty: bool,
     /// The items an edit redrew, when the rest of the page kept its drawing.
     patched: Option<Vec<usize>>,
-    /// Those of them that draw plain triangles and did before, under the same clips.
-    plain: HashSet<usize>,
+    /// Those of them that draw plain triangles and did before, under the same
+    /// clips, and whether they are the same ones, elsewhere.
+    plain: HashMap<usize, bool>,
     /// The edits this frame that gave a stretch of items another length or
     /// other layers, in the order they were made.
     splices: Vec<Splice>,
@@ -786,7 +787,7 @@ impl Page {
             dirty: true,
             damage: Damage::all(),
             patched: None,
-            plain: HashSet::new(),
+            plain: HashMap::new(),
             splices: Vec::new(),
             renumbered: false,
             motions: Vec::new(),
@@ -945,7 +946,20 @@ impl Page {
         }
         affected.extend(moved.iter().copied());
         let mut edits = Vec::with_capacity(affected.len());
+        let solid = |c: &DrawCmd| matches!(c, DrawCmd::Fill { brush: Brush::Solid(_), .. } | DrawCmd::Stroke { brush: Brush::Solid(_), .. });
         for i in affected {
+            let (item, list) = &mut self.items[i];
+            let was = item.covers();
+            if self.motions.is_empty() && !moved.contains(&i) && read.get(&item.id).is_some_and(|c| item.go(doc, list, c)) {
+                self.damage.add(was);
+                self.damage.add(item.covers());
+                if list.cmds().iter().all(solid) {
+                    self.plain.insert(i, true);
+                }
+                marks.push(i);
+                gpu.work.leaf_patches += 1;
+                continue;
+            }
             let page = moved.contains(&i).then(|| self.moved(i).inverse());
             let changed = read.get(&self.items[i].0.id).map(Vec::as_slice);
             let changed = if moved.contains(&i) { changed.or(Some(&[])) } else { changed };
@@ -955,7 +969,7 @@ impl Page {
             };
             edits.push((i, item));
         }
-        self.dirty = carried || !edits.is_empty() || roots.any();
+        self.dirty = carried || !marks.is_empty() || !edits.is_empty() || roots.any();
         // What drew nothing and draws nothing is not drawn again.
         marks.extend(edits.iter().filter(|(i, new)| !(new.hidden && self.items[*i].0.hidden)).map(|(i, _)| *i));
         gpu.work.leaf_patches += edits.len() as u64;
@@ -969,9 +983,8 @@ impl Page {
                 self.damage.add(moved.transform_rect_bbox(r));
             }
             let cmds = item.take_commands();
-            let solid = |c: &DrawCmd| matches!(c, DrawCmd::Fill { brush: Brush::Solid(_), .. } | DrawCmd::Stroke { brush: Brush::Solid(_), .. });
             if !item.hidden && !old.hidden && item.same_clips(old) && cmds.iter().all(solid) && self.items[i].1.cmds().iter().all(solid) {
-                self.plain.insert(i);
+                self.plain.insert(i, self.items[i].1.cmds() == cmds);
             }
             if let Some(prior) = roots.pixels.get_mut(&item.id) {
                 self.picture(doc, item.id, &cmds, prior.take(), gpu);
@@ -1023,10 +1036,6 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
 fn path_hit(commands: &[DrawCmd], point: kurbo::Point, screen: Affine, reach: f64) -> bool {
     use display_list::Shape;
     use kurbo::{ParamCurveNearest, Shape as _};
-    let outline = |shape: &Shape| match shape {
-        Shape::Path(path) => path.0.clone(),
-        other => std::sync::Arc::new(other.to_path()),
-    };
     commands.iter().any(|cmd| match cmd {
         DrawCmd::Fill {
             transform,
@@ -1034,7 +1043,7 @@ fn path_hit(commands: &[DrawCmd], point: kurbo::Point, screen: Affine, reach: f6
             fill_rule,
             ..
         } if !matches!(shape, Shape::Series(_)) => {
-            let winding = outline(shape).winding(transform.inverse() * point);
+            let winding = shape.path().winding(transform.inverse() * point);
             match fill_rule {
                 peniko::Fill::NonZero => winding != 0,
                 peniko::Fill::EvenOdd => winding % 2 != 0,
@@ -1053,12 +1062,12 @@ fn path_hit(commands: &[DrawCmd], point: kurbo::Point, screen: Affine, reach: f6
                 // Only a round solid stroke is a constant-radius envelope.
                 // For dashes, caps and corners use the renderer's stroker.
                 _ if !style.dash_pattern.is_empty() || style.start_cap != kurbo::Cap::Round || style.end_cap != kurbo::Cap::Round || style.join != kurbo::Join::Round => {
-                    mesh::stroke(&outline(shape), style, 0.1).contains(p)
+                    mesh::stroke(&shape.path(), style, 0.1).contains(p)
                 }
                 _ => {
                     // Give fine round strokes a CSS-pixel target even under nonuniform transforms.
                     let m = screen * *transform;
-                    outline(shape).segments().any(|seg| {
+                    shape.path().segments().any(|seg| {
                         seg.nearest(p, 0.1).distance_sq <= radius * radius
                             || (m * seg).nearest(m * p, 0.1).distance_sq <= reach * reach
                     })
@@ -2788,8 +2797,8 @@ impl Painter<'_> {
         let new = items.into_iter().map(|i| {
             let (item, list) = &page.items[i];
             let m = anchor * item.world;
-            let plain = page.plain.contains(&i);
-            (i, plain.then(|| self.geometry.plain(scene, page.frame(i), list, m)).flatten().map(|t| (t, m)))
+            let new = page.plain.get(&i).map(|same| (m, (!same).then(|| self.geometry.plain(scene, page.frame(i), list, m)).flatten()));
+            (i, new.filter(|(_, t)| t.is_some() || page.plain[&i]))
         });
         let new = new.collect::<Vec<_>>();
         self.work.overwritten += new.len() as u64;

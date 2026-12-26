@@ -28,6 +28,7 @@ pub mod live;
 
 use crate::Tree;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use crate::expr::Leaf;
 use crate::facet::{FacetKind, LeafPath};
@@ -40,10 +41,10 @@ pub struct Request {
     pub node: NodeId,
     /// Names this request among the node's: answer with it.
     pub seq: u64,
-    pub model: String,
+    pub model: Arc<str>,
     /// A code model's program (`code:js`): the host runs it on `input`.
     /// Empty for a Model named by a URL.
-    pub source: String,
+    pub source: Arc<str>,
     pub input: Value,
     /// A call to one of the model's actions (bitter-lesson `BL-5`), run
     /// before what it changes is drawn.
@@ -103,7 +104,7 @@ pub fn links(input: &crate::expr::Expr) -> Vec<Link> {
 }
 
 /// What a request asks: the model, its source, its input.
-type Ask = (String, String, Value);
+type Ask = (Arc<str>, Arc<str>, Value);
 
 /// A code model: a program written with signals, in the host's sandbox. It
 /// stays set up, is told only what changed, and answers with what that changed
@@ -120,7 +121,7 @@ pub struct Told {
     pub node: NodeId,
     pub seq: u64,
     /// Its program, when it is to be set up: `input` is then all of it.
-    pub source: Option<String>,
+    pub source: Option<Arc<str>>,
     /// The fields that changed, without those `links` name.
     pub input: Value,
     /// The fields it follows in another live model.
@@ -150,7 +151,7 @@ const FRAME: f64 = 1. / 60.;
 #[derive(Clone, Default)]
 pub(crate) struct Live {
     /// The program, inputs and links the worker has. `None`: it holds nothing.
-    told: Option<(String, Value, Vec<Link>)>,
+    told: Option<(Arc<str>, Value, Vec<Link>)>,
     /// Whether it sends its outputs, or they may have changed unsent, or
     /// someone asked to see them once.
     data: bool,
@@ -269,6 +270,10 @@ pub struct Queries {
     held: std::collections::BTreeSet<NodeId>,
     /// Those of them whose clock runs.
     running: std::collections::BTreeSet<NodeId>,
+    /// By program: those that follow it in the worker.
+    followers: crate::id::NodeMap<std::collections::BTreeSet<NodeId>>,
+    /// Those told something, or given time, since the last `stir`.
+    ran: Vec<NodeId>,
     rest: Vec<NodeId>,
     unsent: Option<f64>,
     /// Those the worker is not to run yet, whatever they follow there.
@@ -324,8 +329,14 @@ impl Queries {
             }
             let input = read(leaf(n, "input"));
             let st = self.states.entry(n).or_default();
-            let model = read(leaf(n, "model")).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
-            let source = read(leaf(n, "source")).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+            // The same text as before is the same one, not another copy.
+            let text = |f: &'static str, was: Option<&Arc<str>>| {
+                let v = read(leaf(n, f));
+                let now = v.as_ref().and_then(Value::as_str).unwrap_or_default();
+                was.filter(|was| ***was == *now).cloned().unwrap_or_else(|| now.into())
+            };
+            let model = text("model", st.seen.as_ref().map(|s| &s.0));
+            let source = text("source", st.seen.as_ref().map(|s| &s.1));
             let explicit = self.requested.remove(&n);
             let wanted = explicit || wanted(n, is_code(&model));
             // A failed input asks nothing: the query keeps what it has.
@@ -360,17 +371,17 @@ impl Queries {
                 st.asked = st.seen.clone();
                 due.push(Request { node: n, seq: self.seq, model, source, input, action: None });
             }
-            if !wanted && st.pending.is_none() && self.held.remove(&n) {
-                self.running.remove(&n);
+            if !wanted && st.pending.is_none() && self.let_go(n) {
                 // Its picture stands until an input moves. Outputs it never
                 // sent are worked out when it is next wanted.
+                let st = self.states.get_mut(&n).expect("looked at");
                 let live = st.live.as_mut().expect("held");
-                live.told = None;
                 if std::mem::take(&mut live.unsent) {
                     st.asked = None;
                 }
                 self.rest.push(n);
             }
+            let st = self.states.get_mut(&n).expect("looked at");
             let debouncing = st.asked != st.seen && st.seen.as_ref().is_some_and(|(m, ..)| !m.is_empty()) && wanted;
             if debouncing { self.dirty.insert(n); }
             // Someone waits to see its outputs: `tell_data` asks for them.
@@ -523,28 +534,61 @@ impl Queries {
         }
         let look = std::mem::take(&mut live.look);
         let ask = Told { node: r.node, seq: r.seq, source: fresh.then(|| r.source.clone()), input: Value::record("record", input), links: links.clone(), data: if data { Data::Always } else if look { Data::Once } else { Data::Never }, action: r.action, dt };
-        live.told = Some((r.source, r.input, links));
+        let was_links = live.told.replace((r.source, r.input, links.clone())).map(|t| t.2);
         live.data = data;
         if fresh {
             live.setting = Some(r.seq);
         }
         self.held.insert(r.node);
         live.unsent = !data && !look;
-        self.stir(r.node, now);
+        self.ran.push(r.node);
+        let was = was_links.unwrap_or_default();
+        if was != links {
+            self.follow(r.node, &was, &links);
+        }
         Some(ask)
     }
 
-    /// Live model `n` may change what follows it too.
-    fn stir(&mut self, n: NodeId, now: f64) {
-        let mut moved = vec![n];
-        let mut next = 0;
-        while let Some(&up) = moved.get(next) {
-            next += 1;
-            for n in &self.held {
-                let live = self.states.get_mut(n).and_then(|s| s.live.as_mut()).expect("held");
-                if !moved.contains(n) && live.told.as_ref().is_some_and(|t| t.2.iter().any(|l| l.node == up)) {
+    /// What the worker is told of `n` it follows from now on: `None` when it
+    /// holds nothing of it.
+    fn follow(&mut self, n: NodeId, was: &[Link], now: &[Link]) {
+        for l in was {
+            if let Some(all) = self.followers.get_mut(&l.node) {
+                all.remove(&n);
+                if all.is_empty() {
+                    self.followers.remove(&l.node);
+                }
+            }
+        }
+        for l in now {
+            self.followers.entry(l.node).or_default().insert(n);
+        }
+    }
+
+    /// The worker holds nothing of `n` any more.
+    fn let_go(&mut self, n: NodeId) -> bool {
+        let was = self.states.get_mut(&n).and_then(|s| s.live.as_mut()).and_then(|l| l.told.take());
+        if let Some((_, _, links)) = was {
+            self.follow(n, &links, &[]);
+        }
+        self.running.remove(&n);
+        self.held.remove(&n)
+    }
+
+    /// What follows the programs that ran, one through another, may have
+    /// changed too: each is looked at once, however many it follows.
+    pub(crate) fn stir(&mut self, now: f64) {
+        let mut moved = std::mem::take(&mut self.ran);
+        if moved.is_empty() {
+            return;
+        }
+        let mut seen: crate::id::NodeSet = moved.iter().copied().collect();
+        while let Some(up) = moved.pop() {
+            for &n in self.followers.get(&up).into_iter().flatten() {
+                if seen.insert(n) {
+                    let live = self.states.get_mut(&n).and_then(|s| s.live.as_mut()).expect("held");
                     live.unsent = !live.data;
-                    moved.push(*n);
+                    moved.push(n);
                 }
             }
         }
@@ -598,9 +642,8 @@ impl Queries {
         if quiet {
             self.unsent = None;
         }
-        for n in ran {
-            self.stir(n, now);
-        }
+        self.ran.extend(ran);
+        self.stir(now);
         out
     }
 
@@ -627,6 +670,7 @@ impl Queries {
         } else {
             self.running.remove(&node);
         }
+        let mut lost = false;
         let failed = match a.failed.take() {
             Some(why) => Err(why),
             None => live.picture.apply(&mut a, node),
@@ -642,9 +686,6 @@ impl Queries {
             }
             Err(why) => {
                 if a.fresh {
-                    live.told = None;
-                    self.held.remove(&node);
-                    self.running.remove(&node);
                     // What it was told since is lost with it: asked anew, whole.
                     if st.pending.is_some_and(|p| p > a.seq) {
                         st.pending = None;
@@ -652,6 +693,7 @@ impl Queries {
                     }
                 }
                 st.error = Some(why);
+                lost = a.fresh;
             }
         }
         if st.pending == Some(a.seq) {
@@ -661,6 +703,9 @@ impl Queries {
             if st.error.is_none() {
                 st.answers = st.asked.clone();
             }
+        }
+        if lost {
+            self.let_go(node);
         }
         self.dirty.insert(node);
         true
@@ -689,6 +734,8 @@ impl Queries {
             st.asked = None;
             self.dirty.insert(n);
         }
+        self.followers.clear();
+        self.ran.clear();
         self.back.clear();
         self.running.clear();
         self.unsent = None;
@@ -725,8 +772,8 @@ impl Queries {
         if model.as_ref().and_then(Value::as_str).is_none_or(str::is_empty) { return; }
         if self.states.get(&n).and_then(|s| s.asked.as_ref()).is_some_and(|(m, s, v)| {
             &input == v
-                && read(leaf(n, "source")).as_ref().and_then(Value::as_str) == Some(s.as_str())
-                && model.as_ref().and_then(Value::as_str) == Some(m.as_str())
+                && read(leaf(n, "source")).as_ref().and_then(Value::as_str) == Some(&**s)
+                && model.as_ref().and_then(Value::as_str) == Some(&**m)
         }) && !self.unsent(n) { return; }
         self.requested.insert(n);
         self.dirty.insert(n);
@@ -750,11 +797,10 @@ impl Queries {
     /// Forget one deleted query node in O(1), returning any leaves it
     /// published so the caller withdraws them (`EN-8b`, replacing O(all) `prune`).
     pub fn forget(&mut self, n: NodeId) -> Vec<Leaf> {
-        self.states.remove(&n);
-        self.running.remove(&n);
-        if self.held.remove(&n) {
+        if self.let_go(n) {
             self.rest.push(n);
         }
+        self.states.remove(&n);
         self.requested.remove(&n);
         self.waiting.remove(&n);
         self.back.remove(&n);

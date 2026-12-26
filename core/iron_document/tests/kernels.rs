@@ -23,7 +23,7 @@ pub fn settle(store: &mut Store) {
         if due.is_empty() {
             return;
         }
-        let jobs = serde_json::Value::Array(due.iter().map(|r| serde_json::json!({ "source": r.source, "input": query::to_plain(&r.input) })).collect());
+        let jobs = serde_json::Value::Array(due.iter().map(|r| serde_json::json!({ "source": &*r.source, "input": query::to_plain(&r.input) })).collect());
         let runner = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/run-kernels.ts");
         let mut child = std::process::Command::new("bun").arg(runner).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().expect("bun runs the kernels");
         child.stdin.take().unwrap().write_all(jobs.to_string().as_bytes()).unwrap();

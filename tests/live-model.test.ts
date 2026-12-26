@@ -165,7 +165,7 @@ test('the examples in the instructions run, move and pass the check', () => {
 
 test('one kept back does not run on half of what it reads, and runs once it may', () => {
   let seq = 0;
-  const m = new LiveModels(), run = (asks: LiveAsk[], back: string[] = []) => m.run({ run: ++seq, asks, rest: [], back, owners: {} });
+  const m = new LiveModels(), run = (asks: LiveAsk[], back: string[] = []) => m.run({ run: ++seq, asks, rest: [], back });
   run([
     { node: '#a', seq: ++seq, source: 'defineModel(({ s }) => ({ outputs: { y: () => 3 * s() } }))', input: { s: 1 } },
     { node: '#b', seq: ++seq, source: 'const seen = []; defineModel(({ a, x }, ui) => ({ scene: [ui.text({ key: "t", x: 0, y: 0, content: () => { seen.push([a().y, x()]); return seen.join(";"); } })] }))', input: { x: 6 }, links: [{ field: 'a', node: '#a', path: [] }] },
@@ -190,7 +190,7 @@ test('any history of a page leaves what a fresh one shows', () => {
   let seq = 0;
   const all = (n: string): LiveAsk => ({ node: n, seq: ++seq, source: read(n), input: { ...input(n), _ui: { tokens, size: [900, 700] } }, links: wiring[n].links });
   // Upstream first, or last: a model set up before what it reads follows it once it comes.
-  const run = (m: LiveModels, asks: LiveAsk[], rest: string[] = [], back: string[] = []) => m.run({ run: ++seq, asks, rest, back, owners: {} });
+  const run = (m: LiveModels, asks: LiveAsk[], rest: string[] = [], back: string[] = []) => m.run({ run: ++seq, asks, rest, back });
   const drawn = (m: LiveModels) => new Map([...(m as any).held].flatMap(([n, h]: any) => { expect([n, h.failed]).toEqual([n, undefined]); return [...h.model.records].map(([k, r]: any) => [`${n} ${k}`, plain(r)] as [string, any]); }));
   const page = new LiveModels(), awake = new Set(ids);
   run(page, ids.map(all).reverse());

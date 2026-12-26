@@ -16,6 +16,7 @@ export class LiveRunner {
   private told = new Map<string, LiveAsk>();
   private owners: Record<string, number> = {};
   private next = 0;
+  private last = 0;
   private out: LiveRun | null = null;
   private asks = new Map<string, LiveAsk>();
   private rest = new Set<string>();
@@ -43,7 +44,7 @@ export class LiveRunner {
       // Stopped while this was on the way: the engine asks it anew.
       if (a.source === undefined && !this.told.has(a.node)) continue;
       const all = this.told.get(a.node), waits = this.asks.get(a.node), dt = (waits?.dt ?? 0) + (a.dt ?? 0) || undefined;
-      this.told.set(a.node, a.source !== undefined ? { ...a, actions: undefined, dt: undefined } : { ...all!, input: { ...all!.input, ...a.input }, seq: a.seq, data: a.data === undefined || a.data === 'once' ? all!.data : a.data });
+      this.told.set(a.node, a.source !== undefined ? { ...a, actions: undefined, dt: undefined } : { ...all!, input: Object.assign(all!.input, a.input), seq: a.seq, data: a.data === undefined || a.data === 'once' ? all!.data : a.data });
       this.asks.set(a.node, !waits ? a : a.source !== undefined ? { ...a, dt, actions: [...(waits.actions ?? []), ...(a.actions ?? [])] }
         : { ...waits, input: { ...waits.input, ...a.input }, seq: a.seq, data: a.data ?? waits.data, dt, actions: [...(waits.actions ?? []), ...(a.actions ?? [])] });
     }
@@ -51,8 +52,8 @@ export class LiveRunner {
 
   go() {
     if (this.out || !(this.asks.size || this.rest.size)) return;
-    for (const n of this.asks.keys()) this.owners[n] ??= Object.keys(this.owners).length + 1;
-    this.out = { run: ++this.next, asks: [...this.asks.values()], rest: [...this.rest], back: this.back, owners: this.owners };
+    for (const a of this.asks.values()) if (a.source !== undefined) a.owner = this.owners[a.node] ??= ++this.last;
+    this.out = { run: ++this.next, asks: [...this.asks.values()], rest: [...this.rest], back: this.back };
     this.asks.clear();
     this.rest.clear();
     this.post(this.out);

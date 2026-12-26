@@ -5,7 +5,7 @@
  * them (`pack.ts`), asked for or not.
  */
 import { computed, signal } from 'alien-signals';
-import { compile, wire, write, type Options, type Setup, type Wired } from '../model/live';
+import { compile, settle, wire, write, type Options, type Setup, type Wired } from '../model/live';
 import { inputsOf } from './model_inputs';
 import { Packer, type ModelAnswer } from './pack';
 
@@ -19,13 +19,15 @@ export type LiveAsk = {
   links?: Link[];
   /** Whether it sends its outputs: always, never, or this once. */
   data?: boolean | 'once';
+  /** With `source`: the number its functions are timed under. */
+  owner?: number;
   /** The seconds that have passed for it, when its clock runs. */
   dt?: number;
   /** A button with nothing to say calls with no arguments. */
   actions?: { name: string; args: { phase?: 'move' | 'end' | 'cancel' } | null; seq: number }[];
 };
-/** `back`: those not to run yet, whatever they follow. `owners`: the number each node's functions are timed under. */
-export type LiveRun = { run: number; asks: LiveAsk[]; rest: string[]; back: string[]; owners: Record<string, number> };
+/** `back`: those not to run yet, whatever they follow. */
+export type LiveRun = { run: number; asks: LiveAsk[]; rest: string[]; back: string[] };
 
 type Held = { model: Wired; source: string; kinds: unknown; data: boolean; runs: boolean; failed?: string; size?: { w: number; h: number } };
 
@@ -39,6 +41,8 @@ export class LiveModels {
   private places = new Map<string, ReturnType<typeof signal<Wired | null>>>();
   private gates = new Map<string, ReturnType<typeof signal<boolean>>>();
   private back: string[] = [];
+  /** Those whose functions ran since their last answer. */
+  private woken = new Set<string>();
   private setups = new Map<string, Setup>();
   private pack = new Packer();
 
@@ -81,10 +85,11 @@ export class LiveModels {
     this.place(node)(null);
     h.model.stop();
     this.held.delete(node);
+    this.woken.delete(node);
     this.resting.set(node, { source: h.source, states: h.model.states() });
   }
 
-  private set(ask: LiveAsk, owner: number) {
+  private set(ask: LiveAsk) {
     const source = ask.source!;
     this.put(ask.node);
     const was = this.resting.get(ask.node);
@@ -95,7 +100,7 @@ export class LiveModels {
       this.setups.set(source, (setup = compile(source)));
     }
     const { _kinds: kinds } = ask.input;
-    const o: Options = { owner, outputs: ask.data === true, links: Object.fromEntries((ask.links ?? []).map((l) => [l.field, this.link(l, ask.node)])) };
+    const o: Options = { owner: ask.owner, woke: () => this.woken.add(ask.node), outputs: ask.data === true, links: Object.fromEntries((ask.links ?? []).map((l) => [l.field, this.link(l, ask.node)])) };
     if (was?.source === source) o.states = was.states;
     const model = wire(setup, { ...inputsOf(ask.input, kinds), _ui: ask.input._ui }, o);
     this.held.set(ask.node, { model, source, kinds, data: ask.data === true, runs: false });
@@ -103,7 +108,7 @@ export class LiveModels {
   }
 
   /** The bytes of what changed, good until the next run. */
-  run({ asks, rest, back, owners }: LiveRun): Uint8Array {
+  run({ asks, rest, back }: LiveRun): Uint8Array {
     for (const n of rest) this.put(n);
     const now = back.filter((n) => !asks.some((a) => a.node === n));
     if (now.length || this.back.length) write();
@@ -115,7 +120,7 @@ export class LiveModels {
       const a: ModelAnswer & { act?: ModelAnswer[] } = { node: ask.node, seq: ask.seq };
       answers.set(ask.node, a);
       try {
-        if (ask.source !== undefined) { a.fresh = true; this.set(ask, owners[ask.node]); }
+        if (ask.source !== undefined) { a.fresh = true; this.set(ask); }
         const h = this.held.get(ask.node);
         if (!h) throw new Error('it was never set up');
         if (ask.source === undefined) {
@@ -136,8 +141,13 @@ export class LiveModels {
       }
     }
     this.pack.start();
-    for (const [node, h] of this.held) {
+    settle();
+    for (const node of answers.keys()) if (this.held.has(node)) this.woken.add(node);
+    // One that is kept back stays for the run that lets it.
+    for (const node of [...this.woken]) {
+      const h = this.held.get(node)!;
       if (now.includes(node)) continue;
+      this.woken.delete(node);
       const a = answers.get(node) ?? { node, seq: 0 };
       answers.delete(node);
       const f = h.model.flush(), ran = h.runs;

@@ -3818,12 +3818,7 @@ impl StoreCore {
         let direct = |n: NodeId, of: NodeId| {
             let input = LeafPath { facet: FacetKind::Query, field: "input" };
             let Some(e) = doc.leaf(n, input).and_then(|s| s.expr()) else { return false };
-            let reads = std::cell::Cell::new(0);
-            e.map_refs(&|l| {
-                reads.set(reads.get() + usize::from(l.node == of && l.path.facet == FacetKind::Query));
-                l
-            });
-            code(of) && query::links(e).iter().filter(|l| l.node == of).count() == reads.get()
+            code(of) && query::links(e).iter().filter(|l| l.node == of).count() == e.reads_of(of, FacetKind::Query)
         };
         let after = |from: &BTreeSet<NodeId>| reactive.programs_after(from, &direct);
         let result = self.queries.advance(doc, &read, &wanted, &after, now, trace.as_mut());
@@ -3896,12 +3891,14 @@ impl StoreCore {
 
     /// Take the live models' requests out of `requests`: what each is told.
     pub fn live_asks(&mut self, requests: &mut Vec<query::Request>, now: f64) -> Vec<query::Told> {
-        requests.extract_if(.., |r| query::is_code(&r.model)).collect::<Vec<_>>().into_iter().filter_map(|r| {
+        let asks = requests.extract_if(.., |r| query::is_code(&r.model)).collect::<Vec<_>>().into_iter().filter_map(|r| {
             // Its own, whatever sent it: with others it would be set up anew.
             let links = self.model_links(r.node).into_iter().filter(|l| self.is_code_model(l.node)).collect();
             let data = self.reads_data(r.node);
             self.queries.tell(r, links, data, now)
-        }).collect()
+        }).collect();
+        self.queries.stir(now);
+        asks
     }
 
     /// Live models whose outputs are wanted, and those no longer shown: once

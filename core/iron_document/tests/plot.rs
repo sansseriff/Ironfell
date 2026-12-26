@@ -428,7 +428,7 @@ fn preview_answer(key: &str) -> (StoreCore, serde_json::Value) {
     let mut answer = serde_json::json!({});
     for round in 1..=2 {
         let mine: Vec<_> = due.iter().filter(|r| inside.contains(&r.node)).collect();
-        let jobs: Vec<_> = mine.iter().map(|r| serde_json::json!({ "source": r.source, "input": query::to_plain(&r.input) })).collect();
+        let jobs: Vec<_> = mine.iter().map(|r| serde_json::json!({ "source": &*r.source, "input": query::to_plain(&r.input) })).collect();
         let runner = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/run-kernels.ts");
         let mut child = std::process::Command::new("bun").arg(runner).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().expect("bun runs the kernel");
         child.stdin.take().unwrap().write_all(&serde_json::to_vec(&jobs).unwrap()).unwrap();

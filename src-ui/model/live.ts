@@ -29,7 +29,8 @@ export function write() {
   if (phase !== 'act') throw new Error('state is written in an action or a ui.tick, not while the picture is worked out');
   if (!open) { open = true; startBatch(); }
 }
-function settle() {
+/** Work out all that follows from what was written. */
+export function settle() {
   if (open) { open = false; endBatch(); }
 }
 
@@ -224,12 +225,14 @@ export type Options = {
   owner?: number;
   /** Whether `flush` brings the outputs, which are else worked out only for who reads them (`output`). */
   outputs?: boolean;
+  /** Something it shows, sends or wants may have changed: `flush` says what. */
+  woke?: () => void;
 };
 /** Set a model up. */
 export function wire(setup: Setup, start: Record<string, unknown>, o: Options = {}) {
   return owned(o.owner ?? 0, () => wired(setup, start, o));
 }
-function wired(setup: Setup, start: Record<string, unknown>, { states, links = {}, outputs: wanted = true }: Options) {
+function wired(setup: Setup, start: Record<string, unknown>, { states, links = {}, outputs: wanted = true, woke = () => {} }: Options) {
   const me = owner;
   const failing = new Map<object, string>();
   let made: Drawn[] = [], gone: number[] = [], said: Drawn[] = [], moved = true, stood: number[] = [], last = 0, outDirty = new Set<string>();
@@ -255,6 +258,7 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
   function watch(where: string, f: () => void): () => void {
     const it = {};
     const stop = during('act', () => effect(() => {
+      woke();
       try { owned(me, () => during('draw', f)); failing.delete(it); } catch (e) { failing.set(it, `${where}: ${e instanceof Error ? e.message : String(e)}`); }
     }));
     return () => { failing.delete(it); stop(); };
@@ -467,6 +471,8 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
   const stops: (() => void)[] = [];
   const size: { value?: unknown } = {};
   if (def.size) stops.push(follow('size', def.size, (v) => { size.value = v; }));
+  // Whether it wants time follows its signals too (`running`).
+  if (ticks.some((t) => t.on)) stops.push(watch('ui.tick while', () => { for (const t of ticks) try { t.on?.(); } catch { /* it wants none */ } }));
 
   const items = (s: Slot, out: Drawn[] = []): Drawn[] => { if (s.it) out.push(s.it); s.kids?.forEach((k) => items(k, out)); return out; };
   return {

@@ -14,7 +14,7 @@ async function count(n) {
   await p.evaluate(async ([code, lines]) => {
     const { LiveModels } = await import(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
     const models = new LiveModels(); let run = 0;
-    globalThis.play = (some) => { for (const line of some) { const e = JSON.parse(line); models.run({ run: ++run, asks: e.asks, rest: e.rest ?? [], back: e.back ?? [], owners: {} }); } };
+    globalThis.play = (some) => { for (const line of some) { const e = JSON.parse(line); models.run({ run: ++run, asks: e.asks, rest: e.rest ?? [], back: e.back ?? [] }); } };
     play(lines);
   }, [code, lines.slice(0, -10)]);
   await cdp.send('Profiler.takePreciseCoverage');

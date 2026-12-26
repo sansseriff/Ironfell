@@ -7,7 +7,7 @@ let run = 0;
 for await (const line of console) {
   if (!line) continue;
   if (log) appendFileSync(log, line + '\n');
-  const e = JSON.parse(line), out = models.run({ run: ++run, asks: e.asks, rest: e.rest ?? [], back: e.back ?? [], owners: {} }) ?? new Uint8Array();
+  const e = JSON.parse(line), out = models.run({ run: ++run, asks: e.asks, rest: e.rest ?? [], back: e.back ?? [] }) ?? new Uint8Array();
   process.stdout.write(`${out.length}\n`);
   process.stdout.write(out.slice());
 }

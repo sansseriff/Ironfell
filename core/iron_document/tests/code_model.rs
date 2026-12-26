@@ -41,7 +41,7 @@ fn a_code_model_asks_its_host_with_its_source_and_draws_its_scene() {
     // Nothing reads the code model's value but the scene: it asks anyway.
     let due = store.advance_queries(0.0);
     assert_eq!(due.len(), 1, "a code model is always wanted");
-    assert_eq!((due[0].model.as_str(), due[0].source.as_str()), ("code:js", "run()"));
+    assert_eq!((&*due[0].model, &*due[0].source), ("code:js", "run()"));
     assert_eq!(query::to_plain(&due[0].input)["pitch"], serde_json::json!(1.3));
     let answer = serde_json::json!({ "data": { "min": 0.1 }, "scene": [
         { "id": "a", "x": 10.0, "y": 20.0, "d": "M -5 0 A 5 5 0 1 0 5 0 A 5 5 0 1 0 -5 0 Z", "fill": "#ff0000", "stroke": "#00000000", "sw": 1.0,
@@ -647,7 +647,7 @@ fn a_mark_reading_a_sleeping_model_requests_only_that_model() {
     store.pull_reads(&[leaf]);
     let batch = store.advance_queries(1.);
     assert_eq!(batch.len(), 1);
-    assert_eq!(batch[0].source, "run()");
+    assert_eq!(&*batch[0].source, "run()");
     assert!(store.resolve_query(batch[0].node, batch[0].seq, Ok(query::from_plain(&serde_json::json!({"data": 7})))));
     assert!(store.advance_queries(2.).is_empty());
     store.pull_reads(&[leaf]);

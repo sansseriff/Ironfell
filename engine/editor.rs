@@ -304,7 +304,7 @@ fn tell(host: &Host, asks: Vec<query::Told>, rest: Vec<NodeId>, back: Vec<NodeId
             let mut ask = json!({"node": a.node, "seq": a.seq, "input": query::to_plain(&a.input),
                 "data": match a.data { query::Data::Always => json!(true), query::Data::Never => json!(false), query::Data::Once => json!("once") }});
             if let Some(source) = a.source {
-                ask["source"] = json!(source);
+                ask["source"] = json!(&*source);
                 ask["links"] = a.links.iter().map(|l| json!({"field": l.field, "node": l.node, "path": l.path})).collect();
             }
             if let Some(dt) = a.dt {
@@ -337,7 +337,7 @@ fn queries(host: &Host, doc: &mut Store, mut requests: Vec<query::Request>, work
     if requests.is_empty() {
         return;
     }
-    let jobs: Vec<_> = requests.into_iter().map(|r| json!({"node": r.node, "seq": r.seq, "model": r.model, "input": query::to_plain(&r.input)})).collect();
+    let jobs: Vec<_> = requests.into_iter().map(|r| json!({"node": r.node, "seq": r.seq, "model": &*r.model, "input": query::to_plain(&r.input)})).collect();
     host.emit(json!({"ty":"queries","requests":jobs,"reset":false}));
 }
 impl View {

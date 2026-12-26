@@ -693,7 +693,7 @@ fn a_query_asks_when_read_debounces_and_drops_a_late_answer() {
     // The first request goes at once, and only for the query that is read.
     let due = store.advance_queries(0.0);
     assert_eq!(due.len(), 1);
-    assert_eq!((due[0].node, due[0].model.as_str()), (n["q"], "sim"));
+    assert_eq!((due[0].node, &*due[0].model), (n["q"], "sim"));
     assert_eq!(query::to_plain(&due[0].input), serde_json::json!({"k": 1.0}));
     assert!(store.advance_queries(0.1).is_empty());
     assert_eq!(text(&store), "pending 0", "the placeholder shows until an answer");

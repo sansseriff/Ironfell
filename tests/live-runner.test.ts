@@ -122,7 +122,7 @@ test('a stuck model is stopped and named; the others are told everything again',
   w.ask({ node: '#d', seq: 3, input: { b: 2 } });
   w.ask({ node: '#a', seq: 4, input: { a: 3 } });
   const before = w.counts();
-  w.stuck(w.runs[0].owners['#d']);
+  w.stuck((w.runner as any).owners['#d']);
   await new Promise((r) => setTimeout(r, 700));
   expect(w.counts()).toEqual({ replaced: before.replaced + 1, woken: before.woken + 1 });
   expect(w.runs[0].asks.map((a) => [a.node, a.seq, a.input, !!a.source])).toEqual([['#a', 4, { a: 3 }, true]]);
@@ -151,9 +151,9 @@ test('a model nobody asked, whose size alone changes, says so, once', () => {
   const live = new LiveModels(), said: { node: string; size?: unknown }[] = [];
   (live as unknown as { pack: unknown }).pack = { start() {}, model(a: { node: string; size?: unknown }) { said.push({ node: a.node, size: a.size }); }, taken() { return null; } };
   const of = `defineModel(({ w }) => ({ outputs: { w: () => w(), other: 1 } }))`, box = `defineModel(({ d }, ui) => ({ size: () => [d().w, 20], scene: [ui.rect({ key: 'r', x: 0, y: 0, width: 5, height: 5 })] }))`;
-  const input = { _ui: { tokens: [], size: [300, 200] } }, move = (run: number, w: number) => { said.length = 0; live.run({ run, asks: [{ node: '#a', seq: run, input: { w } }], rest: [], back: [], owners: {} }); return said.filter((s) => s.node === '#b'); };
-  live.run({ run: 1, asks: [{ node: '#a', seq: 1, source: of, input: { ...input, w: 10 } }, { node: '#b', seq: 1, source: box, input, links: [{ field: 'd', node: '#a', path: [] }] }], rest: [], back: [], owners: {} });
-  expect(said.at(-1)).toEqual({ node: '#b', size: { w: 10, h: 20 } });
+  const input = { _ui: { tokens: [], size: [300, 200] } }, move = (run: number, w: number) => { said.length = 0; live.run({ run, asks: [{ node: '#a', seq: run, input: { w } }], rest: [], back: [] }); return said.filter((s) => s.node === '#b'); };
+  live.run({ run: 1, asks: [{ node: '#a', seq: 1, source: of, input: { ...input, w: 10 } }, { node: '#b', seq: 1, source: box, input, links: [{ field: 'd', node: '#a', path: [] }] }], rest: [], back: [] });
+  expect(said.find((s) => s.node === '#b')).toEqual({ node: '#b', size: { w: 10, h: 20 } });
   expect(move(2, 80)).toEqual([{ node: '#b', size: { w: 80, h: 20 } }]);
   expect(move(3, 80)).toEqual([]);
 });

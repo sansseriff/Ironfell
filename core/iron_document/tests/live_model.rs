@@ -162,7 +162,7 @@ fn answered() -> World {
     w
 }
 fn told(asks: &[Told]) -> Vec<(String, bool, serde_json::Value, Data)> {
-    asks.iter().map(|a| (a.source.clone().unwrap_or_default(), a.source.is_some(), query::to_plain(&a.input), a.data)).collect()
+    asks.iter().map(|a| (a.source.as_deref().unwrap_or_default().to_owned(), a.source.is_some(), query::to_plain(&a.input), a.data)).collect()
 }
 
 #[test]

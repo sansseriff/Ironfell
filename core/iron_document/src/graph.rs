@@ -729,8 +729,8 @@ struct Formula {
     tracks: bool,
     /// How many of `inputs` its text names; the rest are tracked.
     fixed: usize,
-    /// For each of those, the fields it reads of a record if it reads no more.
-    fields: Vec<Option<Box<[&'static str]>>>,
+    /// For each of those, what it reads inside a record, if it reads no more.
+    fields: Vec<Option<crate::expr::Paths>>,
     inputs: Vec<In>,
 }
 
@@ -1427,7 +1427,9 @@ impl Reactive {
         let Some(f) = x.formula.as_ref().filter(|f| !f.tracks) else { return false };
         let Some(Some(fields)) = f.fields.get(slot as usize) else { return false };
         match (was, &self.leaf(l).value) {
-            (Value::Record { shape: a, .. }, Some(now @ Value::Record { shape: b, .. })) if std::sync::Arc::ptr_eq(a, b) || a == b => fields.iter().all(|k| was.field(k) == now.field(k)),
+            (Value::Record { shape: a, .. }, Some(now @ Value::Record { shape: b, .. })) if std::sync::Arc::ptr_eq(a, b) || a == b => {
+                fields.iter().all(|p| p.iter().try_fold(was, |v, k| v.field(k)) == p.iter().try_fold(now, |v, k| v.field(k)))
+            }
             _ => false,
         }
     }
@@ -2974,7 +2976,7 @@ impl Reactive {
         self.find(leaf).into_iter().flat_map(|l| &self.leaf(l).readers).filter(move |o| {
             let Body::Leaf(x) = &self.cells[o.cell as usize].body else { return true };
             let of = x.formula.as_ref().filter(|f| !f.tracks).and_then(|f| f.fields.get(o.slot as usize)?.as_ref());
-            of.is_none_or(|of| of.contains(&field))
+            of.is_none_or(|of| of.iter().any(|p| p[0] == field))
         }).map(|o| o.cell)
     }
 
@@ -4480,6 +4482,26 @@ mod tests {
         assert!(s.reactive.is_stale(leaf(x, "size.w")) && !s.reactive.is_stale(leaf(x, "size.h")));
         s.reactive.wake_cells(Tree::of(&s.docs), c);
         assert_eq!(all(&s)[0], Some(4.0));
+    }
+
+    #[test]
+    fn a_formula_follows_a_field_of_a_record_in_a_record() {
+        let (mut s, n) = doc(
+            r#"<let id="$i" value="0"/><rect id="$x" w="{= get(get($i.let.value, 'data', record()), 'a', 0)}" h="{= $i.let.value.data.b + get(get($i.let.value, 'data', 0), 'a', 0)}"/><rect id="$g" w="{= with(d = get($i.let.value, 'data', record()), d.b + $i.let.value.data.a)}"/>"#,
+        );
+        let i = n["$i"];
+        let host = s.register_producer("host");
+        let mut step = |s: &mut StoreCore, [a, b, c]: [f64; 3], runs: u64| {
+            let data = Value::record("record", [("a", a), ("b", b), ("c", c)].map(|(k, v)| (k, Value::Number(v))));
+            let before = s.reactive.evaluations;
+            s.publish(host, BTreeMap::from([(leaf(i, "let.value"), Value::record("record", [("data", data)]))]));
+            assert_eq!(s.reactive.evaluations - before, runs);
+            [num(s, leaf(n["$x"], "size.w")), num(s, leaf(n["$x"], "size.h")), num(s, leaf(n["$g"], "size.w"))]
+        };
+        assert_eq!(step(&mut s, [1., 2., 3.], 3), [Some(1.), Some(3.), Some(3.)]);
+        step(&mut s, [1., 2., 4.], 1);
+        assert_eq!(step(&mut s, [1., 5., 4.], 2), [Some(1.), Some(6.), Some(6.)]);
+        assert_eq!(step(&mut s, [7., 5., 4.], 3), [Some(7.), Some(12.), Some(12.)]);
     }
 
     #[test]

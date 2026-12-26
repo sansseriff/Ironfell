@@ -230,6 +230,15 @@ impl Picture {
 /// `old` with the fields of `new`, some of which it may not have.
 fn over(old: &Value, new: Value) -> Value {
     let (Value::Record { shape, vals }, Value::Record { shape: of, vals: news }) = (old, &new) else { return new };
+    // The names stay when it only has new values.
+    if let Some(at) = of.keys().iter().map(|k| shape.index(k)).collect::<Option<Vec<_>>>() {
+        let mut vals = vals.clone();
+        for (i, v) in at.into_iter().zip(news.iter()) {
+            let now = kept(&vals[i], v.clone());
+            Arc::make_mut(&mut vals)[i] = now;
+        }
+        return Value::Record { shape: shape.clone(), vals };
+    }
     let all = shape.keys().iter().zip(vals.iter()).filter(|(k, _)| of.index(k).is_none()).map(|(k, v)| (*k, v.clone()));
     Value::record("record", all.chain(of.keys().iter().zip(news.iter()).map(|(k, v)| (*k, old.field(k).map_or_else(|| v.clone(), |o| kept(o, v.clone()))))))
 }

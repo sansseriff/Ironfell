@@ -524,7 +524,7 @@ This is not new. [Incremental models](incremental-models.md) §1 counted the sam
 
 ### The two ends of the graph: `OG-9` to `OG-12`
 
-**Status:** fifth draft, 25 December, after three council rounds (§10), the user's questions and a search that counts every line (below). **All of it approved by the user on 25 December,** with the north star below. `OG-11a`'s number is still what decides whether the way chosen is the right one: if a rectangle misses it, find out which part of Iron costs too much and replace that part before going on. Built so far: `OG-9`, part of `OG-10`, `OG-10b`, `OG-11a`, `OG-11b` and `OG-11c` ([below](#a-programs-shape-is-a-node-og-11a-and-og-11b-as-built-25-december)). The first draft gave drawing a list of its own with two writers, the document and the programs. Both reviewers turned it down for the same reason: a program's shape would exist in the renderer and not in the document, and everything that asks about shapes would have to ask twice.
+**Status:** fifth draft, 25 December, after three council rounds (§10), the user's questions and a search that counts every line (below). **All of it approved by the user on 25 December,** with the north star below. `OG-11a`'s number is still what decides whether the way chosen is the right one: if a rectangle misses it, find out which part of Iron costs too much and replace that part before going on. Built so far: `OG-9`, part of `OG-10`, `OG-10b`, `OG-11a`, `OG-11b`, `OG-11c` and `OG-11d` ([below](#a-programs-shape-is-a-node-og-11a-and-og-11b-as-built-25-december)). The first draft gave drawing a list of its own with two writers, the document and the programs. Both reviewers turned it down for the same reason: a program's shape would exist in the renderer and not in the document, and everything that asks about shapes would have to ask twice.
 
 **The north star: the tiny engine,** [`benchmarks/pair/straight.ts`](../../benchmarks/pair/straight.ts). It runs the same programs on Iron's three threads, with overrides, in half the instructions of a plain page and a sixth of Iron's. **The long-term goal is to be as fast as plain JavaScript and HTML, or faster,** and the tiny engine is why that is a goal and not a wish. It is a measure and a guide, not a second engine: nothing is built on it and Iron is not replaced by it. Iron's document, undo, overrides, editor, graph and drawing stay. What is written anew, and the old way deleted, is the way a changed value goes from a program to the screen. How to use it:
 
@@ -731,6 +731,28 @@ Tests: `core/iron_document/tests/live_model.rs` (chains of 1 to 8, both diamonds
 | Of that, settling the document | about 1.8 ms | about 0.3 ms (aim: 0.5) |
 
 **What still grows with the list,** each a few instructions for each item: pointers compared and copied, the page's index of who is drawn where, and the walk over the group's children (`OG-12`). About 290 neighbours are placed again, those that share a buffer. **Not built:** the same mending for a list that is not a program's (a repeat over a table), whose item index changes for all that follow. It has the stable keys and views.
+
+### Inputs and outputs by field: `OG-11d` as built (25 December)
+
+**What reads one output runs when that one changes.** A formula says what it reads inside a record, however deep (`Expr::fields_of`), so `get(get(#m.query.value, 'data'), 'y')` follows `y`. It followed `data`.
+
+- **Who follows whom is an index** (`Queries::followers`). It was found by asking every program held about every link, again for each program that ran: 40 programs in a chain cost 40 × 40.
+- **In the worker a run answers for the programs whose functions ran,** and not for each that is set up. Whether a program wants time is followed like its shapes.
+- **A program's text is one text,** and not some eight copies a frame. The runner keeps one record of what each was told, and says a program's number once, when it is set up.
+- An answer with new values for known outputs changes those places of the record.
+
+| A step on the engine's thread, native, thousand instructions | Before | Now |
+|---|---:|---:|
+| One of 10, of 100 outputs changed, each read by a formula | 1,660, 2,780 | 1,610, 1,760 |
+| 4, 40 programs in a chain | 2,080, 15,730 | 1,930, 7,580 |
+| 10, 100 programs, one asked | 1,714, 1,800 | 1,700, 1,750 |
+| 10, 100 inputs, one changed | 1,581, 1,655 | 1,570, 1,630 |
+
+**Not built, with its price:**
+
+- **`query.value` stays,** as the record of what a program gives. The plan had a leaf for each output. Following by path gives the same runs, and every document and template keeps its form. What is left is about 1,600 instructions for each further output.
+- **An input is still a field of one formula's record,** made anew when one changes: about 700 instructions for each input, and as much for each theme colour. A link of its own for each is worth building if a program with hundreds of inputs turns up.
+- **Which programs' outputs someone reads** is asked of each held program once a frame (`tell_data`): about 600 instructions each.
 
 ### Defects carried over from replaced plans
 

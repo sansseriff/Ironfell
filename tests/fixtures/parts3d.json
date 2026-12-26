@@ -1,4 +1,4 @@
-{"schema": 30, "next_ids": {"0": 1217}, "next_rels": {"0": 4}, "version": 11,
+{"schema": 31, "next_ids": {"0": 1217}, "next_rels": {"0": 4}, "version": 11,
  "nodes": {
   "#1": {"order":"a0","parent":null,"ty":"composition"},
   "#2": {"order":"a1","parent":null,"ty":"library"},
@@ -4730,7 +4730,7 @@
    "#36": {"keep":{"enum":"document"},"provide":{"enum":"no"},"value":{"bind":"record(positions: series(-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, 1, 0, 4, 0), indices: series(0, 4, 1, 1, 4, 2, 2, 4, 3, 3, 4, 0, 0, 1, 2, 0, 2, 3))"}}
   },
   "query": {
-   "#2I": {"debounce":0.0,"error":"","initial":{"bind":"record(scene: list())"},"input":{"bind":"record(length: #2H.let.value, _ui: record(tokens: list(list('surface', @surface), list('ink', @ink), list('ink-2', @ink-2), list('muted', @muted), list('grid', @grid), list('axis', @axis), list('accent', @accent), list('slider-track', @slider-track), list('slider-thumb', @slider-thumb), list('series-1', @series-1), list('series-2', @series-2), list('series-3', @series-3), list('series-4', @series-4), list('series-5', @series-5), list('series-6', @series-6), list('series-7', @series-7), list('series-8', @series-8))))"},"model":"code:js","source":"function run({length},ui){const make=length=>ui.arrow({length,shaftRadius:.08,headRadius:.2,headLength:.3});return {data:{first:make(length),second:make(1.5)},scene:[]}}","stale":false,"status":{"enum":"idle"},"value":{"num":"NaN"}}
+   "#2I": {"debounce":0.0,"error":"","initial":{"bind":"record(scene: list())"},"input":{"bind":"record(length: #2H.let.value, _ui: record(tokens: list(list('surface', @surface), list('ink', @ink), list('ink-2', @ink-2), list('muted', @muted), list('grid', @grid), list('axis', @axis), list('accent', @accent), list('slider-track', @slider-track), list('slider-thumb', @slider-thumb), list('series-1', @series-1), list('series-2', @series-2), list('series-3', @series-3), list('series-4', @series-4), list('series-5', @series-5), list('series-6', @series-6), list('series-7', @series-7), list('series-8', @series-8))))"},"model":"code:js","source":"defineModel(({length},ui)=>{const make=length=>ui.arrow({length,shaftRadius:.08,headRadius:.2,headLength:.3});return {outputs:{first:make(length),second:make(1.5)}}});","stale":false,"status":{"enum":"idle"},"value":{"num":"NaN"}}
   },
   "token": {
    "#2m": {"color":{"rgba":[0.0,0.0,0.0,1.0]},"dark":{"rgba":[0.10196078568696976,0.10196078568696976,0.09803921729326248,1.0]},"light":{"rgba":[0.9882352948188782,0.9882352948188782,0.9843137264251709,1.0]}},

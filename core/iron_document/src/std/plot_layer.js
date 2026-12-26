@@ -2,7 +2,7 @@
 // std:plot_line, std:plot_area, std:plot_grid, std:plot_axis, std:plot_legend.
 // Reads only the selected samples and compact scale projection and
 // draws into the plot area's exact pixel box (w × h) supplied by the layers slot.
-function run(i, ui) {
+function draw(i, ui) {
   const f = i.frame && typeof i.frame === 'object' ? i.frame : {};
   const W = Math.max(1, Number(i.w) || 1), H = Math.max(1, Number(i.h) || 1);
   const ok = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -38,7 +38,7 @@ function run(i, ui) {
       }
       return s;
     }).join(' ');
-    return { data: { d } };
+    return { d };
   }
 
   if (i.kind === 'area') {
@@ -57,7 +57,7 @@ function run(i, ui) {
       const bot = [...s].reverse().map((p) => `L ${rd(p[0])} ${rd(p[1])}`).join(' ');
       return `${top} ${bot} Z`;
     }).join(' ');
-    return { data: { d } };
+    return { d };
   }
 
   if (i.kind === 'grid') {
@@ -78,21 +78,21 @@ function run(i, ui) {
     const parts = [];
     if (i.vertical !== false) for (const t of ticks(vx0, vx1, W, xk)) parts.push(`M ${rd(((t - vx0) / (vx1 - vx0)) * W)} 0 L ${rd(((t - vx0) / (vx1 - vx0)) * W)} ${rd(H)}`);
     if (i.horizontal !== false) for (const t of ticks(vy0, vy1, H, yk)) parts.push(`M 0 ${rd(H - ((t - vy0) / (vy1 - vy0)) * H)} L ${rd(W)} ${rd(H - ((t - vy0) / (vy1 - vy0)) * H)}`);
-    return { data: { d: parts.join(' ') } };
+    return { d: parts.join(' ') };
   }
 
   if (i.kind === 'axis') {
     const at = Number(i.at);
-    if (!ok(at)) return { data: { d: '', text: '', lx: 0, ly: 0, align: 'left' } };
+    if (!ok(at)) return { d: '', text: '', lx: 0, ly: 0, align: 'left' };
     if (i.axis === 'x') {
       const x = px(at);
-      if (!ok(x) || x < -2 || x > W + 2) return { data: { d: '', text: '', lx: 0, ly: 0, align: 'left' } };
+      if (!ok(x) || x < -2 || x > W + 2) return { d: '', text: '', lx: 0, ly: 0, align: 'left' };
       const right = x > W * 0.7;
-      return { data: { d: `M ${rd(x)} 0 L ${rd(x)} ${rd(H)}`, text: String(i.label ?? ''), lx: rd(right ? x - 124 : x + 4), ly: 6, align: right ? 'right' : 'left' } };
+      return { d: `M ${rd(x)} 0 L ${rd(x)} ${rd(H)}`, text: String(i.label ?? ''), lx: rd(right ? x - 124 : x + 4), ly: 6, align: right ? 'right' : 'left' };
     }
     const y = py(at);
-    if (!ok(y) || y < -2 || y > H + 2) return { data: { d: '', text: '', lx: 0, ly: 0, align: 'left' } };
-    return { data: { d: `M 0 ${rd(y)} L ${rd(W)} ${rd(y)}`, text: String(i.label ?? ''), lx: rd(W - 124), ly: rd(y < 18 ? y + 4 : y - 14), align: 'right' } };
+    if (!ok(y) || y < -2 || y > H + 2) return { d: '', text: '', lx: 0, ly: 0, align: 'left' };
+    return { d: `M 0 ${rd(y)} L ${rd(W)} ${rd(y)}`, text: String(i.label ?? ''), lx: rd(W - 124), ly: rd(y < 18 ? y + 4 : y - 14), align: 'right' };
   }
 
   if (i.kind === 'legend') {
@@ -108,7 +108,12 @@ function run(i, ui) {
       key: `l${k}`, x: bx + 8, y: by + 8 + k * 18, text: String(e.label ?? ''), color: hex(e.color),
       dash: e.style === 'dashed' ? '4 2' : '', isArea: e.style === 'area', isDot: e.style === 'dot',
     }));
-    return { data: { bx, by, bw, bh, items } };
+    return { bx, by, bw, bh, items };
   }
-  return { data: {} };
+  return {};
 }
+// One picture, worked out again when anything it reads changes.
+defineModel((inputs, ui) => {
+  const drawn = ui.derived(() => draw(Object.fromEntries(Object.keys(inputs).map((k) => [k, inputs[k]()])), ui));
+  return { outputs: Object.fromEntries(['d', 'text', 'lx', 'ly', 'align', 'bx', 'by', 'bw', 'bh', 'items'].map((k) => [k, () => drawn()[k]])) };
+});

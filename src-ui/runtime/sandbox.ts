@@ -11,5 +11,5 @@ export function seal() {
   };
   shut(['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'importScripts', 'indexedDB', 'caches', 'BroadcastChannel', 'postMessage', 'close'], 'a model computes from its inputs only');
   shut(['setInterval', 'setTimeout', 'requestAnimationFrame'], 'a model is a function of its inputs; it reruns when they change');
-  for (const name of ['window', 'document']) (globalThis as any)[name] = new Proxy({}, { get: steer(name, 'return scene items from run(); there is no DOM') });
+  for (const name of ['window', 'document']) (globalThis as any)[name] = new Proxy({}, { get: steer(name, 'return scene items; there is no DOM') });
 }

@@ -426,7 +426,7 @@ try {
     const model = tx.createCodeModel(${JSON.stringify(mainId)}, {
       name: 'sticky',
       inputs: { flag },
-      source: 'defineModel({ state: { seen: false }, run(inputs, ui, state) { state.seen ||= inputs.flag === 1; return { data: { seen: state.seen, flag: inputs.flag }, scene: [] }; } })',
+      source: 'defineModel(({ flag }) => { let seen = false; return { outputs: { seen: () => (seen = seen || flag() === 1), flag } }; })',
     });
     const c1 = await tx.commit('create sticky model');
     if (!c1.ok) throw Error(JSON.stringify(c1));

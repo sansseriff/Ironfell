@@ -131,12 +131,12 @@ export class Packer {
   }
 
   private item(rec: Rec, only: Set<string> | null) {
-    const xy = rec.pointXY as Float32Array | undefined;
+    const xy = rec.pointXY as Float32Array | null | undefined;
+    // A batch of points is drawn as a series of dots: with none left, as nothing.
+    if (only?.has('pointXY')) only = new Set(only).add('d');
     if (xy?.length && (!only || only.has('pointXY'))) {
-      // A batch of points is drawn as a series of dots.
       const column = (i: number) => Float32Array.from({ length: xy.length / 2 }, (_, p) => xy[2 * p + i]);
       rec = { ...rec, d: { series: { xs: column(0), ys: column(1), dots: true } } };
-      only = only && new Set(only).add('d');
     }
     const keys: string[] = [];
     for (const k in rec) if (rec[k] !== undefined && k !== 'pointXY' && (!only || only.has(k))) keys.push(k);

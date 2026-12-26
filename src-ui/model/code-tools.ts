@@ -1196,7 +1196,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       this.defs.set(name, { id: def.alias, inDefaults: def.inDefaults, outSpecs: def.outSpecs });
       return def;
     }
-    /** A code model: `source` defines run(inputs, ui) returning { data, scene }; its scene is drawn in `parent`'s composition. */
+    /** A code model: `source` calls defineModel (live-prompt.ts); its scene is drawn in `parent`'s composition. */
     createCodeModel(parent: NodeRef, o: BoxOpts & { name: string; inputs?: Record<string, NodeRef | Out>; source: string }) {
       this.begin(`createCodeModel ${JSON.stringify(o.name)}`);
       const opts = normKeys(o as Record<string, unknown>);
@@ -1208,7 +1208,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       this.create(parent, 'code_model', m, { name: o.name, model: 'code:js', debounce: 0, source: o.source, initial: bind('record(scene: list())'), input: this.inputs(o.inputs ?? {}, this.uiInput(flat ? s.alias : undefined)) });
       const template = flat ? scene2dChildren(s.alias) : solids(s.alias);
       // Presses go through the group to the item under them; x/y gives it Transform2d so stacks/grids place it.
-      // In 2D its box (size.w/h, 0: the size run returns) is what a stack or grid sizes, and what ui.size reads.
+      // In 2D its box (size.w/h, 0: the size it returns) is what a stack or grid sizes, and what ui.size reads.
       this.create(parent, 'group', s, {
         name: `${o.name} scene`, ...(flat ? { x: opts.x ?? 0, y: opts.y ?? 0 } : {}), 'repeat.each': bind(`get(${m.alias}, 'scene', list())`), 'repeat.max': 5000, 'affords.style': 'select: through',
         ...(flat ? { 'size.w': opts.width ?? 0, 'size.h': opts.height ?? 0, ...layoutItemProps(opts, this.layoutOf(parent)) } : {}),

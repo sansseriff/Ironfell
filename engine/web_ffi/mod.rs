@@ -9,13 +9,9 @@ extern "C" {
     #[wasm_bindgen(js_namespace=rustBridge)]
     fn send_event_from_worker(event: String);
     #[wasm_bindgen(js_namespace=rustBridge)]
-    fn collect_queries() -> String;
-    #[wasm_bindgen(js_namespace=rustBridge)]
     fn take_live() -> Vec<js_sys::Uint8Array>;
     #[wasm_bindgen(js_namespace=rustBridge)]
     fn trace_input() -> Vec<f64>;
-    #[wasm_bindgen(js_namespace=rustBridge)]
-    pub(crate) fn take_points(node: &str, seq: f64) -> Option<js_sys::Float32Array>;
 }
 
 pub(crate) const GRAPHICS: &str = "webgpu";
@@ -33,10 +29,8 @@ impl Host {
     pub fn emit(&self, event: Value) {
         send_event_from_worker(event.to_string());
     }
-    pub fn collect(&self) -> Vec<(NodeId, u64, bool, Value)> {
-        serde_json::from_str(&collect_queries()).unwrap_or_default()
-    }
-    /// What the live models answered, as bytes (`query::live`).
+    /// What the code models answered, as bytes (`query::live`), waited for a
+    /// little if they are at work.
     pub fn live(&self) -> Vec<Vec<u8>> {
         take_live().iter().map(|a| a.to_vec()).collect()
     }

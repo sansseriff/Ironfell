@@ -22,7 +22,7 @@ export interface Interactive {
   meta?: Record<string, unknown>;
   /** A native drag: Iron previews it live and commits one undo step on release.
    *  Or a stroke, { action: 'paint' }: the pointer's path goes to the model's action
-   *  paint(args, inputs, state) as it moves, args { key, start, current, delta, phase: 'move' | 'end' | 'cancel', points: [x, y][]
+   *  paint(args) as it moves, args { key, start, current, delta, phase: 'move' | 'end' | 'cancel', points: [x, y][]
    *  (new ones on a move, all at the end), shift, alt, meta }; what the end's action
    *  returns as set: { input: value } is one undo step. */
   drag?: { action: string } | {
@@ -334,7 +334,7 @@ export interface RasterRecord {
 /** A 3D line as its own repeat group draws it (BL-6): points x, y, z interleaved. */
 export interface LineRecord { id: string; key: string; points: number[]; color: string }
 
-export function normaliseScene(scene: unknown, inputs: string[], actions?: Record<string, unknown>, tokens?: Tokens): { columns: Map<ArrayLike<number>, Float32Array | Uint32Array>; pointXY?: Float32Array; scene: SceneRecord[]; rasters: RasterRecord[]; lines: LineRecord[]; warnings: string[] } {
+export function normaliseScene(scene: unknown, inputs: string[], actions?: Record<string, unknown>, tokens?: Tokens): { pointXY?: Float32Array; scene: SceneRecord[]; rasters: RasterRecord[]; lines: LineRecord[]; warnings: string[] } {
   const colour = (c: unknown, fallback: string) => hexColour(c, fallback, tokens);
   const columns = new Map<ArrayLike<number>, Float32Array | Uint32Array>();
   const batches: SceneRecord[] = [];
@@ -346,7 +346,7 @@ export function normaliseScene(scene: unknown, inputs: string[], actions?: Recor
   const seen = new Set<string>();
   /** Item id -> key: two keys may not share an id (`itemId` shortens and hashes odd ones). */
   const ids = new Map<string, string>();
-  if (scene === undefined || scene === null) return { columns, scene: out, rasters, lines, warnings };
+  if (scene === undefined || scene === null) return { scene: out, rasters, lines, warnings };
   if (!Array.isArray(scene)) throw new Error('scene must be an array of items');
   const target = (t: DragTarget | undefined, where: string) => {
     if (!t || typeof t !== 'object' || typeof t.input !== 'string') throw new Error(`${where}: drag.drives must be ui.override(input, key, field) or ui.input(name)`);
@@ -587,7 +587,7 @@ export function normaliseScene(scene: unknown, inputs: string[], actions?: Recor
   if (rasters.length > 64) throw new Error(`the scene has ${rasters.length} rasters; at most 64`);
   if (lines.length > 2000) throw new Error(`the scene has ${lines.length} 3D lines; at most 2000`);
   // Snapshot reusable model memory once, in painter order, after bounds.
-  if (!batches.length) return { columns, scene: out, rasters, lines, warnings };
+  if (!batches.length) return { scene: out, rasters, lines, warnings };
   const pointXY = new Float32Array(pointFloats);
   let offset = 0;
   for (const item of batches) {
@@ -596,5 +596,5 @@ export function normaliseScene(scene: unknown, inputs: string[], actions?: Recor
     offset += xy.length;
     Object.assign(item, { pointCount: xy.length / 2, d: '' });
   }
-  return { columns, scene: out, rasters, lines, warnings, pointXY };
+  return { scene: out, rasters, lines, warnings, pointXY };
 }

@@ -1,13 +1,13 @@
 /**
- * How an agent writes a code model with signals (plans/specs/one-graph.md §3.1): the part of the
- * SDK text (`code-prompt.ts`) that would replace `run(inputs, ui)`, on trial in `OG-2`. The scene
- * items, plots and geometry helpers are those already described there. tests/live-model.test.ts
- * runs every example here.
+ * How an agent writes a code model (plans/specs/one-graph.md §3.1): the part of the SDK text
+ * (`code-prompt.ts`) between the transactions and the scene items, and the models its idioms use.
+ * tests/live-model.test.ts runs every example here. ASCII only in LIVE_MODELS: Bun writes other
+ * characters in a String.raw as escapes, Vite does not, and the SDK's hash is of this text.
  */
 export const LIVE_MODELS = String.raw`// ---- CODE MODELS ------------------------------------------------------------
-// source is plain JavaScript (no TypeScript, no imports) that calls defineModel once:
+// source is plain JavaScript (no TypeScript, no imports, no DOM, timers or network) that calls defineModel once:
 //   defineModel((inputs, ui) => {        // the setup: runs ONCE, when the model is made
-//     return { outputs, actions, scene, size? };
+//     return { outputs, actions, scene, size? };   // each may be left out
 //   });
 // Inputs are SIGNALS: functions you call for the value now. gap() is the number; gap is not.
 // Setup runs once, so nothing read there would ever change. Wrap what should follow in a function:
@@ -17,39 +17,43 @@ export const LIVE_MODELS = String.raw`// ---- CODE MODELS ----------------------
 //
 //   gap()                 an input's value. An overrides input reads {} when empty: ov().dot3?.y ?? 60
 //   ui.size()             { width, height }: the box the layout gave this model (0: none set). Draw to fill it.
-//   ui.derived(() => …)   a value worked out once from other signals and shared. Read it by calling it.
-//   ui.state(first)       a value the model keeps: s(), s.set(v), s.update(v => …). Replace it, never change it in place:
+//   ui.derived(() => ...)   a value worked out once from other signals and shared. Read it by calling it.
+//   ui.state(first)       a value the model keeps: s(), s.set(v), s.update(v => ...). Replace it, never change it in place:
 //                         xs.update(a => [...a, x]), not xs().push(x). Written in actions and ui.tick only.
 //                         ui.state(() => fresh(seed())) starts again whenever a signal read there changes.
 //   ui.buffer(array)      a big array changed in place (a lattice, particles, a mesh): b() reads it, b.edit(a => { a[i] = 1; }) changes it.
-//   ui.tick(dt => { … }, { while: running })   runs each frame while running() is true; dt in seconds. Simulations step here.
+//   ui.tick(dt => { ... }, { while: running })   runs each frame while running() is true; dt in seconds. Simulations step here.
 //   ui.each(() => list(), x => x.id, (x, key) => item)   items for a list that changes. Runs once for each new key;
 //                         x is a signal too: x().y. Give an item key, or key + '-label' for more than one: return [a, b].
-//                         A third argument, i, is a signal of the position. A list that never changes needs only list.map(…).
-//   ui.items(() => [ui.rect({ … }), …])                  finished items worked out together, when each depends on the last
+//                         A third argument, i, is a signal of the position. A list that never changes needs only list.map(...).
+//   ui.items(() => [ui.rect({ ... }), ...])                  finished items worked out together, when each depends on the last
 //                                                        (texts set after each other). All run again when any changes: else make them apart.
 //   ui.when(() => on(), () => item, () => otherwise)     an item, or items, that come and go. Never put a bare function in scene.
 //   ui.untrack(() => gap())   reads without following (rare)
 //
 // scene: items, ui.each, ui.when, and lists of them, nested as you like, drawn first to last. Every key is a constant string,
 // unique in the whole scene. Under ui.group, x, y and opacity may be live and children is a list.
-// outputs: { name: signal, function or constant }: plain data others read as model.out('name').
-// actions: { name(args) { … } }: what a press or a stroke does. Read signals, write state, and return { set: { input: value } } to
+// outputs: { name: signal, function or constant }: plain data others read as model.out('name'), or whole as an input (the
+// record of its outputs: m().spread), and you as iron.get(id).data. Models that read one another answer in the same frame.
+// size: [width, height], or a function of it, when the model sits in a tx.stack or tx.grid, so the layout gives it the room it needs.
+// actions: { name(args) { ... } }: what a press or a stroke does. Read signals, write state, and return { set: { input: value } } to
 // change inputs (one undo step). During a stroke, set on 'move' is a preview: inputs read as they were BEFORE the stroke, so
-// base() + delta[0] is right on every move. Clear what a stroke holds on 'end' and 'cancel'.
+// base() + delta[0] is right on every move. Clear what a stroke holds on 'end' and 'cancel'. Call an action from a
+// std:button (inputs: { model: m, action: 'quench' }) or a stroke over an item (drag: { action: 'paint' }). Never bump a
+// counter param to signal a model. A function that runs longer than 250 ms is stopped: do a long scan a piece a frame, in ui.tick.
 //
 // Inside a function, ui.plot, ui.labels and ui.lathe give plain values. In setup, give their options functions and what they return follows:
 //   const plot = ui.plot({ key: 'p', box: [60, 40, 400, 200], x: { domain: [0, 10] }, y: { domain: () => [0, top()] } });
 //   scene: [plot.grid, plot.curve('c', xs, () => ys(), { stroke: '@series-1' }), ui.text({ key: 't', x: () => plot.X(at()), y: 20, content: 'now' })]
 //   ui.labels(() => pins().map(p => ({ key: p.id, x: p.x, y: p.y, content: p.name })))     geometry: ui.lathe({ profile: () => outline() })
 //
-// Mistakes to avoid. Iron names the first three when they happen, and the check after a commit finds the rest by moving every input:
+// Mistakes to avoid. Iron names the first three when they happen. The rest just stand still: move each input and look.
 //   cx: 16 + gap            a signal used as a number. Call it, in a function: () => 16 + gap()
 //   const x = gap() * 2     read in setup, so it would stand still. const x = ui.derived(() => gap() * 2), then x()
 //   key: () => 'dot' + i()  a key never changes
-//   let best = 0; …         a plain variable changed later: nothing follows it. Use ui.state, or ui.derived
+//   let best = 0; ...         a plain variable changed later: nothing follows it. Use ui.state, or ui.derived
 //   xs().push(v)            changed in place: nothing follows. xs.update(a => [...a, v]), or ui.buffer
-//   if (gap() > 3) return … in setup: decides once. Use ui.when, or decide inside the function
+//   if (gap() > 3) return ... in setup: decides once. Use ui.when, or decide inside the function
 //   Math.random()           seed your own generator and keep the seed in ui.state
 `;
 

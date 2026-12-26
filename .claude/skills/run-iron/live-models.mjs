@@ -1,33 +1,32 @@
-// Six demo pages with their models as they were (tests/fixtures/live/before.json), then as live ones: the same pictures at rest,
-// in a drag and after an undo; a button; a hidden page; a model that never ends; the Ising page's clock. BASE, DPR.
+// The demo's seven pages: after every stroke, undo, native drag, button and edit from another page, what is on the screen is what a
+// second window shows that has just loaded the same document. Then the Ising page's clock, and a model that never ends. BASE, DPR.
 import { createRequire } from 'node:module';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 const { chromium } = createRequire(import.meta.url)('playwright-core');
 const BASE = process.env.BASE || 'http://localhost:5185/Ironfell/', DPR = +(process.env.DPR || 1);
-const root = new URL('../../../', import.meta.url).pathname, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const BEFORE = JSON.parse(readFileSync(`${root}tests/fixtures/live/before.json`, 'utf8'));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // A page, and a drag on it.
-const PAGES = [['heatsink', [1197, 236], [1330, 236]], ['cantilever beam', [1405, 360], [1250, 360]], ['low-pass filter', [568, 150], [650, 150]], ['solar + battery', [648, 402], [648, 340]]];
+const PAGES = [['heatsink', [1197, 236], [1330, 236]], ['cantilever beam', [1405, 360], [1250, 360]], ['low-pass filter', [568, 150], [650, 150]], ['solar + battery', [648, 402], [648, 340]], ['cryogenic coax', [1240, 347], [1300, 347]]];
 const b = await chromium.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] });
 const problems = [], pictures = {};
 const say = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) problems.push(what); };
 
-async function open(live) {
+async function open() {
   const p = await b.newPage({ viewport: { width: 1680, height: 1000 }, deviceScaleFactor: DPR });
   p.on('pageerror', (e) => problems.push(`page error: ${e.message}`));
   p.on('console', (m) => { if (/panicked/.test(m.text())) problems.push(m.text().slice(0, 300)); });
   await p.goto(BASE + '?demo&layout=default');
-  await p.waitForFunction(() => globalThis.__documentOpened && globalThis.__dock);
+  await p.waitForFunction(() => globalThis.__documentOpened && globalThis.__dock, null, { timeout: 12_000 });
   await sleep(800);
   await p.evaluate(() => __dock.getPanel('tour')?.api.close());
   const names = ['achromatic doublet', ...PAGES.map((x) => x[0]), 'ising model'];
-  const ids = await p.evaluate(async ([before, names]) => {
+  const ids = await p.evaluate(async (names) => {
+    // The coax's pulses go by a clock of the document's: held still.
+    const r = await __iron.edit('<edit><set id="#9S" args.playing="false"/></edit>'); if (!r.ok) throw Error(JSON.stringify(r));
     const d = JSON.parse(await __iron.save());
-    for (const n in before) { const q = d.facets.query[n]; q.model = 'code:js'; q.source = before[n].source; q.input.bind = before[n].bind; }
-    await __iron.load(JSON.stringify(d));
     const page = (name) => Object.keys(d.nodes).find((k) => d.nodes[k].ty === 'composition' && d.facets.name[k]?.text === name);
     return names.map((n) => __dock.panels.find((p) => p.params?.spec?.source === page(n)).id);
-  }, [live ? {} : BEFORE, names]);
+  }, names);
   const show = async (i) => { await p.evaluate((i) => __dock.getPanel(i).api.setActive(), ids[i]); await sleep(900); };
   await sleep(1200);
   await show(0);
@@ -48,58 +47,8 @@ async function open(live) {
   return { p, at, shot, show, value, page };
 }
 
-/** A walk through the page; the pictures and values on the way. */
-async function walk({ p, at, shot, show, value }) {
-  const out = {}, move = async (x, y) => { await p.mouse.move(...at(x, y)); await sleep(20); };
-  out['at rest'] = await shot();
-  await move(364, 232); await p.mouse.down();
-  for (let i = 1; i <= 12; i++) await move(364 + i, 232);
-  out['in a drag'] = await shot();
-  await p.mouse.up();
-  out['let go'] = await shot(); out['R1 let go'] = await value('#7Q');
-  await p.keyboard.press('Meta+z');
-  out['undone'] = await shot(); out['R1 undone'] = await value('#7Q');
-  // The detector is dragged natively: the engine writes the input itself.
-  await move(1286, 360); await p.mouse.down(); for (let i = 1; i <= 10; i++) await move(1286 - 4 * i, 360);
-  out['the detector'] = await shot(); await p.mouse.up();
-  out['back let go'] = await value('#7X');
-  // Another page is shown, and an input moved from there.
-  await show(1);
-  await p.evaluate(() => __iron.edit('<edit><set id="#7Q" value="70"/></edit>'));
-  await show(0);
-  out['shown again'] = await shot();
-  await move(1403, 910); await p.mouse.down(); await p.mouse.up();
-  out['the button'] = await shot(); out['R1 after the button'] = await value('#7Q');
-  await move(20, 20);
-  return out;
-}
-
-/** Every other page: a drag there and back and there again, let go, and undone. */
-async function others({ p, page }) {
-  const out = {};
-  for (const [name, from, to] of PAGES) {
-    const { at, shot } = await page(name), steps = 40;
-    await p.mouse.move(...at(...from)); await p.mouse.down();
-    for (let i = 1; i <= steps; i++) {
-      const u = (1 - Math.cos((i / steps) * 3 * Math.PI)) / 2;
-      await p.mouse.move(...at(from[0] + (to[0] - from[0]) * u, from[1] + (to[1] - from[1]) * u)); await sleep(12);
-    }
-    out[`${name}, in a drag`] = await shot();
-    await p.mouse.up(); await p.mouse.move(...at(8, 8));
-    out[`${name}, let go`] = await shot();
-    await p.keyboard.press('Meta+z');
-    out[`${name}, undone`] = await shot();
-  }
-  return out;
-}
-
-const [old, live] = await Promise.all([open(false), open(true)]);
-const a = await walk(old), l = await walk(live);
-for (const k in a) say(a[k] === l[k], `${k}: ${/^(R1|back)/.test(k) ? `${a[k]} and ${l[k]}` : 'the same picture'}`);
-say(new Set(['at rest', 'in a drag', 'the detector', 'shown again'].map((k) => a[k])).size === 4, 'and the pictures differ from one another');
-
 /** The same but for the last digit of a number: a few pixels of an edge, some shades apart. */
-const alike = (a, b) => a === b || live.p.evaluate(async (two) => {
+const alike = (p, a, b) => a === b || p.evaluate(async (two) => {
   const [x, y] = await Promise.all(two.map(async (s) => {
     const i = await createImageBitmap(await (await fetch(`data:image/png;base64,${s}`)).blob()), c = new OffscreenCanvas(i.width, i.height).getContext('2d');
     c.drawImage(i, 0, 0);
@@ -109,22 +58,83 @@ const alike = (a, b) => a === b || live.p.evaluate(async (two) => {
   for (let i = 0; i < x.length; i++) if (x[i] !== y[i] && (Math.abs(x[i] - y[i]) > 8 || ++n > 20)) return false;
   return x.length === y.length;
 }, [a, b]);
-const [c, m] = await Promise.all([others(old), others(live)]);
-for (const k in c) { say(await alike(c[k], m[k]), `${k}: the same picture`); if (c[k] !== m[k]) Object.assign(pictures, { [`${k} old`]: c[k], [`${k} live`]: m[k] }); }
-for (const [name] of PAGES) say(m[`${name}, let go`] !== m[`${name}, undone`], `${name}: and the drag did something`);
+/** What `at` and `shot` show now, with nothing selected, beside a window that has just loaded the document. */
+const beside = (p, fresh) => async (what, name, { at, shot }, empty = [700, 20]) => {
+  await p.mouse.click(...at(...empty)); await p.mouse.move(...at(8, 8));
+  const here = await shot();
+  const doc = await p.evaluate(() => __iron.save());
+  await fresh.p.evaluate((d) => __iron.load(d), doc); await sleep(300);
+  const there = await (await fresh.page(name)).shot();
+  say(await alike(p, here, there), `${what}: as a fresh window shows it`);
+  if (here !== there) Object.assign(pictures, { [`${what} here`]: here, [`${what} fresh`]: there });
+  return here;
+};
 
-// The simulation's own clock: it runs, stands still when paused or hidden, and its buttons and brush work.
-{
-  const { p, page, show } = live, { at, shot } = await page('ising model');
+const [live, live2, live3, fresh, fresh2] = await Promise.all([open(), open(), open(), open(), open()]);
+// Three walks at once, each in windows of its own.
+await Promise.all([doublet(live, beside(live.p, fresh)), others(live2, beside(live2.p, fresh2)), simulation(live3)]);
+await endless(live);
+
+async function doublet(live, same) {
+const { p, at, shot, show, value } = live;
+const move = async (x, y) => { await p.mouse.move(...at(x, y)); await sleep(20); };
+
+const D = 'achromatic doublet', R1 = await value('#7Q');
+const rest = await same('at rest', D, live);
+await move(364, 232); await p.mouse.down();
+for (let i = 1; i <= 12; i++) await move(364 + i, 232);
+say((await shot()) !== rest && (await value('#7Q')) === R1, 'a stroke shows before it is let go, and writes nothing yet');
+await p.mouse.up();
+const bent = await same('let go', D, live), to = await value('#7Q');
+say(bent !== rest && to !== R1, `and then it is written: ${R1} to ${to}`);
+await p.keyboard.press('Meta+z');
+say((await same('undone', D, live)) === rest && (await value('#7Q')) === R1, 'undone, it is as it was');
+// The detector is dragged natively: the engine writes the input itself.
+await move(1286, 360); await p.mouse.down(); for (let i = 1; i <= 10; i++) await move(1286 - 4 * i, 360); await p.mouse.up();
+say((await same('the detector', D, live)) !== rest, 'a native drag moves it');
+// Another page is shown, and an input moved from there.
+await show(1);
+await p.evaluate(() => __iron.edit('<edit><set id="#7Q" value="70"/></edit>'));
+await show(0);
+await same('shown again', D, live);
+await move(1403, 910); await p.mouse.down(); await p.mouse.up();
+// Its action is the model's: what it sets comes with the answer.
+for (let i = 0; i < 40 && (await value('#7Q')) !== R1; i++) await sleep(50);
+say((await value('#7Q')) === R1, 'a button sets it back');
+await same('the button', D, live);
+
+}
+
+/** Every other page: a drag there and back and there again, let go, and undone. */
+async function others({ p, page }, same) {
+for (const [name, from, to] of PAGES) {
+  const here = await page(name), { at, shot } = here, steps = 40, was = await shot();
+  await p.mouse.move(...at(...from)); await p.mouse.down();
+  for (let i = 1; i <= steps; i++) {
+    const u = (1 - Math.cos((i / steps) * 3 * Math.PI)) / 2;
+    await p.mouse.move(...at(from[0] + (to[0] - from[0]) * u, from[1] + (to[1] - from[1]) * u)); await sleep(12);
+  }
+  await p.mouse.up();
+  const moved = await same(`${name}, let go`, name, here);
+  await p.keyboard.press('Meta+z');
+  const back = await same(`${name}, undone`, name, here);
+  say(moved !== back && (await alike(p, back, was)), `${name}: the drag did something, and undo took it back`);
+}
+
+}
+
+/** The simulation's own clock: it runs, stands still when paused or hidden, and its buttons and brush work. */
+async function simulation({ p, page, show }) {
+  const { at, shot } = await page('ising model');
   const press = async (x, y) => { await p.mouse.click(...at(x, y)); await p.mouse.move(...at(8, 8)); };
   const running = await shot();
   say(running !== (await shot()), 'the simulation runs by itself');
   await press(861, 292);
   const paused = await shot();
   say(paused === (await shot()), 'and pauses');
-  await show(0); await show(5);
+  await show(0); await show(6);
   const again = await shot();
-  say(await alike(paused, again), 'paused, it is the same after another page was shown');
+  say(await alike(p, paused, again), 'paused, it is the same after another page was shown');
   if (paused !== again) Object.assign(pictures, { paused, again });
   await press(1348, 292);
   const up = await shot();
@@ -136,7 +146,7 @@ for (const [name] of PAGES) say(m[`${name}, let go`] !== m[`${name}, undone`], `
   await stroke();
   await press(700, 20); // nothing selected
   const back = await shot();
-  say(await alike(back, up), 'and painting the other way takes that back');
+  say(await alike(p, back, up), 'and painting the other way takes that back');
   if (back !== up) Object.assign(pictures, { up, painted, back });
   await press(861, 292);
   say((await shot()) !== painted, 'it goes on');
@@ -146,8 +156,8 @@ for (const [name] of PAGES) say(m[`${name}, let go`] !== m[`${name}, undone`], `
   say((await asks()) === before, 'hidden, it is given no time');
 }
 
-// One of the six never ends when R1 passes 60. It is stopped, the others go on, and it comes back.
-const { p, at, shot } = live;
+/** One of the six never ends when R1 passes 60. It is stopped, the others go on, and it comes back. */
+async function endless({ p, at, shot }) {
 await p.mouse.click(...at(700, 20));
 await p.evaluate(async () => __iron.load(await __iron.save()));
 const before = await shot();
@@ -165,7 +175,9 @@ await p.evaluate(() => __iron.edit('<edit><set id="#7Q" value="50.3"/></edit>'))
 const back = await shot();
 say(stuck !== before, 'one that never ends is stopped, and the rest go on');
 say(back === before && (await p.evaluate(() => __iron.command({ op: 'frame_stats' }))).settled, 'and it comes back');
-if (process.env.SHOTS) for (const [k, v] of Object.entries({ before, looped, stuck, 'back again': back, ...pictures })) writeFileSync(`${process.env.SHOTS}/live-${k.replace(/\W+/g, '-')}.png`, Buffer.from(v, 'base64'));
+Object.assign(pictures, { before, looped, stuck, 'back again': back });
+}
+if (process.env.SHOTS) for (const [k, v] of Object.entries(pictures)) writeFileSync(`${process.env.SHOTS}/live-${k.replace(/\W+/g, '-')}.png`, Buffer.from(v, 'base64'));
 console.log(problems.length ? `FAIL live models\n${problems.join('\n')}` : `PASS live models at ${DPR}x`);
 await b.close();
 process.exit(problems.length ? 1 : 0);

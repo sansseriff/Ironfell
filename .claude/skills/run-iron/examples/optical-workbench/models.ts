@@ -75,29 +75,35 @@ const consts = (o: Record<string, unknown>) => Object.entries(o).map(([k, v]) =>
 /** The analysis: no scene; data for the views; actions that set sliders (one undo step each). */
 export const ANALYSIS_SRC = OPTICS_LIB + String.raw`
 // ---- the optics model: settings in, diagnostics out ---------------------------
-defineModel({
-  actions: {
-    // Put the screen where the image forms.
-    focusScreen: function (args, i) {
-      var b = analyse(i).bench;
-      if (b.kind === 'real' && b.best <= RAIL_MM) return { set: { screen: b.best } };
+defineModel((inputs, ui) => {
+  const now = () => Object.fromEntries(Object.keys(inputs).map((k) => [k, inputs[k]()]));
+  const a = ui.derived(() => analyse(now()));      // once, for every output below
+  const names = ['inputs', 'n', 'f_mm', 'chromatic_shift_mm', 'u_mm', 's_mm', 'v_mm', 'image', 'm', 'image_h_mm', 'best_screen_mm', 'focus_error_mm', 'N', 'N_working',
+    'spot_um', 'geometric_um', 'airy_um', 'threshold_um', 'coc_um', 'dof_mm', 'dof_objects_mm', 'bessel_mm', 'min_separation_mm', 'marginal_deg', 'paraxial', 'in_focus', 'level', 'status', 'advice', 'notes', 'curve', 'bench'];
+  return {
+    outputs: Object.fromEntries(names.map((k) => [k, () => a()[k]])),
+    actions: {
+      // Put the screen where the image forms.
+      focusScreen() {
+        const b = a().bench;
+        if (b.kind === 'real' && b.best <= RAIL_MM) return { set: { screen: b.best } };
+      },
+      // Unit magnification: lens at 2f, screen at 4f (both on the rail).
+      twoF() {
+        const f = a().bench.f;
+        if (4 * f <= RAIL_MM) return { set: { lens: 2 * f, screen: 4 * f } };
+      },
+      // Keep object and screen; move the lens to one of the two positions that focus (Bessel).
+      lensNear() {
+        const b = a().bench.bessel;
+        if (b.length) return { set: { lens: b[0] } };
+      },
+      lensFar() {
+        const b = a().bench.bessel;
+        if (b.length) return { set: { lens: b[1] } };
+      },
     },
-    // Unit magnification: lens at 2f, screen at 4f (both on the rail).
-    twoF: function (args, i) {
-      var f = analyse(i).bench.f;
-      if (4 * f <= RAIL_MM) return { set: { lens: 2 * f, screen: 4 * f } };
-    },
-    // Keep object and screen; move the lens to one of the two positions that focus (Bessel).
-    lensNear: function (args, i) {
-      var b = analyse(i).bench.bessel;
-      if (b.length) return { set: { lens: b[0] } };
-    },
-    lensFar: function (args, i) {
-      var b = analyse(i).bench.bessel;
-      if (b.length) return { set: { lens: b[1] } };
-    },
-  },
-  run: function (i) { return { data: analyse(i), scene: [] }; },
+  };
 });
 `;
 
@@ -116,13 +122,19 @@ function clip(x1, y1, x2, y2, b) {
   return [x1 + t0 * dx, y1 + t0 * dy, x1 + t1 * dx, y1 + t1 * dy];
 }
 
-function run(inputs, ui) {
+// Nearly all of it moves with the lens, so it is worked out in one piece; what stays the same is not drawn again.
+defineModel((inputs, ui) => ({
+  outputs: { px_per_mm: (VIEW.width - 100) / RAIL_MM, height_scale: 4 * RAIL_MM / (VIEW.width - 100) },
+  scene: ui.items(() => draw({ a: inputs.a(), lens: inputs.lens(), screen: inputs.screen() }, ui)),
+}));
+
+function draw(inputs, ui) {
   var a = inputs.a, scene = [];
   var V = VIEW;
   scene.push(ui.rect({ key: 'panel', x: V.x, y: V.y, width: V.width, height: V.height, rx: 10, fill: '#ffffff', stroke: C.rule, strokeWidth: 1, inert: true }));
   if (!a || !a.bench) {
     scene.push(ui.text({ key: 'waiting', x: V.x + 20, y: V.y + 28, content: 'Waiting for the optics model…', fontSize: 14, fill: C.muted }));
-    return { data: {}, scene: scene };
+    return scene;
   }
   var b = a.bench;
   var L = num(inputs.lens, b.lens), S = num(inputs.screen, b.screen), f = b.f, D = b.D, h = b.h;
@@ -273,16 +285,21 @@ function run(inputs, ui) {
   });
   scene.push.apply(scene, ui.labels(labels, { within: [V.x + 8, TOP, V.x + V.width - 8, BOT], avoid: avoid, gap: 4 }));
 
-  return { data: { px_per_mm: KX, height_scale: KY / KX }, scene: scene };
+  return scene;
 }
 `;
 
 /** The bench in 3D, true to scale (units: cm; y up; the optical axis along x, 10 cm above the rail). */
 export const BENCH3D_SRC = OPTICS_LIB + consts({ C: COLORS }) + String.raw`
 // ---- the bench in 3D -----------------------------------------------------------
-function run(inputs, ui) {
-  var b = inputs.b, scene = [];
-  if (!b || typeof b.lens !== 'number') return { data: {}, scene: scene };
+defineModel((inputs, ui) => ({
+  outputs: { units: 'cm', axis_height_cm: 10 },
+  scene: ui.items(() => draw(inputs.b(), ui)),
+}));
+
+function draw(b, ui) {
+  var scene = [];
+  if (!b || typeof b.lens !== 'number') return scene;
   var cm = function (mm) { return mm / 10; };
   var AY = 10;                                  // optical axis height above the rail top (cm)
   var L = b.lens, S = b.screen, f = b.f, D = b.D, h = b.h;
@@ -338,7 +355,7 @@ function run(inputs, ui) {
   if (b.kind === 'real' && b.best <= RAIL_MM) {
     scene.push(ui.mesh3d({ key: 'bestFocus', shape: 'sphere', pos: P(b.best, b.m * h, 0), scale: [0.3, 0.3, 0.3], color: C.image }));
   }
-  return { data: { units: 'cm', axis_height_cm: AY }, scene: scene };
+  return scene;
 }
 `;
 

@@ -1,4 +1,4 @@
-//! The live models (`code:live`) in macOS's JavaScript engine, on a thread of
+//! The live models (`code:js`) in macOS's JavaScript engine, on a thread of
 //! their own (plans/specs/one-graph.md, `OG-4`). The main thread asks and may
 //! wait for the answer in the frame that asked, as the web's engine does.
 //!

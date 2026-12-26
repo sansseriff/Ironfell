@@ -1,4 +1,4 @@
-{"schema": 30, "next_ids": {"0": 354}, "next_rels": {"0": 49}, "version": 1,
+{"schema": 31, "next_ids": {"0": 354}, "next_rels": {"0": 49}, "version": 1,
  "nodes": {
   "#1": {"order":"a0","parent":null,"ty":"composition"},
   "#M": {"order":"a1","parent":"#1","ty":"rect"},

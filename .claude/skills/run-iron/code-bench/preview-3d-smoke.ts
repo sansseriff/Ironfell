@@ -34,7 +34,7 @@ function assertUnchanged(before: Snap, after: Snap, label: string) {
 }
 
 const SNAP_JS = `const waitFrames=(n=4)=>new Promise(r=>{const f=()=>(--n<=0?r(true):requestAnimationFrame(f));requestAnimationFrame(f)});
-const snap=async()=>{await waitFrames(4);const g=globalThis.__iron,p=typeof g?.protocolState==="function"?g.protocolState():null;
+const snap=async()=>{await waitFrames(4);const g=(()=>{}).constructor("return this")().__iron,p=typeof g?.protocolState==="function"?g.protocolState():null;
 return{version:(await iron.index()).version,save:typeof g?.save==="function"?await g.save():null,canUndo:p?p.canUndo:null,canRedo:p?p.canRedo:null}};`;
 
 const runSdk = async (host: PageHost, script: string): Promise<{ returned: any; images?: ModelImage[] }> => {
@@ -43,9 +43,9 @@ const runSdk = async (host: PageHost, script: string): Promise<{ returned: any; 
   return { returned: res.returned, images: res.images };
 };
 
-const box3dSource = `function run(inputs, ui) { return { scene: [ui.mesh3d({ key: "box", shape: "box", pos: [0, 0, 0], scale: [2.5, 2.5, 2.5], color: "#e02020", unlit: true })] }; }`;
+const box3dSource = `defineModel((inputs, ui) => ({ scene: [ui.mesh3d({ key: "box", shape: "box", pos: [0, 0, 0], scale: [2.5, 2.5, 2.5], color: "#e02020", unlit: true })] }))`;
 const indexedGeom = `positions: [-2, -1.25, 0, 2, -1.25, 0, 2, 1.25, 0, -2, 1.25, 0], indices: [0, 1, 2, 0, 2, 3], colors: [1, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 1, 1, 0, 0, 1]`;
-const indexed3dSource = `function run(inputs, ui) { return { scene: [ui.mesh3d({ key: "surface", shape: "indexed", pos: [0, 0, 0], color: "#ffffff", unlit: true, geometry: { ${indexedGeom} } })] }; }`;
+const indexed3dSource = `defineModel((inputs, ui) => ({ scene: [ui.mesh3d({ key: "surface", shape: "indexed", pos: [0, 0, 0], color: "#ffffff", unlit: true, geometry: { ${indexedGeom} } })] }))`;
 
 const host = await PageHost.launch({ size: "1200x800@1" });
 try {

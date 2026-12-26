@@ -1,9 +1,8 @@
 /**
- * A code model written with signals (plans/specs/one-graph.md §3, `OG-2`): it
- * is set up once, and afterwards only the functions whose signals changed run
- * again. `code:live` in a document is one of these (`runtime/live_models.ts`);
- * agents are not told of them yet. `live-prompt.ts` says how a model is written, `live-check.ts` finds
- * what stayed still and should not have.
+ * A code model (`code:js` in a document, plans/specs/one-graph.md §3): it is
+ * set up once, and afterwards only the functions whose signals changed run
+ * again. `runtime/live_models.ts` holds a document's, `live-prompt.ts` says
+ * how one is written, `live-check.ts` finds what stayed still and should not have.
  *
  * The signals are alien-signals (MIT), wrapped: a failure is kept as a value
  * and thrown where it is read, so one bad item never stops another.
@@ -108,7 +107,7 @@ function now(v: unknown, callbacks?: Set<string>): unknown {
 
 /** Equal by value: what a leaf would show. */
 export function same(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true;
+  if (a === b || (a !== a && b !== b)) return true;
   if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) return false;
   if (Array.isArray(a) || ArrayBuffer.isView(a)) {
     const p = a as ArrayLike<unknown>, q = b as ArrayLike<unknown>;
@@ -313,6 +312,8 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
       was = rec;
       records.set(id, rec);
       if (!before) { dirty.set(id, null); moved = true; return; }
+      // What it no longer has is said too: a cloud with no points left, a meta that went.
+      for (const f in before) if (!(f in rec)) (rec as Record<string, unknown>)[f] = null;
       for (const f in rec) if (!same(rec[f], before[f])) {
         let on = dirty.get(id);
         if (on === undefined) dirty.set(id, (on = new Set()));

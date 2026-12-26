@@ -259,7 +259,7 @@ instance. Offer a local fork before editing an imported definition.
 
 #### M2 · See what recomputed during a drag
 
-🟢 **17 December · Native baseline.** The [coax benchmark](../../benchmarks/coax-drag/README.md)
+🟢 **17 December · Native baseline.** The coax benchmark (`benchmarks/coax-drag`, deleted by `OG-5`)
 uses the original cable in an unsaved page. Each run crosses cutaway shown
 or hidden with clock playing or paused. It measures eight plot kernels,
 physics, signal and cutaway, including worker queues, port hashes, payload

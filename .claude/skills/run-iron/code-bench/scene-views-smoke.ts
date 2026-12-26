@@ -15,7 +15,7 @@ try {
     const a = tx.createParam(page, 'a', 3);
     const b = tx.createParam(page, 'b', 5);
     const model = tx.createCodeModel(page, { name: 'Two views', inputs: { a },
-      source: 'function run(i, ui) { return {scene:[ui.rect({key:"lens/左",x:20,y:30,width:40,height:50}),ui.rect({key:"two",x:80,y:30,width:40,height:50})]} }' });
+      source: 'defineModel((i, ui) => ({scene:[ui.rect({key:"lens/左",x:20,y:30,width:40,height:50}),ui.rect({key:"two",x:80,y:30,width:40,height:50})]}))' });
     const planned = await tx.plan();
     if (!planned.ok || !planned.operations || planned.aliases || (await iron.sceneItems()).length) throw Error(JSON.stringify(planned));
     const first = await tx.commit();
@@ -80,7 +80,7 @@ try {
   const mixedScript = `
     const page = '${r.second}';
     const t = await iron.tx();
-    const fallback = t.createCodeModel(page, { name: 'Fallback', inputs: {}, source: 'function run(){ return {scene:[]} }' });
+    const fallback = t.createCodeModel(page, { name: 'Fallback', inputs: {}, source: 'defineModel(() => ({scene:[]}))' });
     const created = await t.commit();
     if (!created.ok) throw Error(JSON.stringify(created));
     const next = await iron.tx();

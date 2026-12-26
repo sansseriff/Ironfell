@@ -484,14 +484,6 @@ impl Store {
         self.call("take_action", |s| s.take_action(seq))
     }
 
-    pub fn link_batch(&mut self, requests: &[query::Request]) {
-        self.call("link_batch", |s| s.link_batch(requests))
-    }
-
-    pub fn take_action_batch(&mut self) -> Vec<query::Request> {
-        self.call("take_action_batch", |s| s.take_action_batch())
-    }
-
     pub fn take_action_requests(&mut self) -> Vec<query::Request> {
         self.call("take_action_requests", |s| s.take_action_requests())
     }

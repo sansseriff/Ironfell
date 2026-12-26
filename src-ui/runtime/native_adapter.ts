@@ -1,6 +1,5 @@
 import type { UiRequest } from './protocol';
 import { ModelLoader } from './model_loader';
-import { traceAck } from './model_trace';
 
 const MAX_BATCH_MESSAGES = 256;
 // Fits a valid 4 MiB PNG in base64 (~5.34 MiB) plus its JSON request envelope.
@@ -66,15 +65,9 @@ export class NativeAdapter {
   private queries = new Map<number, { resolve: (text: string) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   private core: any;
   private channel: any;
-  /** Models and code models run here, in the webview, as on the web; their
-   *  answers go back as the same `query_result` call (bitter-lesson `BL-3`). */
+  /** Models at a URL are asked from the webview. Code models run in the app (`src-native/src/models.rs`). */
   private models = new ModelLoader((node, seq, ok, payload) => {
-    // The native bridge has a JSON mailbox. Preserve the same scene semantics.
-    const xy = (payload as { pointXY?: unknown } | null)?.pointXY;
-    if (xy instanceof Float32Array) payload = { ...payload as object, pointXY: undefined, __ironPointPacket: Array.from(xy) };
-    const sent = this.query('query_result', [node, seq, ok, payload]);
-    traceAck(node, seq, sent);
-    sent.catch((e) => console.warn('query_result', e));
+    this.query('query_result', [node, seq, ok, payload]).catch((e) => console.warn('query_result', e));
   });
 
   constructor(core = (window as any).__TAURI__.core, options?: NativeAdapterOptions) {

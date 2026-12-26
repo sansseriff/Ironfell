@@ -205,9 +205,7 @@ impl Host {
                 self.app.motion(x, y);
             }
             drag_trace::popped();
-            let traced = drag_trace::answer_of(&request);
             let reply = self.app.message(request);
-            drag_trace::answered(traced, Some(&reply));
             if !reply.is_null() { self.bridge.send(reply); }
         }
         if let Some((x, y)) = motion {
@@ -382,23 +380,10 @@ fn main() {
             if std::env::var_os("IRON_NATIVE_SELF_TEST").is_some()
                 && matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)
             {
-                // The coax drag baseline loads a document from a file the
-                // harness names (a disposable copy), before its script runs.
-                if let Ok(path) = std::env::var("IRON_NATIVE_COAX_FIXTURE") {
-                    let fixture = std::fs::read_to_string(&path).unwrap_or_default();
-                    let config = std::env::var("IRON_NATIVE_COAX_CONFIG").unwrap_or_else(|_| "{}".into());
-                    let _ = webview.eval(format!(
-                        "window.__coaxFixture={};window.__coaxConfig={};",
-                        serde_json::to_string(&fixture).unwrap(),
-                        config
-                    ));
-                }
                 // A script from a file needs no rebuild: `test/live.js` runs so.
                 let named = std::env::var("IRON_NATIVE_SCRIPT").ok();
                 let script = if let Some(path) = &named {
                     &std::fs::read_to_string(path).unwrap_or_else(|e| format!("throw Error({:?})", format!("{path}: {e}")))
-                } else if std::env::var_os("IRON_NATIVE_COAX_FIXTURE").is_some() {
-                    include_str!("../test/coax-drag.js")
                 } else if std::env::var_os("IRON_NATIVE_DEMO_TEST").is_some() {
                     include_str!("../test/demo.js")
                 } else if std::env::var_os("IRON_NATIVE_AGENT_HOST_TEST").is_some() {

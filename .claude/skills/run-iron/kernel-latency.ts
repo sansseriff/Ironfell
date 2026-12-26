@@ -26,10 +26,10 @@ try {
     const c = (await iron.index()).compositions.find((k) => k.shown)?.id ?? (await iron.index()).compositions[0].id;
     const tx = await iron.tx();
     const n = tx.createParam(c, 'n', 1);
-    const a = tx.createCodeModel(c, { name: 'A', inputs: { n }, source: 'function run(i){ return { data: { v: i.n * 2 }, scene: [{ kind: "circle", key: "a", cx: 40 + i.n, cy: 600, r: 6 }] } }' });
-    const b = tx.createCodeModel(c, { name: 'B', inputs: { v: a.out('v') }, source: 'function run(i){ return { data: { w: i.v + 1 }, scene: [] } }' });
+    const a = tx.createCodeModel(c, { name: 'A', inputs: { n }, source: 'defineModel(({ n }, ui) => ({ outputs: { v: () => n() * 2 }, scene: [ui.circle({ key: "a", cx: () => 40 + n(), cy: 600, r: 6 })] }))' });
+    const b = tx.createCodeModel(c, { name: 'B', inputs: { v: a.out('v') }, source: 'defineModel(({ v }) => ({ outputs: { w: () => v() + 1 } }))' });
     const s = tx.place('std:slider', c, { x: 60, y: 40, width: 400, name: 'drive', inputs: { min: 0, max: 10, unit: 1 } });
-    const k = tx.createCodeModel(c, { name: 'C', inputs: { v: s.out('value') }, source: 'function run(i){ return { data: { v: i.v }, scene: [{ kind: "rect", key: "c", x: 40 + i.v * 30, y: 650, width: 10, height: 10 }] } }' });
+    const k = tx.createCodeModel(c, { name: 'C', inputs: { v: s.out('value') }, source: 'defineModel(({ v }, ui) => ({ outputs: { v }, scene: [ui.rect({ key: "c", x: () => 40 + v() * 30, y: 650, width: 10, height: 10 })] }))' });
     tx.place('std:plot', c, { x: 60, y: 160, width: 500, height: 300, name: 'plot', inputs: { cursor: s.out('value') } });
     const r = await tx.commit('latency bench');
     if (!r.ok) throw new Error(JSON.stringify(r.errors));

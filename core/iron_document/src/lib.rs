@@ -2950,24 +2950,6 @@ impl StoreCore {
         std::mem::take(&mut self.action_requests)
     }
 
-    /// A host that runs linked jobs together can show the whole stroke
-    /// preview in one frame. Keep every action in order (paint needs every
-    /// point), but only extend the latest still-current preview.
-    pub fn take_action_batch(&mut self) -> Vec<query::Request> {
-        let actions = self.take_action_requests();
-        if actions.iter().any(|r| r.action.as_ref().is_some_and(|a| a.preview) && self.queries.pending_seq(r.node) == Some(r.seq)) {
-            self.chain_code_models(actions)
-        } else {
-            actions
-        }
-    }
-
-    /// Call just before dispatch on hosts that substitute upstream data
-    /// within a batch. Other hosts still need the follow-up requests.
-    pub fn link_batch(&mut self, requests: &[query::Request]) {
-        self.queries.link_batch(requests);
-    }
-
     /// What an action set (`{input: value}`), written to the leaves those
     /// inputs read (a param, a slider's level, overrides), through their
     /// handles, as one transaction: one undo step (bitter-lesson `BL-5`).
@@ -3833,7 +3815,6 @@ impl StoreCore {
                 due.extend(d2);
             }
         }
-        let due = self.chain_code_models(due);
         if let Some(trace) = &mut self.reactive.frame_trace {
             let doc = Tree::of(&self.docs);
             for r in &due {
@@ -3843,77 +3824,28 @@ impl StoreCore {
         (due, published)
     }
 
-    /// A batch of code model requests with the chains they start
-    /// (bitter-lesson `BL-4`): each code model whose input links to the
-    /// data of one in the batch is asked too, after it, so the host runs the
-    /// whole chain in one round trip and every answer is published together.
-    /// Each request carries its links; upstream models come first.
-    fn chain_code_models(&mut self, mut due: Vec<query::Request>) -> Vec<query::Request> {
-        if !due.iter().any(|r| query::is_code(&r.model)) {
-            return due;
-        }
-        let input = LeafPath::new(FacetKind::Query, "input").expect("declared leaf");
-        let value = LeafPath::new(FacetKind::Query, "value").expect("declared leaf");
-        // Downstream of the batch, breadth first.
-        let mut asked: BTreeSet<NodeId> = due.iter().map(|r| r.node).collect();
-        let mut frontier: Vec<NodeId> = asked.iter().copied().collect();
-        let mut extra = Vec::new();
-        while let Some(up) = frontier.pop() {
-            // Live models follow one another in the worker, and any other
-            // hears of one here.
-            if self.is_live(up) { continue; }
-            // SDK links are direct reads of the upstream query.value.
-            for cell in self.reactive.readers_of_leaf(Leaf { node: up, path: value }) {
-                let graph::CellId::Leaf(Leaf { node: q, path }) = cell else { continue };
-                if path != input || asked.contains(&q) || self.is_live(q) || (self.model_asleep(q) && !self.queries.requested(q)) { continue; }
-                if self.owner_index.query_owner.contains_key(&q) && self.model_links(q).iter().any(|l| l.node == up) {
-                    asked.insert(q);
-                    frontier.push(q);
-                    extra.push(q);
-                }
-            }
-        }
-        for q in extra {
-            if let Some(r) = self.queries.ask_again(q) {
-                due.push(r);
-            }
-        }
-        for r in &mut due {
-            if query::is_code(&r.model) {
-                r.links = self.model_links(r.node);
-            }
-        }
-        // Upstream first: a request after every batch member it links to.
-        let mut ordered: Vec<query::Request> = Vec::with_capacity(due.len());
-        while !due.is_empty() {
-            let ready = due.iter().position(|r| !r.links.iter().any(|l| l.node != r.node && due.iter().any(|o| o.node == l.node))).unwrap_or(0);
-            ordered.push(due.remove(ready));
-        }
-        ordered
-    }
-
     /// The inputs of code model `n` that are another model's data.
     fn model_links(&self, n: NodeId) -> Vec<query::Link> {
         let input = LeafPath::new(FacetKind::Query, "input").expect("declared leaf");
         Tree::of(&self.docs).leaf(n, input).and_then(|s| s.expr()).map(query::links).unwrap_or_default()
     }
 
-    fn is_live(&self, n: NodeId) -> bool {
-        self.reactive.read(Tree::of(&self.docs), Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: "model" } }).is_some_and(|v| v.as_str() == Some(query::LIVE))
+    fn is_code_model(&self, n: NodeId) -> bool {
+        self.reactive.read(Tree::of(&self.docs), Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: "model" } }).is_some_and(|v| v.as_str().is_some_and(query::is_code))
     }
 
     /// Whether anything but another live model's input, which follows it in
     /// the worker, reads live model `n`'s outputs.
     fn reads_data(&self, n: NodeId) -> bool {
         self.reactive.readers_of_field(Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: "value" } }, "data")
-            .any(|c| !matches!(c, graph::CellId::Leaf(l) if l.path.facet == FacetKind::Query && l.path.field == "input" && self.is_live(l.node)))
+            .any(|c| !matches!(c, graph::CellId::Leaf(l) if l.path.facet == FacetKind::Query && l.path.field == "input" && self.is_code_model(l.node)))
     }
 
     /// Take the live models' requests out of `requests`: what each is told.
     pub fn live_asks(&mut self, requests: &mut Vec<query::Request>, now: f64) -> Vec<query::Told> {
-        requests.extract_if(.., |r| r.model == query::LIVE).collect::<Vec<_>>().into_iter().filter_map(|r| {
+        requests.extract_if(.., |r| query::is_code(&r.model)).collect::<Vec<_>>().into_iter().filter_map(|r| {
             // Its own, whatever sent it: with others it would be set up anew.
-            let links = self.model_links(r.node).into_iter().filter(|l| self.is_live(l.node)).collect();
+            let links = self.model_links(r.node).into_iter().filter(|l| self.is_code_model(l.node)).collect();
             let data = self.reads_data(r.node);
             self.queries.tell(r, links, data, now)
         }).collect()
@@ -3939,7 +3871,7 @@ impl StoreCore {
             taken |= self.queries.answer(node, a);
             let value = Leaf { node, path: LeafPath { facet: FacetKind::Query, field: "value" } };
             for c in self.reactive.readers_of_field(value, "data").collect::<Vec<_>>() {
-                if let graph::CellId::Leaf(l) = c && l.path.facet == FacetKind::Query && l.path.field == "input" && self.is_live(l.node) {
+                if let graph::CellId::Leaf(l) = c && l.path.facet == FacetKind::Query && l.path.field == "input" && self.is_code_model(l.node) {
                     self.queries.outdate(l.node);
                 }
             }
@@ -4613,7 +4545,8 @@ impl StoreCore {
                 for n in models {
                     if self.is_live_code_model(n) {
                         if let Some(ids) = &mut waiting { ids.insert(n); }
-                        if self.model_asleep(n) { self.queries.request(n, |l| self.reactive.read(doc, l)); }
+                        // Awake it asks by itself, but not for outputs nobody follows.
+                        if self.model_asleep(n) || waiting.is_some() && self.queries.unsent(n) { self.queries.request(n, |l| self.reactive.read(doc, l)); }
                     }
                 }
                 return round != 0;

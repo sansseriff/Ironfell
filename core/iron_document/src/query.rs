@@ -41,13 +41,8 @@ pub struct Request {
     /// Empty for a Model named by a URL.
     pub source: String,
     pub input: Value,
-    /// Input fields that are another code model's data (bitter-lesson
-    /// `BL-4`): when that model runs in the same batch, the host uses its
-    /// new answer for the field instead of the value sent, so a chain of
-    /// code models runs in one round trip.
-    pub links: Vec<Link>,
     /// A call to one of the model's actions (bitter-lesson `BL-5`), run
-    /// before the model runs again on the same input.
+    /// before what it changes is drawn.
     pub action: Option<Action>,
 }
 
@@ -62,7 +57,8 @@ pub struct Action {
     pub preview: bool,
 }
 
-/// `field` of a code model's input is `node`'s data, at `path` inside it.
+/// `field` of a code model's input is `node`'s data, at `path` inside it: the
+/// host reads it there, so it never crosses.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Link {
     pub field: String,
@@ -105,18 +101,16 @@ pub fn links(input: &crate::expr::Expr) -> Vec<Link> {
 /// What a request asks: the model, its source, its input.
 type Ask = (String, String, Value);
 
-/// A code model (`code:…`) runs in the host's sandbox, cheaply and often:
-/// it is always wanted, since its scene is drawn whether or not a binding
-/// reads its value.
+/// A code model: a program written with signals, in the host's sandbox. It
+/// stays set up, is told only what changed, and answers with what that changed
+/// (`live`). It is always wanted on a page that is shown, since its scene is
+/// drawn whether or not a binding reads its value.
+pub const CODE: &str = "code:js";
 pub fn is_code(model: &str) -> bool {
-    model.starts_with("code:")
+    model == CODE
 }
 
-/// A code model written with signals: it stays set up, is told only what
-/// changed, and answers with what that changed (`live`).
-pub const LIVE: &str = "code:live";
-
-/// What a live model is told.
+/// What a code model is told.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Told {
     pub node: NodeId,
@@ -201,8 +195,6 @@ struct State {
     /// published (the SDK's `settled`).
     answered_seq: u64,
     published_seq: u64,
-    /// Exact upstream requests whose data the host substitutes into this ask.
-    linked: Vec<(Link, u64)>,
     /// The frame of the newest request.
     asked_frame: u64,
     live: Option<Box<Live>>,
@@ -274,56 +266,6 @@ fn leaf(node: NodeId, field: &'static str) -> Leaf {
 pub const OUTPUTS: [&str; 4] = ["value", "status", "error", "stale"];
 
 impl Queries {
-    pub(crate) fn pending_seq(&self, node: NodeId) -> Option<u64> {
-        self.states.get(&node)?.pending
-    }
-
-    pub(crate) fn link_batch(&mut self, requests: &[Request]) {
-        let mut earlier = BTreeMap::new();
-        for r in requests {
-            if let Some(st) = self.states.get_mut(&r.node).filter(|s| s.pending == Some(r.seq)) {
-                st.linked = r.links.iter().filter_map(|l| Some((l.clone(), *earlier.get(&l.node)?))).collect();
-            }
-            if is_code(&r.model) {
-                earlier.insert(r.node, r.seq);
-            }
-        }
-    }
-
-    // The worker used fresh data, while the dispatched input still held
-    // the previous publication. Account for just those fields when they
-    // arrive in the graph. Any other input change still needs a new ask.
-    fn reconcile_links(&mut self, n: NodeId, input: &Value) {
-        let Some(st) = self.states.get_mut(&n) else { return };
-        if st.linked.is_empty() || st.seen.as_ref().is_some_and(|a| a.2 == *input) { return; }
-        let mut linked = std::mem::take(&mut st.linked);
-        let mut updates = Vec::new();
-        linked.retain(|(link, seq)| {
-            let Some(up) = self.states.get(&link.node) else { return false };
-            if up.pending == Some(*seq) || up.published_seq != up.answered_seq { return true; }
-            if up.published_seq == *seq && up.error.is_none()
-                && let Some(data) = up.value.as_ref().and_then(|v| v.field("data"))
-                && let Some(value) = link.path.iter().try_fold(data, |v, k| v.field(k))
-                && input.field(&link.field) == Some(value)
-            {
-                updates.push((link.field.clone(), value.clone()));
-            }
-            false
-        });
-        let st = self.states.get_mut(&n).unwrap();
-        st.linked = linked;
-        if let Some((_, _, Value::Record { shape, vals })) = &mut st.asked {
-            for (field, value) in updates {
-                if let Some(i) = shape.index(&field) {
-                    std::sync::Arc::make_mut(vals)[i] = value;
-                }
-            }
-            if st.pending.is_none() && st.error.is_none() {
-                st.answers = st.asked.clone();
-            }
-        }
-    }
-
     /// What changed to publish at `now` (seconds on the host's clock), and
     /// the requests that became due. A request in flight has no work
     /// until an input changes or its host responds.
@@ -340,9 +282,6 @@ impl Queries {
                 continue;
             }
             let input = read(leaf(n, "input"));
-            if let Some(value) = &input {
-                self.reconcile_links(n, value);
-            }
             let st = self.states.entry(n).or_default();
             let model = read(leaf(n, "model")).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
             let source = read(leaf(n, "source")).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
@@ -372,11 +311,10 @@ impl Queries {
                 && wanted
             {
                 self.seq += 1;
-                st.linked.clear();
                 st.pending = Some(self.seq);
                 st.asked_frame = self.frame;
                 st.asked = st.seen.clone();
-                due.push(Request { node: n, seq: self.seq, model: model.clone(), source: source.clone(), input: input.clone(), links: Vec::new(), action: None });
+                due.push(Request { node: n, seq: self.seq, model: model.clone(), source: source.clone(), input: input.clone(), action: None });
             }
             if !wanted && st.pending.is_none() && self.held.remove(&n) {
                 // Its picture stands until an input moves. Outputs it never
@@ -390,12 +328,15 @@ impl Queries {
             }
             let debouncing = st.asked != st.seen && st.seen.as_ref().is_some_and(|(m, ..)| !m.is_empty()) && wanted;
             if debouncing { self.dirty.insert(n); }
-            if st.pending.is_some() || debouncing {
+            // Someone waits to see its outputs: `tell_data` asks for them.
+            let looked = explicit && st.live.as_ref().is_some_and(|l| l.look && l.unsent);
+            if st.pending.is_some() || debouncing || looked {
                 self.waiting.insert(n);
             } else {
                 self.waiting.remove(&n);
             }
             let status = match (&st.pending, &st.error, &st.value) {
+                _ if looked => "pending",
                 (Some(_), _, _) => "pending",
                 (None, Some(_), _) => "error",
                 (None, None, Some(_)) => "ready",
@@ -408,8 +349,9 @@ impl Queries {
                 }
             };
             put(leaf(n, "error"), Value::Str(st.error.clone().unwrap_or_default()));
-            if model == LIVE && st.pending.is_some() && st.asked_frame == self.frame {
-                // Its answer is waited for: say it is late only once it is.
+            if is_code(&model) && st.pending.is_some() && st.asked_frame == self.frame && !explicit {
+                // Its answer is waited for: say it is late only once it is,
+                // or to whoever asked, who hears when that changes.
                 self.dirty.insert(n);
             } else {
                 put(leaf(n, "status"), Value::Enum(status.into()));
@@ -436,36 +378,22 @@ impl Queries {
         (out, due)
     }
 
-    /// Ask code model `n` again with the input it has now, as part of a
-    /// batch an upstream model's run makes stale (`BL-4`): its answer is
-    /// published with the upstream's, in the same round trip. `None` when it
-    /// has asked nothing yet.
-    pub fn ask_again(&mut self, n: NodeId) -> Option<Request> {
+    /// Call one of code model `n`'s actions on the input it has now (`BL-5`).
+    /// `None` when it has asked nothing yet.
+    pub fn act(&mut self, n: NodeId, action: Action) -> Option<Request> {
         let st = self.states.get_mut(&n)?;
-        let (model, source, input) = st.seen.clone()?;
-        if !is_code(&model) {
-            return None;
-        }
+        let (model, source, input) = st.seen.clone().filter(|s| is_code(&s.0))?;
         self.seq += 1;
-        st.linked.clear();
         st.pending = Some(self.seq);
         st.asked_frame = self.frame;
         st.asked = st.seen.clone();
         self.dirty.insert(n); // publish the new pending status once
         self.waiting.insert(n);
-        Some(Request { node: n, seq: self.seq, model, source, input, links: Vec::new(), action: None })
-    }
-
-    /// Call one of code model `n`'s actions on the input it has now (`BL-5`).
-    /// `None` when it has asked nothing yet.
-    pub fn act(&mut self, n: NodeId, action: Action) -> Option<Request> {
-        let mut r = self.ask_again(n)?;
         // A stroke's move sets nothing.
         if !action.preview {
-            self.acting.insert(r.seq);
+            self.acting.insert(self.seq);
         }
-        r.action = Some(action);
-        Some(r)
+        Some(Request { node: n, seq: self.seq, model, source, input, action: Some(action) })
     }
 
     /// What request `r` of a live model tells the worker, whose links are
@@ -657,6 +585,11 @@ impl Queries {
         self.dirty.contains(&n) || self.waiting.contains(&n)
     }
 
+    /// Whether `n`'s outputs may have changed since it last sent them.
+    pub(crate) fn unsent(&self, n: NodeId) -> bool {
+        self.states.get(&n).and_then(|s| s.live.as_ref()).is_some_and(|l| l.unsent)
+    }
+
     /// `settled` can be polled. A current answer must not schedule another frame.
     pub(crate) fn request(&mut self, n: NodeId, read: impl Fn(Leaf) -> Option<Value>) {
         if self.requested(n) { return; }
@@ -669,7 +602,7 @@ impl Queries {
             &input == v
                 && read(leaf(n, "source")).as_ref().and_then(Value::as_str) == Some(s.as_str())
                 && model.as_ref().and_then(Value::as_str) == Some(m.as_str())
-        }) && !self.states[&n].live.as_ref().is_some_and(|l| l.unsent) { return; }
+        }) && !self.unsent(n) { return; }
         self.requested.insert(n);
         self.dirty.insert(n);
     }

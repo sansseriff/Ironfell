@@ -48,7 +48,7 @@ try {
       tx.place(rack,room,{name:"right",position:[1.8,.5,0],rotation:[0,.2,0]});
       const length=tx.createParam(room,"length",1);
       const model=tx.createCodeModel(room,{name:"tools",inputs:{length},source:
-        "function run({length},ui){const make=length=>ui.arrow({length,shaftRadius:.08,headRadius:.2,headLength:.3});return {data:{first:make(length),second:make(1.5)},scene:[]}}"});
+        "defineModel(({length},ui)=>{const make=length=>ui.arrow({length,shaftRadius:.08,headRadius:.2,headLength:.3});return {outputs:{first:make(length),second:make(1.5)}}})"});
       for (const [i,key] of ["first","second"].entries()) tx.createNode(room,"mesh",{name:key,asset:"indexed",geometry:model.out(key),position:[i-.5,1,0],fill:"#d64724"});
       const result=await tx.commit("Build racks");
       if(!result.ok) throw Error(JSON.stringify(result.errors));

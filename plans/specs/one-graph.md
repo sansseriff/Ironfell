@@ -276,7 +276,7 @@ The API runs, outside the engine. Nothing in the app imports it. The trial by ag
 - **Known gaps:** a mesh that only turns has its constant geometry copied again, as today. Nothing yet joins models in JavaScript or packs bytes; both are `OG-3`.
 - **Lines:** about 570 for the runtime and check, 140 of instructions, 200 of tests, and 407 of converted models that replace 408. The estimate was +400.
 
-**The trial is built, not run** (`.claude/skills/run-iron/code-bench/signal-trial/`). 30 tasks unlike the demo and the examples, each with a reference in both styles. An agent has no tools: it gets the instructions, the same three examples in its style and the task, answers with a source, and hears only what Iron would say (`run`: whether it throws; signals: the check too), up to three rounds. A hidden session of 240 random steps, in inputs, strokes, presses, clock and box size, compares it with the reference in what the task names.
+**The trial is built, not run** (deleted after `OG-5`; it is at `ef53f49d`). 30 tasks unlike the demo and the examples, each with a reference in both styles. An agent has no tools: it gets the instructions, the same three examples in its style and the task, answers with a source, and hears only what Iron would say (`run`: whether it throws; signals: the check too), up to three rounds. A hidden session of 240 random steps, in inputs, strokes, presses, clock and box size, compares it with the reference in what the task names.
 
 - `bun trial.ts --agent ref` is free: 30 of 30 in both styles. Leaving out any item a task names is noticed (`tests/signal-trial.test.ts`). An agent's code runs where it can write no file, reach no network and start nothing.
 - `--agent claude` says what it would run, and runs it only with `--go`.
@@ -297,7 +297,7 @@ The first scoring said 25 and 26. All nine misses were the scoring's or the brie
 
 ### `OG-3`, first half: the doublet runs on it (23 December)
 
-A document's model can be `code:live`: a program written with signals. The demo itself is unchanged; the check and the bench put the six converted models in.
+A document's model can be `code:live` (`code:js` since `OG-5`): a program written with signals. The demo itself is unchanged; the check and the bench put the six converted models in.
 
 | Doublet, dragging a rim, ms a drawn frame, 2× | Today's models | Live |
 |---|---:|---:|
@@ -441,7 +441,7 @@ Before, every native answer came at least a frame late, 15 to 16 ms after it was
 - **Less apart than on the web.** There a model runs in the browser's sandboxed process. Here it runs in the app's own, given nothing but its inputs. A fault in JavaScriptCore itself would be a way into the app. That matters once documents come from strangers.
 - **Only macOS.** Another system needs its own engine, or the socket.
 - **Found on the way:** a change on its way to a model that had just been stopped threw, and took the other models' changes with it, on the web too. It is passed over now, and the engine asks that model anew.
-- **`demo.json` has the 35 live models.** What they replaced is in `tests/fixtures/live/before.json`, for the comparisons, until `OG-5`. The coax page's models are the old kind, and on native those still run in the web view and answer late.
+- **`demo.json` has the 35 live models.**  The coax page's models are the old kind, and on native those still run in the web view and answer late.
 - **Checked:** the demo's pictures are the same as Chrome's on six pages, the filter's but for 14 pixels one shade apart. `src-native/test/live.js`: 29 checks of drags, undo, redo, a fresh document, the simulation, a hidden page and a stuck model.
 - **Lines:** about +550 without tests, against +250. A quarter is the framework's C declarations and what a browser gives models that JavaScriptCore does not. **The branch is at about +3,760 since the plan was approved,** past the +1,500 at which it says to ask.
 
@@ -459,6 +459,22 @@ Five plain pages were made for this: each demo page's own live models on the pag
 - **What is left is Iron's own:** on the web 1.4 to 3.3 ms in the graph and 1.7 to 2.7 in drawing. A plain page's whole share for that is 1 to 1.5. The beam is worst: 169 boxes move, each by up to four numbers.
 - **Native is not faster than the web.** Submitting a frame shows there (0.6 to 1.5 ms), where Chrome hands it to another process.
 - **The same model code takes 3 to 5 times longer once a frame than back to back** (JavaScriptCore, the heatsink: 3.2 and 0.6). The processor slows down and its caches go cold between frames. It holds for a plain page too.
+
+### `OG-5`, one kind of code model (25 December)
+
+A code model is a program with signals, `code:js`, everywhere: the 43 of the demo, the plot library's four, the fixtures, the examples and what agents are told (`code-prompt.ts`, whose three examples the tests run). `run(inputs, ui)` is gone, and with it: requests chained through links, `answers.rs`, the shared columns, the preview inputs of a stroke, the model trace, the coax drag benchmark that read it, and the trial that compared both styles (its results are above). Schema 31.
+
+| Lines | added | deleted |
+|---|---:|---:|
+| Core, engine, app and native | 340 | 1,330 |
+| Tests, scripts, benchmarks | 500 | 2,860 |
+
+- **Checked before the old path went:** the last eight models beside their originals, record for record, and all seven pages side by side in the app (43 checks). Afterwards `live-models.mjs` compares each page with a second window that has just loaded the same document.
+- **Two faults it brought out.** An agent that read a model's outputs got none when nothing in the document used them: whoever waits for a model now waits for its outputs too. A points cloud that became empty kept its last points on the screen: a change now also says what an item no longer has. Both have tests.
+- **Speed is unchanged** (web, ms a drawn frame): 5.3 to 5.7 heatsink, 6.2 to 6.5 beam, 5.4 to 5.6 doublet, 4.4 filter, 4.0 to 4.6 solar.
+- **Not done: the scene records and their templates.** Each shape a model draws is still an entry of a repeat, with a formula for every property. §2 wanted these gone. It is most of what the graph costs, and is taken up next, with measurements first.
+- **Known:** undo pressed within a millisecond or two of a stroke's release comes before the stroke is written, because its last action is the model's to answer. Only a script is that quick.
+- **Two finished experiments still speak of `run()`** (`code-bench/e3`, `code-bench/vfs`): they compare ways of writing a document from before this plan, and are left as they were.
 
 **Each step is worth having alone.** After `OG-1` every formula in Iron is faster, even if nothing else is built.
 

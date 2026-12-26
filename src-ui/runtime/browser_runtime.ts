@@ -8,7 +8,8 @@ import { dispatchEngineMessage, type Glue } from './engine_messages';
 import { FontLoader } from './font_loader';
 import { ModelLoader } from './model_loader';
 import type { UiEvent, UiRequest } from './protocol';
-import { installWasmEvents, PointPackets } from './wasm_events';
+import { installWasmEvents } from './wasm_events';
+import { CodeModels } from './code_models';
 
 type BrowserMode = 'main' | 'worker';
 
@@ -47,17 +48,16 @@ export class BrowserRuntime {
   private motionSeq = 0;
   private sampled: typeof this.pointer = null;
   private trigger = 0;
-  private packets = new PointPackets();
   private models = new ModelLoader((node, seq, ok, payload) => {
     if (this.disposed || this.appHandle === 0n) return;
-    const { fn, args } = documentArguments({ op: 'query_result', node, seq, ok, payload: this.packets.stage(node, seq, payload) });
-    try { this.engine.document_call(this.appHandle, fn, JSON.stringify(args)); }
-    finally { this.packets.clear(); }
+    const { fn, args } = documentArguments({ op: 'query_result', node, seq, ok, payload });
+    this.engine.document_call(this.appHandle, fn, JSON.stringify(args));
     this.scheduleFrame();
-  }, () => this.scheduleFrame());
+  });
+  private code = new CodeModels(() => { if (!this.disposed) this.scheduleFrame(); });
 
   constructor(private readonly mode: BrowserMode) {
-    installWasmEvents(globalThis, this.emit, requests => this.fonts.request(requests), () => this.models, () => this.tickStart + KERNEL_WAIT_MS, this.packets, () => {
+    installWasmEvents(globalThis, this.emit, requests => this.fonts.request(requests), () => this.models, () => this.code, () => this.tickStart + KERNEL_WAIT_MS, () => {
         const pointer = this.sampled;
         return new Float64Array([performance.timeOrigin, this.tickStart, this.trigger,
           pointer ? this.motionSeq : 0, pointer?.sent ?? 0, pointer?.arrived ?? 0]);
@@ -143,6 +143,7 @@ export class BrowserRuntime {
     if (this.disposed) return;
     this.disposed = true;
     this.models.dispose();
+    this.code.reset();
     this.releaseApp();
     this.onmessage = null;
   }

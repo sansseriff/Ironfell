@@ -158,8 +158,6 @@ fn texture(d: &Device, [width, height]: [u32; 2], format: TextureFormat) -> Text
     })
 }
 
-#[path = "../core/answers.rs"]
-mod answers;
 mod protocol;
 #[cfg(any(test, debug_assertions))]
 mod document_replies;

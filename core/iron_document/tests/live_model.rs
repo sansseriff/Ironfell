@@ -9,8 +9,8 @@ const PAGE: &str = r##"<edit>
   <composition id="$c" name="C" dims="2d"/>
   <composition id="$other" name="other" dims="2d"/>
   <let id="$p" name="pitch" value="1"/><let id="$q" name="gap" value="5"/>
-  <code_model in="$c" id="$a" name="up" model="code:live" source="up" debounce="0" initial="{= record(scene: list())}" input="{= record(pitch: $p, gap: $q)}"/>
-  <code_model in="$c" id="$b" name="down" model="code:live" source="down" debounce="0" initial="{= record(scene: list())}" input="{= record(of: get($a, 'data', 0), gap: $q)}"/>
+  <code_model in="$c" id="$a" name="up" model="code:js" source="up" debounce="0" initial="{= record(scene: list())}" input="{= record(pitch: $p, gap: $q)}"/>
+  <code_model in="$c" id="$b" name="down" model="code:js" source="down" debounce="0" initial="{= record(scene: list())}" input="{= record(of: get($a, 'data', 0), gap: $q)}"/>
   <group in="$c" id="$s" name="scene" repeat.each="{= get($b, 'scene', list())}"><rect name="r" x="{= $s.repeat.item.x}" y="{= $s.repeat.item.y}" w="5" h="5"/></group>
 </edit>"##;
 
@@ -250,6 +250,26 @@ fn outputs_are_sent_to_whoever_reads_them_and_once_nothing_moves() {
     assert_eq!(w.get("$b", "query.value").field("data").and_then(|d| d.field("m")), Some(&Value::Number(1.)));
 }
 
+/// An agent asks how a model stands, and then reads its outputs: they are not left for later.
+#[test]
+fn who_waits_for_a_model_waits_for_its_outputs_too() {
+    let mut w = answered();
+    let (a, b) = (w.names["$a"], w.names["$b"]);
+    w.set("$q", 7.);
+    assert_eq!(w.store.request_models(&[b]), [a, b], "and what it reads");
+    let asks = w.frame().0;
+    assert_eq!(asks.iter().map(|x| (x.node, x.data)).collect::<Vec<_>>(), [(a, Data::Once), (b, Data::Once)]);
+    // Whoever waits hears a change, also when the outputs turn out the same.
+    let status = |w: &World| w.get("$b", "query.status").as_str().map(str::to_owned);
+    assert_eq!(status(&w).as_deref(), Some("pending"));
+    for x in asks { w.answer(Packet::new(x.node, x.seq, false, &[], None, Some(&[(if x.node == b { "m" } else { "n" }, 7.)]))); }
+    w.frame();
+    assert_eq!(status(&w).as_deref(), Some("ready"));
+    w.store.request_models(&[b]);
+    assert!(!w.store.query_busy(b), "and asking again asks nothing");
+    assert_eq!(w.get("$b", "query.value").field("data").and_then(|d| d.field("m")), Some(&Value::Number(7.)));
+}
+
 #[test]
 fn a_hidden_page_s_models_rest_and_wake_to_what_changed() {
     let mut w = answered();
@@ -418,7 +438,7 @@ fn a_move_and_a_release_are_told_to_the_model_as_it_stands() {
     let mut w = answered();
     for (k, preview) in [true, true, false].into_iter().enumerate() {
         w.store.call_action(w.names["$b"], "drag", serde_json::json!({"at": k}), preview).unwrap();
-        let mut due = w.store.take_action_batch();
+        let mut due = w.store.take_action_requests();
         let mut asks = w.store.live_asks(&mut due, w.now);
         asks.extend(w.frame().0);
         assert_eq!(told(&asks), [("".into(), false, serde_json::json!({}), Data::Never)], "nothing but the action, call {k}");

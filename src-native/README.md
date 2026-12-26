@@ -4,7 +4,7 @@ Tauri owns one window with a transparent WKWebView over a Metal surface.
 The same `iron_engine` editor and retained renderer power the web app. Native
 uses wgpu 30 directly. The NSView display link drives the editor on the main
 thread. The webview runs Svelte and the older models (`code:js`, URLs), which
-answer over the bounded command queue. Live models (`code:live`) run in the
+answer over the bounded command queue. Live models (`code:js`) run in the
 app itself, in JavaScriptCore on a thread of their own
 ([models.rs](src/models.rs)), and answer within the frame that asked. The
 editor itself runs without wasm.

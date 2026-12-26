@@ -8,6 +8,7 @@
  *
  * These are harness tests, not baselines of agent performance.
  */
+import { wired } from "../wired";
 import { TRACE_SOURCE } from "./seed";
 
 export type Variant = { name: string; about: string; js: string; expect: Record<string, boolean>; preservation: boolean };
@@ -37,18 +38,17 @@ const FIX = `tx.set(L2.id, { dy_mm: 0, dx_mm: 0 });\n`;
 /** A side view the Iron way: the same 3D bench embedded side-on, plus a live caption model. */
 const EMBED_SIDE = String.raw`
 tx.embed(main, b3, { name: 'side view', x: 980, y: 500, width: 560, height: 400, view: 'side' });
-tx.createCodeModel(main, { name: 'side caption', inputs: { l2: tx.out(L2.id, 'pose'), spot: tx.out(trace) }, source: ${JSON.stringify(String.raw`function run({ l2, spot }, ui) {
-  const dy = (l2 && l2.dy) || 0;
-  return { data: {}, scene: [
-    ui.text({ key: 'cap1', x: 980, y: 462, content: 'Side view (y up). L2 decentre Δy = ' + ui.fmt(dy, 2) + ' mm', fontSize: 13, fill: '#212529' }),
-    ui.text({ key: 'cap2', x: 980, y: 482, content: 'spot height on DET = ' + ui.fmt(spot.spot_y_um || 0, 0) + ' µm', fontSize: 12, fill: '#495057' }),
+tx.createCodeModel(main, { name: 'side caption', inputs: { l2: tx.out(L2.id, 'pose'), spot: tx.out(trace) }, source: ${JSON.stringify(String.raw`defineModel(({ l2, spot }, ui) => {
+  return { scene: [
+    ui.text({ key: 'cap1', x: 980, y: 462, content: () => 'Side view (y up). L2 decentre Δy = ' + ui.fmt(l2().dy || 0, 2) + ' mm', fontSize: 13, fill: '#212529' }),
+    ui.text({ key: 'cap2', x: 980, y: 482, content: () => 'spot height on DET = ' + ui.fmt(spot().spot_y_um || 0, 0) + ' µm', fontSize: 12, fill: '#495057' }),
   ] };
-}`)} });
+});`)} });
 `;
 
 /** A side view drawn as a 2D elevation (y–z) from the trace's y fan, vertical ×20. */
 const DRAWN_SIDE = String.raw`
-tx.createCodeModel(main, { name: 'elevation', inputs: { t: tx.out(trace) }, source: ${JSON.stringify(String.raw`function run({ t }, ui) {
+tx.createCodeModel(main, { name: 'elevation', inputs: { t: tx.out(trace) }, source: ${JSON.stringify(wired(String.raw`function draw({ t }, ui) {
   const px = (z) => 990 + z * 1.5, py = (y) => 700 - y * 20;
   const scene = [ui.rect({ key: 'el_frame', x: 960, y: 500, width: 600, height: 400, fill: '#ffffff', stroke: '#ced4da', strokeWidth: 1, inert: true }),
     ui.line({ key: 'el_axis', x1: px(-10), y1: py(0), x2: px(370), y2: py(0), stroke: '#adb5bd', strokeDasharray: '6 4' })];
@@ -57,9 +57,9 @@ tx.createCodeModel(main, { name: 'elevation', inputs: { t: tx.out(trace) }, sour
     scene.push(ui.text({ key: 'el_' + e.label + '_t', x: px(e.z), y: 590, content: e.label + ' Δy ' + ui.fmt(e.dy, 2), fontSize: 11, textAnchor: 'middle' }));
   }
   ((t && t.rays_y) || []).forEach((pts, i) => scene.push(ui.polyline({ key: 'el_r' + i, points: pts.map(([z, h]) => [px(z), py(h)]), stroke: '#e03131', strokeWidth: 1 })));
-  scene.push(ui.text({ key: 'el_title', x: 970, y: 520, content: 'Side view, y ×13: an L2 offset moves the spot 3× as far', fontSize: 12 }));
+  scene.push(ui.text({ key: 'el_title', x: 970, y: 520, content: () => 'Side view, y ×13: an L2 offset moves the spot 3× as far', fontSize: 12 }));
   return { data: {}, scene };
-}`)} });
+}`, []))} });
 `;
 
 export const VARIANTS: Variant[] = [

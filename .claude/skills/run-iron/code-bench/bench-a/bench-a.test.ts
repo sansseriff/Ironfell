@@ -11,6 +11,7 @@ import { BRIEF } from "./brief";
 import { normaliseScene, ui } from "../../../../../src-ui/model/scene";
 import { RECORDS_JS, SNAPSHOT_JS, perturbJs, verdicts, type Snapshot } from "./checks";
 import { ORACLE, relay, type Mount } from "./oracle";
+import { drawOf } from "../wired";
 import { AUTHOR_NOTES, AUTHOR_TITLE, BENCH3D_SOURCE, MOUNTS, MOUNT_KERNEL, PRE_HISTORY_JS, SEED_JS, TRACE_SOURCE } from "./seed";
 import { VARIANTS } from "./solutions";
 
@@ -129,8 +130,7 @@ describe("verdicts", () => {
  */
 describe("evaluated records (the embedded view's rays)", () => {
   const evaluatedRecords = new Function(`${RECORDS_JS}; return evaluatedRecords;`)() as (values: unknown, models: { id: string; composition: string | null }[]) => { records: Snapshot["records"]; texts: Snapshot["texts"] };
-  const kernel = (src: string) => new Function(`${src}; return run;`)();
-  const trace = kernel(TRACE_SOURCE), bench = kernel(BENCH3D_SOURCE);
+  const trace = drawOf(TRACE_SOURCE), bench = drawOf(BENCH3D_SOURCE);
   const pose = (m: Mount) => ({ label: m.label, kind: m.kind, f: m.f_mm, z: m.z_mm, dx: m.dx_mm, dy: m.dy_mm, r: m.r_mm });
   /** bench_3d's `query.value` as the worker publishes it (through JSON). */
   const answer = (beam: number, dy: number) => {
@@ -210,10 +210,10 @@ describe("page scripts", () => {
     expect(missing.layout).toBeNull();
   });
   for (const [name, src] of [["mount kernel", MOUNT_KERNEL], ["trace", TRACE_SOURCE], ["bench 3d", BENCH3D_SOURCE]]) {
-    test(`${name} source parses`, () => { expect(() => new Function(`${src}; return run;`)).not.toThrow(); });
+    test(`${name} source parses`, () => { expect(drawOf(src)).toBeFunction(); });
   }
   test("the document's trace agrees with the harness's", () => {
-    const run = new Function(`${TRACE_SOURCE}; return run;`)();
+    const run = drawOf(TRACE_SOURCE);
     const ui = new Proxy({}, { get: (_, k) => (k === "override" ? () => ({}) : (p: object) => ({ kind: k, ...p })) });
     const pose = (m: Mount) => ({ label: m.label, kind: m.kind, f: m.f_mm, z: m.z_mm, dx: m.dx_mm, dy: m.dy_mm, r: m.r_mm });
     for (const mounts of [seedMounts(), withMount("L2", { dy_mm: 0 }), withMount("L1", { dy_mm: 0.6, dx_mm: -0.2 })]) {

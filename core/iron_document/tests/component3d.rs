@@ -102,11 +102,11 @@ fn both_pictures_one_edit_inputs_overrides_slots_and_detach() {
     let mut s = Store::load(&saved).unwrap();
     assert_eq!(saved, s.save());
     assert!(
-        Store::load(&saved.replacen("\"schema\": 30", "\"schema\": 29", 1))
+        Store::load(&saved.replacen("\"schema\": 31", "\"schema\": 30", 1))
             .err()
             .unwrap()
             .to_string()
-            .contains("schema 29 is not supported (this build reads only 30)")
+            .contains("schema 30 is not supported (this build reads only 31)")
     );
     let ops = definition::detach_ops(s.tree(), entity).unwrap();
     go(&mut s, ops);

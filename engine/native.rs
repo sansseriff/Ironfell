@@ -1,6 +1,6 @@
-//! Native hosts feed the same commands as the browser. Live models answer
-//! through the host's `live`, in the frame that asked if they are quick; other
-//! models' answers arrive later, as query_result commands on its control queue.
+//! Native hosts feed the same commands as the browser. Code models
+//! answer through the host's `live`, in the frame that asked if they are quick;
+//! those at a URL later, as query_result commands on its control queue.
 use super::*;
 use std::{
     rc::Rc,
@@ -35,10 +35,8 @@ impl Host {
     pub fn emit(&self, event: Value) {
         (self.emit)(event)
     }
-    pub fn collect(&self) -> Vec<(NodeId, u64, bool, Value)> {
-        Vec::new()
-    }
-    /// What the live models answered, as bytes (`query::live`).
+    /// What the code models answered, as bytes (`query::live`), waited for a
+    /// little if they are at work.
     pub fn live(&self) -> Vec<Vec<u8>> {
         (self.live)()
     }

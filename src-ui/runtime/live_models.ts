@@ -1,5 +1,5 @@
 /**
- * The live models of a document (`code:live`, plans/specs/one-graph.md §3.3),
+ * The live models of a document (`code:js`, plans/specs/one-graph.md §3.3),
  * inside the model worker. Each stays set up between asks, a model reads its
  * upstream's outputs directly, and a run answers with what changed in all of
  * them (`pack.ts`), asked for or not.

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { createDiscovery, discovery, sdkSourceHash as runtimeSourceHash } from '../src-ui/model/discovery';
 import { IRON_D_TS } from '../src-ui/model/code-prompt';
+import { LIVE_MODELS } from '../src-ui/model/live-prompt';
 import { SDK_ENTRIES, SDK_SOURCE_HASH } from '../src-ui/model/discovery.generated';
 import { makeCodeTools } from '../src-ui/model/code-tools';
 import { ui } from '../src-ui/model/scene';
@@ -71,10 +72,14 @@ describe('iron discovery', () => {
     expect(await Bun.file(new URL('../src-ui/model/discovery.generated.ts', import.meta.url)).text()).toBe(render());
   });
 
+  test('the text is the same whoever builds it: ASCII, where it is a String.raw (Bun escapes the rest)', () => {
+    expect(LIVE_MODELS).toMatch(/^[\x00-\x7f]*$/);
+  });
+
   test('a top-level declaration carries the comment directly above it and its trailing block', () => {
     expect(discovery.describe('LayoutItem')).toStartWith('// Per-element CSS/SVG properties');
     expect(discovery.describe('Justify')).not.toContain('Per-element');
-    expect(discovery.describe('Interactive')).toContain('Every item needs a key that is stable');
+    expect(discovery.describe('Interactive')).toContain('Every item needs a key that never changes');
     expect(discovery.describe('iron')).toStartWith('declare const iron: {');
     expect(discovery.describe('SceneItem')).toStartWith('type SceneItem =');
   });

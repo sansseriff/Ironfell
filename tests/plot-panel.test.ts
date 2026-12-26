@@ -96,7 +96,9 @@ test('fractional labels preserve their precision, explicit ticks stay in bounds 
 
 // Exercise the actual demo kernels at the extremes of their controls.
 const source = (id: string): string => JSON.parse(require('node:fs').readFileSync(new URL('../src-ui/demo/demo.json', import.meta.url), 'utf8')).facets.query[id].source;
-const demoModel = (id: string) => new Function('let m; const defineModel = model=>m=model;\n' + source(id) + '\nreturn m ?? {run};')();
+/** Every token its text names, white. */
+const tokens = (s: string) => [...s.matchAll(/@([a-z0-9-]+)/g)].map((m) => [m[1], [1, 1, 1, 1]]).concat(['grid', 'axis', 'muted', 'ink', 'ink-2'].map((k) => [k, [1, 1, 1, 1]]));
+const demoModel = (id: string, inputs: Record<string, unknown>) => { const m = wire(compile(source(id)), { ...inputs, _ui: { tokens: tokens(source(id)), size: [0, 0] } }), f = m.flush(); if (f.errors) throw new Error(f.errors[0]); return m; };
 
 test('Ising with a field keeps all 400 samples and updates the lower limit', () => {
   const _ui = { tokens: [], size: [600, 300] };
@@ -109,26 +111,18 @@ test('Ising with a field keeps all 400 samples and updates the lower limit', () 
   const d = energy.outputs as any;
   expect(d.floor).toBe(-3);
   expect(Math.max(...d.es)).toBeLessThan(-2);
-  const scene = demoModel('#Au').run(
-    { w: 292, h: 128, x: [d.from, d.last], y: [d.floor, 0], xs: d.xs, ys: d.es, lines: d.energy },
-    ui,
-  ).scene;
-  expect(scene.at(-1).xy.length).toBe(800);
+  const panel = demoModel('#Au', { kind: 'panel', w: 292, h: 128, x: [d.from, d.last], y: [d.floor, 0], sx: 'linear', sy: 'linear', dx: 0, dy: 0, xlabel: '', ylabel: '', labels: true, xs: d.xs, ys: d.es, lines: d.energy });
+  const curve = panel.records.get(panel.order().at(-1)!) as any;
+  expect(curve.d.length).toBe(800);
 });
 
 test('the 40 inch brass cable stays on its trade-off curve at 10 GHz', () => {
   const inputs = { L: 40, f: 10, Th: 60.7, Tc: 16.58, eps: 0, cable: 0 };
-  const d = demoModel('#8l').run(inputs, ui).data;
-  const model = demoModel('#96'),
-    state = model.state(),
-    args = { d, ...inputs };
-  const { scene } = model.run(args, ui, state);
-  const dot = scene.find((item: { key: string }) => item.key === 'dot');
-  const line = scene.find((item: { key: string }) => item.key === 'curve0');
-  expect(dot.cx).toBeLessThanOrEqual(1544);
-  expect(line.xy.at(-2)).toBeCloseTo(dot.cx);
-  expect(model.actions.slide({ current: [dot.cx, dot.cy], phase: 'end' }, args, state).set).toEqual({
-    L: 40,
-    cable: 0,
-  });
+  const d = demoModel('#8l', inputs).outputs;
+  const model = demoModel('#96', { d, L: 40, cable: 0 });
+  const at = (key: string) => [...model.records.values()].find((r) => r.key === key) as any;
+  const dot = at('dot'), centre = [dot.x, dot.y];
+  expect(centre[0]).toBeLessThanOrEqual(1544);
+  expect(at('curve0').d.at(-2)).toBeCloseTo(centre[0]);
+  expect(model.act('slide', { current: centre, phase: 'end' } as any)).toEqual({ L: 40, cable: 0 });
 });

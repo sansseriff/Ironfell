@@ -290,7 +290,7 @@ enum Gesture {
     Sequence(drags::Sequence, Click),
     Stroke(drags::Stroke),
 }
-/// Tell the live models what changed, and which are no longer shown.
+/// Tell the code models what changed, and which are no longer shown.
 fn tell(host: &Host, asks: Vec<query::Told>, rest: Vec<NodeId>, work: &mut Work) {
     if asks.is_empty() && rest.is_empty() {
         return;
@@ -319,7 +319,6 @@ fn tell(host: &Host, asks: Vec<query::Told>, rest: Vec<NodeId>, work: &mut Work)
 fn queries(host: &Host, doc: &mut Store, mut requests: Vec<query::Request>, work: &mut Work, now: f64) {
     let asks = doc.live_asks(&mut requests, now);
     tell(host, asks, Vec::new(), work);
-    doc.link_batch(&requests);
     work.asks += requests.len() as u64;
     if work.trace.is_some() {
         for r in requests.iter().take(8) {
@@ -336,12 +335,7 @@ fn queries(host: &Host, doc: &mut Store, mut requests: Vec<query::Request>, work
     if requests.is_empty() {
         return;
     }
-    let jobs:Vec<_>=requests.into_iter().map(|r|{
-        let links:Vec<_>=r.links.iter().map(|l|json!({"field":l.field,"node":l.node,"path":l.path})).collect();
-        let mut job=json!({"node":r.node,"seq":r.seq,"model":r.model,"source":r.source,"input":query::to_plain(&r.input),"links":links});
-        if let Some(a)=r.action {job["action"]=json!({"name":a.name,"args":a.args,"preview":a.preview});}
-        job
-    }).collect();
+    let jobs: Vec<_> = requests.into_iter().map(|r| json!({"node": r.node, "seq": r.seq, "model": r.model, "input": query::to_plain(&r.input)})).collect();
     host.emit(json!({"ty":"queries","requests":jobs,"reset":false}));
 }
 impl View {
@@ -903,7 +897,7 @@ impl Editor {
         let now = (now_ms() - self.start + self.ahead) / 1000.;
         // Send queued actions before advance can issue a newer request
         // for the same model (e.g. a clock tick during a stroke).
-        let actions = self.doc.take_action_batch();
+        let actions = self.doc.take_action_requests();
         queries(&self.host, &mut self.doc, actions, &mut self.work, now);
         let out = self.doc.advance(now);
         self.continuous = out.wake.continuous;
@@ -916,18 +910,11 @@ impl Editor {
         for _ in 0..3 {
             let collect = now_ms();
             let pending = !self.doc.pending_queries().is_empty();
-            let answers = if pending { self.host.collect() } else { Vec::new() };
             // One may have come late, for what is no longer asked.
             let live = self.host.live();
             self.work.model_collect_ms += now_ms() - collect;
             if !pending && live.is_empty() {
                 break;
-            }
-            for (id, seq, ok, payload) in answers {
-                let accepted = answers::take_answer(&mut self.doc, id, seq, ok, payload);
-                self.work
-                    .note(|| format!("Reply {id} / {seq} · accepted {accepted} · success {ok}"));
-                self.changed |= accepted;
             }
             for bytes in live {
                 match self.doc.take_live(&bytes) {
@@ -1431,7 +1418,8 @@ impl Editor {
                 let (node, seq, ok, payload) =
                     serde_json::from_value::<(NodeId, u64, bool, Value)>(json!(args))
                         .map_err(|e| e.to_string())?;
-                let taken = answers::take_answer(&mut self.doc, node, seq, ok, payload);
+                let answer = if ok { Ok(query::from_plain(&payload)) } else { Err(payload.as_str().map_or_else(|| payload.to_string(), str::to_owned)) };
+                let taken = self.doc.resolve_query(node, seq, answer);
                 self.work.note(|| {
                     format!("Async reply {node} / {seq} · accepted {taken} · success {ok}")
                 });

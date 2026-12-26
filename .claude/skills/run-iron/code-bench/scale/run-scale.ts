@@ -6,6 +6,7 @@
  * clock advancement, and saved document UTF-8 bytes.
  */
 import { PageHost } from "../page-host";
+import { wired } from "../wired";
 
 const USAGE = `Usage: bun run .claude/skills/run-iron/code-bench/scale/run-scale.ts [options]
   --mode <3d|2d|both>  Workload: 3D meshes, 2D marks, or both (default: both)
@@ -52,7 +53,7 @@ const asJson = argv.includes("--json");
 const round2 = (x: number) => Math.round(x * 100) / 100;
 const pct = (xs: number[], q: number) => xs.length ? xs[Math.min(xs.length - 1, Math.floor(xs.length * q))] : 0;
 
-const SRC_3D = `function run(inputs, ui) {
+const SRC_3D = wired(`function draw(inputs, ui) {
   const n = Math.max(0, Math.floor(inputs.n || 0));
   const t = Number(inputs.t || 0);
   const cols = Math.max(1, Math.ceil(Math.sqrt(n)));
@@ -69,9 +70,9 @@ const SRC_3D = `function run(inputs, ui) {
     }));
   }
   return { data: { t, n }, scene };
-}`;
+}`, ["t", "n"]);
 
-const SRC_2D = `function run(inputs, ui) {
+const SRC_2D = wired(`function draw(inputs, ui) {
   const n = Math.max(0, Math.floor(inputs.n || 0));
   const t = Number(inputs.t || 0);
   const cols = Math.max(1, Math.ceil(Math.sqrt(n)));
@@ -90,7 +91,7 @@ const SRC_2D = `function run(inputs, ui) {
     }));
   }
   return { data: { t, n }, scene };
-}`;
+}`, ["t", "n"]);
 
 async function runSdk(host: PageHost, script: string): Promise<any> {
   const res = (await host.eval(`return await window.__iron.code.run(${JSON.stringify(script)})`)) as any;

@@ -296,7 +296,7 @@ async function main() {
     mkdirSync(join(runOut, "arm-a"), { recursive: true });
     mkdirSync(join(runOut, "arm-b"), { recursive: true });
     writeFileSync(join(runOut, "arm-a", "turn-2.html"), "<html>\n<body>ok</body>\n</html>\n");
-    writeFileSync(join(runOut, "arm-b", "turn-2.json"), JSON.stringify({ facets: { query: { q1: { source: "function run(){}\nreturn {};\n" } } } }));
+    writeFileSync(join(runOut, "arm-b", "turn-2.json"), JSON.stringify({ facets: { query: { q1: { source: "defineModel(() => ({}));\n" } } } }));
     const mockState: RunState = {
       task: "ix-caustic-sculptor",
       model: "offline-mock",

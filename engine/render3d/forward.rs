@@ -4,6 +4,7 @@ mod gather;
 use crate::pool::{Lent, Pool};
 use crate::target::Target;
 use gather::Gather;
+use std::cell::OnceCell;
 use std::rc::Rc;
 use wgpu::*;
 #[path = "geometry.rs"]
@@ -52,12 +53,31 @@ pub struct Frame {
     pub clear: Color,
     pub draws: Vec<Draw>,
 }
+/// Part of a buffer. The small parts a frame sends share one, made when all
+/// of them are known: a write costs far more than the few numbers in it.
+#[derive(Clone)]
+struct Piece {
+    of: Rc<OnceCell<Lent>>,
+    at: std::ops::Range<u64>,
+}
+impl Piece {
+    fn slice(&self) -> BufferSlice<'_> {
+        self.of.get().expect("sent").slice(self.at.clone())
+    }
+}
+impl PartialEq for Piece {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.of, &other.of) && self.at == other.at
+    }
+}
+/// A part larger than this has a buffer of its own, which goes when it does.
+const SMALL: usize = 16 << 10;
 #[derive(Clone)]
 struct Slot {
     data: Rc<Geometry>,
     tinted_alpha: bool,
-    streams: [Lent; 3],
-    indices: Lent,
+    streams: [Piece; 3],
+    indices: Piece,
 }
 // The page owns rows and geometry. A camera owns only the view uniforms,
 // attachments and pipelines. Order is independent of stable slot numbers.
@@ -429,6 +449,7 @@ impl CameraPass {
         self.upload.rows = buffers.dirty.len();
         let mut changed = [Vec::new(), Vec::new()];
         let mut retired = Vec::new();
+        let (shared, mut small) = (Rc::new(OnceCell::new()), Vec::<u8>::new());
         for i in buffers.dirty.drain(..) {
             let draw = &frame.draws[i];
             while buffers.pages.len() <= i / len {
@@ -464,10 +485,15 @@ impl CameraPass {
             let next = slot.upgrade().unwrap_or_else(|| {
                 let old = prior.as_ref();
                 let mut upload = |data: &[u8]| {
+                    self.upload.geometry_bytes += data.len();
+                    if data.len() <= SMALL {
+                        let at = small.len() as u64;
+                        small.extend_from_slice(data);
+                        return Piece { of: shared.clone(), at: at..small.len() as u64 };
+                    }
                     let b = buffers.pool.take(d, data.len() as u64);
                     q.write_buffer(&b, 0, data);
-                    self.upload.geometry_bytes += data.len();
-                    b
+                    Piece { of: Rc::new(OnceCell::from(b)), at: 0..data.len() as u64 }
                 };
                 let (points, normals, colors, indices) = match old {
                     Some(s) => (
@@ -495,6 +521,11 @@ impl CameraPass {
             buffers.shadow_dirty |= now && !geo.lines
                 && prior.as_ref().is_none_or(|s| s.streams[0] != next.streams[0] || s.indices != next.indices);
             retired.push(prior.replace(next));
+        }
+        if !small.is_empty() {
+            let b = buffers.pool.take(d, small.len() as u64);
+            q.write_buffer(&b, 0, &small);
+            let _ = shared.set(b);
         }
         drop(retired);
         if buffers.cache.len() > 2 * count.max(16) {
@@ -592,7 +623,7 @@ impl CameraPass {
             });
             for i in 0..tiles.count() {
                 self.pass(enc, &tiles.tile, size, frame, buffers, 0..count, false, false, Some((&tiles, i)));
-                tiles.put(d, enc, &self.gather.as_ref().unwrap().1, target, tiles.part(i), i == 0);
+                tiles.put(d, enc, &self.gather.as_ref().unwrap().1, target, &[(tiles.part(i), [0; 2])], i == 0);
             }
             if let Some(kept) = kept {
                 (self.depth, self.msaa) = kept;
@@ -640,8 +671,8 @@ impl CameraPass {
                 self.upload.shadow_draws += 1;
                 let slot = slot(i);
                 pass.set_bind_group(2, &buffers.pages[i / len].bind, &[]);
-                pass.set_vertex_buffer(0, slot.streams[0].slice(..));
-                pass.set_index_buffer(slot.indices.slice(..), IndexFormat::Uint32);
+                pass.set_vertex_buffer(0, slot.streams[0].slice());
+                pass.set_index_buffer(slot.indices.slice(), IndexFormat::Uint32);
                 let row = (i % len) as u32;
                 pass.draw_indexed(0..slot.data.indices.len() as u32, 0, row..row + run.len() as u32);
             }
@@ -681,7 +712,7 @@ impl CameraPass {
             ..Default::default()
         });
         match tile {
-            Some((tiles, i)) => tiles.look(&mut pass, tiles.part(i)),
+            Some((tiles, i)) => tiles.look(&mut pass, tiles.part(i), [0; 2]),
             None => pass.set_viewport(0., 0., size[0] as f32, size[1] as f32, 0., 1.),
         }
         pass.set_bind_group(0, &self.camera_bind, &[]);
@@ -694,6 +725,7 @@ impl CameraPass {
         }
         let mut bound = None;
         let mut shown = None;
+        let mut piped = None;
         let mut run = |start: usize, end: usize, blend: bool| {
             let (slot, draw) = (buffers.slots[start].as_ref().unwrap(), &frame.draws[start]);
             let page = start / self.page_len;
@@ -711,11 +743,14 @@ impl CameraPass {
                 + 2 * usize::from(draw.double_sided)
                 + 4 * usize::from(blend)
                 + 8 * usize::from(draw.mirrored());
-            pass.set_pipeline(&self.pipes[k]);
-            for (j, stream) in slot.streams.iter().enumerate() {
-                pass.set_vertex_buffer(j as u32, stream.slice(..));
+            if piped != Some(k) {
+                pass.set_pipeline(&self.pipes[k]);
+                piped = Some(k);
             }
-            pass.set_index_buffer(slot.indices.slice(..), IndexFormat::Uint32);
+            for (j, stream) in slot.streams.iter().enumerate() {
+                pass.set_vertex_buffer(j as u32, stream.slice());
+            }
+            pass.set_index_buffer(slot.indices.slice(), IndexFormat::Uint32);
             pass.draw_indexed(
                 0..slot.data.indices.len() as u32,
                 0,

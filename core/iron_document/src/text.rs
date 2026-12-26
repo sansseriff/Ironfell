@@ -133,8 +133,9 @@ pub fn measure_with(store: &dyn crate::reads::Reads, id: NodeId, text: &str, run
 /// where its first line's letters stand in the box, and how tall capitals are.
 fn point(store: &dyn crate::reads::Reads, id: NodeId, w: f64, h: f64, line: impl FnOnce() -> (f64, f64)) -> kurbo::Vec2 {
     let read = |leaf: crate::LeafPath| store.resolved(id, leaf);
-    let word = |v: &Option<Value>| v.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned();
-    point_of(&word(&read(leaf!("text.anchor"))), &word(&read(leaf!("text.baseline"))), w, h, line)
+    let (anchor, baseline) = (read(leaf!("text.anchor")), read(leaf!("text.baseline")));
+    let [anchor, baseline] = [&anchor, &baseline].map(|v| v.as_ref().and_then(|v| v.as_str()).unwrap_or_default());
+    point_of(anchor, baseline, w, h, line)
 }
 fn point_of(anchor: &str, baseline: &str, w: f64, h: f64, line: impl FnOnce() -> (f64, f64)) -> kurbo::Vec2 {
     let across = match anchor {

@@ -18,8 +18,9 @@ const NAMES: Record<string, string> = { strokeWidth: 'stroke-width', fontSize: '
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.style.cssText = `position:absolute;left:${left}px;top:${top}px;width:${W * zoom}px;height:${H * zoom}px;font-family:Inter,sans-serif`; document.body.append(svg);
   let dirty = true, frames = 0, solid: null | (() => void) = null, move: null | ((x: number) => void) = null, at = 0, moved = false;
 
-  const flat = (it: Item) => {
-    const e = document.createElementNS(NS, it.kind); svg.append(e);
+  const flat = (it: Item, into: Element = svg) => {
+    if (it.kind === 'group') { const g = document.createElementNS(NS, 'g'), now = (v: any) => (live(v) ? v() : v ?? 0); into.append(g); bind(() => `translate(${now(it.x)} ${now(it.y)})`, (t) => g.setAttribute('transform', t)); for (const c of it.children.flat(9)) flat(c, g); return; }
+    const e = document.createElementNS(NS, it.kind); into.append(e);
     for (const [k, v] of Object.entries(it)) {
       if (k === 'kind' || k === 'key' || k === 'drag') continue;
       if (k === 'content') bind(v, (x) => { e.textContent = x; });
@@ -47,7 +48,7 @@ const NAMES: Record<string, string> = { strokeWidth: 'stroke-width', fontSize: '
     return (it: Item) => { const m = new THREE.Mesh(box, new THREE.MeshStandardMaterial({ roughness: it.roughness ?? 0.6, metalness: 0 })); m.name = it.key; m.castShadow = m.receiveShadow = true; s.add(m); const is = (f: (x: any) => void) => (x: any) => { f(x); dirty = true; };
       bind(it.pos, is((p) => m.position.set(p[0], p[1], p[2]))); bind(it.rot, is((q) => m.rotation.set(q[0], q[1], q[2]))); bind(it.scale, is((q) => m.scale.set(q[0], q[1], q[2]))); bind(it.color, is((q) => (m.material as any).color.set(q))); };
   };
-  const make = (kind: string) => (o: object) => ({ kind, ...o }), ui = { derived: (f: () => any) => computed(f), input: () => a, line: make('line'), rect: make('rect'), circle: make('circle'), path: make('path'), text: make('text'), mesh3d: make('mesh3d') };
+  const make = (kind: string) => (o: object) => ({ kind, ...o }), ui = { derived: (f: () => any) => computed(f), input: () => a, group: make('group'), line: make('line'), rect: make('rect'), circle: make('circle'), path: make('path'), text: make('text'), mesh3d: make('mesh3d') };
   let mesh: null | ((it: Item) => void) = null;
   const put = (x: any) => { if (Array.isArray(x)) x.forEach(put); else if (x.kind === 'mesh3d') (mesh ??= stage())(x); else flat(x); };
   for (const p of PAGES[page]) new Function('defineModel', PROGRAMS[p as keyof typeof PROGRAMS])((setup: any) => put(setup({ a: () => a() }, ui).scene));

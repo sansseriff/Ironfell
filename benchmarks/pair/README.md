@@ -1,10 +1,10 @@
 # The pair: one program, in Iron and on a plain page
 
-`programs.js` holds three programs. The same text runs in Iron and on `plain.ts`, a page with SVG for what is flat and three.js for what is solid, where each live property is an effect that sets one attribute, as Svelte and Solid compile to. Same size, light, 2048 px shadow, handle and mouse. On both a shape can be pressed: the browser finds it in SVG, a ray in 3D.
+`programs.js` holds the programs. The same text runs in Iron and on `plain.ts`, a page with SVG for what is flat and three.js for what is solid, where each live property is an effect that sets one attribute, as Svelte and Solid compile to. Same size, light, 2048 px shadow, handle and mouse. On both a shape can be pressed: the browser finds it in SVG, a ray in 3D.
 
 ```sh
 (cd benchmarks/pair && bun install)            # three.js, here only
-BASE=http://localhost:5185/Ironfell/ bun benchmarks/pair/run.mjs [still flat solid both] [--rounds 2] [--shots DIR] [--threads] [--floor]
+BASE=http://localhost:5185/Ironfell/ bun benchmarks/pair/run.mjs [still bars group flat solid both] [--rounds 2] [--shots DIR] [--threads] [--floor]
 ```
 
 About 30 s a page. `still` moves the handle alone: what a frame costs before anything else changes. Run it alone. It counts what macOS counts for all of Chrome's processes; `--threads` says it by thread. **Compare instructions, not milliseconds:** the processor runs slower when it has less to do, so a page can do less and take longer. `--shots` saves both pictures: look at them after any change to either side.
@@ -15,11 +15,14 @@ About 30 s a page. `still` moves the handle alone: what a frame costs before any
 
 | | Iron | plain | Iron / plain | the least |
 |---|---:|---:|---:|---:|
-| `bars`: 120 bars alone | 23.1 | 26.4 | 0.88 | 13.0 |
-| `flat` | 27.9 | 24.6 to 28.6 | 0.98 to 1.13 | 13.3 |
-| `both` | 38.0 | 34.0 to 41.2 | 0.92 to 1.12 | |
-| `solid` | 27.6 | 19.4 | 1.42 | |
-| `still` | 16.5 | 6.1 | 2.7 | 12.5 |
+| `bars`: 120 bars alone | 22.1 | 26.8 | 0.82 | 13.0 |
+| `flat` | 27.1 | 26.3 to 29.7 | 0.91 to 1.03 | 13.3 |
+| `both` | 36.7 | 35.4 to 47.6 | 0.77 to 1.04 | |
+| `solid` | 26.7 | 18.9 to 20.3 | 1.32 to 1.41 | |
+| `group`: 120 still bars in a group that moves | 20.7 | 8.7 | 2.4 | |
+| `still` | 16.2 | 6.6 | 2.5 | 12.7 |
+
+**It has a blind spot.** Each page has one box that changes, and the demos have up to eight, which cost the demos up to 60 passes a frame that no page here has. Look at the demos too (`Iron retained 2D` passes in a frame).
 
 The plain page is not steady: Chrome draws its SVG with more or fewer tiles from one run to the next.
 

@@ -782,6 +782,43 @@ Warmed up, in million instructions a frame, Iron and the plain page: bars 22.6 a
 
 **What was left of `OG-10` is built too (26 December).** A program's size is a leaf of its own (`query.size`), so a layout with a program in it is worked out again for a new size, and not for new data (test: `a_kernel_sizes_itself…`, which counts layouts). The beam's load drag runs none. A formula's declared type is read when the formula is made, or when the declaration changes (`Formula::declared`). The page's index follows the item that joined or left (`Page::reindex`): one joining 1,000 costs 4.7 million instructions, 7.9 at the start of the day.
 
+**Third part, the same day: the changed boxes of a page go in one pass.** The pair's pages have one box that changes. The demos have up to eight, and each had a pass to draw it and a pass to put it in its place, and drew every see-through layer again. **The heatsink had 16 passes a frame, the beam 21 and the doublet 67,** where the pair has 4. This was not seen from the pair, and is why the demos stayed far behind when the pair was level.
+
+- **All boxes are drawn beside each other in one pass** and put in their places in a second (`Gather::sheet`). A layer is drawn once for all of them.
+- **A small layer is drawn at once.** It went through the four tiles meant for a whole page, eight passes for a label.
+- **The small parts of 3D surfaces that change go in one write** (`Piece`). Each of the doublet's 57 rays had four writes of 40 to 96 bytes.
+
+| Demo, warmed up, million instructions a frame | This morning | Now | Its plain page (not the same program) |
+|---|---:|---:|---:|
+| Heatsink | 56 | 52 to 54 | 25 |
+| Beam | 53 to 57 | 49 | 30 |
+| Doublet | 80 to 85 | 61 to 63 | 63 |
+
+**Looked at and left:** vertices of 16 bytes in place of 32. Copying 440 KB a frame is few instructions. What costs is the number of writes and passes.
+
+### What was left of `OG-11`: `OG-11e` (26 December)
+
+**Text placed by a point is built** ([text.md](text.md) §9.1). A program gives the place, and the engine measures.
+
+**Real groups are not built, and wait for the user.** A group is worked into its shapes' own places and opacity, by signals, so a grouped shape follows the same rules as any other. What that costs is on the pair's new page `group`, 120 still bars in a group that moves:
+
+| Million instructions a frame | Iron | Plain | Over the page with the handle alone |
+|---|---:|---:|---|
+| `group` | 20.7 | 8.7 | 4.5 and 2.1 |
+
+A real group would take about 4 of the 4.5. It needs an item that has another parent than the list it is in, which some ten places take for granted: the reference expansion, contexts, paths for agents, tables, selection. An estimate is 250 to 350 lines where this step has 100, and none of the 43 demo programs uses a group. **By the rule of this plan that is a stop:** ask first.
+
+### What is left, and whose it is (26 December)
+
+| Over the handle alone, million instructions a frame | Iron | Plain |
+|---|---:|---:|
+| 120 bars | 5.9 | 20.2 |
+| Flat page | 10.9 | 20.7 |
+| 3D alone | 10.5 | 13.7 |
+| Both | 20.5 | 28.8 |
+
+**What a program changes costs Iron less than it costs the plain page.** What is behind is the frame itself: 16.2 million with the handle alone, where the plain page has 6.6 and the tiny engine 12.7. Of those 16.2, the page's own process has 5.3 and the graphics process 8.4. Chrome spends some 5.4 million more in the graphics process on a page that shows WebGPU than on one of SVG, the tiny engine's too. So a page where next to nothing changes will not be level with SVG, and 3D alone is 1.3 times. About 3.5 million a frame is Iron's own to win.
+
 ### Defects carried over from replaced plans
 
 A plan that is replaced must say what became of each.

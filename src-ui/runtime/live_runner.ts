@@ -19,6 +19,7 @@ export class LiveRunner {
   private out: LiveRun | null = null;
   private asks = new Map<string, LiveAsk>();
   private rest = new Set<string>();
+  private back: string[] = [];
   private answers: Uint8Array[] = [];
   private timer: ReturnType<typeof setTimeout> | null = null;
   private seen = { owner: 0, turns: -1 };
@@ -32,10 +33,11 @@ export class LiveRunner {
 
   busy() { return this.out !== null; }
 
-  ask(asks: LiveAsk[], rest: string[]) { this.hear(asks, rest); this.go(); }
+  ask(asks: LiveAsk[], rest: string[], back: string[]) { this.hear(asks, rest, back); this.go(); }
 
   /** Kept until the next run goes. */
-  hear(asks: LiveAsk[], rest: string[]) {
+  hear(asks: LiveAsk[], rest: string[], back: string[]) {
+    this.back = back;
     for (const n of rest) { this.told.delete(n); this.asks.delete(n); this.rest.add(n); }
     for (const a of asks) {
       // Stopped while this was on the way: the engine asks it anew.
@@ -50,7 +52,7 @@ export class LiveRunner {
   go() {
     if (this.out || !(this.asks.size || this.rest.size)) return;
     for (const n of this.asks.keys()) this.owners[n] ??= Object.keys(this.owners).length + 1;
-    this.out = { run: ++this.next, asks: [...this.asks.values()], rest: [...this.rest], owners: this.owners };
+    this.out = { run: ++this.next, asks: [...this.asks.values()], rest: [...this.rest], back: this.back, owners: this.owners };
     this.asks.clear();
     this.rest.clear();
     this.post(this.out);
@@ -122,6 +124,7 @@ export class LiveRunner {
     if (this.timer !== null) { clearTimeout(this.timer); this.timer = null; }
     this.out = null;
     this.told.clear(); this.asks.clear(); this.rest.clear();
+    this.back = [];
     this.answers = [];
     this.owners = {};
   }

@@ -524,7 +524,7 @@ This is not new. [Incremental models](incremental-models.md) §1 counted the sam
 
 ### The two ends of the graph: `OG-9` to `OG-12`
 
-**Status:** fifth draft, 25 December, after three council rounds (§10), the user's questions and a search that counts every line (below). **All of it approved by the user on 25 December,** with the north star below. `OG-11a`'s number is still what decides whether the way chosen is the right one: if a rectangle misses it, find out which part of Iron costs too much and replace that part before going on. Built so far: `OG-9`, part of `OG-10`, `OG-11a` and `OG-11b` ([below](#a-programs-shape-is-a-node-og-11a-and-og-11b-as-built-25-december)). The first draft gave drawing a list of its own with two writers, the document and the programs. Both reviewers turned it down for the same reason: a program's shape would exist in the renderer and not in the document, and everything that asks about shapes would have to ask twice.
+**Status:** fifth draft, 25 December, after three council rounds (§10), the user's questions and a search that counts every line (below). **All of it approved by the user on 25 December,** with the north star below. `OG-11a`'s number is still what decides whether the way chosen is the right one: if a rectangle misses it, find out which part of Iron costs too much and replace that part before going on. Built so far: `OG-9`, part of `OG-10`, `OG-10b`, `OG-11a` and `OG-11b` ([below](#a-programs-shape-is-a-node-og-11a-and-og-11b-as-built-25-december)). The first draft gave drawing a list of its own with two writers, the document and the programs. Both reviewers turned it down for the same reason: a program's shape would exist in the renderer and not in the document, and everything that asks about shapes would have to ask twice.
 
 **The north star: the tiny engine,** [`benchmarks/pair/straight.ts`](../../benchmarks/pair/straight.ts). It runs the same programs on Iron's three threads, with overrides, in half the instructions of a plain page and a sixth of Iron's. **The long-term goal is to be as fast as plain JavaScript and HTML, or faster,** and the tiny engine is why that is a goal and not a wish. It is a measure and a guide, not a second engine: nothing is built on it and Iron is not replaced by it. Iron's document, undo, overrides, editor, graph and drawing stay. What is written anew, and the old way deleted, is the way a changed value goes from a program to the screen. How to use it:
 
@@ -694,6 +694,24 @@ A bounce adds about 0.05 ms, so it is not time that ends it: `editor.rs` goes ro
 **A press finds a shape by what is painted,** and not by its box: an unfilled rectangle over the page took presses meant for what was under it.
 
 **Not built of these rows:** one group holding some of the rectangles as a real group, and a neighbour that is not placed again when one joins, which are `OG-11c` and `OG-11e`. A group is still worked into its shapes' own places and opacity.
+
+### A program runs when it is ready: `OG-10b` as built (25 December)
+
+**The rule:** a program is not asked while something it reads through Rust is still to be answered in this frame. `Queries::hold` decides, from the programs being asked, those not answered yet and those whose clock runs. `Reactive::programs_after` follows their answers through formulas and rules to the inputs of others.
+
+- **In the worker too.** A program that follows another there directly, and also reads something of it through Rust, is **kept back**: what it follows stays as it last was for it until it may run (`back`, `live_models.ts`). Then it runs once, on what belongs together.
+- **A frame goes round until nothing waits,** or the host has waited 8 ms. It was three times and no more.
+- **Nothing waits for a slow program.** One that did not answer in the frame it was asked in holds nobody back until it does again.
+- **Programs that read each other** go round eight times in a frame. If they still change, a problem names one of them.
+- **An answer from before a program was set up anew is dropped,** before it touches the picture.
+
+| Dragged for 1.5 s in the app | Before | Now |
+|---|---|---|
+| A chain of 4, 6 or 8 programs with formulas between | a frame late, always | in the frame of the move, always |
+| A program that reads the slider, and another's output through a formula | twice a frame, once on a mix | once a frame, never on a mix |
+| Waiting for a chain of 8 | | 0.31 ms a frame |
+
+Tests: `core/iron_document/tests/live_model.rs` (chains of 1 to 8, both diamonds, a loop, a slow one, an old answer) and `tests/live-model.test.ts`. **Not looked through for "ready":** a size a program gives and layout then hands to another, which goes round as before.
 
 ### Defects carried over from replaced plans
 

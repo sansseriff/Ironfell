@@ -50,8 +50,8 @@ export class CodeModels {
     if (this.shared) for (const a of drain(this.shared)) this.runner.answered(a.run, a.bytes);
   }
 
-  /** What is asked, and which models are no longer shown. */
-  ask(asks: LiveAsk[], rest: string[]) { this.runner.ask(asks, rest); }
+  /** What is asked, which models are no longer shown, and which are not to run yet. */
+  ask(asks: LiveAsk[], rest: string[], back: string[]) { this.runner.ask(asks, rest, back); }
 
   /** What they answered, in order, waited for until `until` (`performance.now()` ms). */
   answers(until: number): Uint8Array[] {

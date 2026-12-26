@@ -16,6 +16,10 @@
 //!   failed, with `stale` true while the value answers older input;
 //! - drops an answer to anything but its newest request.
 //!
+//! A program (`code:js`) is asked when it is **ready**: nothing it reads
+//! through Rust is still to be answered in this frame (`hold`). So it never
+//! runs on a mix of new and old, and a chain of them settles in one frame.
+//!
 //! Session state under `ProducerId::QUERIES`: never saved, never undone.
 //! `query.initial` (a constant or a formula) is what readers see before the
 //! first answer.
@@ -152,16 +156,20 @@ pub(crate) struct Live {
     data: bool,
     unsent: bool,
     look: bool,
-    /// Its clock runs, and when it was last given time.
-    runs: bool,
+    /// When it was last given time, while its clock runs.
     ticked: Option<f64>,
+    /// The ask that set it up, until that is answered: what comes before is
+    /// from an earlier setup, and is dropped.
+    setting: Option<u64>,
+    /// It was held back while what it follows ran, so it is to run.
+    owed: bool,
     pub(crate) picture: live::Picture,
 }
 
 impl Live {
-    /// The time to give it at `now`, once a frame.
-    fn tick(&mut self, now: f64) -> Option<f64> {
-        if !self.runs {
+    /// The time to give it at `now`, once a frame, if its clock runs.
+    fn tick(&mut self, runs: bool, now: f64) -> Option<f64> {
+        if !runs {
             self.ticked = None;
             return None;
         }
@@ -197,6 +205,9 @@ pub(crate) struct State {
     published_seq: u64,
     /// The frame of the newest request.
     asked_frame: u64,
+    /// It did not answer in the frame it was last asked in: nothing waits
+    /// for it until it does again.
+    behind: bool,
     pub(crate) live: Option<Box<Live>>,
 }
 
@@ -256,8 +267,32 @@ pub struct Queries {
     /// The live models the worker holds, those it is to let go, and when one
     /// was last told anything if its outputs may since have changed unsent.
     held: std::collections::BTreeSet<NodeId>,
+    /// Those of them whose clock runs.
+    running: std::collections::BTreeSet<NodeId>,
     rest: Vec<NodeId>,
     unsent: Option<f64>,
+    /// Those the worker is not to run yet, whatever they follow there.
+    back: std::collections::BTreeSet<NodeId>,
+    /// Whether one that would have been asked was kept back.
+    waits: bool,
+    /// The frame running clocks were last given their time in.
+    ticked_frame: u64,
+    /// How often in this frame programs were asked though each reads another
+    /// of them, and one that still was after `LOOPS`.
+    loops: u32,
+    pub(crate) unsettled: Option<NodeId>,
+}
+
+/// How often in a frame programs that read each other go round.
+const LOOPS: u32 = 8;
+
+/// A query that is visited, and whether it asks.
+struct Look {
+    node: NodeId,
+    code: bool,
+    explicit: bool,
+    wanted: bool,
+    asks: bool,
 }
 
 fn leaf(node: NodeId, field: &'static str) -> Leaf {
@@ -271,14 +306,18 @@ impl Queries {
     /// What changed to publish at `now` (seconds on the host's clock), and
     /// the requests that became due. A request in flight has no work
     /// until an input changes or its host responds.
-    pub(crate) fn advance(&mut self, doc: Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, wanted: &dyn Fn(NodeId, bool) -> bool, now: f64, mut trace: Option<&mut crate::graph::frame_trace::FrameTrace>) -> (BTreeMap<Leaf, Value>, Vec<Request>) {
+    pub(crate) fn advance(&mut self, doc: Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, wanted: &dyn Fn(NodeId, bool) -> bool, after: &dyn Fn(&std::collections::BTreeSet<NodeId>) -> std::collections::BTreeSet<NodeId>, now: f64, mut trace: Option<&mut crate::graph::frame_trace::FrameTrace>) -> (BTreeMap<Leaf, Value>, Vec<Request>) {
         if self.last_now != Some(now) {
             self.last_now = Some(now);
             self.frame += 1;
+            if std::mem::take(&mut self.loops) <= LOOPS {
+                self.unsettled = None;
+            }
         }
         let visit = std::mem::take(&mut self.dirty);
         let mut out = BTreeMap::new();
         let mut due = Vec::new();
+        let mut looks = Vec::with_capacity(visit.len());
         for n in visit {
             if !doc.is_live(n) {
                 continue;
@@ -306,19 +345,23 @@ impl Queries {
             // A one-shot read cannot wait indefinitely for a moving
             // input to rest, or keep requesting after its reader leaves.
             let rested = explicit || st.asked.is_none() || now - st.changed_at >= debounce;
-            if let Some((model, source, input)) = &st.seen
-                && !model.is_empty()
-                && st.asked != st.seen
-                && rested
-                && wanted
-            {
+            let asks = st.asked != st.seen && rested && wanted && st.seen.as_ref().is_some_and(|(m, ..)| !m.is_empty());
+            looks.push(Look { node: n, code: is_code(&model), explicit, wanted, asks });
+        }
+        self.hold(&mut looks, wanted, after);
+        for Look { node: n, code, explicit, wanted, asks } in looks {
+            let st = self.states.get_mut(&n).expect("looked at");
+            if asks {
+                let (model, source, input) = st.seen.clone().expect("it asks");
                 self.seq += 1;
+                st.behind |= st.pending.is_some() && st.asked_frame != self.frame;
                 st.pending = Some(self.seq);
                 st.asked_frame = self.frame;
                 st.asked = st.seen.clone();
-                due.push(Request { node: n, seq: self.seq, model: model.clone(), source: source.clone(), input: input.clone(), action: None });
+                due.push(Request { node: n, seq: self.seq, model, source, input, action: None });
             }
             if !wanted && st.pending.is_none() && self.held.remove(&n) {
+                self.running.remove(&n);
                 // Its picture stands until an input moves. Outputs it never
                 // sent are worked out when it is next wanted.
                 let live = st.live.as_mut().expect("held");
@@ -351,7 +394,7 @@ impl Queries {
                 }
             };
             put(leaf(n, "error"), Value::Str(st.error.clone().unwrap_or_default()));
-            if is_code(&model) && st.pending.is_some() && st.asked_frame == self.frame && !explicit {
+            if code && st.pending.is_some() && st.asked_frame == self.frame && !explicit {
                 // Its answer is waited for: say it is late only once it is,
                 // or to whoever asked, who hears when that changes.
                 self.dirty.insert(n);
@@ -378,6 +421,60 @@ impl Queries {
             }
         }
         (out, due)
+    }
+
+    /// Of the programs that would be asked, keep back those that read, through
+    /// Rust, what another has still to answer in this frame, and bring those
+    /// that waited and now need not. What only follows another in the worker
+    /// is run there after it, unless it is kept back too.
+    fn hold(&mut self, looks: &mut Vec<Look>, wanted: &dyn Fn(NodeId, bool) -> bool, after: &dyn Fn(&std::collections::BTreeSet<NodeId>) -> std::collections::BTreeSet<NodeId>) {
+        let asking = |l: &Look| l.code && l.asks;
+        self.waits = false;
+        if self.back.is_empty() && !looks.iter().any(asking) {
+            return;
+        }
+        let state = |n: &NodeId| self.states.get(n).filter(|s| !s.behind && (s.pending.is_none() || s.asked_frame == self.frame));
+        // Still to answer, or its answer is only now to be shown.
+        let now = |n: &NodeId| state(n).is_some_and(|s| s.pending.is_some() && s.asked.as_ref().is_some_and(|a| is_code(&a.0)));
+        let shows = |l: &&Look| l.code && state(&l.node).is_some_and(|s| s.published_seq != s.answered_seq);
+        let ticks = |n: &NodeId| self.ticked_frame != self.frame && state(n).is_some_and(|s| s.pending.is_none());
+        let out: Vec<_> = self.waiting.iter().filter(|n| now(n)).chain(self.running.iter().filter(|n| ticks(n))).copied().chain(looks.iter().filter(shows).map(|l| l.node)).collect();
+        let coming = looks.iter().filter(|l| asking(l)).map(|l| l.node).filter(|n| state(n).is_some()).chain(out.iter().copied()).collect();
+        let mut later = after(&coming);
+        // Each reads another of them: all go on, so many times in a frame.
+        if out.is_empty() && !coming.is_empty() && coming.is_subset(&later) {
+            self.loops += 1;
+            if self.loops <= LOOPS {
+                later.clear();
+            } else {
+                self.unsettled = coming.first().copied();
+            }
+        }
+        for l in looks.iter_mut().filter(|l| l.code && later.contains(&l.node)) {
+            self.waits |= std::mem::take(&mut l.asks);
+        }
+        let kept = later.into_iter().filter(|n| self.held.contains(n) && (self.running.contains(n) || state(n).and_then(|s| s.live.as_ref()).is_some_and(|l| l.told.as_ref().is_some_and(|t| !t.2.is_empty())))).collect();
+        for node in std::mem::replace(&mut self.back, kept) {
+            if self.back.contains(&node) || !wanted(node, true) {
+                continue;
+            }
+            let Some(live) = self.states.get_mut(&node).and_then(|s| s.live.as_mut()) else { continue };
+            live.owed = true;
+            match looks.iter_mut().find(|l| l.node == node) {
+                Some(l) => l.asks = true,
+                None => looks.push(Look { node, code: true, explicit: false, wanted: true, asks: true }),
+            }
+        }
+    }
+
+    /// Whether any program was kept back at the last visit.
+    pub(crate) fn waits(&self) -> bool {
+        self.waits || !self.back.is_empty()
+    }
+
+    /// Those the worker is not to run yet.
+    pub(crate) fn back(&self) -> Vec<NodeId> {
+        self.back.iter().copied().collect()
     }
 
     /// Call one of code model `n`'s actions on the input it has now (`BL-5`).
@@ -415,8 +512,9 @@ impl Queries {
         };
         let input: Vec<_> = now_shape.keys().iter().zip(now_vals.iter()).enumerate().filter(|(i, (k, v))| !linked(k) && was.is_none_or(|w| w[*i] != **v)).map(|(_, (k, v))| (*k, v.clone())).collect();
         let fresh = was.is_none();
-        let dt = live.tick(now).filter(|_| !fresh);
-        if !fresh && input.is_empty() && r.action.is_none() && data == live.data && dt.is_none() {
+        let dt = live.tick(self.running.contains(&r.node), now).filter(|_| !fresh);
+        let owed = std::mem::take(&mut live.owed);
+        if !fresh && input.is_empty() && r.action.is_none() && data == live.data && dt.is_none() && !owed {
             live.told = Some((r.source, r.input, links));
             st.answers = st.asked.clone();
             st.pending = st.pending.filter(|p| *p != r.seq);
@@ -427,6 +525,9 @@ impl Queries {
         let ask = Told { node: r.node, seq: r.seq, source: fresh.then(|| r.source.clone()), input: Value::record("record", input), links: links.clone(), data: if data { Data::Always } else if look { Data::Once } else { Data::Never }, action: r.action, dt };
         live.told = Some((r.source, r.input, links));
         live.data = data;
+        if fresh {
+            live.setting = Some(r.seq);
+        }
         self.held.insert(r.node);
         live.unsent = !data && !look;
         self.stir(r.node, now);
@@ -452,7 +553,7 @@ impl Queries {
 
     /// The held live models whose clock runs.
     pub(crate) fn ticking(&self) -> impl Iterator<Item = NodeId> + '_ {
-        self.held.iter().copied().filter(|n| self.states.get(n).and_then(|s| s.live.as_ref()).is_some_and(|l| l.runs))
+        self.running.iter().copied()
     }
 
     /// Ask held live models for their outputs: those `wants` says are read
@@ -463,7 +564,8 @@ impl Queries {
         let quiet = self.unsent.is_some_and(|t| now - t >= QUIET);
         let mut out = Vec::new();
         let mut ran = Vec::new();
-        for &n in &self.held {
+        self.ticked_frame = self.frame;
+        for &n in self.held.difference(&self.back) {
             let st = self.states.get_mut(&n).expect("held");
             let live = st.live.as_mut().expect("held");
             let want = wants(n);
@@ -474,7 +576,7 @@ impl Queries {
                 (true, true) => Data::Always,
                 (false, false) => Data::Never,
             };
-            let dt = if st.pending.is_none() { live.tick(now) } else { None };
+            let dt = if st.pending.is_none() { live.tick(self.running.contains(&n), now) } else { None };
             if dt.is_none() && want == live.data && data != Data::Once {
                 continue;
             }
@@ -515,7 +617,16 @@ impl Queries {
     pub(crate) fn answer(&mut self, node: NodeId, mut a: live::Answer) -> bool {
         let Some(st) = self.states.get_mut(&node) else { return false };
         let Some(live) = st.live.as_mut().filter(|l| l.told.is_some()) else { return false };
-        live.runs = a.runs;
+        // From before it was set up as it is now.
+        if live.setting.is_some_and(|s| !a.fresh || a.seq < s) {
+            return false;
+        }
+        live.setting = None;
+        if a.runs {
+            self.running.insert(node);
+        } else {
+            self.running.remove(&node);
+        }
         let failed = match a.failed.take() {
             Some(why) => Err(why),
             None => live.picture.apply(&mut a, node),
@@ -533,6 +644,7 @@ impl Queries {
                 if a.fresh {
                     live.told = None;
                     self.held.remove(&node);
+                    self.running.remove(&node);
                     // What it was told since is lost with it: asked anew, whole.
                     if st.pending.is_some_and(|p| p > a.seq) {
                         st.pending = None;
@@ -544,6 +656,7 @@ impl Queries {
         }
         if st.pending == Some(a.seq) {
             st.pending = None;
+            st.behind = st.asked_frame != self.frame;
             st.answered_seq = a.seq;
             if st.error.is_none() {
                 st.answers = st.asked.clone();
@@ -576,6 +689,8 @@ impl Queries {
             st.asked = None;
             self.dirty.insert(n);
         }
+        self.back.clear();
+        self.running.clear();
         self.unsent = None;
         for n in &self.waiting {
             if let Some(state) = self.states.get_mut(n)
@@ -636,11 +751,13 @@ impl Queries {
     /// published so the caller withdraws them (`EN-8b`, replacing O(all) `prune`).
     pub fn forget(&mut self, n: NodeId) -> Vec<Leaf> {
         self.states.remove(&n);
+        self.running.remove(&n);
         if self.held.remove(&n) {
             self.rest.push(n);
         }
         self.requested.remove(&n);
         self.waiting.remove(&n);
+        self.back.remove(&n);
         self.dirty.remove(&n);
         OUTPUTS.map(|f| leaf(n, f)).into_iter().filter(|l| self.shown.remove(l).is_some()).collect()
     }

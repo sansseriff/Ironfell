@@ -397,10 +397,10 @@ mod tests {
     fn chain(m: &Models) {
         let mut down = setup("#d", CHAIN[1], json!({"two": 0}));
         down["links"] = json!([{"field": "two", "node": "#a", "path": ["twice"]}]);
-        m.ask(&json!({"asks": [down, setup("#a", CHAIN[0], json!({"a": 1}))], "rest": []}));
+        m.ask(&json!({"asks": [down, setup("#a", CHAIN[0], json!({"a": 1}))], "rest": [], "back": []}));
     }
     fn change(node: &str, seq: u64, input: Value) -> Value {
-        json!({"asks": [{"node": node, "seq": seq, "input": input}], "rest": []})
+        json!({"asks": [{"node": node, "seq": seq, "input": input}], "rest": [], "back": []})
     }
     fn has(answers: &[Vec<u8>], s: &str) -> bool {
         answers.iter().any(|a| a.windows(s.len()).any(|w| w == s.as_bytes()))
@@ -447,7 +447,7 @@ mod tests {
         assert!(has(&m.take(), "below zero"));
         m.ask(&change("#a", 3, json!({"a": 4})));
         assert!(has(&m.take(), "twice is 8"));
-        m.ask(&json!({"asks": [setup("#x", "defineModel((", json!({}))], "rest": []}));
+        m.ask(&json!({"asks": [setup("#x", "defineModel((", json!({}))], "rest": [], "back": []}));
         assert!(has(&m.take(), "SyntaxError"));
     }
     #[test]
@@ -457,11 +457,11 @@ mod tests {
         m.take();
         m.begin();
         let at = Instant::now();
-        m.ask(&json!({"asks": [setup("#h", "defineModel(({ n }, ui) => ({ scene: [ui.text({ key: 'h', x: 0, y: 0, content: () => { let x = 0; while (n()) x = (x * 1.1 + 1) % 7; return 'h' + x; } })] }))", json!({"n": 1}))], "rest": []}));
+        m.ask(&json!({"asks": [setup("#h", "defineModel(({ n }, ui) => ({ scene: [ui.text({ key: 'h', x: 0, y: 0, content: () => { let x = 0; while (n()) x = (x * 1.1 + 1) % 7; return 'h' + x; } })] }))", json!({"n": 1}))], "rest": [], "back": []}));
         // The app is not held up by it.
         assert!(m.take().is_empty() && at.elapsed() < Duration::from_millis(60), "{:?}", at.elapsed());
         // Told a change while it is stuck, which it can no longer hear.
-        m.ask(&json!({"asks": [{"node": "#h", "seq": 2, "input": {"n": 0}}, {"node": "#a", "seq": 3, "input": {"a": 6}}], "rest": []}));
+        m.ask(&json!({"asks": [{"node": "#h", "seq": 2, "input": {"n": 0}}, {"node": "#a", "seq": 3, "input": {"a": 6}}], "rest": [], "back": []}));
         m.until.set(Instant::now() + Duration::from_secs(5));
         let answers = m.take();
         assert!(has(&answers, "ran longer than 250 ms") && has(&answers, "twice is 12"));

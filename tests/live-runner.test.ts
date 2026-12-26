@@ -21,7 +21,7 @@ function world() {
   const runner: LiveRunner = new LiveRunner((r) => runs.push(structuredClone(r)), () => clock, () => { replaced++; models = new LiveModels(); runs.length = 0; runner.restart(); }, () => woken++);
   const go = () => { const r = runs.shift()!; const bytes = models.run(r).slice(); pulse.beat(0); runner.answered(r.run, bytes); return r; };
   const all = () => { while (runs.length) go(); return runner.taken(); };
-  return { runner, runs, go, all, ask: (...a: LiveAsk[]) => runner.ask(a, []), stuck: (owner: number) => { clock = { owner, turns: 99 }; }, counts: () => ({ replaced, woken }) };
+  return { runner, runs, go, all, ask: (...a: LiveAsk[]) => runner.ask(a, [], []), stuck: (owner: number) => { clock = { owner, turns: 99 }; }, counts: () => ({ replaced, woken }) };
 }
 const both = (seq = 1): LiveAsk[] => [{ node: '#d', seq: seq + 1, source: down, input: { two: 0, b: 1 }, links: link }, { node: '#a', seq, source: up, input: { a: 1 } }];
 
@@ -85,7 +85,7 @@ test('an action answers with what it sets, and its state survives hiding', () =>
   w.ask({ node: '#a', seq: 3, input: {}, actions: [{ name: 'set', args: { to: 9 } as any, seq: 3 }] }, { node: '#d', seq: 4, input: {}, actions: [{ name: 'more', args: null, seq: 4 }] });
   const acted = w.all();
   expect([has(acted, '{"a":9}'), has(acted, '18 1 1')]).toEqual([true, true]);
-  w.runner.ask([], ['#d']);
+  w.runner.ask([], ['#d'], []);
   w.ask({ node: '#a', seq: 5, input: { a: 1 } });
   expect(has(w.all(), '2 1 1')).toBe(false);
   w.ask({ ...both(6)[0] });
@@ -151,8 +151,8 @@ test('a model nobody asked, whose size alone changes, says so, once', () => {
   const live = new LiveModels(), said: { node: string; size?: unknown }[] = [];
   (live as unknown as { pack: unknown }).pack = { start() {}, model(a: { node: string; size?: unknown }) { said.push({ node: a.node, size: a.size }); }, taken() { return null; } };
   const of = `defineModel(({ w }) => ({ outputs: { w: () => w(), other: 1 } }))`, box = `defineModel(({ d }, ui) => ({ size: () => [d().w, 20], scene: [ui.rect({ key: 'r', x: 0, y: 0, width: 5, height: 5 })] }))`;
-  const input = { _ui: { tokens: [], size: [300, 200] } }, move = (run: number, w: number) => { said.length = 0; live.run({ run, asks: [{ node: '#a', seq: run, input: { w } }], rest: [], owners: {} }); return said.filter((s) => s.node === '#b'); };
-  live.run({ run: 1, asks: [{ node: '#a', seq: 1, source: of, input: { ...input, w: 10 } }, { node: '#b', seq: 1, source: box, input, links: [{ field: 'd', node: '#a', path: [] }] }], rest: [], owners: {} });
+  const input = { _ui: { tokens: [], size: [300, 200] } }, move = (run: number, w: number) => { said.length = 0; live.run({ run, asks: [{ node: '#a', seq: run, input: { w } }], rest: [], back: [], owners: {} }); return said.filter((s) => s.node === '#b'); };
+  live.run({ run: 1, asks: [{ node: '#a', seq: 1, source: of, input: { ...input, w: 10 } }, { node: '#b', seq: 1, source: box, input, links: [{ field: 'd', node: '#a', path: [] }] }], rest: [], back: [], owners: {} });
   expect(said.at(-1)).toEqual({ node: '#b', size: { w: 10, h: 20 } });
   expect(move(2, 80)).toEqual([{ node: '#b', size: { w: 80, h: 20 } }]);
   expect(move(3, 80)).toEqual([]);

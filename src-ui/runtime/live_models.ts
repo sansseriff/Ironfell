@@ -4,8 +4,8 @@
  * upstream's outputs directly, and a run answers with what changed in all of
  * them (`pack.ts`), asked for or not.
  */
-import { signal } from 'alien-signals';
-import { compile, wire, type Options, type Setup, type Wired } from '../model/live';
+import { computed, signal } from 'alien-signals';
+import { compile, wire, write, type Options, type Setup, type Wired } from '../model/live';
 import { inputsOf } from './model_inputs';
 import { Packer, type ModelAnswer } from './pack';
 
@@ -24,8 +24,8 @@ export type LiveAsk = {
   /** A button with nothing to say calls with no arguments. */
   actions?: { name: string; args: { phase?: 'move' | 'end' | 'cancel' } | null; seq: number }[];
 };
-/** `owners`: the number each node's functions are timed under. */
-export type LiveRun = { run: number; asks: LiveAsk[]; rest: string[]; owners: Record<string, number> };
+/** `back`: those not to run yet, whatever they follow. `owners`: the number each node's functions are timed under. */
+export type LiveRun = { run: number; asks: LiveAsk[]; rest: string[]; back: string[]; owners: Record<string, number> };
 
 type Held = { model: Wired; source: string; kinds: unknown; data: boolean; runs: boolean; failed?: string; size?: { w: number; h: number } };
 
@@ -37,6 +37,8 @@ export class LiveModels {
   private resting = new Map<string, { source: string; states: unknown[] }>();
   /** Each model as those that read it follow it: it may come later, or be set up anew. */
   private places = new Map<string, ReturnType<typeof signal<Wired | null>>>();
+  private gates = new Map<string, ReturnType<typeof signal<boolean>>>();
+  private back: string[] = [];
   private setups = new Map<string, Setup>();
   private pack = new Packer();
 
@@ -46,14 +48,30 @@ export class LiveModels {
     return p;
   }
 
-  private link({ node, path }: Link) {
-    const place = this.place(node);
-    return () => {
+  /** Whether a model is kept back: what it follows then stays as it last was for it. */
+  private gate(node: string) {
+    let g = this.gates.get(node);
+    if (!g) this.gates.set(node, (g = signal(false)));
+    return g;
+  }
+
+  private link({ node, path }: Link, reader: string) {
+    const place = this.place(node), back = this.gate(reader);
+    let last: { v: unknown } | undefined;
+    const at = computed((): { v: unknown } | { why: Error } => {
+      if (back() && last) return last;
       const up = place();
-      if (!up) throw new Error(`the model it reads, ${node}, has no answer`);
-      let v = up.output(path[0]);
-      for (const k of path.slice(1)) v = (v as Record<string, unknown> | undefined)?.[k];
-      return v;
+      if (!up) return { why: new Error(`the model it reads, ${node}, has no answer`) };
+      try {
+        let v = up.output(path[0]);
+        for (const k of path.slice(1)) v = (v as Record<string, unknown> | undefined)?.[k];
+        return last && last.v === v ? last : (last = { v });
+      } catch (e) { return { why: e as Error }; }
+    });
+    return () => {
+      const got = at();
+      if ('why' in got) throw got.why;
+      return got.v;
     };
   }
 
@@ -77,7 +95,7 @@ export class LiveModels {
       this.setups.set(source, (setup = compile(source)));
     }
     const { _kinds: kinds } = ask.input;
-    const o: Options = { owner, outputs: ask.data === true, links: Object.fromEntries((ask.links ?? []).map((l) => [l.field, this.link(l)])) };
+    const o: Options = { owner, outputs: ask.data === true, links: Object.fromEntries((ask.links ?? []).map((l) => [l.field, this.link(l, ask.node)])) };
     if (was?.source === source) o.states = was.states;
     const model = wire(setup, { ...inputsOf(ask.input, kinds), _ui: ask.input._ui }, o);
     this.held.set(ask.node, { model, source, kinds, data: ask.data === true, runs: false });
@@ -85,8 +103,13 @@ export class LiveModels {
   }
 
   /** The bytes of what changed, good until the next run. */
-  run({ asks, rest, owners }: LiveRun): Uint8Array {
+  run({ asks, rest, back, owners }: LiveRun): Uint8Array {
     for (const n of rest) this.put(n);
+    const now = back.filter((n) => !asks.some((a) => a.node === n));
+    if (now.length || this.back.length) write();
+    for (const n of this.back) if (!now.includes(n)) this.gate(n)(false);
+    for (const n of now) this.gate(n)(true);
+    this.back = now;
     const answers = new Map<string, ModelAnswer & { act?: ModelAnswer[] }>();
     for (const ask of asks) {
       const a: ModelAnswer & { act?: ModelAnswer[] } = { node: ask.node, seq: ask.seq };
@@ -114,6 +137,7 @@ export class LiveModels {
     }
     this.pack.start();
     for (const [node, h] of this.held) {
+      if (now.includes(node)) continue;
       const a = answers.get(node) ?? { node, seq: 0 };
       answers.delete(node);
       const f = h.model.flush(), ran = h.runs;

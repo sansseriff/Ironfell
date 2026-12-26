@@ -219,7 +219,7 @@ fn a_failure_keeps_the_picture_and_a_lost_model_is_told_everything() {
     let asks = w.frame().0;
     assert_eq!(asks.iter().map(|a| (a.node == w.names["$b"], a.source.is_some())).collect::<Vec<_>>(), [(false, false), (true, true)]);
     // A packet that does not fit what is held is an error, not a crash.
-    w.answer(Packet::new(w.names["$b"], 0, false, &[Said(9, [Some(1.), None])], None, None));
+    w.answer(Packet::new(w.names["$b"], asks[1].seq, true, &[Said(9, [Some(1.), None])], None, None));
     assert_eq!(w.get("$b", "query.error"), Value::Str("shape 9 changed before it was there".into()));
     assert!(w.store.take_live(&[1, 2, 3]).is_err());
 }
@@ -537,4 +537,155 @@ fn a_change_writes_its_leaves_and_runs_nothing_else() {
     assert_eq!(w.store.reactive().evaluations - before, 0, "no formula");
     let changes = w.store.take_changes();
     assert!(changes.nodes().contains(&rects(&w)[0]) && !changes.nodes().contains(&rects(&w)[1]));
+}
+
+/// Programs that answer in the frame that asks, each with `y` worked out from
+/// what it was told by `of`. How often each ran, on what, and who was kept back.
+struct Ran {
+    asks: Vec<(NodeId, serde_json::Value)>,
+    back: Vec<Vec<NodeId>>,
+}
+fn run_frame(w: &mut World, known: &mut std::collections::BTreeMap<NodeId, serde_json::Map<String, serde_json::Value>>, of: &dyn Fn(NodeId, &serde_json::Map<String, serde_json::Value>) -> f64) -> Ran {
+    let mut ran = Ran { asks: vec![], back: vec![] };
+    let mut asks = w.frame().0;
+    let mut rounds = 0;
+    while !asks.is_empty() {
+        rounds += 1;
+        assert!(rounds < 40, "it goes round for ever");
+        ran.back.push(w.store.programs_back());
+        let mut bytes = vec![];
+        for a in &asks {
+            let input = query::to_plain(&a.input);
+            let all = known.entry(a.node).or_default();
+            if a.source.is_some() {
+                all.clear();
+            }
+            all.extend(input.as_object().unwrap().clone());
+            ran.asks.push((a.node, input));
+            bytes.extend(Packet::new(a.node, a.seq, a.source.is_some(), &[], None, Some(&[("y", of(a.node, all))])));
+        }
+        asks = w.answer_and_ask(bytes);
+    }
+    ran
+}
+fn field(all: &serde_json::Map<String, serde_json::Value>, k: &str) -> f64 {
+    all[k].as_f64().unwrap()
+}
+const HEAD: &str = r##"<composition id="$c" name="C" dims="2d"/><let id="$s" name="s" value="1"/>"##;
+fn program(id: &str, input: &str) -> String {
+    format!(r##"<code_model in="$c" id="${id}" name="{id}" model="code:js" source="{id}" debounce="0" initial="{{= record(scene: list(), data: record(y: 0))}}" input="{{= record({input})}}"/>"##)
+}
+fn formula(id: &str, e: &str) -> String {
+    format!(r##"<let id="${id}" name="{id}" value="{{= {e}}}"/>"##)
+}
+const Y: &str = "get(get($m, 'data', record(y: 0)), 'y', 0)";
+
+#[test]
+fn a_chain_of_programs_settles_in_the_frame_of_the_move() {
+    for n in 1..=8 {
+        let mut xml = HEAD.to_owned();
+        let mut from = "$s".to_owned();
+        for i in 1..=n {
+            xml += &formula(&format!("f{i}"), &format!("2 * {from} + 1"));
+            xml += &program(&format!("m{i}"), &format!("x: $f{i}"));
+            from = Y.replace("$m", &format!("$m{i}"));
+        }
+        xml += &formula("last", &format!("2 * {from} + 1"));
+        let mut w = World::new(&format!("<edit>{xml}</edit>"));
+        let (mut known, of) = (Default::default(), |_, all: &serde_json::Map<_, _>| field(all, "x") + 0.5);
+        run_frame(&mut w, &mut known, &of);
+        for s in [3., 4.] {
+            w.set("$s", s);
+            let ran = run_frame(&mut w, &mut known, &of);
+            assert_eq!(ran.asks.len(), n, "each once, in a chain of {n}");
+            let want = (0..n).fold(2. * s + 1., |v, _| 2. * (v + 0.5) + 1.);
+            assert_eq!(w.get("$last", "let.value").as_f64(), Some(want), "a chain of {n}");
+        }
+    }
+}
+
+#[test]
+fn a_program_that_reads_another_through_a_formula_runs_once_on_what_belongs_together() {
+    let xml = [HEAD, &program("a", "s: $s"), &formula("f", &format!("2 * {}", Y.replace("$m", "$a"))), &program("b", "s: $s, x: $f")].concat();
+    let mut w = World::new(&format!("<edit>{xml}</edit>"));
+    let (a, b) = (w.names["$a"], w.names["$b"]);
+    let of = move |n, all: &serde_json::Map<_, _>| {
+        if n == b {
+            assert_eq!(field(all, "x"), 6. * field(all, "s"), "a mix of new and old");
+        }
+        3. * field(all, "s")
+    };
+    let mut known = Default::default();
+    run_frame(&mut w, &mut known, &of);
+    w.set("$s", 5.);
+    let ran = run_frame(&mut w, &mut known, &of);
+    assert_eq!(ran.asks, [(a, serde_json::json!({"s": 5.})), (b, serde_json::json!({"s": 5., "x": 30.}))]);
+}
+
+#[test]
+fn a_program_that_follows_another_waits_for_what_it_also_reads_through_rust() {
+    // `f` stops at 20: then only what is followed in the worker has changed.
+    let xml = [HEAD, &program("a", "s: $s"), &formula("f", &format!("min(20, 2 * {})", Y.replace("$m", "$a"))), &program("b", "a: get($a, 'data', 0), x: $f"), &program("after", "b: get($b, 'data', 0)")].concat();
+    let mut w = World::new(&format!("<edit>{xml}</edit>"));
+    let (a, b, after) = (w.names["$a"], w.names["$b"], w.names["$after"]);
+    let of = |_, all: &serde_json::Map<String, serde_json::Value>| all.get("s").map_or(0., |s| 3. * s.as_f64().unwrap());
+    let mut known = Default::default();
+    run_frame(&mut w, &mut known, &of);
+    for (s, x) in [(2., serde_json::json!({"x": 12.})), (4., serde_json::json!({"x": 20.})), (5., serde_json::json!({}))] {
+        w.set("$s", s);
+        let ran = run_frame(&mut w, &mut known, &of);
+        assert_eq!(ran.asks, [(a, serde_json::json!({"s": s})), (b, x), (after, serde_json::json!({}))]);
+        assert_eq!(ran.back, [vec![b, after], vec![]], "kept back while `a` runs, then not");
+    }
+}
+
+#[test]
+fn programs_that_read_each_other_are_named_and_end() {
+    let xml = [HEAD, &program("a", "x: $f, s: $s"), &program("b", "x: $g"), &formula("f", &format!("{} + 1", Y.replace("$m", "$b"))), &formula("g", &format!("{} + 1", Y.replace("$m", "$a")))].concat();
+    let mut w = World::new(&format!("<edit>{xml}</edit>"));
+    let mut known = Default::default();
+    // One that comes to rest is no trouble.
+    run_frame(&mut w, &mut known, &|_, all| (field(all, "x") * 0.).min(1.));
+    run_frame(&mut w, &mut known, &|_, all| (field(all, "x") * 0.).min(1.));
+    assert!(w.store.problems().iter().all(|p| p.kind != "program"));
+    w.set("$s", 2.);
+    run_frame(&mut w, &mut known, &|_, all| field(all, "x") + 1.);
+    let said: Vec<_> = w.store.problems().into_iter().filter(|p| p.kind == "program").collect();
+    assert_eq!(said.len(), 1, "{said:?}");
+}
+
+#[test]
+fn nothing_waits_for_a_program_that_is_slow() {
+    let xml = [HEAD, &program("a", "s: $s"), &formula("f", &format!("2 * {}", Y.replace("$m", "$a"))), &program("b", "s: $s, x: $f")].concat();
+    let mut w = World::new(&format!("<edit>{xml}</edit>"));
+    let (a, b) = (w.names["$a"], w.names["$b"]);
+    let mut known = Default::default();
+    run_frame(&mut w, &mut known, &|_, all| field(all, "s"));
+    let who = |asks: &[Told]| asks.iter().map(|a| a.node).collect::<Vec<_>>();
+    w.set("$s", 2.);
+    let first = w.frame().0;
+    assert_eq!(who(&first), [a]);
+    w.set("$s", 3.);
+    assert_eq!(who(&w.frame().0), [a, b], "it did not answer in its frame");
+    w.set("$s", 4.);
+    let asks = w.frame().0;
+    assert_eq!(who(&asks), [a, b], "nor in the next");
+    assert!(w.answer_and_ask(Packet::new(a, asks[0].seq, false, &[], None, Some(&[("y", 4.)]))).iter().all(|t| t.node == b));
+    w.set("$s", 5.);
+    assert_eq!(who(&w.frame().0), [a], "it kept up again");
+}
+
+#[test]
+fn an_answer_from_before_a_new_program_is_dropped() {
+    let mut w = answered();
+    let b = w.names["$b"];
+    w.set("$q", 6.);
+    let old = w.frame().0.iter().find(|a| a.node == b).unwrap().seq;
+    w.edit(&format!(r#"<set id="{b}" query.source="other"/>"#));
+    let new = w.frame().0.iter().find(|a| a.node == b).unwrap().seq;
+    assert!(!w.store.take_live(&Packet::new(b, old, false, &[Said(0, [Some(9.), None])], None, None)).unwrap());
+    w.store.ask_queries(w.now);
+    assert_eq!(w.drawn()[0], (1., 2.));
+    w.answer(Packet::new(b, new, true, &[Made(0, RECT, "i".into(), 7., 2.)], Some(&[0]), None));
+    assert_eq!(w.drawn(), [(7., 2.)]);
 }

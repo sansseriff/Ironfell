@@ -3146,10 +3146,15 @@ impl StoreCore {
         let blueprint = |n: NodeId| doc.root_of(n).and_then(|r| doc.live(r)).is_some_and(|r| r.ty == library);
         out.extend(self.reactive.errors.iter().filter(|(leaf, _)| keep(leaf.node) && !blueprint(leaf.node)).map(|(leaf, message)| expand::Problem { node: leaf.node, kind: "binding", message: format!("{}: {message}", leaf.path) }));
         out.extend(self.machines_unsettled.iter().filter(kept).cloned());
+        out.extend(self.programs_unsettled().filter(|p| keep(p.node)));
         out.extend(self.cluster_problems_where(&keep));
         let pages: BTreeSet<_> = doc.nodes_with(facet::FacetKind::Light).filter_map(|id| composition::composition_of(doc, id)).collect();
         self.light_problems(&mut out, pages, keep);
         out
+    }
+
+    fn programs_unsettled(&self) -> impl Iterator<Item = expand::Problem> {
+        self.queries.unsettled.map(|node| expand::Problem { node, kind: "program", message: "programs that read each other still change after going round".into() }).into_iter()
     }
 
     fn light_problems(&self, out: &mut Vec<expand::Problem>, pages: BTreeSet<NodeId>, keep: impl Fn(NodeId) -> bool) {
@@ -3194,6 +3199,7 @@ impl StoreCore {
             clusters.extend(self.clusters.by_row.get(&id).into_iter().flatten().copied());
         }
         out.extend(self.machines_unsettled.iter().filter(|p| keep(p.node)).cloned());
+        out.extend(self.programs_unsettled().filter(|p| keep(p.node)));
         for &id in &ids {
             for &(node, ref message) in at(&self.clusters.problems, id, |p| p.0) {
                 out.push(Problem { node, kind: "constraint", message: message.clone() });
@@ -3223,6 +3229,7 @@ impl StoreCore {
             self.truncated.len(),
             self.feedback.len(),
             self.machines_unsettled.is_some(),
+            self.queries.unsettled,
             self.clusters.problems.len(),
         )
             .hash(&mut h);
@@ -3791,7 +3798,20 @@ impl StoreCore {
                 query::OUTPUTS.iter().any(|f| reactive.is_read(Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: f } }))
             }
         };
-        let result = self.queries.advance(doc, &read, &wanted, now, trace.as_mut());
+        let code = |n: NodeId| read(Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: "model" } }).is_some_and(|v| v.as_str().is_some_and(query::is_code));
+        // Whether all that `n` reads of `of` it follows in the worker.
+        let direct = |n: NodeId, of: NodeId| {
+            let input = LeafPath { facet: FacetKind::Query, field: "input" };
+            let Some(e) = doc.leaf(n, input).and_then(|s| s.expr()) else { return false };
+            let reads = std::cell::Cell::new(0);
+            e.map_refs(&|l| {
+                reads.set(reads.get() + usize::from(l.node == of && l.path.facet == FacetKind::Query));
+                l
+            });
+            code(of) && query::links(e).iter().filter(|l| l.node == of).count() == reads.get()
+        };
+        let after = |from: &BTreeSet<NodeId>| reactive.programs_after(from, &direct);
+        let result = self.queries.advance(doc, &read, &wanted, &after, now, trace.as_mut());
         self.reactive.frame_trace = trace;
         result
     }
@@ -3817,10 +3837,13 @@ impl StoreCore {
         published |= self.write_shapes();
         if published {
             self.settle(SettleMode::Live { clusters: true });
+        }
+        if published || self.queries.waits() {
             // Pass 2 (`BL-17`): a published answer (e.g. a kernel's size
-            // moving Taffy layout) may have changed another query's input.
+            // moving Taffy layout) may have changed another query's input, or
+            // be what one was waiting for.
             let woken2 = self.take_woken(FacetKind::Query);
-            if !woken2.is_empty() {
+            if !woken2.is_empty() || self.queries.waits() {
                 self.queries.touch(woken2);
                 let (v2, d2) = self.visit_queries(now);
                 if !v2.is_empty() {
@@ -3874,6 +3897,12 @@ impl StoreCore {
         let rest = queries.take_rest();
         self.queries = queries;
         (asks, rest)
+    }
+
+    /// The programs the worker is not to run yet: something each reads through
+    /// Rust is still to come.
+    pub fn programs_back(&self) -> Vec<NodeId> {
+        self.queries.back()
     }
 
     /// What the live models answered (`query::live`), shown at the next

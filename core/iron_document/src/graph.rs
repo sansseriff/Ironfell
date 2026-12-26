@@ -2987,11 +2987,14 @@ impl Reactive {
     /// What reads `leaf`, but for formulas that read only other fields of it
     /// than `field`.
     pub(crate) fn readers_of_field<'a>(&'a self, leaf: Leaf, field: &'a str) -> impl Iterator<Item = CellId> + 'a {
+        self.cells_reading_field(leaf, field).map(|c| self.name(c))
+    }
+    fn cells_reading_field<'a>(&'a self, leaf: Leaf, field: &'a str) -> impl Iterator<Item = u32> + 'a {
         self.find(leaf).into_iter().flat_map(|l| &self.leaf(l).readers).filter(move |o| {
             let Body::Leaf(x) = &self.cells[o.cell as usize].body else { return true };
             let of = x.formula.as_ref().filter(|f| !f.tracks).and_then(|f| f.fields.get(o.slot as usize)?.as_ref());
             of.is_none_or(|of| of.contains(&field))
-        }).map(|o| self.name(o.cell))
+        }).map(|o| o.cell)
     }
 
     pub(crate) fn readers_of_leaf(&self, leaf: Leaf) -> Vec<CellId> {
@@ -3024,6 +3027,54 @@ impl Reactive {
             stack.extend(next.into_iter().filter(|d| seen.insert(*d)));
         }
         models
+    }
+
+    /// The programs that read what `from` answer, directly or through others,
+    /// with something of Rust's on the way: a formula, layout's rules. Those
+    /// that only follow another in the worker are run there in order, and are
+    /// not among them. `direct` says whether an input that reads a program's
+    /// answer itself has nothing of it but such links.
+    pub(crate) fn programs_after(&self, from: &BTreeSet<NodeId>, direct: &dyn Fn(NodeId, NodeId) -> bool) -> BTreeSet<NodeId> {
+        let value = |node| Leaf { node, path: crate::facet::LeafPath { facet: FacetKind::Query, field: "value" } };
+        let input = |c: u32| match &self.cells[c as usize].body {
+            Body::Leaf(x) if x.leaf.path.facet == FacetKind::Query && x.leaf.path.field == "input" => Some(x.leaf.node),
+            _ => None,
+        };
+        let mut out = BTreeSet::new();
+        let mut cells = std::collections::HashSet::<u32>::new();
+        let mut linked: BTreeSet<NodeId> = from.clone();
+        let mut models: Vec<NodeId> = from.iter().copied().collect();
+        while let Some(m) = models.pop() {
+            let mut stack = vec![];
+            for c in self.cells_reading_field(value(m), "data") {
+                match input(c) {
+                    Some(d) if direct(d, m) => {
+                        // It is after what `m` is after.
+                        if out.contains(&m) && out.insert(d) || linked.insert(d) {
+                            models.push(d);
+                        }
+                    }
+                    _ => stack.push(c),
+                }
+            }
+            while let Some(c) = stack.pop() {
+                if !cells.insert(c) {
+                    continue;
+                }
+                if let Some(d) = input(c) {
+                    if out.insert(d) {
+                        models.push(d);
+                    }
+                    continue;
+                }
+                match &self.cells[c as usize].body {
+                    Body::Leaf(x) => stack.extend(x.readers.iter().map(|o| o.cell)),
+                    Body::Rule(r) => stack.extend(r.outs.iter().flat_map(|o| self.leaf(*o).readers.iter().map(|o| o.cell))),
+                    Body::Free => {}
+                }
+            }
+        }
+        out
     }
 
     /// The producers asking for `leaf` that do not drive it.

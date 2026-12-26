@@ -163,6 +163,21 @@ test('the examples in the instructions run, move and pass the check', () => {
   expect(turn('end')).toEqual({ tilt: Math.PI / 2 });
 });
 
+test('one kept back does not run on half of what it reads, and runs once it may', () => {
+  let seq = 0;
+  const m = new LiveModels(), run = (asks: LiveAsk[], back: string[] = []) => m.run({ run: ++seq, asks, rest: [], back, owners: {} });
+  run([
+    { node: '#a', seq: ++seq, source: 'defineModel(({ s }) => ({ outputs: { y: () => 3 * s() } }))', input: { s: 1 } },
+    { node: '#b', seq: ++seq, source: 'const seen = []; defineModel(({ a, x }, ui) => ({ scene: [ui.text({ key: "t", x: 0, y: 0, content: () => { seen.push([a().y, x()]); return seen.join(";"); } })] }))', input: { x: 6 }, links: [{ field: 'a', node: '#a', path: [] }] },
+  ]);
+  const text = () => [...(m as any).held.get('#b').model.records.values()][0]['text.content'];
+  expect(text()).toBe('3,6');
+  run([{ node: '#a', seq: ++seq, input: { s: 2 } }], ['#b']);
+  expect(text()).toBe('3,6');
+  run([{ node: '#b', seq: ++seq, input: { x: 12 } }]);
+  expect(text()).toBe('3,6;6,12');
+});
+
 /** The demo's converted models wired as its document wires them, told what a person does there in any order: what stands is what models set up anew would draw. */
 test('any history of a page leaves what a fresh one shows', () => {
   const ids = Object.keys(facets.query).filter((n) => /Setup|defineModel/.test(facets.query[n].source ?? '') && !['#6I', '#6P', '#6W', '#9J'].includes(n));
@@ -175,7 +190,7 @@ test('any history of a page leaves what a fresh one shows', () => {
   let seq = 0;
   const all = (n: string): LiveAsk => ({ node: n, seq: ++seq, source: read(n), input: { ...input(n), _ui: { tokens, size: [900, 700] } }, links: wiring[n].links });
   // Upstream first, or last: a model set up before what it reads follows it once it comes.
-  const run = (m: LiveModels, asks: LiveAsk[], rest: string[] = []) => m.run({ run: ++seq, asks, rest, owners: {} });
+  const run = (m: LiveModels, asks: LiveAsk[], rest: string[] = [], back: string[] = []) => m.run({ run: ++seq, asks, rest, back, owners: {} });
   const drawn = (m: LiveModels) => new Map([...(m as any).held].flatMap(([n, h]: any) => { expect([n, h.failed]).toEqual([n, undefined]); return [...h.model.records].map(([k, r]: any) => [`${n} ${k}`, plain(r)] as [string, any]); }));
   const page = new LiveModels(), awake = new Set(ids);
   run(page, ids.map(all).reverse());

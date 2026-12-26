@@ -21,7 +21,7 @@ const real = globalThis.Worker;
 let models: CodeModels, ready = 0;
 beforeEach(() => { globalThis.Worker = Fake as never; Fake.made = []; Fake.refuse = null; ready = 0; models = new CodeModels(() => ready++); });
 afterEach(() => { models.reset(); globalThis.Worker = real; });
-const ask = (node: string, seq = 1) => models.ask([{ node, seq, source: 's', input: {} }], []);
+const ask = (node: string, seq = 1) => models.ask([{ node, seq, source: 's', input: {} }], [], []);
 const said = () => models.answers(0).map((b) => new TextDecoder().decode(b));
 
 test('one worker, made when first asked, and an answer between frames says so', () => {

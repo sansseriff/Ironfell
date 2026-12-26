@@ -291,8 +291,9 @@ enum Gesture {
     Sequence(drags::Sequence, Click),
     Stroke(drags::Stroke),
 }
-/// Tell the code models what changed, and which are no longer shown.
-fn tell(host: &Host, asks: Vec<query::Told>, rest: Vec<NodeId>, work: &mut Work) {
+/// Tell the code models what changed, which are no longer shown, and which
+/// are not to run yet.
+fn tell(host: &Host, asks: Vec<query::Told>, rest: Vec<NodeId>, back: Vec<NodeId>, work: &mut Work) {
     if asks.is_empty() && rest.is_empty() {
         return;
     }
@@ -315,11 +316,11 @@ fn tell(host: &Host, asks: Vec<query::Told>, rest: Vec<NodeId>, work: &mut Work)
             ask
         })
         .collect();
-    host.emit(json!({"ty": "live", "asks": asks, "rest": rest}));
+    host.emit(json!({"ty": "live", "asks": asks, "rest": rest, "back": back}));
 }
 fn queries(host: &Host, doc: &mut Store, mut requests: Vec<query::Request>, work: &mut Work, now: f64) {
     let asks = doc.live_asks(&mut requests, now);
-    tell(host, asks, Vec::new(), work);
+    tell(host, asks, Vec::new(), doc.programs_back(), work);
     work.asks += requests.len() as u64;
     if work.trace.is_some() {
         for r in requests.iter().take(8) {
@@ -906,9 +907,10 @@ impl Editor {
         let requests = self.doc.ask_queries(now).0;
         queries(&self.host, &mut self.doc, requests, &mut self.work, now);
         let (asks, rest) = self.doc.live_data(now);
-        tell(&self.host, asks, rest, &mut self.work);
-        // An answer may move what another model reads: ask again, a few times.
-        for _ in 0..3 {
+        tell(&self.host, asks, rest, self.doc.programs_back(), &mut self.work);
+        // An answer may be what another waits for. Go round until none is, or
+        // the host has waited as long as a frame allows and brings nothing.
+        loop {
             let collect = now_ms();
             let pending = !self.doc.pending_queries().is_empty();
             // One may have come late, for what is no longer asked.

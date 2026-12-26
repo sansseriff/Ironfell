@@ -32,7 +32,7 @@ function asRunner() {
   /** The models are new: what the last ones were told is told again. */
   const again = () => { beats[0] = 0; runner.restart(); };
   return {
-    ask(text: string) { const { asks, rest } = JSON.parse(text); runner.hear(asks, rest); },
+    ask(text: string) { const { asks, rest, back } = JSON.parse(text); runner.hear(asks, rest, back); },
     /** Everything asked goes in one run. */
     turn() {
       runner.go();

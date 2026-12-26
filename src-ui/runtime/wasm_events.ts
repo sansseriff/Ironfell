@@ -17,7 +17,7 @@ export function installWasmEvents(scope: object, emit: (event: UiEvent) => void,
       else if (event.ty === 'queries') {
         if (event.reset) code().reset();
         models().request(event.requests, event.reset);
-      } else if (event.ty === 'live') code().ask(event.asks as LiveAsk[], event.rest);
+      } else if (event.ty === 'live') code().ask(event.asks as LiveAsk[], event.rest, event.back);
       else emit(event as UiEvent);
     },
   } });

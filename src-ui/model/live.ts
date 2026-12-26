@@ -24,7 +24,8 @@ function during<T>(p: Phase, f: () => T): T {
 }
 
 let open = false;
-function write() {
+/** What is written from here on is taken together, at the next flush. */
+export function write() {
   if (phase !== 'act') throw new Error('state is written in an action or a ui.tick, not while the picture is worked out');
   if (!open) { open = true; startBatch(); }
 }

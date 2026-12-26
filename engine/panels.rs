@@ -345,12 +345,75 @@ impl Page {
         motion::of(&self.motions, i).map_or(mesh::PAGE, |k| mesh::GROUPS + k as u32)
     }
 
+    /// Follow a splice: what stood in it is taken out, what comes after moves
+    /// along, and `next` comes in. Call it while the old items still stand.
+    fn reindex(&mut self, splice: &Splice, next: &[(projection::Item, Arc<Recorded>)]) {
+        let (old, len) = (&splice.old, splice.len);
+        for i in self.occurrences.values_mut().flatten().filter(|i| **i >= old.start) {
+            // Past every item, until the loop below takes it out.
+            *i = splice.follow(*i).unwrap_or(usize::MAX);
+        }
+        for (item, _) in &self.items[old.clone()] {
+            if let Some(at) = self.occurrences.get_mut(&item.id) {
+                at.retain(|i| *i != usize::MAX);
+                if at.is_empty() {
+                    self.occurrences.remove(&item.id);
+                }
+            }
+        }
+        let mut cut = vec![];
+        for (id, ranges) in self.groups.iter_mut() {
+            let first = ranges.partition_point(|r| r.end <= old.start);
+            let last = ranges.partition_point(|r| r.start < old.end);
+            for r in &mut ranges[last.max(first)..] {
+                *r = r.start - old.len() + len..r.end - old.len() + len;
+            }
+            if first < last {
+                let (start, end) = (ranges[first].start, ranges[last - 1].end);
+                let sides = [start..old.start, old.start + len..(end + len).saturating_sub(old.len())];
+                ranges.splice(first..last, sides.into_iter().filter(|r| r.start < r.end));
+                cut.push(*id);
+            }
+        }
+        for (i, (item, _)) in (old.start..).zip(next) {
+            for id in item.ancestors() {
+                let ranges = self.groups.entry(*id).or_default();
+                let k = ranges.partition_point(|r| r.end < i);
+                match ranges.get_mut(k).filter(|r| r.end == i) {
+                    Some(r) => r.end += 1,
+                    None => ranges.insert(k, i..i + 1),
+                }
+                if ranges.get(k + 1).is_some_and(|n| n.start == i + 1) {
+                    ranges[k].end = ranges.remove(k + 1).end;
+                }
+            }
+            let at = self.occurrences.entry(item.id).or_default();
+            at.insert(at.partition_point(|j| *j < i), i);
+        }
+        for id in cut {
+            // Two sides that nothing came between are one stretch.
+            let ranges = self.groups.get_mut(&id).unwrap();
+            ranges.dedup_by(|b, a| a.end == b.start && { a.end = b.end; true });
+            if ranges.is_empty() {
+                self.groups.remove(&id);
+            }
+        }
+    }
     fn index(&mut self) {
         self.occurrences.clear();
         self.groups.clear();
         for (i, (item, _)) in self.items.iter().enumerate() {
             index_item(&mut self.groups, &mut self.occurrences, i, item);
         }
+    }
+
+    /// Whether the index is what `index` would make.
+    fn indexed(&self) -> bool {
+        let (mut groups, mut occurrences) = Default::default();
+        for (i, (item, _)) in self.items.iter().enumerate() {
+            index_item(&mut groups, &mut occurrences, i, item);
+        }
+        self.groups == groups && self.occurrences == occurrences
     }
 
     /// One occurrence of a node, around an item in it: the items its drawing
@@ -677,7 +740,6 @@ impl Page {
             fresh.push((part, next));
         }
         // The last part first, so earlier item numbers still hold.
-        let mut reorder = false;
         let mut damage = std::mem::take(&mut self.damage);
         for (Part { path, old, .. }, next) in fresh.iter().rev() {
             gpu.work.parts += 1;
@@ -709,7 +771,9 @@ impl Page {
                     }
                 }
             }
-            reorder |= !aligned;
+            if !aligned {
+                self.reindex(&splice, next);
+            }
             self.renumbered |= carry_motions(&mut self.motions, &splice, &path[..path.len() - 1], next);
             // A shape that stayed may be here because it was edited just now.
             if !aligned {
@@ -736,9 +800,7 @@ impl Page {
             }
             self.items.extend(rest);
         }
-        if reorder {
-            self.index();
-        }
+        debug_assert!(self.indexed(), "the page's index is not its items'");
         Ok(())
     }
 

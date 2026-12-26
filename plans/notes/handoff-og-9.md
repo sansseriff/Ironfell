@@ -1,6 +1,6 @@
 # Starting `OG-9` to `OG-11a`
 
-**25 December 2026.** The user approved building [`one-graph.md`](../specs/one-graph.md) §6, "The two ends of the graph", up to `OG-11a`, **and wants to be shown the result there before anything more.** Branch `t3/one-graph`, no PR yet. The plan holds the design, the limits and the open defects. This holds what the plan does not say.
+**25 December 2026.** The user approved building [`one-graph.md`](../specs/one-graph.md) §6, "The two ends of the graph", up to `OG-11a`, and then, the same day, **all of it**, with the tiny engine (`benchmarks/pair/straight.ts`) as its north star: performance on a par with plain JavaScript and HTML, or better. Show them the rectangle's price, part by part, and go on. Branch `t3/one-graph`, no PR yet. The plan holds the design, the limits and the open defects. This holds what the plan does not say.
 
 ## Order
 

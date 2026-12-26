@@ -34,7 +34,8 @@ use crate::registry::TypeId;
 use crate::structure::{Key, Recorder};
 use crate::value::{Slot, Value};
 use crate::Tree;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use crate::tables::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -265,12 +266,12 @@ impl Template {
             Source::Body(d) | Source::Picture(d) | Source::Collection(d) => d,
         };
         let mut seen: Vec<NodeId> = rels.iter().map(|r| r.to).collect();
-        let mut local_index = HashMap::with_capacity(nodes.len());
+        let mut local_index = HashMap::with_capacity_and_hasher(nodes.len(), Default::default());
         let mut bound_facets = Vec::new();
         let mut nested_owners = Vec::new();
         let mut rel_nodes = Vec::new();
         let mut rewrite_nodes = Vec::new();
-        let mut target_index: HashMap<NodeId, Vec<usize>> = HashMap::new();
+        let mut target_index: HashMap<NodeId, Vec<usize>> = HashMap::default();
         let mut slots: BTreeMap<String, usize> = BTreeMap::new();
         let is_picture = matches!(source, Source::Picture(_));
         for (i, n) in nodes.iter_mut().enumerate() {
@@ -327,7 +328,7 @@ impl Template {
                 nodes[i].children = ch;
             }
         }
-        let mut refs = HashMap::new();
+        let mut refs = HashMap::default();
         for id in seen {
             if let std::collections::hash_map::Entry::Vacant(e) = refs.entry(id)
                 && let Some(c) = class(id)
@@ -784,7 +785,7 @@ impl TemplateCache {
     }
 
     fn record_deps(&mut self, ck: CacheKey, raw: Vec<Key>) {
-        let mut seen = HashSet::with_capacity(raw.len());
+        let mut seen = HashSet::with_capacity_and_hasher(raw.len(), Default::default());
         let mut uniq = Vec::with_capacity(raw.len());
         for k in raw {
             if seen.insert(k) {
@@ -859,7 +860,7 @@ impl TemplateCache {
             return Vec::new();
         }
         let mut evicted = Vec::new();
-        let mut seen = HashSet::with_capacity(dirty.len());
+        let mut seen = HashSet::with_capacity_and_hasher(dirty.len(), Default::default());
         for ck in dirty {
             if seen.insert(ck.clone()) {
                 self.evict(&ck);
@@ -896,7 +897,7 @@ pub(crate) struct Templates<'c> {
 
 impl<'c> Templates<'c> {
     pub(crate) fn new(cache: &'c mut TemplateCache) -> Templates<'c> {
-        Templates { cache, own: HashMap::new(), used: Vec::new() }
+        Templates { cache, own: HashMap::default(), used: Vec::new() }
     }
 
     pub(crate) fn take_used(&mut self) -> Vec<CacheKey> {

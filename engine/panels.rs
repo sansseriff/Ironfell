@@ -15,8 +15,9 @@ use iron_document::{
     composition::{self, Dims},
 };
 use kurbo::{Affine, Rect};
+use iron_document::tables::{HashMap, HashSet};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet},
     rc::Rc,
     sync::Arc,
 };
@@ -111,7 +112,7 @@ struct Panel {
     /// The selected nodes this page draws.
     mark: Vec<NodeId>,
     chrome: Option<Chrome>,
-    embeds: Vec<(NodeId, Option<NodeId>, NodeId, [u32; 2])>,
+    embeds: Vec<Embed>,
     binding: Option<(Target, BindGroup)>,
     scene: mesh::Scene,
     // When a zoom last reused `scene` at a scale it was not flattened for.
@@ -230,6 +231,9 @@ impl Parts {
         !(self.here.is_empty() && self.new.is_empty() && self.gone.is_empty())
     }
 }
+/// A 3D view a page shows: its composition and camera, the item it is of, how
+/// large it is seen, and which of the page's items that is.
+type Embed = (NodeId, Option<NodeId>, NodeId, [u32; 2], usize);
 struct Page {
     missing: HashSet<String>,
     rasters: HashMap<NodeId, Raster>,
@@ -476,7 +480,7 @@ impl Page {
         let made: HashSet<_> = delta.created.iter().copied().collect();
         let moved: HashSet<_> = delta.moved.iter().map(|m| m.0).collect();
         // Moved nodes that their neighbours' new order leaves in place.
-        let mut stay = HashSet::new();
+        let mut stay = HashSet::default();
         let here = |id: &NodeId| self.seen.nodes.contains(id) && tree.is_live(*id);
         // A relation can say what a `use` is a picture of.
         let ends = delta.relations.iter().flat_map(|r| [r.0, r.1]);
@@ -486,7 +490,7 @@ impl Page {
         // A new or lost facet reports its fields, which `update` reads, except
         // that a repeat's fields alone do not say its rows began or ended.
         let shaped = delta.geometry.shaped.iter().flatten().copied();
-        let mut repeats = HashMap::<_, bool>::new();
+        let mut repeats = HashMap::<_, bool>::default();
         for leaf in &delta.slots {
             use iron_document::FacetKind::{Repeat, When};
             *repeats.entry(leaf.node).or_default() |= matches!(leaf.path.facet, Repeat | When);
@@ -547,7 +551,7 @@ impl Page {
                 let order = |id| rank.get(id).copied().filter(|_| !made.contains(id));
                 let stays = in_order(&runs.iter().map(|(id, r)| (order(id), r.len())).collect::<Vec<_>>());
                 let mut kept: Vec<(usize, usize)> = vec![];
-                let mut lost = HashSet::new();
+                let mut lost = HashSet::default();
                 for ((id, r), stays) in runs.into_iter().zip(stays) {
                     if stays {
                         kept.push((rank[&id], r.start));
@@ -787,7 +791,7 @@ impl Page {
             dirty: true,
             damage: Damage::all(),
             patched: None,
-            plain: HashMap::new(),
+            plain: HashMap::default(),
             splices: Vec::new(),
             renumbered: false,
             motions: Vec::new(),
@@ -847,7 +851,7 @@ impl Page {
         let mut roots = Parts::default();
         let unsettled = self.rearrange(doc, page, delta, &mut roots, gpu.work)?;
         let mut ids = BTreeMap::new();
-        let mut read = HashMap::<NodeId, Vec<iron_document::LeafPath>>::new();
+        let mut read = HashMap::<NodeId, Vec<iron_document::LeafPath>>::default();
         for leaf in delta.values.iter().chain(&delta.marks).chain(&delta.slots) {
             // Its background is under everything.
             if leaf.node == page {
@@ -1261,9 +1265,9 @@ impl Panels {
             ),
             renderer: mesh::Renderer::new(&d),
             geometry: Default::default(),
-            panels: HashMap::new(),
-            worlds: HashMap::new(),
-            pages: HashMap::new(),
+            panels: HashMap::default(),
+            worlds: HashMap::default(),
+            pages: HashMap::default(),
             planes: Default::default(),
             clock: 0.,
             spare: None,
@@ -1617,9 +1621,13 @@ impl Panels {
                 Some(if p.splices.is_empty() { gpu.overwrite(&mut panel.scene, p, items) } else { items.to_vec() })
             });
             let patch = kept_list
-                .filter(|_| panel.embeds.is_empty() || left.as_ref().is_some_and(Vec::is_empty))
                 .and_then(|p| {
                     let items = left.as_deref()?;
+                    // The picture of a 3D view is as large as it is seen, and has its place among the others.
+                    let still = p.splices.is_empty() && (items.is_empty() || same && items.iter().all(|&i| !p.items[i].0.embed));
+                    if !panel.embeds.is_empty() && !still {
+                        return None;
+                    }
                     if panel.loading && !p.splices.is_empty() {
                         return None;
                     }
@@ -1658,7 +1666,7 @@ impl Panels {
                     w.used = true;
                 }
             } else if !rebuild {
-                for (id, _, _, _) in &panel.embeds {
+                for (id, ..) in &panel.embeds {
                     if let Some(w) = gpu.worlds.get_mut(id) {
                         w.used = true;
                         redraw |= w.dirty;
@@ -2491,7 +2499,7 @@ impl Painter<'_> {
         let spatial_start = self.work.spatial_ms;
         let started = now_ms();
         if let Some(parts) = patch {
-            self.patch(scene, page, parts, view.transform);
+            self.patch(scene, embeds, page, parts, view.transform, viewport);
         } else if more {
             *drawn = self.append(scene, page, *drawn, view.transform);
             *loading = *drawn < page.items.len();
@@ -2523,13 +2531,13 @@ impl Painter<'_> {
                 && !page.items.iter().any(|(item, _)| item.embed);
             let mut built = 0.;
             *drawn = page.items.len();
-            for (i, (item, list)) in page.items.iter().enumerate() {
+            for i in 0..page.items.len() {
                 let (before, tessellated) = (now_ms(), self.geometry.tessellated);
                 if !page.motions.is_empty() {
                     scene.frame(page.frame(i));
                 }
                 scene.of(i);
-                complete &= self.item(scene, embeds, page, item, list, view.transform, viewport);
+                complete &= self.item(scene, embeds, page, i, view.transform, viewport);
                 // Replaying geometry that is already built never cuts the page short.
                 if self.geometry.tessellated != tessellated {
                     built += now_ms() - before;
@@ -2554,7 +2562,7 @@ impl Painter<'_> {
         let pages = page;
         // Whether a 3D view was drawn with few samples.
         let mut views = false;
-        for (i, &(page, cam, id, pixels)) in embeds.iter().enumerate() {
+        for (i, &(page, cam, id, pixels, _)) in embeds.iter().enumerate() {
             let moving = self.worlds.get(&page).is_none_or(|w| w.dirty);
             // One that is moving is drawn quickly though its page is refined.
             self.fine = if how.all || how.refine && !moving { FINE } else { 1 };
@@ -2661,14 +2669,14 @@ impl Painter<'_> {
     fn item(
         &mut self,
         scene: &mut mesh::Scene,
-        embeds: &mut Vec<(NodeId, Option<NodeId>, NodeId, [u32; 2])>,
+        embeds: &mut Vec<Embed>,
         page: &Page,
-        item: &projection::Item,
-        list: &Arc<Recorded>,
+        index: usize,
         transform: Affine,
         viewport: Rect,
     ) -> bool {
         let doc = self.doc;
+        let (item, list) = &page.items[index];
         let m = transform * item.world;
         let r = m.transform_rect_bbox(item.bounds);
         let mut image = page.rasters.get(&item.id).map(|raster| {
@@ -2720,7 +2728,7 @@ impl Painter<'_> {
             let pixels = frame_pixels(m, w, h);
             let i = embeds.len();
             let key = mesh::TextureId(i as u64);
-            embeds.push((page, cam, item.id, pixels));
+            embeds.push((page, cam, item.id, pixels, index));
             let src = Affine::scale_non_uniform(pixels[0] as f64 / w, pixels[1] as f64 / h);
             image = Some((key, item.bounds, src, false));
         }
@@ -2767,9 +2775,8 @@ impl Painter<'_> {
                 if !page.motions.is_empty() {
                     fresh.frame(page.frame(next));
                 }
-                let (item, list) = &page.items[next];
                 fresh.of(next);
-                self.item(&mut fresh, &mut Vec::new(), page, item, list, anchor, Rect::ZERO);
+                self.item(&mut fresh, &mut Vec::new(), page, next, anchor, Rect::ZERO);
                 next += 1;
                 more = now_ms() - started < SLICE_MS;
                 if next == len
@@ -2812,9 +2819,11 @@ impl Painter<'_> {
     fn patch(
         &mut self,
         scene: &mut mesh::Scene,
+        embeds: &[Embed],
         page: &Page,
         parts: Vec<(usize, std::ops::Range<usize>)>,
         view: Affine,
+        viewport: Rect,
     ) {
         let anchor = scene.anchor().expect("kept list");
         let changed = !parts.is_empty();
@@ -2822,20 +2831,14 @@ impl Painter<'_> {
             let mut fresh = scene.part(items.start);
             self.work.placements += items.len() as u64;
             for i in items {
-                let (item, list) = &page.items[i];
                 if !page.motions.is_empty() {
                     fresh.frame(page.frame(i));
                 }
                 fresh.of(i);
-                self.item(
-                    &mut fresh,
-                    &mut Vec::new(),
-                    page,
-                    item,
-                    list,
-                    anchor,
-                    Rect::ZERO,
-                );
+                // A 3D view that is seen keeps the place it has among them.
+                let seen = embeds.iter().position(|e| e.4 == i);
+                let mut before = embeds[..seen.unwrap_or(0)].to_vec();
+                self.item(&mut fresh, &mut before, page, i, anchor, if seen.is_some() { viewport } else { Rect::ZERO });
             }
             self.work.batch_bytes += scene.replace((self.d, self.q, &self.geometry.pool), index, fresh) as u64;
         }

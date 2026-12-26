@@ -181,7 +181,7 @@ fn a_section_discards_only_the_removed_hits_and_picks_the_cap_as_its_owner() {
 #[test]
 fn out_of_order_sections_hold_the_last_matched_revision() {
     let (mut doc, id) = scene(r#"<mesh id="$m" asset="indexed"/>"#);
-    let mut shapes = std::collections::HashMap::new();
+    let mut shapes = iron_document::tables::HashMap::default();
     let mut model: Option<solids::Model> = None;
     for (body, cut, expected) in [(1,1,1), (1,2,1), (2,2,2), (3,2,2), (3,3,3)] {
         let data = iron_document::query::from_plain(&json!({

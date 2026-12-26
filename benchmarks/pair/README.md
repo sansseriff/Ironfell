@@ -7,16 +7,21 @@
 BASE=http://localhost:5185/Ironfell/ bun benchmarks/pair/run.mjs [still flat solid both] [--rounds 2] [--shots DIR] [--threads] [--floor]
 ```
 
-About 65 s for all. `still` moves the handle alone: what a frame costs before anything else changes. Run it alone. It counts what macOS counts for all of Chrome's processes. **Compare instructions, not milliseconds:** the processor runs slower when it has less to do, so a page can do less and take longer (`solid` below). `--shots` saves both pictures: look at them after any change to either side.
+About 30 s a page. `still` moves the handle alone: what a frame costs before anything else changes. Run it alone. It counts what macOS counts for all of Chrome's processes; `--threads` says it by thread. **Compare instructions, not milliseconds:** the processor runs slower when it has less to do, so a page can do less and take longer. `--shots` saves both pictures: look at them after any change to either side.
 
-**Now,** after `OG-11b` ([the plan](../../plans/specs/one-graph.md)), million instructions a frame, one round; the least from an earlier one:
+**Chrome compiles the engine while it runs.** For some half a minute after a page opens its helper threads optimise our 20 MB of WebAssembly: 5 million instructions a frame at first, 1 after twelve seconds of dragging. It has nothing to do with what a frame needs, and every number here from before 26 December has it in it, some 3 to 5 million too many. Now the page is warmed up first (`--warm ms`), and what those threads still do is told apart.
 
-| | Iron | plain | the least |
-|---|---:|---:|---:|
-| `still` | 21.3 | 7.2 | 13.5 |
-| `bars`: 120 bars alone | 27.2 | 27.6 | 13.9 |
-| `flat` | 40.4 | 28.4 | |
-| `both` | 51.9 | 47.2 | |
+**Now,** after the first parts of `OG-12` ([the plan](../../plans/specs/one-graph.md)), million instructions a frame, one round:
+
+| | Iron | plain | Iron / plain | the least |
+|---|---:|---:|---:|---:|
+| `bars`: 120 bars alone | 23.1 | 26.4 | 0.88 | 13.0 |
+| `flat` | 27.9 | 24.6 to 28.6 | 0.98 to 1.13 | 13.3 |
+| `both` | 38.0 | 34.0 to 41.2 | 0.92 to 1.12 | |
+| `solid` | 27.6 | 19.4 | 1.42 | |
+| `still` | 16.5 | 6.1 | 2.7 | 12.5 |
+
+The plain page is not steady: Chrome draws its SVG with more or fewer tiles from one run to the next.
 
 **At the start,** 25 December 2026, `t3/one-graph`, fast build, Chrome 159, M5, 1600 × 1000 at 2×, a frame while dragging, nothing taken off, two rounds:
 

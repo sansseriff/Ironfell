@@ -91,6 +91,7 @@ pub mod narrative;
 pub mod variation;
 pub mod promote;
 pub mod table;
+pub mod tables;
 pub mod time;
 pub mod palette;
 pub mod types;
@@ -130,7 +131,8 @@ pub type Store = StoreCore;
 #[cfg(feature = "differential")]
 pub use differential::Store;
 
-use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use crate::tables::HashSet;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Result of a successful apply.
 #[derive(Clone, Debug, PartialEq)]
@@ -7409,7 +7411,7 @@ fn respliced(was: &ItemsKey, got: &ItemsOf, now: &ItemsKey, r: NodeId, places: &
     let tail = old[head..].iter().rev().zip(new[head..].iter().rev()).take_while(|(a, b)| a == b).count();
     let (gone, came) = (head..old.len() - tail, &new[head..new.len() - tail]);
     let went: HashSet<NodeId> = got.drawn[gone.clone()].iter().map(|d| d.0).collect();
-    let (mut keys, mut drawn, mut seen) = (Vec::with_capacity(came.len()), Vec::with_capacity(came.len()), HashSet::new());
+    let (mut keys, mut drawn, mut seen) = (Vec::with_capacity(came.len()), Vec::with_capacity(came.len()), HashSet::default());
     for e in came {
         let s = drawn::shape_of(e)?;
         let key = key_text(e.field("id")?);

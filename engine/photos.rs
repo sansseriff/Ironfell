@@ -9,7 +9,8 @@ use iron_document::{
     facet::{Frame, Name, Raster, Size, Transform2d},
 };
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, rc::Weak};
+use iron_document::tables::HashMap;
+use std::{rc::Weak};
 
 pub type Bin = HashMap<String, Photo>;
 pub struct Photo {

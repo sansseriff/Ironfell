@@ -142,10 +142,10 @@ impl Scene {
     pub fn new(doc: &Store, page: NodeId, regions: &HashMap<NodeId, Rect>, work: &mut Work) -> Self {
         let mut scene = Self {
             frame: Frame { camera: Default::default(), draws: vec![], clear: Color::BLACK },
-            models: HashMap::new(),
-            places: HashMap::new(),
-            primitives: HashMap::new(),
-            slots: HashMap::new(),
+            models: HashMap::default(),
+            places: HashMap::default(),
+            primitives: HashMap::default(),
+            slots: HashMap::default(),
             keys: vec![],
             free: vec![],
             retired: vec![],
@@ -156,7 +156,7 @@ impl Scene {
             arrived: false,
             image: Rc::new(()),
             waiting: vec![],
-            missing: HashSet::new(),
+            missing: HashSet::default(),
             mesh_bounds: None,
             extent: None,
             framing: None,
@@ -405,12 +405,12 @@ impl Scene {
         // The queue is parent first. A move propagates only as far as
         // changed world matrices. Descendants reuse their local matrices.
         let mut queue = BTreeSet::new();
-        let mut local = HashSet::new();
-        let mut shapes = HashSet::new();
-        let mut paints = HashSet::new();
-        let mut moved = HashSet::new();
-        let mut ordered = HashSet::new();
-        let mut order = HashSet::new();
+        let mut local = HashSet::default();
+        let mut shapes = HashSet::default();
+        let mut paints = HashSet::default();
+        let mut moved = HashSet::default();
+        let mut ordered = HashSet::default();
+        let mut order = HashSet::default();
         let cold = self.places.is_empty();
         let mut roots = Vec::new();
         if refresh || delta.geometry.everything() || !delta.loaded.is_empty() || !delta.unloaded.is_empty() {

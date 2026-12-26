@@ -207,7 +207,7 @@ pub(crate) struct IndexedOverrides {
     /// 1-step targets (`target.path().len() == 1`), for direct children (`rest.is_empty()`).
     direct: Vec<OwnOverride>,
     /// Multi-step targets grouped by `target.path()[0]` (e.g. item scope `~key`).
-    by_first: std::collections::HashMap<NodeId, Vec<OwnOverride>>,
+    by_first: crate::tables::HashMap<NodeId, Vec<OwnOverride>>,
 }
 
 impl IndexedOverrides {

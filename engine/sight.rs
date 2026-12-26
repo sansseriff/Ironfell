@@ -9,8 +9,9 @@ use iron_document::{
     expand,
 };
 use serde_json::{Value as Json, json};
+use iron_document::tables::HashMap;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::BTreeMap,
     rc::Rc,
 };
 

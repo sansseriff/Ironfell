@@ -3,7 +3,8 @@
 use crate::forward::Geometry;
 use glam::{DAffine3, DVec3, Vec3, Vec4};
 use iron_document::{NodeId, Store, Value};
-use std::{cell::OnceCell, collections::HashMap, rc::Rc};
+use iron_document::tables::HashMap;
+use std::{cell::OnceCell, rc::Rc};
 
 const MIN_INDEXED_POSITIONS: usize = 9;
 const MAX_INDEXED_POSITIONS: usize = 3_000_000;

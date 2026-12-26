@@ -28,6 +28,14 @@ class FrameMode {
    * every frame of the page's rAF with the controller's log. Not reactive.
    */
   readonly graphs = new Set<(source: FrameGraphSource) => void>();
+  /** Asks for the page's next frame: FrameHold rests while nobody interacts and no graph is shown. */
+  wake: () => void = () => {};
+  /** Show a graph; the function returned takes it away. */
+  watch(draw: (source: FrameGraphSource) => void): () => void {
+    this.graphs.add(draw);
+    this.wake();
+    return () => { this.graphs.delete(draw); };
+  }
   /** The view whose readout shows the graph (developer mode, the readout's chart button); null: closed. */
   graphPanel: string | null = $state(null);
   /**

@@ -14,13 +14,15 @@ use crate::engine::template::{CacheKey, Env, Item, Template, TemplateCache, Temp
 use crate::engine::views::{ItemRecord, OwnerPlan, Records, View, ViewDelta, VirtualViews};
 use crate::expand::{self, ItemKey, Items, Problem, DEPTH_MAX, DEPTH_REPORTED, NODE_BUDGET};
 use crate::facet::{Facet, FacetKind, Instance, Use};
-use crate::id::{NodeId, NodeMap, NodeSet, RelationId};
+use crate::id::{NodeId, RelationId};
+use crate::tables::{NodeMap, NodeSet};
 use crate::order::OrderKey;
 use crate::registry::TypeId;
 use crate::structure::{Key, Recorder};
 use crate::tree::Docs;
 use crate::Tree;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use crate::tables::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, Default)]
@@ -241,7 +243,7 @@ impl Owners {
         let mut vdelta = ViewDelta::default();
         // What the owners of this pass read: found by key only once another
         // owner of the pass may have touched it.
-        let mut staged_by_key: HashMap<Key, Vec<NodeId>> = HashMap::new();
+        let mut staged_by_key: HashMap<Key, Vec<NodeId>> = HashMap::default();
         let mut unstaged: Option<NodeId> = None;
         let mut todo = initial;
         let mut waves = 0usize;
@@ -419,9 +421,9 @@ impl Owners {
 }
 
 fn dedupe_deps(raw_keys: Vec<Key>, raw_tkeys: Vec<CacheKey>) -> (Vec<Key>, Vec<CacheKey>) {
-    let mut seen_k = HashSet::with_capacity(raw_keys.len());
+    let mut seen_k = HashSet::with_capacity_and_hasher(raw_keys.len(), Default::default());
     let uniq_k = raw_keys.into_iter().filter(|k| seen_k.insert(*k)).collect();
-    let mut seen_t = HashSet::with_capacity(raw_tkeys.len());
+    let mut seen_t = HashSet::with_capacity_and_hasher(raw_tkeys.len(), Default::default());
     let uniq_t = raw_tkeys.into_iter().filter(|ck| seen_t.insert(ck.clone())).collect();
     (uniq_k, uniq_t)
 }
@@ -529,12 +531,12 @@ impl<'e> PlanBuilder<'e> {
             items: Vec::new(),
             item_scopes: NodeSet::default(),
             rels: Vec::new(),
-            rel_figures: HashMap::new(),
+            rel_figures: HashMap::default(),
             problems: Vec::new(),
             count: 0,
             cap,
             full: false,
-            origins: HashMap::new(),
+            origins: HashMap::default(),
             pending_nodes: Vec::new(),
             pending_repeats: Vec::new(),
         }
@@ -746,7 +748,7 @@ fn build_owner(
     // `to` must be live (in plan or doc) or have a known authored expanded root.
     let raw_rels = std::mem::take(&mut out.rels);
     let mut rels = Vec::with_capacity(raw_rels.len());
-    let mut seen_rids = HashSet::with_capacity(raw_rels.len());
+    let mut seen_rids = HashSet::with_capacity_and_hasher(raw_rels.len(), Default::default());
     for rel in raw_rels {
         if !seen_rids.insert(rel.id) {
             continue;

@@ -493,7 +493,7 @@ impl EmbedTopology {
         seen
     }
 
-    fn edge_reaches(&self, start: NodeId, goal: NodeId, cache: &mut std::collections::HashMap<(NodeId, NodeId), bool>) -> bool {
+    fn edge_reaches(&self, start: NodeId, goal: NodeId, cache: &mut crate::tables::HashMap<(NodeId, NodeId), bool>) -> bool {
         if let Some(&ans) = cache.get(&(start, goal)) {
             return ans;
         }
@@ -593,7 +593,7 @@ impl EmbedTopology {
                 self.comp_targets.insert(c, targets);
             }
         }
-        let mut cache = std::collections::HashMap::new();
+        let mut cache = crate::tables::HashMap::default();
         let comp_keys: Vec<NodeId> = self.edges.keys().copied().collect();
         for c in comp_keys {
             let updates: Vec<(NodeId, Option<NodeId>, bool)> = self.edges[&c]
@@ -740,7 +740,7 @@ impl EmbedTopology {
             }
         }
 
-        let mut cache = std::collections::HashMap::new();
+        let mut cache = crate::tables::HashMap::default();
         let mut changed_comps: std::collections::BTreeSet<NodeId> = camera_callers.clone();
         for &c in &affected {
             let live_comp = self.dims.contains_key(&c);
@@ -884,7 +884,7 @@ pub fn embeds_in(doc: Tree<'_>, composition: NodeId) -> Vec<NodeId> {
 }
 
 /// The compositions that a frame in one of `pages` shows.
-pub fn embedded_in(doc: Tree<'_>, pages: &[NodeId]) -> std::collections::HashSet<NodeId> {
+pub fn embedded_in(doc: Tree<'_>, pages: &[NodeId]) -> crate::tables::HashSet<NodeId> {
     pages.iter().flat_map(|&p| embeds_in_unsorted(doc, p)).filter_map(|e| embedded(doc, e)).collect()
 }
 

@@ -8,8 +8,8 @@ use iron_document::{
 use kurbo::{Affine, Cap, Ellipse, Join, ParamCurveArclen, Rect, Shape as _, Stroke};
 use peniko::{BlendMode, Color, Compose, Fill, Mix};
 
+use iron_document::tables::{HashMap, HashSet};
 use std::{
-    collections::{HashMap, HashSet},
     rc::Rc,
     sync::Arc,
 };

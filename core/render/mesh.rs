@@ -9,9 +9,9 @@ use lyon_tessellation::{
     path::{Path, math::point},
 };
 use peniko::{Color, Fill};
+use iron_document::tables::HashMap;
 use std::{
     borrow::Cow,
-    collections::HashMap,
     sync::{Arc, Weak},
 };
 use wgpu::{util::DeviceExt, *};
@@ -1171,7 +1171,7 @@ impl Scene {
             let end = std::mem::replace(&mut segment.ops, 0);
             let run = ops.by_ref().take(end - start).collect();
             start = end;
-            let (packed, batches, bytes) = pack_run(gpu, run, translation, &old, &mut lookup, &HashMap::new());
+            let (packed, batches, bytes) = pack_run(gpu, run, translation, &old, &mut lookup, &HashMap::default());
             segment.ops = packed.len();
             segment.batches = batches.len();
             segment.cover = Cover::of(&packed, frame);
@@ -2139,7 +2139,7 @@ impl Renderer {
             only: None,
             passed: 0,
             part: None,
-            gather: HashMap::new(),
+            gather: HashMap::default(),
             point_pipelines: [None, None, None, None],
             pan_pipeline: std::array::from_fn(|_| None),
             pipelines,
@@ -2545,7 +2545,7 @@ impl Renderer {
         self.styles.clear();
         self.offsets.clear();
         let mut groups = Vec::new();
-        let mut bound = HashMap::new();
+        let mut bound = HashMap::default();
         let point_slot = usize::from(moving) * 2 + usize::from(stencil.is_some());
         for draw in draws {
             let [a, b, c, e, x, y] = draw.m.as_coeffs().map(|v| v as f32);

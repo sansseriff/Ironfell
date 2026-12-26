@@ -12,7 +12,8 @@
 use crate::expr::Leaf;
 use crate::facet::{FacetKind, LeafPath};
 use crate::graph::ProducerId;
-use crate::id::{NodeId, NodeMap, NodeSet};
+use crate::id::NodeId;
+use crate::tables::{NodeMap, NodeSet};
 use crate::registry::TypeId;
 use crate::value::{RecordShape, Value};
 use crate::{StoreCore, Tree};

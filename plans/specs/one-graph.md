@@ -524,7 +524,7 @@ This is not new. [Incremental models](incremental-models.md) §1 counted the sam
 
 ### The two ends of the graph: `OG-9` to `OG-12`
 
-**Status:** fifth draft, 25 December, after three council rounds (§10), the user's questions and a search that counts every line (below). **All of it approved by the user on 25 December,** with the north star below. `OG-11a`'s number is still what decides whether the way chosen is the right one: if a rectangle misses it, find out which part of Iron costs too much and replace that part before going on. Built so far: `OG-9`, part of `OG-10`, `OG-10b`, `OG-11a`, `OG-11b`, `OG-11c` and `OG-11d` ([below](#a-programs-shape-is-a-node-og-11a-and-og-11b-as-built-25-december)). The first draft gave drawing a list of its own with two writers, the document and the programs. Both reviewers turned it down for the same reason: a program's shape would exist in the renderer and not in the document, and everything that asks about shapes would have to ask twice.
+**Status:** fifth draft, 25 December, after three council rounds (§10), the user's questions and a search that counts every line (below). **All of it approved by the user on 25 December,** with the north star below. `OG-11a`'s number is still what decides whether the way chosen is the right one: if a rectangle misses it, find out which part of Iron costs too much and replace that part before going on. Built so far: `OG-9`, part of `OG-10`, `OG-10b`, `OG-11a`, `OG-11b`, `OG-11c`, `OG-11d` and part of `OG-12` ([below](#a-programs-shape-is-a-node-og-11a-and-og-11b-as-built-25-december)). The first draft gave drawing a list of its own with two writers, the document and the programs. Both reviewers turned it down for the same reason: a program's shape would exist in the renderer and not in the document, and everything that asks about shapes would have to ask twice.
 
 **The north star: the tiny engine,** [`benchmarks/pair/straight.ts`](../../benchmarks/pair/straight.ts). It runs the same programs on Iron's three threads, with overrides, in half the instructions of a plain page and a sixth of Iron's. **The long-term goal is to be as fast as plain JavaScript and HTML, or faster,** and the tiny engine is why that is a goal and not a wish. It is a measure and a guide, not a second engine: nothing is built on it and Iron is not replaced by it. Iron's document, undo, overrides, editor, graph and drawing stay. What is written anew, and the old way deleted, is the way a changed value goes from a program to the screen. How to use it:
 
@@ -753,6 +753,23 @@ Tests: `core/iron_document/tests/live_model.rs` (chains of 1 to 8, both diamonds
 - **`query.value` stays,** as the record of what a program gives. The plan had a leaf for each output. Following by path gives the same runs, and every document and template keeps its form. What is left is about 1,600 instructions for each further output.
 - **An input is still a field of one formula's record,** made anew when one changes: about 700 instructions for each input, and as much for each theme colour. A link of its own for each is worth building if a program with hundreds of inputs turns up.
 - **Which programs' outputs someone reads** is asked of each held program once a frame (`tell_data`): about 600 instructions each.
+
+### What moves is not cut again: `OG-12`, first part, as built (26 December)
+
+**The compiler was in the numbers.** Counted by thread (`benchmarks/pair`, `--threads`), the largest item of a frame in which only the handle moves was Chrome optimising our WebAssembly in the background, 5 of 21 million instructions, which fades within a minute. The benchmark now warms the page up. Without it a flat page costs 27.9 million a frame and the plain one 24.6 to 28.6.
+
+**Built.**
+
+- **A dot that only moves keeps its triangles.** `Item::go` places a shape whose own transform is all that changed, without drawing it, and `Scene::overwrite` writes its old triangles elsewhere. One dot cost 43,000 instructions and costs 2,000.
+- **A shape that is drawn with other triangles has room.** Each shape's place in the buffer says how many it can hold (`Source::room`). One that outgrows it gets half as much again, and from then on what it draws is written over its own place. Before, one changed digit packed and uploaded the 256 shapes round it.
+- **A text reads its font from what the drawing kept.** `text::measure` takes any `Reads`, and its properties are looked up by name once. What a text draws is its letters and where they go (`Ink`); the outline of all of it is made only for who asks.
+- **A page with a 3D picture is patched as any other.** It was made whole each frame if one shape did not fit its place.
+- **A page nobody touches rests.** The loop that keeps the page and the canvas in step (`FrameHold`) asked for sixty frames a second for ever; it now rests between interactions. Such a page cost 2.4 million instructions each sixtieth of a second and costs 0.1, less than the plain page's 0.6. The timeline's own loop runs only while the pointer is over it.
+- **Tables of our own keys are found by a multiplication** (`tables.rs`), in the engine as in the graph.
+
+**A fault it had for an hour:** the spare room was not a whole number of triangles, and everything after that shape was joined wrongly. `metal_shapes_written_over_match_a_fresh_editor` has texts in it now and found it.
+
+**What stands out now:** a 3D page costs 1.4 times the plain one. A frame has four passes where the least has one, and most of what the graphics process does is Apple's driver, by the pass. A number is some 280 vertices of 32 bytes, 220 KB a frame for twelve. Memory is asked for and given back for a tenth of the engine's time.
 
 ### Defects carried over from replaced plans
 

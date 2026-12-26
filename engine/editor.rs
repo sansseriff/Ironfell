@@ -125,10 +125,10 @@ pub struct Editor {
     dark: bool,
     announced: Vec<NodeId>,
     pub(super) marks: narrative::Marks,
-    interests: std::collections::HashSet<NodeId>,
+    interests: iron_document::tables::HashSet<NodeId>,
     all: bool,
     live: request::Live,
-    live_nodes: std::collections::HashSet<NodeId>,
+    live_nodes: iron_document::tables::HashSet<NodeId>,
     /// What the panels that hold still have not heard of yet.
     unsent: Unsent,
     motion: Option<&'static str>,

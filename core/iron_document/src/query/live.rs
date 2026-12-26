@@ -8,7 +8,8 @@ use crate::drawn;
 use crate::id::NodeId;
 use crate::units::Dim;
 use crate::value::{RecordShape, Value};
-use std::collections::{BTreeMap, HashMap};
+use crate::tables::HashMap;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 const FRESH: u8 = 1;
@@ -116,7 +117,7 @@ impl Picture {
 
     /// Whether the numbers in an answer are ones that are here.
     fn fits(&self, a: &Answer) -> Result<(), String> {
-        let (mut made, mut went) = (HashMap::new(), std::collections::HashSet::new());
+        let (mut made, mut went) = (HashMap::default(), crate::tables::HashSet::default());
         for (n, t) in &a.items {
             let kind = match t {
                 Told::Gone => {

@@ -86,7 +86,7 @@ impl Changes {
     /// A reader can test its dynamically recorded dependencies without
     /// consuming changes owed to other readers. Membership changes invalidate
     /// the traversal itself, including a previously empty branch.
-    pub fn intersects(&self, reads: &std::collections::HashSet<NodeId>) -> bool {
+    pub fn intersects(&self, reads: &crate::tables::HashSet<NodeId>) -> bool {
         self.structural() || self.geometry.structure || !self.relations.is_empty() || !self.structure.is_empty()
             || self.values.iter().chain(&self.marks).chain(&self.slots).any(|l| reads.contains(&l.node))
             || self.geometry.placement.iter().chain(&self.geometry.local).any(|id| reads.contains(id))

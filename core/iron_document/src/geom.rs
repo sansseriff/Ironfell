@@ -23,7 +23,7 @@ use crate::id::NodeId;
 use crate::op::Op;
 use crate::value::Value;
 use kurbo::{Rect, Shape as _};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 /// A 2D affine map, kurbo's coefficient order: `x' = a·x + c·y + e`,
 /// `y' = b·x + d·y + f`. In Bevy's `Affine3A` terms `(a, b)` is `x_axis`,

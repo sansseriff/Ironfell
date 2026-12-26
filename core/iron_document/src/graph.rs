@@ -29,7 +29,8 @@ use crate::small_set::SmallSet;
 use crate::value::Slot;
 use crate::value::Value;
 use crate::{NodeId, Tree};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use crate::tables::HashMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Who publishes a runtime signal. Three producers are built in; a host
 /// registers more through `Store::register_producer`.
@@ -762,7 +763,7 @@ impl Cell {
     }
 }
 
-type ByNode = HashMap<NodeId, Vec<(crate::facet::LeafPath, u32)>, std::hash::BuildHasherDefault<crate::id::Spread>>;
+type ByNode = HashMap<NodeId, Vec<(crate::facet::LeafPath, u32)>>;
 
 #[derive(Clone, Debug, Default)]
 pub struct Reactive {
@@ -807,7 +808,7 @@ pub struct Reactive {
     moved: Vec<(Leaf, u32)>,
     /// Leaves a player waits on, and those of them changed since it last
     /// looked (`watch_leaf`, `take_woken`).
-    watched: std::collections::HashSet<Leaf>,
+    watched: crate::tables::HashSet<Leaf>,
     woken: BTreeSet<Leaf>,
     watched_nodes: BTreeSet<NodeId>,
     woken_nodes: BTreeSet<NodeId>,
@@ -1209,7 +1210,7 @@ impl Reactive {
     /// caller to put at its height once no loop is left. None if the way is
     /// all links the document fixes.
     fn cut(&mut self, from: u32, to: u32) -> Option<u32> {
-        let mut came: HashMap<u32, (u32, u32)> = HashMap::new();
+        let mut came: HashMap<u32, (u32, u32)> = HashMap::default();
         let mut stack = vec![from];
         while let Some(c) = stack.pop() {
             if c == to {
@@ -1291,7 +1292,7 @@ impl Reactive {
     /// Give every cell its height at once, for a graph just built, cutting
     /// what makes a loop.
     fn level_all(&mut self) {
-        let mut left: HashMap<u32, u32> = HashMap::new();
+        let mut left: HashMap<u32, u32> = HashMap::default();
         let mut ready: Vec<u32> = Vec::new();
         let ups = |g: &Self, c: u32| g.inputs(c).iter().filter(|i| i.at != NONE).map(|i| g.runner(i.cell)).filter(|r| *r != NONE && *r != c).count() as u32;
         let all: Vec<u32> = self.runners().collect();
@@ -1947,7 +1948,7 @@ impl Reactive {
         if !self.as_before(c, Lane::Above, &reads) {
             // A read that would close a loop is checked before any link is
             // made (spec §6.3), and only a new one can.
-            let old: std::collections::HashSet<u32> = self.inputs(c).iter().map(|i| i.cell).collect();
+            let old: crate::tables::HashSet<u32> = self.inputs(c).iter().map(|i| i.cell).collect();
             let closing: Vec<u32> = reads.iter().copied().filter(|l| !old.contains(l)).collect::<Vec<_>>().into_iter().filter(|l| self.closes(c, *l)).collect();
             // `closes` walks with the stamps the reads are marked with.
             if let Some(own) = closing.iter().map(|l| self.leaf(*l).leaf).min() {
@@ -3024,7 +3025,7 @@ impl Reactive {
             _ => None,
         };
         let mut out = BTreeSet::new();
-        let mut cells = std::collections::HashSet::<u32>::new();
+        let mut cells = crate::tables::HashSet::<u32>::default();
         let mut linked: BTreeSet<NodeId> = from.clone();
         let mut models: Vec<NodeId> = from.iter().copied().collect();
         while let Some(m) = models.pop() {

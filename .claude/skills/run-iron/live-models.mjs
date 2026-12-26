@@ -19,6 +19,8 @@ async function open() {
   await p.waitForFunction(() => globalThis.__documentOpened && globalThis.__dock, null, { timeout: 12_000 });
   await sleep(800);
   await p.evaluate(() => __dock.getPanel('tour')?.api.close());
+  // What is over the canvas is the browser's to draw, and not always alike to the last shade.
+  await p.addStyleTag({ content: '.html-part { visibility: hidden }' });
   const names = ['achromatic doublet', ...PAGES.map((x) => x[0]), 'ising model'];
   const ids = await p.evaluate(async (names) => {
     // The coax's pulses go by a clock of the document's: held still.

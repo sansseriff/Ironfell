@@ -73,7 +73,7 @@ pub struct Buffers {
     shadow_dirty: bool,
     pages: Vec<Page>,
     slots: Vec<Option<Rc<Slot>>>,
-    cache: std::collections::HashMap<*const Geometry, std::rc::Weak<Slot>>,
+    cache: iron_document::tables::HashMap<*const Geometry, std::rc::Weak<Slot>>,
     /// Where the buffers of its meshes come from.
     pub pool: Pool,
 }
@@ -198,7 +198,7 @@ pub struct CameraPass {
     sampler: Sampler,
     /// Bound by every draw that shows no picture.
     blank: BindGroup,
-    pictures: std::collections::HashMap<*const Target, (Rc<Target>, BindGroup)>,
+    pictures: iron_document::tables::HashMap<*const Target, (Rc<Target>, BindGroup)>,
     packed: bool,
     pub coalesce: bool,
     pub writes: usize,

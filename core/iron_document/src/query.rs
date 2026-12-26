@@ -271,7 +271,7 @@ pub struct Queries {
     /// Those of them whose clock runs.
     running: std::collections::BTreeSet<NodeId>,
     /// By program: those that follow it in the worker.
-    followers: crate::id::NodeMap<std::collections::BTreeSet<NodeId>>,
+    followers: crate::tables::NodeMap<std::collections::BTreeSet<NodeId>>,
     /// Those told something, or given time, since the last `stir`.
     ran: Vec<NodeId>,
     rest: Vec<NodeId>,
@@ -582,7 +582,7 @@ impl Queries {
         if moved.is_empty() {
             return;
         }
-        let mut seen: crate::id::NodeSet = moved.iter().copied().collect();
+        let mut seen: crate::tables::NodeSet = moved.iter().copied().collect();
         while let Some(up) = moved.pop() {
             for &n in self.followers.get(&up).into_iter().flatten() {
                 if seen.insert(n) {

@@ -45,7 +45,7 @@ pub const EXPANDED: u64 = 1 << 63;
 
 mod paths {
     use super::EXPANDED;
-    use std::collections::HashMap;
+    use crate::tables::HashMap;
     use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
     use std::sync::{OnceLock, RwLock};
 
@@ -202,7 +202,7 @@ pub fn registry_sizes() -> (usize, usize, usize, usize) {
 }
 
 mod keys {
-    use std::collections::HashMap;
+    use crate::tables::HashMap;
     use std::sync::{OnceLock, RwLock};
 
     #[derive(Default)]
@@ -723,25 +723,3 @@ impl<'de> Deserialize<'de> for ScopeId {
         s.parse().map_err(serde::de::Error::custom)
     }
 }
-
-/// Node ids are counters: spread them, no more.
-#[derive(Clone, Copy, Default)]
-pub struct Spread(u64);
-
-impl std::hash::Hasher for Spread {
-    fn finish(&self) -> u64 {
-        self.0
-    }
-    fn write(&mut self, bytes: &[u8]) {
-        for b in bytes {
-            self.write_u64(u64::from(*b));
-        }
-    }
-    fn write_u64(&mut self, v: u64) {
-        let x = (self.0.rotate_left(5) ^ v).wrapping_mul(0x517c_c1b7_2722_0a95);
-        self.0 = x ^ (x >> 32);
-    }
-}
-/// By node, found at the cost of a multiplication.
-pub type NodeMap<T> = std::collections::HashMap<NodeId, T, std::hash::BuildHasherDefault<Spread>>;
-pub type NodeSet = std::collections::HashSet<NodeId, std::hash::BuildHasherDefault<Spread>>;

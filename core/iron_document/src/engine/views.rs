@@ -15,13 +15,15 @@ use crate::document::{Node, Relation};
 use crate::engine::template::{Env, Template};
 use crate::expr::{Expr, Leaf};
 use crate::facet::{Facet, FacetKind, LeafPath};
-use crate::id::{NodeId, NodeMap, RelationId};
+use crate::id::{NodeId, RelationId};
+use crate::tables::NodeMap;
 use crate::order::OrderKey;
 use crate::registry::TypeId;
 use crate::structure::{Key, Touched};
 use crate::tree::{ScopedIndexes, ScopedRec};
 use crate::value::Slot;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use crate::tables::HashMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
 fn item_facet() -> &'static Facet {

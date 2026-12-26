@@ -27,7 +27,7 @@ export type LiveAsk = {
 /** `owners`: the number each node's functions are timed under. */
 export type LiveRun = { run: number; asks: LiveAsk[]; rest: string[]; owners: Record<string, number> };
 
-type Held = { model: Wired; source: string; kinds: unknown; data: boolean; runs: boolean; failed?: string };
+type Held = { model: Wired; source: string; kinds: unknown; data: boolean; runs: boolean; failed?: string; size?: { w: number; h: number } };
 
 const text = (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` : String(e));
 
@@ -131,7 +131,8 @@ export class LiveModels {
       const recovered = h.failed !== undefined;
       h.failed = undefined;
       const { items, order, outputs } = f, sent = Object.keys(outputs).length > 0, size = sizeOf(h.model.size.value);
-      const changed = items.size > 0 || !!order || sent;
+      const changed = items.size > 0 || !!order || sent || size?.w !== h.size?.w || size?.h !== h.size?.h;
+      h.size = size;
       h.model.send(h.data);
       if (a.seq || changed || recovered || turned) this.pack.model({ ...a, change: { items, order }, outputs: sent ? outputs : undefined, size, runs });
     }

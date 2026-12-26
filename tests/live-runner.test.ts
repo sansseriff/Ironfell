@@ -146,3 +146,14 @@ test('a long run of short functions is not stuck', async () => {
   expect(w.counts().replaced).toBe(0);
   expect(has(w.all(), '2 1 0')).toBe(true);
 });
+
+test('a model nobody asked, whose size alone changes, says so, once', () => {
+  const live = new LiveModels(), said: { node: string; size?: unknown }[] = [];
+  (live as unknown as { pack: unknown }).pack = { start() {}, model(a: { node: string; size?: unknown }) { said.push({ node: a.node, size: a.size }); }, taken() { return null; } };
+  const of = `defineModel(({ w }) => ({ outputs: { w: () => w(), other: 1 } }))`, box = `defineModel(({ d }, ui) => ({ size: () => [d().w, 20], scene: [ui.rect({ key: 'r', x: 0, y: 0, width: 5, height: 5 })] }))`;
+  const input = { _ui: { tokens: [], size: [300, 200] } }, move = (run: number, w: number) => { said.length = 0; live.run({ run, asks: [{ node: '#a', seq: run, input: { w } }], rest: [], owners: {} }); return said.filter((s) => s.node === '#b'); };
+  live.run({ run: 1, asks: [{ node: '#a', seq: 1, source: of, input: { ...input, w: 10 } }, { node: '#b', seq: 1, source: box, input, links: [{ field: 'd', node: '#a', path: [] }] }], rest: [], owners: {} });
+  expect(said.at(-1)).toEqual({ node: '#b', size: { w: 10, h: 20 } });
+  expect(move(2, 80)).toEqual([{ node: '#b', size: { w: 80, h: 20 } }]);
+  expect(move(3, 80)).toEqual([]);
+});

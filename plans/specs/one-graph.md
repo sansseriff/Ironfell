@@ -681,13 +681,13 @@ A bounce adds about 0.05 ms, so it is not time that ends it: `editor.rs` goes ro
 
 | Million instructions a frame, all of Chrome | At the start | Now | Plain | The least |
 |---|---:|---:|---:|---:|
-| `still`, the handle alone | 19.6 | 20.2 | 7.1 | 13.5 |
-| `bars`, 120 rectangles | 54.4 | 28.7 | 27.5 | 13.9 |
-| `flat` | 75 | 42.9 | 25.7 | 13 to 15 |
-| `both` | 117 | 55.4 | 34.0 | |
-| **One changed rectangle** | **288,000** | **71,000** | 170,000 | 3,000 |
+| `still`, the handle alone | 19.6 | 20.2 to 21.3 | 7.1 | 13.5 |
+| `bars`, 120 rectangles | 54.4 | 27.2 | 27.6 | 13.9 |
+| `flat` | 75 | 40.4 | 28.4 | 13 to 15 |
+| `both` | 117 | 51.9 | 34 to 47 | |
+| **One changed rectangle** | **288,000** | **54,000** | 170,000 | 3,000 |
 
-The aim was 60,000, and above 100,000 the dear part was to be replaced first. It is between them. In the scan `shapes`, `texts` and `nodes` are level from the small page to the large one. A step on 2,000 shapes was 36 million instructions and is 1.7. `solids` went from 88 million to 3.1 on the large page, and still grows a little.
+**Under the aim of 60,000.** It was 71,000 until drawing kept each value under a number in place of its name, and a shape on its own was drawn from its values without asking again what it is (`Scene::alone`). What is left, roughly, from samples of a native build: 12,000 to read the values and make the commands, 13,000 to cut and write the triangles, 6,000 to know what to redraw, 15,000 to 20,000 in the program, the crossing and the store, 4,000 in the graphics process. **What stands out now:** the 21 million of a frame in which nothing else changes, and dots and numbers, which cost several times a bar each. In the scan `shapes`, `texts` and `nodes` are level from the small page to the large one. A step on 1,000 shapes was 36 million instructions and is 1.6. `solids` went from 88 million to 2.6 on the large page, and still grows a little.
 
 **What looks different,** each less than a pixel or put right: dashes round a circle or a rounded box begin where SVG has them. Centred text is no longer rounded to a thousandth of a pixel. A group's opacity was applied twice and is applied once. An image is drawn at its place in the scene and inside its group, where it was always on top and in the page's own pixels. The inspector shows a shape's own values and not formulas.
 

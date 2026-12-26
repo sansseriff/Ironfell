@@ -9,13 +9,13 @@ build() { # count | time
   printf '#!/bin/sh\nexec "$@" --cfg iron_scan --check-cfg "cfg(iron_count)" %s\n' "$([[ $1 = count ]] && echo '-C instrument-coverage --cfg iron_count')" > $out/$1.new
   cmp -s $out/$1.new $out/$1.sh || mv $out/$1.new $out/$1.sh; chmod +x $out/$1.sh
   LLVM_PROFILE_FILE=$out/build-%m.profraw CARGO_TARGET_DIR=$out/$1 CARGO_PROFILE_TEST_DEBUG_ASSERTIONS=false RUSTC_WORKSPACE_WRAPPER=$out/$1.sh \
-    cargo test -p iron_engine --lib --target aarch64-apple-darwin --no-run --message-format json 2> $out/$1.log | grep -o '"executable":"[^"]*iron_engine[^"]*"' | cut -d'"' -f4 > $out/$1.bin || { cat $out/$1.log; return 1; }
+    cargo test -p iron_engine --lib --target aarch64-apple-darwin --no-run --message-format json 2> $out/$1.log | grep -o '"executable":"[^"]*iron_engine[^"]*"' | cut -d'"' -f4 > $out/$1.bin || { grep -A6 '^error' $out/$1.log | head -40; return 1; }
 }
 step() { # build, page-size, steps, asks log
   LLVM_PROFILE_FILE=$res/$2.profraw SCAN_LOG=$4 SCAN_STEPS=$3 SCAN_DOC=$out/pages/$2.json SCAN_MODELS=$here/models.ts SCAN_SLIDER='#4' "$(<$out/$1.bin)" --ignored --exact panels::scan_test::one_change --nocapture > $res/$2.$1.txt 2>&1 || { tail -5 $res/$2.$1.txt; return 1; }
 }
 for k in $kinds; do for n in ${=sizes[$k]}; do [[ -f $out/pages/$k-$n.json ]] || { echo "Make the pages first: see the README."; exit 1; }; done; done
-build count & build time & wait
+build count & one=$!; build time & two=$!; wait $one || exit 1; wait $two || exit 1
 rm -f $res/*.asks(N)
 llvm=/Library/Developer/CommandLineTools/usr/bin
 for k in $kinds; do for n in ${=sizes[$k]}; do

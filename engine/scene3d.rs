@@ -436,6 +436,9 @@ impl Scene {
                 }
             }
         }
+        // A list that changed says nothing of what is in it: what it made, removed
+        // or moved is above. A node that starts or stops repeating is walked.
+        roots.extend(delta.slots.iter().filter(|l| matches!(l.path.facet, F::Repeat | F::When)).map(|l| l.node).filter(|id| self.places.contains_key(id)));
         for l in delta.values.iter().chain(&delta.marks).chain(&delta.slots) {
             let id = l.node;
             if !self.places.contains_key(&id) {
@@ -455,7 +458,6 @@ impl Scene {
                     paints.insert(id);
                 }
                 F::Camera => self.dirty = true,
-                F::Repeat | F::When => roots.push(id),
                 _ => {}
             }
         }

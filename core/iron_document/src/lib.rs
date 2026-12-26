@@ -129,7 +129,7 @@ pub type Store = StoreCore;
 #[cfg(feature = "differential")]
 pub use differential::Store;
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
 /// Result of a successful apply.
 #[derive(Clone, Debug, PartialEq)]
@@ -2523,7 +2523,7 @@ impl StoreCore {
                         }
                     };
                     // Copies a person deleted (`repeat.omit`) are not made.
-                    let omitted: Vec<String> = omit.as_ref().and_then(|v| v.elements()).unwrap_or_default().iter().filter_map(|v| v.as_str().map(str::to_owned)).collect();
+                    let omitted: HashSet<String> = omit.as_ref().and_then(|v| v.elements()).unwrap_or_default().iter().filter_map(|v| v.as_str().map(str::to_owned)).collect();
                     let wanted: Vec<(String, Value)> = if shown { keys.into_iter().zip(elements).filter(|(k, _)| !omitted.contains(k)).collect() } else { Vec::new() };
                     let here = wanted.len();
                     // Those leaving come after, keeping the element and index
@@ -2566,10 +2566,11 @@ impl StoreCore {
                 for (l, v) in got.values {
                     set.insert(l, v);
                 }
-                for l in self.item_shown.insert(r, leaves.clone()).unwrap_or_default() {
-                    if !leaves.contains(&l) {
-                        unset.push(l);
-                    }
+                let was = self.item_shown.get(&r);
+                if was != Some(&leaves) {
+                    // What it no longer gives is withdrawn below, unless another gives it.
+                    unset.extend(was.into_iter().flatten());
+                    self.item_shown.insert(r, leaves);
                 }
                 if self.repeats.get(&r) != Some(&got.keys) {
                     changed_repeats.insert(r);
@@ -7353,8 +7354,9 @@ fn settle_presence(all: &mut BTreeMap<NodeId, Presence>, moving: &mut BTreeSet<N
             }
         }
     }
+    let here: HashSet<&str> = wanted.iter().map(|(k, _)| k.as_str()).collect();
     p.items.retain(|key, e| {
-        if wanted.iter().any(|(k, _)| k == key) {
+        if here.contains(key.as_str()) {
             return true;
         }
         e.leaving = true;

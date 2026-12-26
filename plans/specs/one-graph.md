@@ -524,7 +524,7 @@ This is not new. [Incremental models](incremental-models.md) §1 counted the sam
 
 ### The two ends of the graph: `OG-9` to `OG-13`
 
-**Status:** third draft, 25 December, after two council rounds (§10), changed after the user's questions. Waits for the user. Nothing here is built. The first draft gave drawing a list of its own with two writers, the document and the programs. Both reviewers turned it down for the same reason: a program's shape would exist in the renderer and not in the document, and everything that asks about shapes would have to ask twice.
+**Status:** third draft, 25 December, after two council rounds (§10), changed after the user's questions. **Approved by the user up to `OG-11a`,** 25 December ([where to start](../notes/handoff-og-9.md)). Nothing here is built. The first draft gave drawing a list of its own with two writers, the document and the programs. Both reviewers turned it down for the same reason: a program's shape would exist in the renderer and not in the document, and everything that asks about shapes would have to ask twice.
 
 **The rule:** once it is known which property changed, that is never widened to a record, a shape, a node, an answer or its neighbours.
 

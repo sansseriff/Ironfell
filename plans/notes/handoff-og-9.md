@@ -1,0 +1,34 @@
+# Starting `OG-9` to `OG-11a`
+
+**25 December 2026.** The user approved building [`one-graph.md`](../specs/one-graph.md) §6, "The two ends of the graph", up to `OG-11a`, **and wants to be shown the result there before anything more.** Branch `t3/one-graph`, no PR yet. The plan holds the design, the limits and the open defects. This holds what the plan does not say.
+
+## Order
+
+1. **`OG-9`.** Start from where the instructions go, since the matched pair says Iron does two to three times a plain page's work and nobody knows in which stage. Then the counters and the tests that may only fall.
+2. **`OG-10`,** one repair at a time, each with its count before and after.
+3. **`OG-11a`:** the survey first, then a rectangle the whole way. Stop. Show the user the counts, the pair, the lines and what was not built.
+
+After each step: the pair (`benchmarks/pair`), the counts, and what of its row was not built, said plainly.
+
+## What the user cares about
+
+- No scanning for changes, and no asking by name for what is known. They have asked for this several times and been told it was done when it was not.
+- The same program on both sides of any comparison. Instructions, not milliseconds.
+- 20% of a plain page is the goal. No forecast without a measurement.
+- Plain language, and why a thing was left out, not only that it was.
+
+## Where things are
+
+- **Finding what changed, today:** `src-ui/model/live.ts` `item` (one watcher for a whole shape, `normaliseScene`, then every field compared) → `pack.ts` → `query/live.rs` `Picture::apply` (merged into a record) → `lib.rs` `settle_repeats` (the list walked, `leaves.contains`, `omitted.contains`, `settle_presence`) → `graph.rs` `touch_from` and `same_to` (every reader visited) → `drain` (cell numbers dropped) → `engine/panels.rs` `Page::update` (leaves become nodes) → `projection.rs` `Paint::get` (properties read by text) → `Painter::patch` or a whole rebuild.
+- **Temporary counters** that gave the table of 25 December: `.agents/bench/plain/tally.patch` with `tally.mjs` (git-ignored, on this machine only). They take a lock and make strings: use the places, not the code. `work.rs` is where the kept ones go.
+- **Stage times:** `.agents/bench/plain/embed.mjs`. **What is in the tick:** `tickkids.mjs`. **By function:** `inside.mjs`.
+- `graph_ms` holds the wait for programs: take off `model_collect_ms`.
+
+## Easily got wrong
+
+- Build: `bun run wasm` (about 30 s). Rust tests need `--target aarch64-apple-darwin`. Vite: `nohup bunx --bun vite --port 5385 --strictPort`, and stop it after.
+- There is no `node` on the path: use `bun`.
+- Timing and instruction runs run alone. Counts can run side by side.
+- `LIVE_MODELS` is ASCII only. After a prompt edit: `bun run discovery`.
+- The differential suite was last run in full before `OG-5`'s fix to outputs and status. Run it before changing the graph, to have a clean start.
+- Not run since `OG-5`: the native build and its drag test, `soak.mjs`, the retained text, plot, edges and images scripts.

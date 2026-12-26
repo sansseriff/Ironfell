@@ -1,6 +1,6 @@
 # One graph: a direct-wire core in Rust, and signals in JavaScript
 
-**Status:** approved by the user on 23 December 2026, after two council rounds, and being built on `t3/one-graph`. Work keys `OG-0` to `OG-8`. It replaces the plans in
+**Status:** approved by the user on 23 December 2026, after two council rounds, and being built on `t3/one-graph`. Work keys `OG-0` to `OG-8`, and `OG-9` to `OG-13` proposed on 25 December (§6, "The two ends of the graph"). It replaces the plans in
 [model signals](model-signals.md) and [incremental models](incremental-models.md); the measurements in both stand and are not repeated here.
 
 **The user's decisions:** rewrite the reactive core after FSharp.Data.Adaptive (Aardvark), Solid 2 and Jane Street's Incremental. Make signals the way JavaScript models are written. Speed "comparable to or
@@ -494,7 +494,72 @@ Processor time by thread, from Chrome traces, both sides warmed up, ms a frame. 
 - **The browser is not out of reach.** A flat engine of 130 lines (`.agents/bench/plain/flat2d.ts`: a list of shapes, triangles in one buffer, letters from an atlas, one draw call) draws the same pages from the same models in 1.0, 0.6 and 0.7 ms beside the models. SVG takes 0.8, 0.9 and 1.2. It has no picking, selection, undo, themes or zoom, and misses a few letters.
 - **Why the engine takes 4 to 8 times that:** each shape a model draws is an entry of a repeat, made of three nodes (shape, decoration, label) with 22 formulas that copy one field each, whatever it is. Evaluating them is not the cost: a box that moves runs two, and all formulas together are 1 to 2% of the engine's time (400 moving boxes, by each function's own time). The rest is finding, checking and reading: drawing 26%, hashing and map lookups 16%, reading nodes and values 16%, allocation 9%, the graph's own steps 8%, copying and comparing 6%, other 18%. A box costs 14 µs among 100, 10 among 400 and 12 among 1,600. A box is written as SVG path text, sent, parsed and cut again. The beam lays its page out twice a frame (1.0 ms) though nothing in it is laid out anew, and changed texts are measured again (0.2 to 0.3).
 
-**Proposed:** what a model draws is a flat list the engine keeps, draws and picks from, outside the document's graph. The document keeps the model, its inputs, overrides, undo and what people place by hand. This is the part of §2 that `OG-5` left out.
+**Correction (25 December).** The plain page runs the same programs under Iron's own signal runtime, so it carries that runtime's waste too (0.2 to 0.45 ms, below). A page written by hand would be that much faster than the table says.
+
+### One slider step, counted (25 December)
+
+Temporary counters in the engine (`.agents/bench/plain/tally.patch`) and in the programs' runtime, during a drag in the demo, averages for each drawn frame. Counts do not depend on the machine's speed.
+
+| | doublet | beam | heatsink |
+|---|---:|---:|---:|
+| Properties that really change | 186 | 796 | 83 |
+| Searches for a value by name | 4,392 | 15,129 | 3,709 |
+| Formulas visited to ask whether a change concerns them | 1,595 | 3,397 | 920 |
+| Fields compared to answer that | 1,686 | 3,438 | 878 |
+| List entries walked | 234 | 301 | 168 |
+| Formulas run that copy one field of a shape | 213 | 687 | 179 |
+| The page's own formulas run | 10 | 13 | 12 |
+| **Steps for each changed property** (the first five rows of work) | **44** | **29** | **71** |
+| In the programs: shapes rebuilt / fields compared | 223 / 2,764 | 226 / 7,043 | 99 / 2,155 |
+
+The rows are different kinds of step, added as if equal: the ratio says where to look, not how long it takes. What they show:
+
+- **A change is exact when it starts and is widened four times.** A program knows which property moved, and its runtime rebuilds the whole shape and compares every field (0.45 ms doublet, 0.2 beam and heatsink; the comparing itself is 0.04). The answer is merged into a whole record, and every reader of the record is visited. The graph's changed leaf becomes a changed *node*, and drawing reads 14 or more properties of it again by text name. And a program's whole answer is one leaf, `query.value`, so whatever reads its size wakes when any shape moves.
+- **The beam's layout** runs twice a frame, reads 4,071 values by name, takes about 1 ms, and moved nothing in 100 frames of 100. It wakes once because the readouts' size is inside `query.value`, and again because that program gives no size, so layout measures the texts it drew.
+- **The heatsink's body is not rebuilt** by the airflow, and its section is a clip plane on the GPU already. What is sent each frame is a colour for each of about 18,000 vertices, worked out in JavaScript: about 1 ms a frame of engine and program time (4.2 to 3.5 and 1.4 to 1.15 ms with the colours worked out once), and 317 against 39 KB to the GPU.
+
+This is not new. [Incremental models](incremental-models.md) §1 counted the same on 23 December (1,615 bindings woken on the doublet, 175 whose field changed; the beam's layout 1.4 ms). §1 and §2.7 here were meant to end it, and `OG-1` to `OG-5` were called done without that part. `9a1509cc` made each reader compare its fields, which is cheaper than running it and is still a visit to every reader.
+
+### The two ends of the graph: `OG-9` to `OG-13`
+
+**Status:** proposed 25 December, for council. Nothing here is built. It replaces the "flat list" proposed here earlier the same day, which left out what people place by hand.
+
+**The rule:** once it is known which property changed, that is never widened to a record, a shape, a node or an answer.
+
+**The drawing list.** The engine keeps one row for each thing drawn, with typed columns: place, outline, paint, text, for a solid its pose, material and geometry, and its group, order, owner and bounds. A row has a number and a generation. Drawing, picking, snapping, selection boxes and export read rows. It takes the place of `projection::Item`, which holds a node's recorded drawing now.
+
+**Two writers, one for each kind of thing.**
+
+- *What a person or an agent places* is in the document. A graph cell that drives a drawn property holds its row and column, and writes there when its value changes.
+- *What a program computes* is tracked by the program's own graph. Its runtime has one watcher for each live property, and sends (row, column, value). Rust writes them. There is no record, no list to walk and no copying formula. A shape that comes or goes is sent as such.
+
+A column that changed is marked on its row. A new place moves the triangles there are. Only a new outline or text makes new ones.
+
+**A person's edit of a program's shape wins** (§2.4). A row with one keeps the program's value beneath it, in a side table that only such rows have.
+
+**Fields.** A formula that reads one field of a record links to that field. A source that knows which field changed sets that one. A formula that makes a whole new record has it compared once for each field that has readers, not once for each reader. A repeat visits the items that changed. A program's size, its status and each output are cells of their own, and `query.value` goes.
+
+| Step | What | Done when | Net lines |
+|---|---|---|---:|
+| `OG-9` | **Count, as a test.** The counters above, test-only. In Rust, with no browser: one property of one shape changes among 100, and among 10,000; one field of a record with 22 readers; one node moves. In the app: the six demo drags, steps for each changed property. Also: what makes up the 0.7 ms of a frame with one moving box | They run on today's engine and fail with today's numbers | +250 |
+| `OG-10` | **Programs write to the drawing list,** 2D shapes, one watcher a property. First a survey of everything that treats a program's shape as a node: selection, overrides, `repeat.omit`, timeline, convert to path, contexts, inspector, snapping, SVG export, `sceneItems` | On the doublet: engine thread at most 1.5 ms (3.5 now), at most 4 steps for each changed property. No list walk and no search by name at 100 or 10,000 shapes. Pictures equal. What the survey lists still works. The templates and lists for shapes are deleted | +600 |
+| `OG-11` | **Fields,** outputs and size as cells of their own | The beam's load drag runs layout 0 times. A field's change visits that field's readers only. `same_to` and `query.value` are gone | +100 |
+| `OG-12` | **The document's own nodes write to the list,** kind by kind: groups, clips, masks, shadows, gradients, tables, sliders, text, embeds | Pictures equal for each kind before its old path is deleted. `Paint`'s reads by name and `Item::refresh` are gone | −600 |
+| `OG-13` | **3D the same way.** Then, each with a short design first: a surface's colour worked out on the GPU from a formula and a few numbers, and the face of a cut filled by the engine | An airflow drag sends no vertex colours. The section program makes no cap | +500 |
+
+**It stops** if `OG-10` misses 1.5 ms on the doublet: find out why, and ask, before anything else is moved. Each step deletes what it replaces before it is called done, and says which parts of its row were not built.
+
+**What to expect,** processor time of all threads, ms a frame. "After" takes the drawing time of the 130-line engine above, which has no selection, undo or zoom: a best case, not a forecast.
+
+| | now | after, at best | plain page (its programs under our runtime) |
+|---|---:|---:|---:|
+| Doublet | 7.2 | 4.7, or 4.3 with a watcher a property | 4.3, or 3.9 |
+| Beam | 7.9 | 3.4 with layout asleep, 4.4 without | 3.8 |
+| Heatsink | 7.4 | 4.0 | 3.1 |
+
+**Where it still does more than a page written by hand:** packing and unpacking across threads, marking links before anything runs (1,184 on the doublet to run 359 functions), bounds for picking (59 of the doublet's 186 writes), comparing a list that a document formula makes anew, undo and overrides, and the fixed cost of a frame.
+
+**The smaller change to weigh against it.** Keep nodes and their formulas. Have drawing ask by ready-made leaf paths and not text, tell `Item::refresh` which leaves changed, link readers to fields, and send a shape's place apart from its outline. Perhaps a third of the work. It leaves three nodes and 22 formulas for each program shape, and has not been built or measured.
 
 **Each step is worth having alone.** After `OG-1` every formula in Iron is faster, even if nothing else is built.
 

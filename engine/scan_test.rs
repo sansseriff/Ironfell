@@ -10,6 +10,17 @@ unsafe extern "C" {
     fn __llvm_profile_dump() -> i32;
 }
 
+/// Instructions this process has run so far (macOS counts them).
+fn instructions() -> u64 {
+    unsafe extern "C" {
+        fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut u64) -> i32;
+    }
+    // `rusage_info_v4`: a 16-byte id, then numbers; the 30th is this.
+    let mut info = [0u64; 64];
+    assert_eq!(unsafe { proc_pid_rusage(std::process::id() as i32, 4, info.as_mut_ptr()) }, 0);
+    info[2 + 29]
+}
+
 #[test]
 #[ignore = "benchmarks/scan/run.sh runs it, built to count lines"]
 fn one_change() {
@@ -84,9 +95,9 @@ fn one_change() {
         write(&mut editor, vec![Op::Delete { id: last }]);
     }
     // The card finishes each step before the next, outside what is timed.
-    let mut timed = std::time::Duration::ZERO;
+    let (mut timed, spent) = (std::time::Duration::ZERO, std::cell::Cell::new(0));
     let mut step = |editor: &mut Editor, i: usize| {
-        let began = std::time::Instant::now();
+        let (began, ran) = (std::time::Instant::now(), instructions());
         match act.as_str() {
             "drag" | "hover" => {
                 editor.message(Request::Mousemove { x: x + 3. * i as f32, y });
@@ -105,6 +116,7 @@ fn one_change() {
         }
         editor.tick();
         timed += began.elapsed();
+        spent.set(spent.get() + instructions() - ran);
         d.poll(PollType::wait_indefinitely()).unwrap();
     };
     (1..=10).for_each(|i| step(&mut editor, i));
@@ -127,7 +139,7 @@ fn one_change() {
     let done = stats(&mut editor);
     assert!(act != "drag" || value(&mut editor) > before);
     let of = |k: &str| (done[k].as_f64().unwrap_or(0.) - work[k].as_f64().unwrap_or(0.)) / steps as f64;
-    println!("SCAN ms {ms:.2} presents {} shapes changed {} placed {} asks {}", of("presents"), of("leaf_patches"), of("placements"), of("asks"));
+    println!("SCAN ms {ms:.2} thousand instructions {} presents {} shapes changed {} placed {} asks {}", spent.get() / 1000 / (steps as u64 + 10), of("presents"), of("leaf_patches"), of("placements"), of("asks"));
     // `dump` writes once: a second at the exit would be added to the first.
     std::process::exit(0);
 }

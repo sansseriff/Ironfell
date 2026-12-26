@@ -657,6 +657,10 @@ A bounce adds about 0.05 ms, so it is not time that ends it: `editor.rs` goes ro
 | The least, one thread | 12.5 | 12 to 14 | 6,000 |
 | The least, Iron's three threads | 13.5 | 13 to 15 | 6,000 |
 
+| **One changed rectangle** (page `bars`: 120 of them) | Iron | Plain | The least |
+|---|---:|---:|---:|
+| Instructions, all of Chrome | 288,000 | 169,000 | 3,000 |
+
 (The last column for the least is from the page's process alone, 2.9 to 3.8 million: the graphics process varies by more than the difference. Processor time does not fall with it: 7 to 8 ms, as the plain page.)
 
 **So nothing in the design stands in the way: not threads, WebGPU, overrides, or programs apart from the document.** Iron spends fifty times the least on a change because it does not hold where a number goes. It is sent as a description (a shape, a record, a path's text, a node and a name), and each stage works out again what it was about. The fifth draft proposed 1.5 times a plain page, from what today's stages would save. **That was the wrong way round and is withdrawn. The goal stays 1.2 times a plain page's instructions on 2D,** which leaves 60,000 for each changed shape, ten times the least.
@@ -703,6 +707,8 @@ A bounce adds about 0.05 ms, so it is not time that ends it: `editor.rs` goes ro
 | `texts` | 100, 1,000 texts of one program | 0.40 | 1.89 |
 | `solids` | 100, 1,000 solids of one program | 0.64 | 4.73 |
 | `joins` | 100, 1,000 items, and one more each step | 0.93 | 4.22 |
+| `first` | the same, each new one at the front | 2.24 | 13.55 |
+| `linked` | 4, 40 programs, each reading the one before | 0.35 | 1.06 |
 | `nodes` | 100, 1,000 of the document's own nodes | 0.31 | 0.35 |
 | `programs` | 10, 100 programs that stand still | 0.33 | 0.37 |
 | `outputs` | 10, 100 outputs of one program | 0.29 | 0.39 |

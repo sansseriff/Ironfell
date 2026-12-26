@@ -25,5 +25,9 @@ for k, n in b.items():
     d = (n - a.get(k, 0)) / STEPS
     if d >= least and 'scan_test' not in k[0]: out[(k[0],) + owner(k[0], k[1])].append((d, a.get(k, 0) / STEPS, n / STEPS, k[1]))
 print(f'\n== {page} {small} -> {large}: functions with lines run at least {least:g} times more a step')
+allowed, grown = json.load(open(f'{sys.argv[0].rsplit("/", 1)[0]}/allowed.json')).get(f'{dir.rstrip("/").rsplit("/", 1)[-1]}/{page}', {}), {}
 for (file, name, at), rs in sorted(out.items(), key=lambda x: -max(r[0] for r in x[1])):
-    d, x, y, line = max(rs); print(f"{x:9.1f} {y:9.1f}  {file.split('pool-5/')[-1]}:{line} {name}  | {lines(file)[line-1].strip()[:90]}")
+    d, x, y, line = max(rs); code = lines(file)[line-1].strip()[:90]; file = file.split('pool-5/')[-1].replace('engine/../', ''); key = f"{file.rsplit('/', 1)[-1]} {name}"
+    grown[key] = max(grown.get(key, 0), round(d)); new = grown[key] > 1.1 * allowed.get(key, 0) + 5
+    print(f"{'NEW ' if new else '    '}{x:9.1f} {y:9.1f}  {file}:{line} {name}  | {code}")
+json.dump(grown, open(f'{dir}/{page}.grown.json', 'w'))

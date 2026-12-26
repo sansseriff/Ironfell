@@ -524,7 +524,7 @@ This is not new. [Incremental models](incremental-models.md) §1 counted the sam
 
 ### The two ends of the graph: `OG-9` to `OG-13`
 
-**Status:** third draft, 25 December, after two council rounds (§10). Waits for the user. Nothing here is built. The first draft gave drawing a list of its own with two writers, the document and the programs. Both reviewers turned it down for the same reason: a program's shape would exist in the renderer and not in the document, and everything that asks about shapes would have to ask twice.
+**Status:** third draft, 25 December, after two council rounds (§10), changed after the user's questions. Waits for the user. Nothing here is built. The first draft gave drawing a list of its own with two writers, the document and the programs. Both reviewers turned it down for the same reason: a program's shape would exist in the renderer and not in the document, and everything that asks about shapes would have to ask twice.
 
 **The rule:** once it is known which property changed, that is never widened to a record, a shape, a node, an answer or its neighbours.
 
@@ -540,6 +540,9 @@ This is not new. [Incremental models](incremental-models.md) §1 counted the sam
 - A small record that is not drawn holds key, name, `meta` and `drag`.
 - **Items have numbers across the thread,** given by the program's runtime, good for one setup and never used twice in it. One number may be several nodes. An answer is taken whole or not at all, and one from an earlier setup, a deleted node, an undo or a restarted worker is dropped before it touches anything. After a drop the program answers whole.
 - Each output, the size and the status are leaves. `query.value` goes.
+- **In the program, each live property has its own watcher** and writes the fields it decides, and nothing is made again or compared to learn what changed. A width that also moves a centred shape writes both. Only shapes handed over finished (a plot, `ui.items`) are compared, since they come whole.
+
+**Nothing works out what changed.** A change arrives as (item, property, value), is written, and marks what draws it. What is left of settling is reading the message, the writes, the page's own formulas that read them, and layout when a size changed. Two comparisons stay, and Svelte and Solid have both: a formula that gives an equal value stops there, and a list made anew by a formula is matched by key.
 
 **Drawing follows cells.** The graph's log of changes holds each cell's number and drops it when it is read (`graph.rs`, `drain`). It is kept. Each drawn node holds the numbers of the cells it draws from, made when it is first drawn, so a change says which property moved and no name is looked up. A cell that drawing holds is counted as named, so it is not freed and its number is not given to another leaf (`release`). A constant that nothing reads has no cell and needs none: when it gets one, the node's numbers are made again. A place moves triangles that exist.
 
@@ -556,26 +559,27 @@ This is not new. [Incremental models](incremental-models.md) §1 counted the sam
 
 | Step | What | Done when | Net lines |
 |---|---|---|---:|
-| `OG-9` | **Count, and compare fairly.** Fixed counters for each stage, each reported apart and never added: lookups, readers visited, list entries, formulas, layouts, items projected and placed, outlines cut, allocations, bytes copied and uploaded. Instructions in a native test, as the total that hides nothing. A program's rectangle moves by `x` among 100, 1,000 and 10,000: first, middle and last, and an equal write. Also text, outline, 3D pose, an output, and a page with a 3D picture. The values, bounds and picture equal a fresh store's. **Controls that must fail:** a list walk, a stale answer and a needless outline put in on purpose. Compose split into placing and the rest. A plain heatsink that draws its body | They run on today's engine. What fails today is recorded with its number, and may only fall | +450 |
+| `OG-9` | **Count, and compare fairly.** Fixed counters for each stage, each reported apart and never added: lookups, readers visited, list entries, formulas, layouts, items projected and placed, outlines cut, allocations, bytes copied and uploaded. Instructions in a native test, as the total that hides nothing. A program's rectangle moves by `x` among 100, 1,000 and 10,000: first, middle and last, and an equal write. Also text, outline, 3D pose, an output, and a page with a 3D picture. The values, bounds and picture equal a fresh store's. **Controls that must fail:** a list walk, a stale answer and a needless outline put in on purpose. Compose split into placing and the rest. **The matched pair** ([`benchmarks/pair`](../../benchmarks/pair/README.md), built 25 December): one program text, in Iron and on a plain page. Its instructions are the measure against a web page, and the demo's plain pages are no longer used for that | They run on today's engine. What fails today is recorded with its number, and may only fall | +450 |
 | `OG-10` | **Small repairs, after the baselines.** The three searches in a list for each item (`settle_repeats` twice, `settle_presence`). A formula's inputs found by position (`evaluate`). `bb` no longer sent, its check for finite numbers kept. **A program's size is a leaf of its own,** and the beam's readouts state theirs | List searches grow with the items. Formulas with 1, 4, 5 and 100 inputs find no cell by name, tracked reads as before. The beam's load drag runs layout 0 times. A box that hugs a program of no stated size is still measured | +100 |
-| `OG-11a` | **Programs write leaves: one kind of shape, the whole way.** First the survey of what treats a program's shape as a node: selection, overrides, omission, timeline, convert to path, contexts, inspector, snapping, SVG export, `sceneItems`, scene inspection, model status, templates. Then a rectangle: drawn, picked, selected, overridden through several hidden updates, previewed, gliding, undone, omitted, exported, asleep, in two groups | One property changed: 1 leaf written, 0 formulas, 0 list entries, at every N. The random history test (`live_model.rs`) is given failure, a late answer, a restart, omission, override, undo and hiding, and passes. **Stop here, and show the user** the counts, the time and the lines | +350 |
-| `OG-11b` | **Every kind,** 2D and 3D. The templates, the merged record and `query.value` are deleted | Settle at most half of what `OG-10` left, on the doublet and the beam. Pictures equal | −100 |
+| `OG-11a` | **Programs write leaves: one kind of shape, the whole way.** First the survey of what treats a program's shape as a node: selection, overrides, omission, timeline, convert to path, contexts, inspector, snapping, SVG export, `sceneItems`, scene inspection, model status, templates. Then a rectangle: drawn, picked, selected, overridden through several hidden updates, previewed, gliding, undone, omitted, exported, asleep, in two groups | One property changed: 1 leaf written, 0 formulas, 0 list entries, no shape made again in the program, at every N. The random history test (`live_model.rs`) is given failure, a late answer, a restart, omission, override, undo and hiding, and passes. **Stop here, and show the user** the counts, the time and the lines | +350 |
+| `OG-11b` | **Every kind,** 2D and 3D. The templates, the merged record and `query.value` are deleted | Settle at most 0.3 ms on the doublet (1.25 now, of which 0.6 is the list walk) and 0.5 on the beam. Pictures equal | −100 |
 | `OG-12` | **Drawing follows cells, and neighbours stay,** on pages with a 3D picture too | Project at most half. One shape moved: 0 finds by name, 0 neighbours placed, 0 triangles made, at every N. `Paint`'s reads by text are gone | +300 |
-| — | **Measure, and choose what is next** from the stages: what is left of compose and 3D, shapes made again in programs, or typed columns for what drawing keeps | | 0 |
+| — | **Measure, and choose what is next** from the stages: what is left of compose and 3D, or typed columns for what drawing keeps | | 0 |
 | `OG-13` | Fields of records that a document's own formulas make, linked by field. Only if a page shows that it matters | Its readers alone are visited. `same_to` is gone | +100 |
 
-**It stops, and asks,** after `OG-11a`, and if `OG-11b` or `OG-12` does not halve its own stage. The 1.5 ms of the first draft is no longer the test: compose and 3D are that much alone.
+**It stops, and asks,** after `OG-11a`, and if `OG-11b` or `OG-12` misses its limit. The 1.5 ms of the first draft is no longer the test: compose and 3D are that much alone.
 
-**Not here, each with a plan of its own:** colours of a surface worked out on the GPU, a cut's face filled by the engine, solid booleans, one watcher for each property of a program's shape. The last waits because some properties change together (a width moves a centred shape), plots and labels hand over finished shapes, and comparing costs 0.04 ms: what costs is making the shape again, 0.2 to 0.45 ms.
+**Not here, each with a plan of its own:** colours of a surface worked out on the GPU, a cut's face filled by the engine, solid booleans.
 
-**What to expect,** all threads, ms a frame. Provisional: each stage at its limit, layout gone from the beam's drag, and a third of compose saved, which is a guess.
+**What to expect.** The forecasts in ms that stood here are withdrawn. They compared pages that were not the same (no shadows, no mouse, our own runtime on both sides), and compared milliseconds, which do not follow work: the processor slows down when it has less to do. The matched pair, two rounds, a frame:
 
-| | now | after `OG-12` | plain page, our runtime | by hand, estimated |
+| | Iron, million instructions | plain page | Iron, ms | plain page |
 |---|---:|---:|---:|---:|
-| Doublet | 7.2 | about 5.9 | 4.3 | 3.9 |
-| Beam | 7.9 | about 5.5 | 3.8 | 3.6 |
+| 2D | 74 to 77 | 25 to 35 | 9.6 to 10.5 | 6.6 to 7.2 |
+| 3D | 51 to 52 | 21 | 8.2 to 8.7 | 9.1 to 9.8 |
+| Both | 114 to 120 | 36 to 43 | 10.4 to 11.8 | 8.0 |
 
-**So this does not reach 20% by itself.** It ends about 40% behind the plain page as measured, and about 50% behind one written by hand. The first draft's 4.7 and 3.4 took the whole engine thread to be a 130-line renderer. No one thing closes the rest. The candidates are what is left of compose, 3D, and making whole shapes again in programs (0.2 to 0.45).
+**Iron does two to three times the work of a plain page for the same picture.** The goal, within 20%, is measured here from now on, in instructions, after each step. No forecast is made until `OG-9` says how the instructions divide among the stages.
 
 **Each step** deletes what it replaces before it is called done, and lists the parts of its row that were not built.
 
@@ -588,7 +592,7 @@ This is not new. [Incremental models](incremental-models.md) §1 counted the sam
 | Scene records and templates | `OG-5` | `OG-11` |
 | The beam's layout | `OG-6` | `OG-10` |
 | A width that changes becomes new path text, sent, read and cut again | "Why Iron is still slower" above, `scene.ts` | open: the likeliest next missing half, says council |
-| A program makes a whole shape again for one property | above, `live.ts` `item` | open, measured after `OG-12` |
+| A program makes a whole shape again for one property | above, `live.ts` `item` | `OG-11a` |
 | A formula with a declared type finds the port by name and reads its type's text on every run | council, `types::declared` | open, counted by `OG-9` |
 | One changed number of a 3D pose reads all nine again | council, `scene3d.rs` | open, counted by `OG-9` |
 | Each change searches the held programs, and each run flushes them all | council, `query.rs` `stir`, `live_models.ts` | open: small with six, grows with programs |

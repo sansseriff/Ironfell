@@ -708,13 +708,15 @@ fn splice_segments(
         if s.start < old.end {
             touched.end = i + 1;
         }
-        let end = if s.end >= old.end {
+        let mut end = if s.end >= old.end {
             s.end - old.len() + len
         } else {
             s.end.min(old.start + len)
-        };
-        if (old.start + 1..old.start + len).contains(&end) && open.contains(&(end - old.start)) {
-            return None;
+        }
+        .max(start);
+        // One that would end inside a layer takes the rest of it.
+        while (old.start + 1..old.start + len).contains(&end) && open.contains(&(end - old.start)) {
+            end += 1;
         }
         **s = start..end;
         start = end;
@@ -1223,8 +1225,8 @@ impl Scene {
     }
     /// Follow an edit that put `len` items where `old` were, and return the
     /// segments to draw again. `open` counts the new items after which a layer
-    /// is still open. None when a segment would end inside a layer, or grow
-    /// too large.
+    /// is still open: a segment that would end inside takes the rest of it.
+    /// None when one would grow too large.
     pub fn splice(
         &mut self,
         old: &std::ops::Range<usize>,
@@ -3245,8 +3247,9 @@ mod tests {
         assert_eq!(splice(10..10, 2, &[]), Some((2..3, vec![0..10, 10..22, 22..32])));
         assert_eq!(splice(0..0, 1, &[]), Some((1..2, vec![0..11, 11..21, 21..31])));
         assert_eq!(splice(30..30, 1, &[]), Some((3..4, vec![0..10, 10..20, 20..31])));
-        // A new layer may not cross a boundary, but may end on one.
-        assert_eq!(splice(8..12, 4, &[1, 2, 3]), None);
+        // A new layer moves a boundary it would cross to its end.
+        assert_eq!(splice(8..12, 4, &[1, 2, 3]), Some((1..3, vec![0..12, 12..20, 20..30])));
+        assert_eq!(splice(8..23, 15, &(1..15).collect::<Vec<_>>()), Some((1..4, vec![0..23, 23..23, 23..30])));
         assert!(splice(8..12, 4, &[1, 3]).is_some());
         assert_eq!(splice(3..4, 5000, &[]), None);
     }

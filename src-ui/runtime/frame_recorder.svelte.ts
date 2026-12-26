@@ -131,13 +131,13 @@ function createRecorder() {
       finally { pending = false; }
     }
     raf = requestAnimationFrame(sample);
-    frameMode.graphs.add(hold);
+    const unwatch = frameMode.watch(hold);
     const timer = setInterval(read,250);
     cleanup = () => {
       if (!alive) return;
       alive = running = false;
       cancelAnimationFrame(raf);
-      frameMode.graphs.delete(hold);
+      unwatch();
       clearInterval(timer);
       context?.stop();
       void doc.frameTrace("stop",owner).then(result=>{

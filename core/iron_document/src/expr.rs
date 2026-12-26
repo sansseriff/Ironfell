@@ -20,11 +20,11 @@
 //! references are dependencies of the binding that holds it, and
 //! evaluating the lambda closes it over their current values (`Closure`).
 
-use crate::facet::LeafPath;
+use crate::facet::{FacetKind, LeafPath};
 use crate::id::NodeId;
 use crate::value::Value;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 /// A leaf address: the unit of dependency.
@@ -39,6 +39,9 @@ impl fmt::Display for Leaf {
         write!(f, "{}.{}", self.node, self.path)
     }
 }
+
+/// Ways into a record, field by field.
+pub(crate) type Paths = Box<[Box<[&'static str]>]>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Expr {
@@ -176,6 +179,50 @@ impl Expr {
         let mut out = BTreeSet::new();
         self.collect_deps(&mut out);
         out
+    }
+
+    /// For each of `leaves`, what this reads inside it if that is all it
+    /// reads: `#4.value.x.y` needs only `y` of the record `x`. A function keeps the
+    /// values it closes over whole, so an expression that makes one says
+    /// nothing.
+    pub(crate) fn fields_of(&self, leaves: impl Iterator<Item = Leaf>) -> Vec<Option<Paths>> {
+        /// `get(get(#n.f.x, 'a'), 'b')` and `#n.f.x.a.b`: the leaf, and `a.b`.
+        fn path(e: &Expr) -> Option<(Leaf, Vec<&'static str>)> {
+            let (of, field) = match e {
+                Expr::Ref(l) => return Some((*l, Vec::new())),
+                Expr::Get(of, field) => (&**of, *field),
+                Expr::Call(name, args) if name == "get" => match &args[..] {
+                    [of, Expr::Lit(Value::Str(field)), ..] => (of, crate::sym::intern(field)),
+                    _ => return None,
+                },
+                _ => return None,
+            };
+            let (l, mut p) = path(of)?;
+            p.push(field);
+            Some((l, p))
+        }
+        // How often each path is reached, on its own or on the way to a longer one.
+        let mut met: BTreeMap<(Leaf, Vec<&'static str>), usize> = BTreeMap::new();
+        let mut makes = false;
+        self.walk(&mut |e| match path(e) {
+            Some(p) => *met.entry(p).or_default() += 1,
+            None => makes |= matches!(e, Expr::Lambda(..)),
+        });
+        leaves
+            .map(|l| {
+                let of = || met.iter().filter(move |(p, _)| p.0 == l);
+                let own = |p: &Vec<&'static str>, n: usize| n - of().filter(|(q, _)| q.1.len() == p.len() + 1 && q.1.starts_with(p)).map(|(_, n)| n).sum::<usize>();
+                let read: Paths = of().filter(|(p, n)| own(&p.1, **n) > 0).map(|(p, _)| p.1.as_slice().into()).collect();
+                (!makes && !read.is_empty() && read.iter().all(|p| !p.is_empty())).then_some(read)
+            })
+            .collect()
+    }
+
+    /// How often it reads a leaf of `node` and of `facet`.
+    pub(crate) fn reads_of(&self, node: crate::id::NodeId, facet: FacetKind) -> usize {
+        let mut n = 0;
+        self.walk(&mut |e| n += usize::from(matches!(e, Expr::Ref(l) if l.node == node && l.path.facet == facet)));
+        n
     }
 
     /// The colour tokens (`@name`) this reads.

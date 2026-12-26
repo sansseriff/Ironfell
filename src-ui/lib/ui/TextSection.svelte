@@ -66,6 +66,16 @@
   const align = $derived(field("font", "align").mixed ? "" : field("font", "align", "left", "enum").text ?? "left");
   const valign = $derived(field("font", "valign").mixed ? "" : field("font", "valign", "top", "enum").text ?? "top");
   const sizing = $derived(field("text", "sizing").mixed ? "" : field("text", "sizing", "auto_width", "enum").text ?? "auto_width");
+  // The point of the box its place is: it grows from there (text.md §9.1).
+  const word = (leaf: string, none: string) => (field("text", leaf).mixed ? "" : field("text", leaf, none, "enum").text ?? none);
+  async function placeBy(point: { anchor?: string; baseline?: string }) {
+    onError("");
+    try {
+      const r = await doc.command({ op: "text_point", node, patch: JSON.stringify({ ...point, nodes }) });
+      if (!r.ok) onError(r.error);
+      refresh();
+    } catch (e) { onError(String(e)); }
+  }
   const tabular = $derived(!field("font", "tabular").mixed && field("font", "tabular", "false", "bool").text === "true");
   const italic = $derived(!field("font", "italic").mixed && field("font", "italic", "false", "bool").text === "true");
   const content = $derived(field("text", "content", "", "str"));
@@ -205,6 +215,13 @@
         <div class="ui-popover-body">
           <div class="group"><div class="ui-subheading">Resizing</div>
             <Select value={sizing} items={[{ value: "auto_width", label: "Auto width" }, { value: "auto_height", label: "Auto height" }, { value: "fixed", label: "Fixed size" }]} onChange={(v) => set("text.sizing", v, "resize text")} label="Resizing" />
+          </div>
+          <div class="group"><div class="ui-subheading">Placed by</div>
+            <div class="pair">
+              <Select placeholder="Mixed" value={word("anchor", "start")} items={[{ value: "start", label: "Left" }, { value: "middle", label: "Middle" }, { value: "end", label: "Right" }]} onChange={(v) => placeBy({ anchor: v })} label="Placed by, across" />
+              <Select placeholder="Mixed" value={word("baseline", "top")} items={[{ value: "top", label: "Top" }, { value: "middle", label: "Middle" }, { value: "capitals", label: "Capitals" }, { value: "alphabetic", label: "Baseline" }, { value: "bottom", label: "Bottom" }]} onChange={(v) => placeBy({ baseline: v })} label="Placed by, down" />
+            </div>
+            <span class="hint">X and Y are this point, and the text grows from it</span>
           </div>
           <Checkbox label="Italic" checked={italic} onChange={(on) => style({ italic: on })} />
           <div class="check"><Checkbox label="Tabular figures" checked={tabular} onChange={(on) => set("font.tabular", String(on), "set figures")} /><span class="hint">steady digits for readouts</span></div>

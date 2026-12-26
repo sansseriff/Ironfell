@@ -41,7 +41,7 @@ fn a_code_model_asks_its_host_with_its_source_and_draws_its_scene() {
     // Nothing reads the code model's value but the scene: it asks anyway.
     let due = store.advance_queries(0.0);
     assert_eq!(due.len(), 1, "a code model is always wanted");
-    assert_eq!((due[0].model.as_str(), due[0].source.as_str()), ("code:js", "run()"));
+    assert_eq!((&*due[0].model, &*due[0].source), ("code:js", "run()"));
     assert_eq!(query::to_plain(&due[0].input)["pitch"], serde_json::json!(1.3));
     let answer = serde_json::json!({ "data": { "min": 0.1 }, "scene": [
         { "id": "a", "x": 10.0, "y": 20.0, "d": "M -5 0 A 5 5 0 1 0 5 0 A 5 5 0 1 0 -5 0 Z", "fill": "#ff0000", "stroke": "#00000000", "sw": 1.0,
@@ -152,8 +152,17 @@ fn a_kernel_sizes_itself_in_a_layout_with_hysteresis_and_two_pass_cap() {
     assert!(store.resolve_query(m, due2[0].seq, Ok(query::from_plain(&answer(261.5, 140.0)))));
     assert!(store.advance_queries(0.2).is_empty(), "hysteresis suppressed a third pass");
     assert_eq!(store.resolved(fill, path("size.w")), Some(Value::Number(424.0)));
+    // What it says of anything but its size lays nothing out.
+    let set = |store: &mut Store, v: f64| store.apply(TransactionInput { label: "k".into(), actor: Actor::Human, ts: 0, idempotency_key: None, ops: vec![Op::Set { id: k, path: path("let.value"), slot: Slot::Const(Value::Number(v)) }], exact: false }).map(|_| ()).unwrap();
+    set(&mut store, 1.5);
+    let due = store.advance_queries(0.21);
+    let before = iron_document::layout::lay_out_count();
+    assert!(store.resolve_query(m, due[0].seq, Ok(query::from_plain(&serde_json::json!({ "data": { "n": 5 }, "scene": [], "size": { "w": 260.0, "h": 140.0 } })))));
+    assert!(store.advance_queries(0.22).is_empty());
+    assert_eq!(store.resolved(m, path("query.value")).unwrap().field("data").unwrap().field("n"), Some(&Value::Number(5.0)));
+    assert_eq!(iron_document::layout::lay_out_count(), before);
     // New authored edit bumps the epoch: pass 1 (300) and pass 2 (340) apply, pass 3 (400) is capped at 340.
-    store.apply(TransactionInput { label: "k".into(), actor: Actor::Human, ts: 0, idempotency_key: None, ops: vec![Op::Set { id: k, path: path("let.value"), slot: Slot::Const(Value::Number(2.0)) }], exact: false }).unwrap();
+    set(&mut store, 2.0);
     let p1 = store.advance_queries(0.3);
     assert!(store.resolve_query(m, p1[0].seq, Ok(query::from_plain(&answer(300.0, 140.0)))));
     let p2 = store.advance_queries(0.4);
@@ -239,61 +248,6 @@ fn a_busy_code_model_publishes_answers_to_requests_after_a_commit() {
     store.advance_queries(0.3);
     assert!(store.query_busy(m));
     assert_eq!(store.query_published(m), Some(due[0].seq));
-}
-
-/// Kernel batching (bitter-lesson `BL-4`): a code model reading another's
-/// data is asked in the same batch as it, after it, with the link that lets
-/// the host feed it the new answer: a chain costs one round trip.
-#[test]
-fn a_chain_of_code_models_is_asked_in_one_batch_upstream_first() {
-    let mut store = Store::new();
-    edit(&mut store, r##"<edit>
-      <composition id="$c" name="C" dims="2d"/>
-      <let in="$c" id="$p" name="p" value="1"/>
-      <code_model in="$c" id="$a" name="a" model="code:js" source="a" debounce="0" input="{= record(p: $p)}"/>
-      <code_model in="$c" id="$b" name="b" model="code:js" source="b" debounce="0" input="{= record(a: get($a, 'data', 0), x: get(get($a, 'data', record()), 'x', 0))}"/>
-    </edit>"##).unwrap();
-    let (a, b, p) = (named(&store, "a"), named(&store, "b"), named(&store, "p"));
-    let answer = |v: serde_json::Value| Ok(query::from_plain(&serde_json::json!({ "data": v, "scene": [] })));
-    let first = store.advance_queries(0.0);
-    store.link_batch(&first);
-    for r in &first {
-        assert!(store.resolve_query(r.node, r.seq, answer(serde_json::json!({ "x": 1 }))));
-    }
-    store.advance_queries(0.1);
-    for r in store.advance_queries(0.2) {
-        assert!(store.resolve_query(r.node, r.seq, answer(serde_json::json!({ "x": 1 }))));
-    }
-    store.advance_queries(0.3);
-    // The upstream input changes: both are asked, a first, b linked to it.
-    edit(&mut store, &format!(r#"<edit><set id="{p}" value="2"/></edit>"#)).unwrap();
-    let batch = store.advance_queries(0.4);
-    assert_eq!(batch.iter().map(|r| r.node).collect::<Vec<_>>(), vec![a, b], "upstream first");
-    assert_eq!(batch[1].links.iter().map(|l| (l.field.as_str(), l.node, l.path.clone())).collect::<Vec<_>>(), vec![("a", a, vec![]), ("x", a, vec!["x".to_owned()])]);
-    store.link_batch(&batch);
-    assert!(store.resolve_query(a, batch[0].seq, answer(serde_json::json!({ "x": 2 }))));
-    assert!(store.advance_queries(0.45).is_empty(), "the linked consumer is still running");
-    assert!(store.resolve_query(b, batch[1].seq, answer(serde_json::json!({ "x": 2 }))));
-    assert!(store.advance_queries(0.5).is_empty(), "no second run on the same inputs");
-    assert_eq!(store.resolved(b, path("query.stale")), Some(Value::Bool(false)));
-    assert_eq!(query::to_plain(&store.resolved(b, path("query.value")).unwrap())["data"]["x"], serde_json::json!(2.0), "b's answer is published with a's");
-
-    store.call_action(a, "move", serde_json::json!({}), true).unwrap();
-    let preview = store.take_action_batch();
-    assert_eq!(preview.iter().map(|r| r.node).collect::<Vec<_>>(), [a, b]);
-    store.link_batch(&preview);
-    for r in &preview {
-        assert!(store.resolve_query(r.node, r.seq, answer(serde_json::json!({ "x": 3 }))));
-    }
-    assert!(store.advance_queries(0.6).is_empty(), "the worker already consumed both links");
-    assert_eq!(store.resolved(p, path("let.value")), Some(Value::Number(2.)));
-
-    // An unlinked host must still request the updated downstream value.
-    store.call_action(a, "cancel", serde_json::json!({}), true).unwrap();
-    let cancel = store.take_action_requests();
-    assert!(store.resolve_query(a, cancel[0].seq, answer(serde_json::json!({ "x": 2 }))));
-    let due = store.advance_queries(0.7);
-    assert_eq!(due.iter().map(|r| r.node).collect::<Vec<_>>(), [b]);
 }
 
 /// A code model in a definition's template (a component's kernel,
@@ -618,7 +572,7 @@ fn a_drawn_solid_s_drag_writes_its_input_by_how_far_it_moves() {
 }
 
 #[test]
-fn a_url_answer_is_not_available_in_the_code_workers_batch() {
+fn a_url_answer_asks_the_model_that_reads_it_again() {
     let mut store = Store::new();
     edit(&mut store, r##"<edit>
       <composition id="$c" name="C" dims="2d"/>
@@ -627,7 +581,6 @@ fn a_url_answer_is_not_available_in_the_code_workers_batch() {
     </edit>"##).unwrap();
     let due = store.advance_queries(0.);
     assert_eq!(due.len(), 2);
-    store.link_batch(&due);
     for r in due {
         assert!(store.resolve_query(r.node, r.seq, Ok(query::from_plain(&serde_json::json!({"data": 7})))));
     }
@@ -703,7 +656,7 @@ fn a_mark_reading_a_sleeping_model_requests_only_that_model() {
     store.pull_reads(&[leaf]);
     let batch = store.advance_queries(1.);
     assert_eq!(batch.len(), 1);
-    assert_eq!(batch[0].source, "run()");
+    assert_eq!(&*batch[0].source, "run()");
     assert!(store.resolve_query(batch[0].node, batch[0].seq, Ok(query::from_plain(&serde_json::json!({"data": 7})))));
     assert!(store.advance_queries(2.).is_empty());
     store.pull_reads(&[leaf]);

@@ -707,7 +707,7 @@ fn entities(store: &Store) -> String {
             let def = iron_document::expand::linked_definition(doc, e)
                 .or_else(|| doc.get::<iron_document::facet::Instance>(e).and_then(|i| i.def.constant()).and_then(|v| v.as_ref()));
             let mut pages: Vec<(NodeId, NodeId, usize)> = Vec::new();
-            let mut positions = std::collections::HashMap::new();
+            let mut positions = iron_document::tables::HashMap::default();
             for f in iron_document::composition::figures_of(doc, e) {
                 let Some(c) = iron_document::composition::composition_of(doc, f) else { continue };
                 let i = *positions.entry(c).or_insert_with(|| {

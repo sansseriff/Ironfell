@@ -121,6 +121,7 @@ pub fn producer_name(p: ProducerId) -> String {
         ProducerId::QUERIES => "queries".into(),
         ProducerId::PRESENCE => "presence".into(),
         ProducerId::EVENTS => "events".into(),
+        ProducerId::PROGRAMS => "code model".into(),
         ProducerId(n) => format!("host {n}"),
     }
 }

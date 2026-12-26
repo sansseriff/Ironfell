@@ -57,7 +57,7 @@ try {
 
   const initialGeom = `positions: [-2, -1.25, 0, 2, -1.25, 0, 2, 1.25, 0, -2, 1.25, 0], indices: [0, 1, 2, 0, 2, 3], colors: [1, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 1, 1, 0, 0, 1]`;
   const editedGeom = `positions: [0.5, -1, 0, 2.5, -1, 0, 2.5, 1.5, 0], indices: [0, 1, 2], colors: [0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1]`;
-  const source = `function run(inputs, ui) { return { scene: [ui.mesh3d({ key: "surface", shape: "indexed", pos: [0, 0, 0], color: "#ffffff", unlit: true, geometry: { ${initialGeom} } })] }; }`;
+  const source = `defineModel((inputs, ui) => ({ scene: [ui.mesh3d({ key: "surface", shape: "indexed", pos: [0, 0, 0], color: "#ffffff", unlit: true, geometry: { ${initialGeom} } })] }))`;
 
   const setup = await runSdk(host, `
     const idx = await iron.index();

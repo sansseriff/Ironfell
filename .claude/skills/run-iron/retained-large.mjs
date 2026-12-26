@@ -186,7 +186,7 @@ const channel=new BroadcastChannel("gpu-count");channel.onmessage=()=>channel.po
   await script(`
     const page=(await iron.index()).compositions.find(c=>c.dims==="2d").id;
     const tx=await iron.tx();
-    tx.createCodeModel(page,{name:"Cells",inputs:{},source:"function run(_,ui){return {scene:[ui.raster({key:'cells',x:640,y:480,width:100,height:60,cols:2,rows:1,values:[0,1],palette:['#00ff00','#ff00ff']})]}}"});
+    tx.createCodeModel(page,{name:"Cells",inputs:{},source:"defineModel((_,ui)=>({scene:[ui.raster({key:'cells',x:640,y:480,width:100,height:60,cols:2,rows:1,values:[0,1],palette:['#00ff00','#ff00ff']})]}))"});
     const r=await tx.commit("Cells"); if(!r.ok)throw Error(JSON.stringify(r.errors));
   `);
   assert((await work()).raster_bytes >= 8, "the image was not drawn");

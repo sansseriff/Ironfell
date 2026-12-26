@@ -103,7 +103,7 @@ class Machines {
   use(): () => void {
     if (this.#users++ === 0) {
       void this.read();
-      this.#timer = setInterval(() => void this.read(), 200);
+      this.#timer = setInterval(() => !controllerManager.docClient.holdsStill(undefined) && void this.read(), 200);
     }
     return () => {
       if (--this.#users === 0 && this.#timer) {

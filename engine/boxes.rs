@@ -3,7 +3,8 @@
 //! nothing else.
 use iron_document::{NodeId, Store, geom::GeometryChanges};
 use kurbo::{Affine, Rect};
-use std::{cell::RefCell, collections::HashMap};
+use iron_document::tables::HashMap;
+use std::{cell::RefCell, };
 
 #[derive(Default)]
 struct Kept {

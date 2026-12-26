@@ -8,7 +8,7 @@
 //! Bevy's `Transform::compute_affine` and `GlobalTransform` propagation
 //! exactly; a test against `glam` keeps the two from drifting.
 //!
-//! [`Revisions`] separates two kinds of change so a spatial index can keep a
+//! [`GeometryChanges`] separates two kinds of change so a spatial index can keep a
 //! group's contents in the group's own space: a **placement** change (the
 //! node's own `transform2d` moved; its descendants' local-space bounds are
 //! untouched) and a **local** change (the node's own geometry or paint
@@ -23,13 +23,21 @@ use crate::id::NodeId;
 use crate::op::Op;
 use crate::value::Value;
 use kurbo::{Rect, Shape as _};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 /// A 2D affine map, kurbo's coefficient order: `x' = a·x + c·y + e`,
 /// `y' = b·x + d·y + f`. In Bevy's `Affine3A` terms `(a, b)` is `x_axis`,
 /// `(c, d)` is `y_axis`, and `(e, f)` the translation.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub struct Affine2(pub [f64; 6]);
+
+/// A place that is no number equals itself, as a `Value` does: a mark off a
+/// log scale is not one that moves every frame.
+impl PartialEq for Affine2 {
+    fn eq(&self, other: &Self) -> bool {
+        crate::value::same_floats(&self.0, &other.0)
+    }
+}
 
 impl Affine2 {
     pub const IDENTITY: Affine2 = Affine2([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
@@ -186,20 +194,36 @@ impl Affine3 {
     }
 }
 
+/// The numbers of a 3D transform: where it is, how it is turned, how large.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pose3(pub [f64; 9]);
+impl Pose3 {
+    pub const IDENTITY: Pose3 = Pose3([0., 0., 0., 0., 0., 0., 1., 1., 1.]);
+
+    pub fn paths() -> &'static [LeafPath; 9] {
+        static PATHS: std::sync::LazyLock<[LeafPath; 9]> =
+            std::sync::LazyLock::new(|| ["x", "y", "z", "rx", "ry", "rz", "sx", "sy", "sz"].map(|f| LeafPath::new(FacetKind::Transform3d, f).expect("declared field")));
+        &PATHS
+    }
+    /// Read again those of its numbers `which` says.
+    pub fn read(&mut self, read: &dyn Fn(Leaf) -> Option<Value>, id: NodeId, which: impl Fn(usize) -> bool) {
+        for (i, &path) in Self::paths().iter().enumerate().filter(|(i, _)| which(*i)) {
+            self.0[i] = read(Leaf { node: id, path }).and_then(|v| v.as_f64()).unwrap_or(Self::IDENTITY.0[i]);
+        }
+    }
+    pub fn affine(&self) -> Affine3 {
+        let [x, y, z, rx, ry, rz, sx, sy, sz] = self.0;
+        Affine3::from_trs([x, y, z], [rx, ry, rz], [sx, sy, sz])
+    }
+}
+
 /// A node's own 3D transform. A node without `transform3d` is the identity.
 pub fn local_affine3(doc: Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, id: NodeId) -> Affine3 {
-    if !doc.has(id, FacetKind::Transform3d) {
-        return Affine3::IDENTITY;
+    let mut pose = Pose3::IDENTITY;
+    if doc.has(id, FacetKind::Transform3d) {
+        pose.read(read, id, |_| true);
     }
-    let axis = |field, default| {
-        let path = LeafPath::new(FacetKind::Transform3d, field).expect("declared field");
-        read(Leaf { node: id, path }).and_then(|v| v.as_f64()).unwrap_or(default)
-    };
-    Affine3::from_trs(
-        ["x", "y", "z"].map(|a| axis(a, 0.)),
-        ["rx", "ry", "rz"].map(|a| axis(a, 0.)),
-        ["sx", "sy", "sz"].map(|a| axis(a, 1.)),
-    )
+    pose.affine()
 }
 
 /// The node's local space to its composition's 3D space: every live
@@ -296,7 +320,7 @@ pub fn local_bounds(store: &dyn crate::reads::Reads, id: NodeId) -> Option<Local
 }
 
 // ---------------------------------------------------------------------------
-// Revisions
+// Changes
 
 /// What one leaf's change means for spatial bookkeeping.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -389,16 +413,9 @@ impl GeometryChanges {
     }
 }
 
-/// Monotonic counters per node and for the tree, bumped as changes are
-/// taken. A consumer stamps what it derived with the revisions it read and
-/// re-derives when they move; a chain's placement stamp is the sum of its
-/// nodes' placement revisions, so a cached world affine stays valid until
-/// some ancestor moves.
+/// What has moved and is not yet taken.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Revisions {
-    structure: u64,
-    placement: BTreeMap<NodeId, u64>,
-    local: BTreeMap<NodeId, u64>,
+pub struct Moves {
     /// Leaves set by transactions since the last take (the reactive graph
     /// reports only re-evaluated bindings and previews).
     pending_leaves: BTreeSet<Leaf>,
@@ -410,31 +427,7 @@ pub struct Revisions {
     pending_everything: bool,
 }
 
-impl Revisions {
-    pub fn structure(&self) -> u64 {
-        self.structure
-    }
-
-    pub fn placement(&self, id: NodeId) -> u64 {
-        self.placement.get(&id).copied().unwrap_or(0)
-    }
-
-    pub fn local(&self, id: NodeId) -> u64 {
-        self.local.get(&id).copied().unwrap_or(0)
-    }
-
-    /// The placement revisions of `id` and its live ancestors, summed: a
-    /// cheap stamp for anything derived from the node's world affine.
-    pub fn chain_stamp(&self, doc: Tree<'_>, id: NodeId) -> u64 {
-        let mut stamp = 0u64;
-        let mut at = Some(id);
-        while let Some(n) = at {
-            stamp = stamp.wrapping_add(self.placement(n));
-            at = doc.live(n).and_then(|n| n.parent);
-        }
-        stamp
-    }
-
+impl Moves {
     /// Record a transaction's ops (requested, derived, and inverse: the
     /// union names everything an undo or redo touches).
     pub(crate) fn note_ops<'a>(&mut self, ops: impl IntoIterator<Item = &'a Op>) {
@@ -460,7 +453,7 @@ impl Revisions {
         }
     }
 
-    /// Record virtual view changes (`EN-13`) into geometry revisions.
+    /// Record virtual view changes (`EN-13`) into what moved.
     pub(crate) fn note_views(&mut self, delta: &crate::engine::views::ViewDelta) {
         for &(id, parent, ..) in &delta.created {
             self.pending_structure = true;
@@ -503,26 +496,17 @@ impl Revisions {
     }
 
     /// Classify everything pending plus `touched` from the reactive graph,
-    /// bump the counters, and hand the change set to the caller.
+    /// and hand the change set to the caller.
     pub(crate) fn take(&mut self, doc: Tree<'_>, touched: BTreeSet<Leaf>) -> GeometryChanges {
         let out = self.classify(doc, &touched);
         self.pending_structure = false;
         self.pending_everything = false;
         self.pending_shaped.clear();
         self.pending_leaves.clear();
-        if out.structure {
-            self.structure += 1;
-        }
-        for &n in &out.placement {
-            *self.placement.entry(n).or_insert(0) += 1;
-        }
-        for &n in &out.local {
-            *self.local.entry(n).or_insert(0) += 1;
-        }
         out
     }
 
-    /// What `take` would return now, without taking it or bumping anything.
+    /// What `take` would return now, without taking it.
     pub(crate) fn classify(&self, doc: Tree<'_>, touched: &BTreeSet<Leaf>) -> GeometryChanges {
         let shaped = if self.pending_everything { BTreeSet::new() } else { self.pending_shaped.clone() };
         let mut out = GeometryChanges { structure: self.pending_structure, shaped, ..Default::default() };
@@ -724,18 +708,14 @@ mod tests {
     }
 
     #[test]
-    fn revisions_separate_placement_from_local_and_structure() {
+    fn changes_separate_placement_from_local_and_structure() {
         let mut store = StoreCore::new();
-        let [root, group, rect] = nested(&mut store);
+        let [_, group, rect] = nested(&mut store);
         let first = store.take_changes().geometry;
         assert!(first.structure, "creation is structure");
-        let s0 = store.revisions().structure();
         assert!(store.take_changes().geometry.is_empty(), "nothing moved since");
 
-        // Rotating the group is one placement change; the rect's local
-        // revision and the chain stamp of anything outside the group stay.
-        let rect_local = store.revisions().local(rect);
-        let root_stamp = store.revisions().chain_stamp(store.tree(), root);
+        // Rotating the group is one placement change.
         store
             .apply(TransactionInput {
                 label: "rotate".into(),
@@ -749,10 +729,6 @@ mod tests {
         let c = store.take_changes().geometry;
         assert_eq!((c.structure, c.placement.len(), c.local.len()), (false, 1, 0), "{c:?}");
         assert!(c.placement.contains(&group));
-        assert_eq!(store.revisions().local(rect), rect_local);
-        assert_eq!(store.revisions().chain_stamp(store.tree(), root), root_stamp);
-        assert_ne!(store.revisions().chain_stamp(store.tree(), rect), 0, "the rect's chain includes the moved group");
-        assert_eq!(store.revisions().structure(), s0);
 
         // A size preview is a local change of the rect, through the graph.
         store.preview(rect, "size.w".parse().unwrap(), Value::Number(99.0));

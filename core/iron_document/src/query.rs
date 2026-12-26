@@ -16,12 +16,19 @@
 //!   failed, with `stale` true while the value answers older input;
 //! - drops an answer to anything but its newest request.
 //!
+//! A program (`code:js`) is asked when it is **ready**: nothing it reads
+//! through Rust is still to be answered in this frame (`hold`). So it never
+//! runs on a mix of new and old, and a chain of them settles in one frame.
+//!
 //! Session state under `ProducerId::QUERIES`: never saved, never undone.
 //! `query.initial` (a constant or a formula) is what readers see before the
 //! first answer.
 
+pub mod live;
+
 use crate::Tree;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use crate::expr::Leaf;
 use crate::facet::{FacetKind, LeafPath};
@@ -34,18 +41,13 @@ pub struct Request {
     pub node: NodeId,
     /// Names this request among the node's: answer with it.
     pub seq: u64,
-    pub model: String,
+    pub model: Arc<str>,
     /// A code model's program (`code:js`): the host runs it on `input`.
     /// Empty for a Model named by a URL.
-    pub source: String,
+    pub source: Arc<str>,
     pub input: Value,
-    /// Input fields that are another code model's data (bitter-lesson
-    /// `BL-4`): when that model runs in the same batch, the host uses its
-    /// new answer for the field instead of the value sent, so a chain of
-    /// code models runs in one round trip.
-    pub links: Vec<Link>,
     /// A call to one of the model's actions (bitter-lesson `BL-5`), run
-    /// before the model runs again on the same input.
+    /// before what it changes is drawn.
     pub action: Option<Action>,
 }
 
@@ -60,7 +62,8 @@ pub struct Action {
     pub preview: bool,
 }
 
-/// `field` of a code model's input is `node`'s data, at `path` inside it.
+/// `field` of a code model's input is `node`'s data, at `path` inside it: the
+/// host reads it there, so it never crosses.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Link {
     pub field: String,
@@ -101,17 +104,84 @@ pub fn links(input: &crate::expr::Expr) -> Vec<Link> {
 }
 
 /// What a request asks: the model, its source, its input.
-type Ask = (String, String, Value);
+type Ask = (Arc<str>, Arc<str>, Value);
 
-/// A code model (`code:…`) runs in the host's sandbox, cheaply and often:
-/// it is always wanted, since its scene is drawn whether or not a binding
-/// reads its value.
+/// A code model: a program written with signals, in the host's sandbox. It
+/// stays set up, is told only what changed, and answers with what that changed
+/// (`live`). It is always wanted on a page that is shown, since its scene is
+/// drawn whether or not a binding reads its value.
+pub const CODE: &str = "code:js";
 pub fn is_code(model: &str) -> bool {
-    model.starts_with("code:")
+    model == CODE
+}
+
+/// What a code model is told.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Told {
+    pub node: NodeId,
+    pub seq: u64,
+    /// Its program, when it is to be set up: `input` is then all of it.
+    pub source: Option<Arc<str>>,
+    /// The fields that changed, without those `links` name.
+    pub input: Value,
+    /// The fields it follows in another live model.
+    pub links: Vec<Link>,
+    pub data: Data,
+    pub action: Option<Action>,
+    /// The seconds since it was last given time, when its clock runs.
+    pub dt: Option<f64>,
+}
+
+/// Whether a live model sends its outputs, which cost what they hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Data {
+    /// Something here reads them.
+    Always,
+    Never,
+    /// Nothing moves: whoever looks sees them as they are.
+    Once,
+}
+
+/// How long nothing has moved when outputs nobody follows are asked for.
+const QUIET: f64 = 0.1;
+
+/// A frame, in seconds.
+const FRAME: f64 = 1. / 60.;
+
+#[derive(Clone, Default)]
+pub(crate) struct Live {
+    /// The program, inputs and links the worker has. `None`: it holds nothing.
+    told: Option<(Arc<str>, Value, Vec<Link>)>,
+    /// Whether it sends its outputs, or they may have changed unsent, or
+    /// someone asked to see them once.
+    data: bool,
+    unsent: bool,
+    look: bool,
+    /// When it was last given time, while its clock runs.
+    ticked: Option<f64>,
+    /// The ask that set it up, until that is answered: what comes before is
+    /// from an earlier setup, and is dropped.
+    setting: Option<u64>,
+    /// It was held back while what it follows ran, so it is to run.
+    owed: bool,
+    pub(crate) picture: live::Picture,
+}
+
+impl Live {
+    /// The time to give it at `now`, once a frame, if its clock runs.
+    fn tick(&mut self, runs: bool, now: f64) -> Option<f64> {
+        if !runs {
+            self.ticked = None;
+            return None;
+        }
+        let last = self.ticked.replace(now);
+        // The first step is a frame's.
+        last.map_or(Some(FRAME), |t| Some(now - t).filter(|dt| *dt > 0.))
+    }
 }
 
 #[derive(Clone, Default)]
-struct State {
+pub(crate) struct State {
     /// The model and input last seen, and when they last changed.
     seen: Option<Ask>,
     changed_at: f64,
@@ -134,13 +204,39 @@ struct State {
     /// published (the SDK's `settled`).
     answered_seq: u64,
     published_seq: u64,
-    /// Exact upstream requests whose data the host substitutes into this ask.
-    linked: Vec<(Link, u64)>,
+    /// The frame of the newest request.
+    asked_frame: u64,
+    /// It did not answer in the frame it was last asked in: nothing waits
+    /// for it until it does again.
+    behind: bool,
+    pub(crate) live: Option<Box<Live>>,
+}
+
+impl State {
+    /// Keep an answer's value. A size it reports settles (`BL-17`).
+    fn keep(&mut self, mut v: Value, epoch: u64) {
+        if self.size_epoch != epoch {
+            self.size_epoch = epoch;
+            self.size_passes = 0;
+        }
+        if let Some(next) = size_of(&v) {
+            match self.value.as_ref().and_then(size_of) {
+                Some(prev) if ((next[0] - prev[0]).abs() <= 2.0 && (next[1] - prev[1]).abs() <= 2.0) || self.size_passes >= 2 => {
+                    v = with_size(v, prev);
+                }
+                _ => self.size_passes += 1,
+            }
+        }
+        self.value = Some(v);
+        self.error = None;
+    }
 }
 
 #[derive(Clone, Default)]
 pub struct Queries {
-    states: crate::work::Counted<BTreeMap<NodeId, State>, { crate::work::QUERIES }>,
+    pub(crate) states: crate::work::Counted<BTreeMap<NodeId, State>, { crate::work::QUERIES }>,
+    /// Where the shapes of live models stand (`drawn.rs`).
+    pub(crate) places: crate::drawn::Places,
     seq: u64,
     /// The actions called and not answered yet, by sequence number.
     acting: std::collections::BTreeSet<u64>,
@@ -169,6 +265,39 @@ pub struct Queries {
     /// Bumped on every authored or gesture change, resetting per-query
     /// size-change budgets (`BL-17`: at most 2 layout passes per change).
     epoch: u64,
+    /// The live models the worker holds, those it is to let go, and when one
+    /// was last told anything if its outputs may since have changed unsent.
+    held: std::collections::BTreeSet<NodeId>,
+    /// Those of them whose clock runs.
+    running: std::collections::BTreeSet<NodeId>,
+    /// By program: those that follow it in the worker.
+    followers: crate::tables::NodeMap<std::collections::BTreeSet<NodeId>>,
+    /// Those told something, or given time, since the last `stir`.
+    ran: Vec<NodeId>,
+    rest: Vec<NodeId>,
+    unsent: Option<f64>,
+    /// Those the worker is not to run yet, whatever they follow there.
+    back: std::collections::BTreeSet<NodeId>,
+    /// Whether one that would have been asked was kept back.
+    waits: bool,
+    /// The frame running clocks were last given their time in.
+    ticked_frame: u64,
+    /// How often in this frame programs were asked though each reads another
+    /// of them, and one that still was after `LOOPS`.
+    loops: u32,
+    pub(crate) unsettled: Option<NodeId>,
+}
+
+/// How often in a frame programs that read each other go round.
+const LOOPS: u32 = 8;
+
+/// A query that is visited, and whether it asks.
+struct Look {
+    node: NodeId,
+    code: bool,
+    explicit: bool,
+    wanted: bool,
+    asks: bool,
 }
 
 fn leaf(node: NodeId, field: &'static str) -> Leaf {
@@ -176,81 +305,38 @@ fn leaf(node: NodeId, field: &'static str) -> Leaf {
 }
 
 /// The leaves a reader of a query binds to.
-pub const OUTPUTS: [&str; 4] = ["value", "status", "error", "stale"];
+pub const OUTPUTS: [&str; 5] = ["value", "status", "error", "stale", "size"];
 
 impl Queries {
-    pub(crate) fn pending_seq(&self, node: NodeId) -> Option<u64> {
-        self.states.get(&node)?.pending
-    }
-
-    pub(crate) fn link_batch(&mut self, requests: &[Request]) {
-        let mut earlier = BTreeMap::new();
-        for r in requests {
-            if let Some(st) = self.states.get_mut(&r.node).filter(|s| s.pending == Some(r.seq)) {
-                st.linked = r.links.iter().filter_map(|l| Some((l.clone(), *earlier.get(&l.node)?))).collect();
-            }
-            if is_code(&r.model) {
-                earlier.insert(r.node, r.seq);
-            }
-        }
-    }
-
-    // The worker used fresh data, while the dispatched input still held
-    // the previous publication. Account for just those fields when they
-    // arrive in the graph. Any other input change still needs a new ask.
-    fn reconcile_links(&mut self, n: NodeId, input: &Value) {
-        let Some(st) = self.states.get_mut(&n) else { return };
-        if st.linked.is_empty() || st.seen.as_ref().is_some_and(|a| a.2 == *input) { return; }
-        let mut linked = std::mem::take(&mut st.linked);
-        let mut updates = Vec::new();
-        linked.retain(|(link, seq)| {
-            let Some(up) = self.states.get(&link.node) else { return false };
-            if up.pending == Some(*seq) || up.published_seq != up.answered_seq { return true; }
-            if up.published_seq == *seq && up.error.is_none()
-                && let Some(data) = up.value.as_ref().and_then(|v| v.field("data"))
-                && let Some(value) = link.path.iter().try_fold(data, |v, k| v.field(k))
-                && input.field(&link.field) == Some(value)
-            {
-                updates.push((link.field.clone(), value.clone()));
-            }
-            false
-        });
-        let st = self.states.get_mut(&n).unwrap();
-        st.linked = linked;
-        if let Some((_, _, Value::Record { shape, vals })) = &mut st.asked {
-            for (field, value) in updates {
-                if let Some(i) = shape.index(&field) {
-                    std::sync::Arc::make_mut(vals)[i] = value;
-                }
-            }
-            if st.pending.is_none() && st.error.is_none() {
-                st.answers = st.asked.clone();
-            }
-        }
-    }
-
     /// What changed to publish at `now` (seconds on the host's clock), and
     /// the requests that became due. A request in flight has no work
     /// until an input changes or its host responds.
-    pub(crate) fn advance(&mut self, doc: Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, wanted: &dyn Fn(NodeId, bool) -> bool, now: f64, mut trace: Option<&mut crate::graph::frame_trace::FrameTrace>) -> (BTreeMap<Leaf, Value>, Vec<Request>) {
+    pub(crate) fn advance(&mut self, doc: Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, wanted: &dyn Fn(NodeId, bool) -> bool, after: &dyn Fn(&std::collections::BTreeSet<NodeId>) -> std::collections::BTreeSet<NodeId>, now: f64, mut trace: Option<&mut crate::graph::frame_trace::FrameTrace>) -> (BTreeMap<Leaf, Value>, Vec<Request>) {
         if self.last_now != Some(now) {
             self.last_now = Some(now);
             self.frame += 1;
+            if std::mem::take(&mut self.loops) <= LOOPS {
+                self.unsettled = None;
+            }
         }
         let visit = std::mem::take(&mut self.dirty);
         let mut out = BTreeMap::new();
         let mut due = Vec::new();
+        let mut looks = Vec::with_capacity(visit.len());
         for n in visit {
             if !doc.is_live(n) {
                 continue;
             }
             let input = read(leaf(n, "input"));
-            if let Some(value) = &input {
-                self.reconcile_links(n, value);
-            }
             let st = self.states.entry(n).or_default();
-            let model = read(leaf(n, "model")).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
-            let source = read(leaf(n, "source")).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+            // The same text as before is the same one, not another copy.
+            let text = |f: &'static str, was: Option<&Arc<str>>| {
+                let v = read(leaf(n, f));
+                let now = v.as_ref().and_then(Value::as_str).unwrap_or_default();
+                was.filter(|was| ***was == *now).cloned().unwrap_or_else(|| now.into())
+            };
+            let model = text("model", st.seen.as_ref().map(|s| &s.0));
+            let source = text("source", st.seen.as_ref().map(|s| &s.1));
             let explicit = self.requested.remove(&n);
             let wanted = explicit || wanted(n, is_code(&model));
             // A failed input asks nothing: the query keeps what it has.
@@ -263,30 +349,50 @@ impl Queries {
                     st.lag_open = is_code(&model);
                 }
             }
+            if explicit && let Some(live) = &mut st.live {
+                live.look = true;
+            }
             let debounce = read(leaf(n, "debounce")).and_then(|v| v.as_f64()).filter(|d| d.is_finite()).unwrap_or(0.0).max(0.0);
             // A one-shot read cannot wait indefinitely for a moving
             // input to rest, or keep requesting after its reader leaves.
             let rested = explicit || st.asked.is_none() || now - st.changed_at >= debounce;
-            if let Some((model, source, input)) = &st.seen
-                && !model.is_empty()
-                && st.asked != st.seen
-                && rested
-                && wanted
-            {
+            let asks = st.asked != st.seen && rested && wanted && st.seen.as_ref().is_some_and(|(m, ..)| !m.is_empty());
+            looks.push(Look { node: n, code: is_code(&model), explicit, wanted, asks });
+        }
+        self.hold(&mut looks, wanted, after);
+        for Look { node: n, code, explicit, wanted, asks } in looks {
+            let st = self.states.get_mut(&n).expect("looked at");
+            if asks {
+                let (model, source, input) = st.seen.clone().expect("it asks");
                 self.seq += 1;
-                st.linked.clear();
+                st.behind |= st.pending.is_some() && st.asked_frame != self.frame;
                 st.pending = Some(self.seq);
+                st.asked_frame = self.frame;
                 st.asked = st.seen.clone();
-                due.push(Request { node: n, seq: self.seq, model: model.clone(), source: source.clone(), input: input.clone(), links: Vec::new(), action: None });
+                due.push(Request { node: n, seq: self.seq, model, source, input, action: None });
             }
+            if !wanted && st.pending.is_none() && self.let_go(n) {
+                // Its picture stands until an input moves. Outputs it never
+                // sent are worked out when it is next wanted.
+                let st = self.states.get_mut(&n).expect("looked at");
+                let live = st.live.as_mut().expect("held");
+                if std::mem::take(&mut live.unsent) {
+                    st.asked = None;
+                }
+                self.rest.push(n);
+            }
+            let st = self.states.get_mut(&n).expect("looked at");
             let debouncing = st.asked != st.seen && st.seen.as_ref().is_some_and(|(m, ..)| !m.is_empty()) && wanted;
             if debouncing { self.dirty.insert(n); }
-            if st.pending.is_some() || debouncing {
+            // Someone waits to see its outputs: `tell_data` asks for them.
+            let looked = explicit && st.live.as_ref().is_some_and(|l| l.look && l.unsent);
+            if st.pending.is_some() || debouncing || looked {
                 self.waiting.insert(n);
             } else {
                 self.waiting.remove(&n);
             }
             let status = match (&st.pending, &st.error, &st.value) {
+                _ if looked => "pending",
                 (Some(_), _, _) => "pending",
                 (None, Some(_), _) => "error",
                 (None, None, Some(_)) => "ready",
@@ -298,16 +404,26 @@ impl Queries {
                     out.insert(l, v);
                 }
             };
-            put(leaf(n, "status"), Value::Enum(status.into()));
             put(leaf(n, "error"), Value::Str(st.error.clone().unwrap_or_default()));
-            put(leaf(n, "stale"), Value::Bool(st.value.is_some() && st.answers != st.seen));
+            if code && st.pending.is_some() && st.asked_frame == self.frame && !explicit {
+                // Its answer is waited for: say it is late only once it is,
+                // or to whoever asked, who hears when that changes.
+                self.dirty.insert(n);
+            } else {
+                put(leaf(n, "status"), Value::Enum(status.into()));
+                put(leaf(n, "stale"), Value::Bool(st.value.is_some() && st.answers != st.seen));
+            }
             // Before the first answer, the placeholder: readers always
             // have a value of the answer's shape.
             if let Some(v) = st.value.clone().or_else(|| read(leaf(n, "initial"))) {
+                // Its size apart: a layout reads that, and not the rest.
+                if let Some(size) = v.field("size") {
+                    put(leaf(n, "size"), size.clone());
+                }
                 put(leaf(n, "value"), v);
             }
             if st.published_seq != st.answered_seq && let Some(t) = trace.as_deref_mut() {
-                let outcome = if st.error.is_some() { "error" } else if out.contains_key(&leaf(n, "value")) { "changed" } else { "equal" };
+                let outcome = if st.error.is_some() { "error" } else if out.contains_key(&leaf(n, "value")) || st.live.as_ref().is_some_and(|l| l.picture.has_said()) { "changed" } else { "equal" };
                 t.model(doc, n, "answer", st.answered_seq, outcome);
             }
             st.published_seq = st.answered_seq;
@@ -322,35 +438,290 @@ impl Queries {
         (out, due)
     }
 
-    /// Ask code model `n` again with the input it has now, as part of a
-    /// batch an upstream model's run makes stale (`BL-4`): its answer is
-    /// published with the upstream's, in the same round trip. `None` when it
-    /// has asked nothing yet.
-    pub fn ask_again(&mut self, n: NodeId) -> Option<Request> {
-        let st = self.states.get_mut(&n)?;
-        let (model, source, input) = st.seen.clone()?;
-        if !is_code(&model) {
-            return None;
+    /// Of the programs that would be asked, keep back those that read, through
+    /// Rust, what another has still to answer in this frame, and bring those
+    /// that waited and now need not. What only follows another in the worker
+    /// is run there after it, unless it is kept back too.
+    fn hold(&mut self, looks: &mut Vec<Look>, wanted: &dyn Fn(NodeId, bool) -> bool, after: &dyn Fn(&std::collections::BTreeSet<NodeId>) -> std::collections::BTreeSet<NodeId>) {
+        let asking = |l: &Look| l.code && l.asks;
+        self.waits = false;
+        if self.back.is_empty() && !looks.iter().any(asking) {
+            return;
         }
-        self.seq += 1;
-        st.linked.clear();
-        st.pending = Some(self.seq);
-        st.asked = st.seen.clone();
-        self.dirty.insert(n); // publish the new pending status once
-        self.waiting.insert(n);
-        Some(Request { node: n, seq: self.seq, model, source, input, links: Vec::new(), action: None })
+        let state = |n: &NodeId| self.states.get(n).filter(|s| !s.behind && (s.pending.is_none() || s.asked_frame == self.frame));
+        // Still to answer, or its answer is only now to be shown.
+        let now = |n: &NodeId| state(n).is_some_and(|s| s.pending.is_some() && s.asked.as_ref().is_some_and(|a| is_code(&a.0)));
+        let shows = |l: &&Look| l.code && state(&l.node).is_some_and(|s| s.published_seq != s.answered_seq);
+        let ticks = |n: &NodeId| self.ticked_frame != self.frame && state(n).is_some_and(|s| s.pending.is_none());
+        let out: Vec<_> = self.waiting.iter().filter(|n| now(n)).chain(self.running.iter().filter(|n| ticks(n))).copied().chain(looks.iter().filter(shows).map(|l| l.node)).collect();
+        let coming = looks.iter().filter(|l| asking(l)).map(|l| l.node).filter(|n| state(n).is_some()).chain(out.iter().copied()).collect();
+        let mut later = after(&coming);
+        // Each reads another of them: all go on, so many times in a frame.
+        if out.is_empty() && !coming.is_empty() && coming.is_subset(&later) {
+            self.loops += 1;
+            if self.loops <= LOOPS {
+                later.clear();
+            } else {
+                self.unsettled = coming.first().copied();
+            }
+        }
+        for l in looks.iter_mut().filter(|l| l.code && later.contains(&l.node)) {
+            self.waits |= std::mem::take(&mut l.asks);
+        }
+        let kept = later.into_iter().filter(|n| self.held.contains(n) && (self.running.contains(n) || state(n).and_then(|s| s.live.as_ref()).is_some_and(|l| l.told.as_ref().is_some_and(|t| !t.2.is_empty())))).collect();
+        for node in std::mem::replace(&mut self.back, kept) {
+            if self.back.contains(&node) || !wanted(node, true) {
+                continue;
+            }
+            let Some(live) = self.states.get_mut(&node).and_then(|s| s.live.as_mut()) else { continue };
+            live.owed = true;
+            match looks.iter_mut().find(|l| l.node == node) {
+                Some(l) => l.asks = true,
+                None => looks.push(Look { node, code: true, explicit: false, wanted: true, asks: true }),
+            }
+        }
+    }
+
+    /// Whether any program was kept back at the last visit.
+    pub(crate) fn waits(&self) -> bool {
+        self.waits || !self.back.is_empty()
+    }
+
+    /// Those the worker is not to run yet.
+    pub(crate) fn back(&self) -> Vec<NodeId> {
+        self.back.iter().copied().collect()
     }
 
     /// Call one of code model `n`'s actions on the input it has now (`BL-5`).
     /// `None` when it has asked nothing yet.
     pub fn act(&mut self, n: NodeId, action: Action) -> Option<Request> {
-        let mut r = self.ask_again(n)?;
+        let st = self.states.get_mut(&n)?;
+        let (model, source, input) = st.seen.clone().filter(|s| is_code(&s.0))?;
+        self.seq += 1;
+        st.pending = Some(self.seq);
+        st.asked_frame = self.frame;
+        st.asked = st.seen.clone();
+        self.dirty.insert(n); // publish the new pending status once
+        self.waiting.insert(n);
         // A stroke's move sets nothing.
         if !action.preview {
-            self.acting.insert(r.seq);
+            self.acting.insert(self.seq);
         }
-        r.action = Some(action);
-        Some(r)
+        Some(Request { node: n, seq: self.seq, model, source, input, action: Some(action) })
+    }
+
+    /// What request `r` of a live model tells the worker, whose links are
+    /// `links`: nothing, if it knows all of it.
+    pub(crate) fn tell(&mut self, r: Request, links: Vec<Link>, data: bool, now: f64) -> Option<Told> {
+        let st = self.states.get_mut(&r.node)?;
+        let live = st.live.get_or_insert_default();
+        let linked = |k: &str| links.iter().any(|l| l.field == k);
+        let none = Value::record("record", [] as [(&str, Value); 0]);
+        let (now_shape, now_vals) = match &r.input {
+            Value::Record { shape, vals } => (shape, vals),
+            _ => return self.tell(Request { input: none, ..r }, links, data, now),
+        };
+        let was = match &live.told {
+            Some((source, Value::Record { shape, vals }, was)) if *source == r.source && *was == links && shape == now_shape => Some(vals),
+            _ => None,
+        };
+        let input: Vec<_> = now_shape.keys().iter().zip(now_vals.iter()).enumerate().filter(|(i, (k, v))| !linked(k) && was.is_none_or(|w| w[*i] != **v)).map(|(_, (k, v))| (*k, v.clone())).collect();
+        let fresh = was.is_none();
+        let dt = live.tick(self.running.contains(&r.node), now).filter(|_| !fresh);
+        let owed = std::mem::take(&mut live.owed);
+        if !fresh && input.is_empty() && r.action.is_none() && data == live.data && dt.is_none() && !owed {
+            live.told = Some((r.source, r.input, links));
+            st.answers = st.asked.clone();
+            st.pending = st.pending.filter(|p| *p != r.seq);
+            self.dirty.insert(r.node);
+            return None;
+        }
+        let look = std::mem::take(&mut live.look);
+        let ask = Told { node: r.node, seq: r.seq, source: fresh.then(|| r.source.clone()), input: Value::record("record", input), links: links.clone(), data: if data { Data::Always } else if look { Data::Once } else { Data::Never }, action: r.action, dt };
+        let was_links = live.told.replace((r.source, r.input, links.clone())).map(|t| t.2);
+        live.data = data;
+        if fresh {
+            live.setting = Some(r.seq);
+        }
+        self.held.insert(r.node);
+        live.unsent = !data && !look;
+        self.ran.push(r.node);
+        let was = was_links.unwrap_or_default();
+        if was != links {
+            self.follow(r.node, &was, &links);
+        }
+        Some(ask)
+    }
+
+    /// What the worker is told of `n` it follows from now on: `None` when it
+    /// holds nothing of it.
+    fn follow(&mut self, n: NodeId, was: &[Link], now: &[Link]) {
+        for l in was {
+            if let Some(all) = self.followers.get_mut(&l.node) {
+                all.remove(&n);
+                if all.is_empty() {
+                    self.followers.remove(&l.node);
+                }
+            }
+        }
+        for l in now {
+            self.followers.entry(l.node).or_default().insert(n);
+        }
+    }
+
+    /// The worker holds nothing of `n` any more.
+    fn let_go(&mut self, n: NodeId) -> bool {
+        let was = self.states.get_mut(&n).and_then(|s| s.live.as_mut()).and_then(|l| l.told.take());
+        if let Some((_, _, links)) = was {
+            self.follow(n, &links, &[]);
+        }
+        self.running.remove(&n);
+        self.held.remove(&n)
+    }
+
+    /// What follows the programs that ran, one through another, may have
+    /// changed too: each is looked at once, however many it follows.
+    pub(crate) fn stir(&mut self, now: f64) {
+        let mut moved = std::mem::take(&mut self.ran);
+        if moved.is_empty() {
+            return;
+        }
+        let mut seen: crate::tables::NodeSet = moved.iter().copied().collect();
+        while let Some(up) = moved.pop() {
+            for &n in self.followers.get(&up).into_iter().flatten() {
+                if seen.insert(n) {
+                    let live = self.states.get_mut(&n).and_then(|s| s.live.as_mut()).expect("held");
+                    live.unsent = !live.data;
+                    moved.push(n);
+                }
+            }
+        }
+        self.unsent = Some(now);
+    }
+
+    /// The held live models whose clock runs.
+    pub(crate) fn ticking(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.running.iter().copied()
+    }
+
+    /// Ask held live models for their outputs: those `wants` says are read
+    /// now and were not, and once nothing moves the others too. And give
+    /// those whose clock runs their time, unless they are still at the last:
+    /// one that is slow gets one longer step, not many.
+    pub(crate) fn tell_data(&mut self, wants: &dyn Fn(NodeId) -> bool, now: f64) -> Vec<Told> {
+        let quiet = self.unsent.is_some_and(|t| now - t >= QUIET);
+        let mut out = Vec::new();
+        let mut ran = Vec::new();
+        self.ticked_frame = self.frame;
+        for &n in self.held.difference(&self.back) {
+            let st = self.states.get_mut(&n).expect("held");
+            let live = st.live.as_mut().expect("held");
+            let want = wants(n);
+            let data = match (want, live.data) {
+                (true, false) => Data::Always,
+                (false, true) => Data::Never,
+                (false, false) if live.unsent && (quiet || live.look) => Data::Once,
+                (true, true) => Data::Always,
+                (false, false) => Data::Never,
+            };
+            let dt = if st.pending.is_none() { live.tick(self.running.contains(&n), now) } else { None };
+            if dt.is_none() && want == live.data && data != Data::Once {
+                continue;
+            }
+            live.data = want;
+            live.look = false;
+            live.unsent = data == Data::Never;
+            if dt.is_some() {
+                ran.push(n);
+            }
+            self.seq += 1;
+            if st.pending.is_none() {
+                st.asked_frame = self.frame;
+            }
+            st.pending = Some(self.seq);
+            self.waiting.insert(n);
+            self.dirty.insert(n);
+            out.push(Told { node: n, seq: self.seq, source: None, input: Value::record("record", [] as [(&str, Value); 0]), links: Vec::new(), data, action: None, dt });
+        }
+        if quiet {
+            self.unsent = None;
+        }
+        self.ran.extend(ran);
+        self.stir(now);
+        out
+    }
+
+    pub(crate) fn picture_mut(&mut self, n: NodeId) -> Option<&mut live::Picture> {
+        self.states.get_mut(&n).and_then(|s| s.live.as_mut()).map(|l| &mut l.picture)
+    }
+
+    pub(crate) fn take_rest(&mut self) -> Vec<NodeId> {
+        std::mem::take(&mut self.rest)
+    }
+
+    /// A live model's part of an answer. It is kept whatever it answers: the
+    /// next builds on it. Whether anything was held for it.
+    pub(crate) fn answer(&mut self, node: NodeId, mut a: live::Answer) -> bool {
+        let Some(st) = self.states.get_mut(&node) else { return false };
+        let Some(live) = st.live.as_mut().filter(|l| l.told.is_some()) else { return false };
+        // From before it was set up as it is now.
+        if live.setting.is_some_and(|s| !a.fresh || a.seq < s) {
+            return false;
+        }
+        live.setting = None;
+        if a.runs {
+            self.running.insert(node);
+        } else {
+            self.running.remove(&node);
+        }
+        let mut lost = false;
+        let failed = match a.failed.take() {
+            Some(why) => Err(why),
+            None => live.picture.apply(&mut a, node),
+        };
+        match failed {
+            Ok(()) => {
+                let (v, wrong) = (live.picture.value().cloned().expect("applied"), live.picture.wrong().cloned());
+                if live.picture.has_said() {
+                    self.places.said(node);
+                }
+                st.keep(v, self.epoch);
+                st.error = wrong;
+            }
+            Err(why) => {
+                if a.fresh {
+                    // What it was told since is lost with it: asked anew, whole.
+                    if st.pending.is_some_and(|p| p > a.seq) {
+                        st.pending = None;
+                        st.asked = None;
+                    }
+                }
+                st.error = Some(why);
+                lost = a.fresh;
+            }
+        }
+        if st.pending == Some(a.seq) {
+            st.pending = None;
+            st.behind = st.asked_frame != self.frame;
+            st.answered_seq = a.seq;
+            if st.error.is_none() {
+                st.answers = st.asked.clone();
+            }
+        }
+        if lost {
+            self.let_go(node);
+        }
+        self.dirty.insert(node);
+        true
+    }
+
+    /// What live model `n` follows changed. The worker saw to it if it holds
+    /// `n`; else `n` is asked when it is next wanted.
+    pub(crate) fn outdate(&mut self, n: NodeId) {
+        if !self.held.contains(&n) && let Some(st) = self.states.get_mut(&n) {
+            st.asked = None;
+            self.dirty.insert(n);
+        }
     }
 
     pub fn take_action(&mut self, seq: u64) -> bool {
@@ -361,6 +732,17 @@ impl Queries {
     /// reads with fresh sequence numbers, never replay an action.
     pub(crate) fn disconnect(&mut self) {
         self.acting.clear();
+        for n in std::mem::take(&mut self.held) {
+            let st = self.states.get_mut(&n).expect("held");
+            st.live.as_mut().expect("held").told = None;
+            st.asked = None;
+            self.dirty.insert(n);
+        }
+        self.followers.clear();
+        self.ran.clear();
+        self.back.clear();
+        self.running.clear();
+        self.unsent = None;
         for n in &self.waiting {
             if let Some(state) = self.states.get_mut(n)
                 && state.pending.take().is_some()
@@ -379,6 +761,11 @@ impl Queries {
         self.dirty.contains(&n) || self.waiting.contains(&n)
     }
 
+    /// Whether `n`'s outputs may have changed since it last sent them.
+    pub(crate) fn unsent(&self, n: NodeId) -> bool {
+        self.states.get(&n).and_then(|s| s.live.as_ref()).is_some_and(|l| l.unsent)
+    }
+
     /// `settled` can be polled. A current answer must not schedule another frame.
     pub(crate) fn request(&mut self, n: NodeId, read: impl Fn(Leaf) -> Option<Value>) {
         if self.requested(n) { return; }
@@ -389,9 +776,9 @@ impl Queries {
         if model.as_ref().and_then(Value::as_str).is_none_or(str::is_empty) { return; }
         if self.states.get(&n).and_then(|s| s.asked.as_ref()).is_some_and(|(m, s, v)| {
             &input == v
-                && read(leaf(n, "source")).as_ref().and_then(Value::as_str) == Some(s.as_str())
-                && model.as_ref().and_then(Value::as_str) == Some(m.as_str())
-        }) { return; }
+                && read(leaf(n, "source")).as_ref().and_then(Value::as_str) == Some(&**s)
+                && model.as_ref().and_then(Value::as_str) == Some(&**m)
+        }) && !self.unsent(n) { return; }
         self.requested.insert(n);
         self.dirty.insert(n);
     }
@@ -414,9 +801,13 @@ impl Queries {
     /// Forget one deleted query node in O(1), returning any leaves it
     /// published so the caller withdraws them (`EN-8b`, replacing O(all) `prune`).
     pub fn forget(&mut self, n: NodeId) -> Vec<Leaf> {
+        if self.let_go(n) {
+            self.rest.push(n);
+        }
         self.states.remove(&n);
         self.requested.remove(&n);
         self.waiting.remove(&n);
+        self.back.remove(&n);
         self.dirty.remove(&n);
         OUTPUTS.map(|f| leaf(n, f)).into_iter().filter(|l| self.shown.remove(l).is_some()).collect()
     }
@@ -435,22 +826,9 @@ impl Queries {
         st.answered_seq = seq;
         self.dirty.insert(node);
         match result {
-            Ok(mut v) => {
-                if st.size_epoch != self.epoch {
-                    st.size_epoch = self.epoch;
-                    st.size_passes = 0;
-                }
-                if let Some(next) = size_of(&v) {
-                    match st.value.as_ref().and_then(size_of) {
-                        Some(prev) if ((next[0] - prev[0]).abs() <= 2.0 && (next[1] - prev[1]).abs() <= 2.0) || st.size_passes >= 2 => {
-                            v = with_size(v, prev);
-                        }
-                        _ => st.size_passes += 1,
-                    }
-                }
-                st.value = Some(v);
+            Ok(v) => {
+                st.keep(v, self.epoch);
                 st.answers = st.asked.clone();
-                st.error = None;
             }
             Err(e) => st.error = Some(e),
         }
@@ -501,7 +879,7 @@ impl Queries {
 
     /// Debounced or unsent work still needs time, an in-flight request can wake the host on completion.
     pub(crate) fn tick_due(&self) -> bool {
-        !self.dirty.is_empty()
+        !self.dirty.is_empty() || self.unsent.is_some()
     }
 
     /// Whether any request is unanswered: the host keeps frames coming.
@@ -511,8 +889,11 @@ impl Queries {
 }
 
 /// Size reported by a kernel (`{ size: { w, h } }`, bitter-lesson `BL-17`).
-pub fn size_of(v: &Value) -> Option<[f64; 2]> {
-    let s = v.field("size")?;
+fn size_of(v: &Value) -> Option<[f64; 2]> {
+    width_height(v.field("size")?)
+}
+/// Such a size, when both are numbers above nothing.
+pub fn width_height(s: &Value) -> Option<[f64; 2]> {
     let w = s.field("w")?.as_f64().filter(|x| x.is_finite() && *x > 0.0)?;
     let h = s.field("h")?.as_f64().filter(|x| x.is_finite() && *x > 0.0)?;
     Some([w, h])

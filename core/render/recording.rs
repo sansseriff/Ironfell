@@ -46,6 +46,8 @@ pub enum Shape {
     Circle(Circle),
     Line(Line),
     Path(SharedPath),
+    /// A text's letters, each of which may be in many texts.
+    Letters(Arc<iron_text::Ink>),
     Series(std::sync::Arc<iron_document::retained::Series>),
 }
 
@@ -74,6 +76,11 @@ impl From<BezPath> for Shape {
         Self::Path(SharedPath(Arc::new(v)))
     }
 }
+impl From<Arc<iron_text::Ink>> for Shape {
+    fn from(v: Arc<iron_text::Ink>) -> Self {
+        Self::Letters(v)
+    }
+}
 impl From<Arc<BezPath>> for Shape {
     fn from(v: Arc<BezPath>) -> Self {
         Self::Path(SharedPath(v))
@@ -81,6 +88,15 @@ impl From<Arc<BezPath>> for Shape {
 }
 
 impl Shape {
+    /// The outline as a path, borrowed where it is one.
+    pub fn path(&self) -> std::borrow::Cow<'_, BezPath> {
+        use std::borrow::Cow::*;
+        match self {
+            Self::Path(s) => Borrowed(&s.0),
+            Self::Letters(s) => Borrowed(s.path()),
+            other => Owned(other.to_path()),
+        }
+    }
     /// The outline as a path.
     pub fn to_path(&self) -> BezPath {
         match self {
@@ -90,6 +106,7 @@ impl Shape {
             Self::Line(s) => s.to_path(0.1),
             Self::Series(s) => (**s.fallback().outline()).clone(),
             Self::Path(s) => (*s.0).clone(),
+            Self::Letters(s) => s.path().clone(),
         }
     }
 
@@ -102,6 +119,7 @@ impl Shape {
             Self::Line(s) => s.bounding_box(),
             Self::Series(s) => s.bounds,
             Self::Path(s) => s.bounding_box(),
+            Self::Letters(s) => s.bounds(),
         }
     }
 }
@@ -217,7 +235,7 @@ pub fn fold_opacity(cmds: &mut Vec<DrawCmd>) {
         match &mut cmds[at] {
             DrawCmd::Fill { brush, shape, .. } | DrawCmd::Stroke { brush, shape, .. } => {
                 // A series can draw overlapping markers as separate instances.
-                if matches!(shape, Shape::Series(_)) || matches!(shape, Shape::Path(p) if p.elements().len() > FOLD_ELEMENTS) {
+                if matches!(shape, Shape::Series(_)) || matches!(shape, Shape::Path(p) if p.elements().len() > FOLD_ELEMENTS) || matches!(shape, Shape::Letters(l) if l.path().elements().len() > FOLD_ELEMENTS) {
                     continue;
                 }
                 match brush {

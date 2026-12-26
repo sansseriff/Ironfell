@@ -8,6 +8,14 @@ use iron_text::{Align, StyleRun, TextLayout, TextStyle, VAlign};
 use kurbo::Rect;
 use std::sync::Arc;
 
+/// The path of a declared property, looked up by its name once.
+macro_rules! leaf {
+    ($name:literal) => {{
+        static PATH: std::sync::LazyLock<crate::LeafPath> = std::sync::LazyLock::new(|| $name.parse().expect("declared leaf"));
+        *PATH
+    }};
+}
+
 /// How a text node's box sizes (the `text.sizing` leaf).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sizing {
@@ -30,10 +38,11 @@ impl Sizing {
 #[derive(Clone, Debug)]
 pub struct Measured {
     pub layout: Arc<TextLayout>,
-    /// The node's box, from its origin: what bounds, picking and the
-    /// selection outline use.
+    /// The node's box, round its origin: what bounds, picking and the
+    /// selection outline use. Its corner is the origin, unless the text is
+    /// placed by another point (`text.anchor`, `text.baseline`).
     pub frame: Rect,
-    /// Where the layout's origin sits in the box (vertical alignment).
+    /// Where the layout's origin sits from the node's.
     pub offset: kurbo::Vec2,
     pub sizing: Sizing,
 }
@@ -53,48 +62,54 @@ pub fn display(v: &Value) -> String {
 
 /// The node's `font` leaves as a style.
 pub fn style(store: &dyn crate::reads::Reads, id: NodeId) -> TextStyle {
-    let read = |leaf: &str| store.resolved(id, leaf.parse().expect("declared leaf"));
-    let num = |leaf: &str, d: f64| read(leaf).and_then(|v| v.as_f64()).filter(|v| v.is_finite()).unwrap_or(d);
-    let word = |leaf: &str| read(leaf).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
-    let family = word("font.family");
+    let read = |leaf: crate::LeafPath| store.resolved(id, leaf);
+    let num = |leaf: crate::LeafPath, d: f64| read(leaf).and_then(|v| v.as_f64()).filter(|v| v.is_finite()).unwrap_or(d);
+    let word = |leaf: crate::LeafPath| read(leaf).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+    let family = word(leaf!("font.family"));
     TextStyle {
         family: if family.is_empty() { iron_text::DEFAULT_FAMILY.to_owned() } else { family },
-        size: num("font.size", 24.0).clamp(0.5, 4096.0) as f32,
-        weight: num("font.weight", 400.0).clamp(1.0, 1000.0) as f32,
-        italic: read("font.italic") == Some(Value::Bool(true)),
-        line_height: num("font.line_height", 0.0) as f32,
-        letter_spacing: num("font.letter_spacing", 0.0) as f32,
-        align: Align::parse(&word("font.align")),
-        tabular: read("font.tabular") == Some(Value::Bool(true)),
-        underline: read("font.underline") == Some(Value::Bool(true)),
-        strike: read("font.strike") == Some(Value::Bool(true)),
+        size: num(leaf!("font.size"), 24.0).clamp(0.5, 4096.0) as f32,
+        weight: num(leaf!("font.weight"), 400.0).clamp(1.0, 1000.0) as f32,
+        italic: read(leaf!("font.italic")) == Some(Value::Bool(true)),
+        line_height: num(leaf!("font.line_height"), 0.0) as f32,
+        letter_spacing: num(leaf!("font.letter_spacing"), 0.0) as f32,
+        align: Align::parse(&word(leaf!("font.align"))),
+        tabular: read(leaf!("font.tabular")) == Some(Value::Bool(true)),
+        underline: read(leaf!("font.underline")) == Some(Value::Bool(true)),
+        strike: read(leaf!("font.strike")) == Some(Value::Bool(true)),
     }
 }
 
 /// The node's text as it should read now.
 pub fn content(store: &dyn crate::reads::Reads, id: NodeId) -> String {
-    store.resolved(id, "text.content".parse().expect("declared leaf")).map(|v| display(&v)).unwrap_or_default()
+    store.resolved(id, leaf!("text.content")).map(|v| display(&v)).unwrap_or_default()
 }
 
 /// The node's style runs (`text.runs`), valid for its current content.
 pub fn runs(store: &dyn crate::reads::Reads, id: NodeId) -> Vec<StyleRun> {
-    let json = store.resolved(id, "text.runs".parse().expect("declared leaf")).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
-    iron_text::runs::normalize(&content(store, id), iron_text::runs::parse(&json))
+    runs_of(store, id, &content(store, id))
+}
+fn runs_of(store: &dyn crate::reads::Reads, id: NodeId, text: &str) -> Vec<StyleRun> {
+    match store.resolved(id, leaf!("text.runs")).as_ref().and_then(|v| v.as_str()) {
+        None | Some("") => vec![],
+        Some(json) => iron_text::runs::normalize(text, iron_text::runs::parse(json)),
+    }
 }
 
 /// Lay out a text node with its current content and style.
 pub fn measure(store: &dyn crate::reads::Reads, id: NodeId) -> Measured {
-    measure_with(store, id, &content(store, id), &runs(store, id))
+    let text = content(store, id);
+    measure_with(store, id, &text, &runs_of(store, id, &text))
 }
 
 /// Lay out a text node as if its content were `text` styled by `runs` (the
 /// editor's draft).
 pub fn measure_with(store: &dyn crate::reads::Reads, id: NodeId, text: &str, runs: &[StyleRun]) -> Measured {
-    let read = |leaf: &str| store.resolved(id, leaf.parse().expect("declared leaf"));
-    let num = |leaf: &str, d: f64| read(leaf).and_then(|v| v.as_f64()).filter(|v| v.is_finite()).unwrap_or(d);
-    let sizing = Sizing::parse(read("text.sizing").and_then(|v| v.as_str().map(str::to_owned)).as_deref().unwrap_or("auto_width"));
+    let read = |leaf: crate::LeafPath| store.resolved(id, leaf);
+    let num = |leaf: crate::LeafPath, d: f64| read(leaf).and_then(|v| v.as_f64()).filter(|v| v.is_finite()).unwrap_or(d);
+    let sizing = Sizing::parse(read(leaf!("text.sizing")).and_then(|v| v.as_str().map(str::to_owned)).as_deref().unwrap_or("auto_width"));
     let style = style(store, id);
-    let (w, h) = (num("size.w", 100.0).max(1.0), num("size.h", 100.0).max(1.0));
+    let (w, h) = (num(leaf!("size.w"), 100.0).max(1.0), num(leaf!("size.h"), 100.0).max(1.0));
     // A table's cell: its box is the whole cell, its words inset by the
     // table's padding (layout-and-tables.md §3).
     let [px, py] = cell_pad(store, id);
@@ -104,9 +119,71 @@ pub fn measure_with(store: &dyn crate::reads::Reads, id: NodeId, text: &str, run
         Sizing::AutoHeight => (w, layout.height + 2.0 * py),
         Sizing::Fixed => (w, h),
     };
-    let valign = VAlign::parse(read("font.valign").and_then(|v| v.as_str().map(str::to_owned)).as_deref().unwrap_or("top"));
+    let valign = VAlign::parse(read(leaf!("font.valign")).and_then(|v| v.as_str().map(str::to_owned)).as_deref().unwrap_or("top"));
     let dy = if sizing == Sizing::Fixed { valign.offset(layout.height, fh - 2.0 * py) } else { 0.0 };
-    Measured { layout, frame: Rect::new(0.0, 0.0, fw, fh), offset: kurbo::Vec2::new(px, py + dy), sizing }
+    let offset = kurbo::Vec2::new(px, py + dy);
+    let point = point(store, id, fw, fh, || {
+        let (base, capitals) = layout.first_line();
+        (offset.y + base, capitals)
+    });
+    Measured { layout, frame: Rect::new(0.0, 0.0, fw, fh) - point, offset: offset - point, sizing }
+}
+
+/// The point of a text's box, `w` by `h`, that its place is. `line` says
+/// where its first line's letters stand in the box, and how tall capitals are.
+fn point(store: &dyn crate::reads::Reads, id: NodeId, w: f64, h: f64, line: impl FnOnce() -> (f64, f64)) -> kurbo::Vec2 {
+    let read = |leaf: crate::LeafPath| store.resolved(id, leaf);
+    let (anchor, baseline) = (read(leaf!("text.anchor")), read(leaf!("text.baseline")));
+    let [anchor, baseline] = [&anchor, &baseline].map(|v| v.as_ref().and_then(|v| v.as_str()).unwrap_or_default());
+    point_of(anchor, baseline, w, h, line)
+}
+fn point_of(anchor: &str, baseline: &str, w: f64, h: f64, line: impl FnOnce() -> (f64, f64)) -> kurbo::Vec2 {
+    let across = match anchor {
+        "middle" => w / 2.0,
+        "end" => w,
+        _ => 0.0,
+    };
+    let down = match baseline {
+        "middle" => h / 2.0,
+        "bottom" => h,
+        "alphabetic" => line().0,
+        "capitals" => {
+            let (base, tall) = line();
+            base - tall / 2.0
+        }
+        _ => 0.0,
+    };
+    kurbo::Vec2::new(across, down)
+}
+
+/// Place a text by another point of its box and leave it where it is.
+pub fn place_by(store: &StoreCore, id: NodeId, anchor: Option<&str>, baseline: Option<&str>) -> Vec<crate::Op> {
+    use crate::{Op, Slot};
+    let word = |leaf: crate::LeafPath| store.resolved(id, leaf).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+    let m = measure(store, id);
+    let anchor = anchor.map_or_else(|| word(leaf!("text.anchor")), str::to_owned);
+    let baseline = baseline.map_or_else(|| word(leaf!("text.baseline")), str::to_owned);
+    let was = -m.frame.origin().to_vec2();
+    let (base, capitals) = m.layout.first_line();
+    let now = point_of(&anchor, &baseline, m.frame.width(), m.frame.height(), || (m.offset.y - m.frame.y0 + base, capitals));
+    let at = kurbo::Affine::new(store.local_affine(id).0) * (now - was).to_point();
+    let set = |path, v| Op::Set { id, path, slot: Slot::Const(v) };
+    let mut ops = vec![set(leaf!("text.anchor"), Value::Enum(anchor)), set(leaf!("text.baseline"), Value::Enum(baseline))];
+    for (path, v) in [(leaf!("transform2d.x"), at.x), (leaf!("transform2d.y"), at.y)] {
+        // One that a formula says stays where the formula has it.
+        if store.tree().leaf(id, path).is_none_or(|s| s.constant().is_some()) {
+            ops.push(set(path, Value::Number((v * 1e6).round() / 1e6)));
+        }
+    }
+    ops
+}
+
+/// That point in a box a layout or a constraint is about to give the text.
+pub(crate) fn placed_at(store: &dyn crate::reads::Reads, id: NodeId, w: f64, h: f64) -> kurbo::Vec2 {
+    point(store, id, w, h, || {
+        let m = measure(store, id);
+        (m.offset.y - m.frame.y0 + m.layout.first_line().0, m.layout.first_line().1)
+    })
 }
 
 /// How far a text's words sit inside its box: a table's cell padding, or
@@ -116,8 +193,8 @@ pub fn cell_pad(store: &dyn crate::reads::Reads, id: NodeId) -> [f64; 2] {
     let row = doc.live(id).and_then(|n| n.parent).filter(|&p| doc.live(p).is_some_and(|n| n.ty.name() == "row"));
     match row.and_then(|r| crate::table::table_of(doc, r)) {
         Some(t) => {
-            let num = |leaf: &str, d: f64| store.resolved(t, leaf.parse().expect("declared leaf")).and_then(|v| v.as_f64()).filter(|v| v.is_finite()).unwrap_or(d).max(0.0);
-            [num("table.pad_x", 12.0), num("table.pad_y", 8.0)]
+            let num = |leaf: crate::LeafPath, d: f64| store.resolved(t, leaf).and_then(|v| v.as_f64()).filter(|v| v.is_finite()).unwrap_or(d).max(0.0);
+            [num(leaf!("table.pad_x"), 12.0), num(leaf!("table.pad_y"), 8.0)]
         }
         None => [0.0, 0.0],
     }

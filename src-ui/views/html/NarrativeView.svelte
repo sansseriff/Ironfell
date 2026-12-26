@@ -58,6 +58,7 @@
 
   const doc = controllerManager.docClient;
   const active = getContext<() => boolean>("iron-view-active") ?? (() => true);
+  const panelOf = getContext<() => string>("iron-panel");
   // svelte-ignore state_referenced_locally
   const modeKey = `iron.narrative.mode.${panel ?? spec.source}`;
   let mode: Mode = $state((() => {
@@ -154,7 +155,7 @@
     const e = new NarrativeEditor(host, {
       read: (s) => doc.command({ op: "narrative_read", source: s }),
       edit: (s, edits, label) => doc.command({ op: "narrative_edit", source: s, edits: JSON.stringify(edits), label, actor: "human" }),
-      watch: (expression, render) => doc.subscribe<{ text: string }>({ op: "narrative_value", expression }, r => render(r.text)),
+      watch: (expression, render) => doc.subscribe<{ text: string }>({ op: "narrative_value", expression }, r => render(r.text), undefined, panelOf?.()),
       undo: () => doc.undo(),
       redo: () => doc.redo(),
       probe: (node, action) => void doc.command({ op: "narrative_probe", node, action }),
@@ -206,7 +207,7 @@
     void doc.generation;
     const current = editor;
     if (!active() || !current) return;
-    return doc.subscribe<ReadReply>({ op: "narrative_read", source }, r => void current.refresh(r));
+    return doc.subscribe<ReadReply>({ op: "narrative_read", source }, r => void current.refresh(r), undefined, panelOf?.());
   });
   $effect(() => {
     void doc.generation;

@@ -1,7 +1,8 @@
 //! Glyph outlines in font units, read once per glyph and variation
 //! location and reused by every layout (plans/specs/text.md §5).
 
-use kurbo::BezPath;
+use crate::Glyph;
+use kurbo::{BezPath, Shape as _};
 use parley::FontData;
 use skrifa::instance::{LocationRef, NormalizedCoord, Size};
 use skrifa::outline::{DrawSettings, OutlinePen};
@@ -19,7 +20,7 @@ struct Key {
 
 #[derive(Default)]
 pub(crate) struct Cache {
-    glyphs: HashMap<Key, Option<Arc<BezPath>>>,
+    glyphs: HashMap<Key, Option<Arc<Glyph>>>,
     upem: HashMap<(u64, u32), f64>,
 }
 
@@ -29,7 +30,7 @@ const MAX: usize = 1 << 16;
 impl Cache {
     /// The glyph's outline in font units (y-up) and the font's units per
     /// em, or `None` for a glyph with no outline (a space).
-    pub(crate) fn get(&mut self, font: &FontData, glyph: u32, coords: &[i16]) -> Option<(Arc<BezPath>, f64)> {
+    pub(crate) fn get(&mut self, font: &FontData, glyph: u32, coords: &[i16]) -> Option<(Arc<Glyph>, f64)> {
         let blob = font.data.id();
         let upem = match self.upem.get(&(blob, font.index)) {
             Some(u) => *u,
@@ -48,7 +49,7 @@ impl Cache {
         if self.glyphs.len() >= MAX {
             self.glyphs.clear();
         }
-        let path = draw(font, glyph, coords).filter(|p| !p.elements().is_empty()).map(Arc::new);
+        let path = draw(font, glyph, coords).filter(|p| !p.elements().is_empty()).map(|outline| Arc::new(Glyph { bounds: outline.bounding_box(), outline }));
         self.glyphs.insert(key, path.clone());
         path.map(|p| (p, upem))
     }

@@ -18,6 +18,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { PageHost } from "../page-host";
 import { decodePng, type PngImage } from "../png";
+import { wired } from "../wired";
 import { ROOT, survey } from "./api-surface";
 import {
   contrast, grow, hex, hueName, inkBounds, intersection, modalColour, near, overflow, overlaps, pixel, textColour, toRgb,
@@ -110,12 +111,12 @@ async function setTheme(dark: boolean, ready: () => Promise<boolean>): Promise<n
 // ---- colour, tokens and slider accents ---------------------------------------------
 const COLOUR_REGION: Box = [0, 0, 840, 640];
 /** A code model that draws whatever colour its input holds (a string, [r, g, b, a] or { rgba }) and echoes it. */
-const VIA_PARAM = `function run({ c }, ui) {
+const VIA_PARAM = wired(`function draw({ c }, ui) {
   const h = (x) => Math.round(x <= 1 ? x * 255 : x).toString(16).padStart(2, '0');
   const arr = Array.isArray(c) ? c : c && Array.isArray(c.rgba) ? c.rgba : null;
   const fill = typeof c === 'string' && c[0] === '#' ? c : arr ? '#' + arr.slice(0, 3).map(h).join('') : '#000000';
   return { data: { got: c, type: Array.isArray(c) ? 'array' : typeof c, fill }, scene: [ui.rect({ key: 'r', x: 200, y: 520, width: 120, height: 60, fill })] };
-}`;
+}`, ["got", "type", "fill"]);
 async function colourProbes() {
   const made = await run<any>(String.raw`
     const tx = await iron.tx();
@@ -145,7 +146,7 @@ async function colourProbes() {
   `, "track override");
   const sceneToken = await attempt(String.raw`
     const tx = await iron.tx();
-    tx.createCodeModel(${JSON.stringify(made.page)}, { name: 'token in scene', source: "function run(i, ui) { return { scene: [ui.rect({ key: 'r', x: 40, y: 520, width: 120, height: 60, fill: '@accent' })] }; }" });
+    tx.createCodeModel(${JSON.stringify(made.page)}, { name: 'token in scene', source: "defineModel((i, ui) => ({ scene: [ui.rect({ key: 'r', x: 40, y: 520, width: 120, height: 60, fill: '@accent' })] }))" });
     const r = await tx.commit('design probe: token in a code-model scene');
     return { ok: r.ok, errors: r.errors ?? null, models: r.codeModels };
   `, "token in scene");
@@ -285,8 +286,8 @@ const LABELS = {
     field: "Substrate thickness at the centre", b: ["Run full calibration sweep", "Reset every manual override", "Save"], readout: "Peak-to-valley wavefront spread at 633 nm", leg: ["Gaussian beam propagation model", "Measured knife-edge profile"] },
 } as const;
 type LabelSet = keyof typeof LABELS;
-const SPARK = "function run({ w, h }, ui) { const n = 40, pts = []; for (let i = 0; i <= n; i++) pts.push([i * w / n, h / 2 + (h / 2 - 4) * Math.sin(i / n * Math.PI * 2)]); return { scene: [ui.rect({ key: 'frame', x: 0.5, y: 0.5, width: Math.max(1, w - 1), height: Math.max(1, h - 1), fill: 'none', stroke: '#868e96', strokeWidth: 1 }), ui.polyline({ key: 'wave', points: pts, stroke: '#2a78d6', strokeWidth: 2 })] }; }";
-const MODEL = "function run(i, ui) { return { size: [320, 50], scene: [ui.rect({ key: 'box', x: 0, y: 0, width: 320, height: 50, fill: '#c3c2b7' }), ui.text({ key: 't', x: 8, y: 16, content: 'code model, size [320, 50]', fontSize: 13, fill: '#0b0b0b' })] }; }";
+const SPARK = "defineModel(({ w, h }, ui) => ({ scene: [ui.rect({ key: 'frame', x: 0.5, y: 0.5, width: () => Math.max(1, w() - 1), height: () => Math.max(1, h() - 1), fill: 'none', stroke: '#868e96', strokeWidth: 1 }), ui.polyline({ key: 'wave', points: () => Array.from({ length: 41 }, (_, i) => [i * w() / 40, h() / 2 + (h() / 2 - 4) * Math.sin(i / 40 * Math.PI * 2)]), stroke: '#2a78d6', strokeWidth: 2 })] }))";
+const MODEL = "defineModel((i, ui) => ({ size: [320, 50], scene: [ui.rect({ key: 'box', x: 0, y: 0, width: 320, height: 50, fill: '#c3c2b7' }), ui.text({ key: 't', x: 8, y: 16, content: 'code model, size [320, 50]', fontSize: 13, fill: '#0b0b0b' })] }))";
 
 async function layoutPage(W: number, set: LabelSet) {
   const T = LABELS[set], tag = `${W} ${set}`;

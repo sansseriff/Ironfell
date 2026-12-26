@@ -21,7 +21,7 @@
   <path id="frame" data-iron-type="path" data-iron-name="frame" transform="translate(380 300)" d="M0 0 L60 0 L60 60 L0 60 Z M15 15 L45 15 L45 45 L15 45 Z" fill-rule="evenodd" fill="#3366e6"/>
   <g id="level" data-iron-type="slider" data-iron-name="level" transform="translate(20 420)">
     <rect y="9.5" width="160" height="5" rx="2.5" fill="#d5d2cc"/>
-    <rect y="9.5" width="40" height="5" rx="2.5" fill="#ae743e"/>
+    <rect y="9.5" width="40" height="5" rx="2.5" fill="#2a78d6"/>
     <rect x="32" y="4" width="16" height="16" rx="2" fill="#ffffff" stroke="#d5d2cc" stroke-width="0.75"/>
   </g>
   <rect id="bar" data-iron-type="rect" data-iron-name="bar" transform="translate(220 420)" width="50" height="20" fill="#3366e6"/>

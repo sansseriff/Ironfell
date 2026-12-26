@@ -23,7 +23,7 @@ use crate::facet::{Facet, FacetKind};
 use crate::id::{NodeId, RelationId, Version};
 use crate::op::{Op, Transaction};
 use crate::value::{Slot, Value};
-use std::collections::HashSet;
+use crate::tables::HashSet;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Key {
@@ -110,7 +110,7 @@ struct Remote {
 
 impl Remote {
     fn of(doc: &Document, tx: &Transaction) -> Self {
-        let mut r = Remote { keys: HashSet::new(), whole: HashSet::new(), any: HashSet::new(), touched: Vec::new(), deleted: Vec::new() };
+        let mut r = Remote { keys: HashSet::default(), whole: HashSet::default(), any: HashSet::default(), touched: Vec::new(), deleted: Vec::new() };
         for op in tx.ops.iter().chain(&tx.derived_ops) {
             match key(op) {
                 Some(Key::Leaf(l)) => {

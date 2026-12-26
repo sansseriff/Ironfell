@@ -15,7 +15,7 @@ try {
     const page = (await iron.index()).compositions.find(comp => comp.dims === '2d');
     const tx = await iron.tx(), flag = tx.createParam(page.id, 'flag', 1);
     const model = tx.createCodeModel(page.id, { name: 'sticky', inputs: {flag}, source:
-      'defineModel({ state: { seen: false }, run(inputs, ui, state) { state.seen ||= inputs.flag === 1; return {data: {seen: state.seen, flag: inputs.flag}, scene: []} } })' });
+      'defineModel(({ flag }) => { let seen = false; return { outputs: { seen: () => (seen = seen || flag() === 1), flag } }; })' });
     const created = await tx.commit('create sticky model');
     if (!created.ok) throw Error(JSON.stringify(created));
     const edit = await iron.tx();

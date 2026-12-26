@@ -119,9 +119,9 @@ virtual image.
   below 4f), and every aperture ray meeting at the image. The geometric blur matches the ray
   fan's spread, the N-BK7 indices and Abbe number match the catalogue, the Airy diameter is
   2.44 λN, and the depth of focus and depth of field land exactly on their thresholds.
-- The models are compiled and run as `code_model_worker.ts` does (`defineModel` and
-  `function run`). Their scenes go through Iron's own `normaliseScene`, which checks for unique
-  keys, finite numbers and drag targets that name real inputs. This covers 22 settings: every
+- The models are compiled and wired as Iron does (`src-ui/model/live.ts`), which checks for
+  unique keys, finite numbers and drag targets that name real inputs. `live-check.ts` moves
+  every input and compares with a model set up afresh, so nothing stands still by mistake. This covers 22 settings: every
   slider at both ends, each failure case and each action's result. Each model runs in under 50 ms.
 - Using Iron's computed bounds, the diagram stays inside its panel and the rays stay in the
   field.

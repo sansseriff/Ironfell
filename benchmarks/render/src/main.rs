@@ -183,6 +183,12 @@ fn incremental_matches_fresh() {
 #[path = "../../../core/render/retained_buffer.rs"]
 mod retained_buffer;
 #[cfg(test)]
+#[path = "../../../core/render/pool.rs"]
+mod pool;
+#[cfg(test)]
+#[path = "../../../core/render/target.rs"]
+mod target;
+#[cfg(test)]
 #[path = "../../../engine/render3d/forward.rs"]
 mod forward;
 #[cfg(test)]

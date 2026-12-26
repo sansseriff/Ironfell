@@ -5,21 +5,17 @@ use std::rc::Rc;
 
 pub fn sequence(name: &str) -> Vec<Frame> {
     assert!(matches!(name, "assembly" | "field"));
-    let geometry = Rc::new(Geometry {
-        vertices: (0..8)
+    let geometry = Rc::new(Geometry::of(&(0..8)
             .map(|i| {
                 let x = if i & 1 == 0 { -1. } else { 1. };
                 let y = if i & 2 == 0 { -1. } else { 1. };
                 let z = if i & 4 == 0 { -1. } else { 1. };
                 [x, y, z, 0., 0., 1., 1., 1., 1., 1.]
             })
-            .collect(),
-        indices: vec![
+            .collect::<Vec<_>>(), vec![
             0, 1, 2, 2, 1, 3, 4, 6, 5, 5, 6, 7, 0, 4, 1, 1, 4, 5, 2, 3, 6, 6, 3, 7, 0, 2, 4, 4, 2,
             6, 1, 5, 3, 3, 5, 7,
-        ],
-        lines: false,
-    });
+        ], false));
     (0..60)
         .map(|tick| {
             let t = tick as f32 * std::f32::consts::TAU / 60.;

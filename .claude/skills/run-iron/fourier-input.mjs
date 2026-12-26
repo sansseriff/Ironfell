@@ -15,11 +15,9 @@ try {
   await p.evaluate(()=>window.__dock.getPanel("fourier").api.setActive());
   await p.waitForTimeout(1200);
   const r=await p.locator('[data-panel-id="fourier"]').boundingBox();
-  const w=p.workers().find(w=>w.url().includes("src-ui/worker.ts"));
   const stats=()=>p.evaluate(()=>window.__iron.command({op:"frame_stats"}));
   const trace=a=>p.evaluate(a=>window.__iron.rawDocumentCall("frame_trace",[a,"drag"]),a);
   for (const [name,y,start,ds] of [["time",622,90,[286,55,280]],["N",552,130,[287,55,288]],["time24",622,280,[55,285,55]],["sandbox",622,55,[285,55]]]) {
-    if(name==="sandbox") await w.evaluate(()=>globalThis.__ironModelTrace.start());
     await p.mouse.move(r.x+start,r.y+y);
     await p.mouse.down();
     await p.waitForTimeout(120);
@@ -35,7 +33,6 @@ try {
     await p.waitForTimeout(250);
     const after=await stats();
     ticks.push(...(await trace("stop"))[0]);
-    const jobs=name==="sandbox"?await w.evaluate(()=>globalThis.__ironModelTrace.take().filter(e=>e.k==="eval")):[];
     const frames=after.views.fourier-before.views.fourier;
     assert.ok(frames>30);
     const edits=ticks.filter(t=>t.render.some(r=>r.startsWith("Redraw fourier")));
@@ -47,10 +44,10 @@ try {
       assert.equal(diff("projections"),0);
       assert.ok(diff("inserted")>0 && diff("removed")>0 && diff("kept")>0);
     }
-    else {assert.equal(diff("asks"),0);assert.equal(diff("projections"),0);assert.equal(jobs.length,0);}
+    else {assert.equal(diff("asks"),0);assert.equal(diff("projections"),0);}
     const gaps=edits.slice(1).map((t,i)=>t.at-edits[i].at);
-    console.log("iron_engine",name,frames,pct(.5),pct(.95),pct(1),"over33",ms.filter(m=>m>33).length,"gaps>33",gaps.filter(g=>g>33).length,"asks",diff("asks"),"full",diff("projections"),"bytes/draw",Math.round(diff("batch_bytes")/frames),"jobs",jobs.length,jobs[0]?.inputBytes,jobs[0]?.bytes);
-    writeFileSync(out+"/"+name+".json.gz",gzipSync(JSON.stringify({before,after,ticks,jobs})));
+    console.log("iron_engine",name,frames,pct(.5),pct(.95),pct(1),"over33",ms.filter(m=>m>33).length,"gaps>33",gaps.filter(g=>g>33).length,"asks",diff("asks"),"full",diff("projections"),"bytes/draw",Math.round(diff("batch_bytes")/frames));
+    writeFileSync(out+"/"+name+".json.gz",gzipSync(JSON.stringify({before,after,ticks})));
     await p.screenshot({path:out+"/"+name+".png",clip:r});
   }
   assert.deepEqual(errors,[]);

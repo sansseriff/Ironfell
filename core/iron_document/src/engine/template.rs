@@ -34,7 +34,8 @@ use crate::registry::TypeId;
 use crate::structure::{Key, Recorder};
 use crate::value::{Slot, Value};
 use crate::Tree;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use crate::tables::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -185,7 +186,7 @@ pub(crate) struct Item {
     /// The repeat whose item this is: a derived one is a copy of the
     /// template's [`Source::Collection`] node.
     pub(crate) repeat: NodeId,
-    pub(crate) key: String,
+    pub(crate) key: Arc<str>,
     /// A derived repeat's: the template that copies it and the
     /// environment of that copy's owner.
     pub(crate) outer: Option<(Arc<Template>, Arc<Env>)>,
@@ -265,12 +266,12 @@ impl Template {
             Source::Body(d) | Source::Picture(d) | Source::Collection(d) => d,
         };
         let mut seen: Vec<NodeId> = rels.iter().map(|r| r.to).collect();
-        let mut local_index = HashMap::with_capacity(nodes.len());
+        let mut local_index = HashMap::with_capacity_and_hasher(nodes.len(), Default::default());
         let mut bound_facets = Vec::new();
         let mut nested_owners = Vec::new();
         let mut rel_nodes = Vec::new();
         let mut rewrite_nodes = Vec::new();
-        let mut target_index: HashMap<NodeId, Vec<usize>> = HashMap::new();
+        let mut target_index: HashMap<NodeId, Vec<usize>> = HashMap::default();
         let mut slots: BTreeMap<String, usize> = BTreeMap::new();
         let is_picture = matches!(source, Source::Picture(_));
         for (i, n) in nodes.iter_mut().enumerate() {
@@ -327,7 +328,7 @@ impl Template {
                 nodes[i].children = ch;
             }
         }
-        let mut refs = HashMap::new();
+        let mut refs = HashMap::default();
         for id in seen {
             if let std::collections::hash_map::Entry::Vacant(e) = refs.entry(id)
                 && let Some(c) = class(id)
@@ -455,6 +456,30 @@ impl Template {
         }
         rels.extend(outer.rels.iter().filter(|x| x.from != l && under.contains(&x.from)).cloned());
         Template::collection(l, nodes, rels)
+    }
+
+    /// The part of a collection that draws a shape of type `ty`: the first
+    /// child of that type, and what is in it.
+    pub(crate) fn only(outer: &Template, ty: TypeId) -> Template {
+        let mut under = BTreeSet::new();
+        let mut nodes = Vec::new();
+        if let Some(&i) = outer.top_children.iter().find(|&&i| outer.nodes[i].ty == ty) {
+            under.insert(outer.nodes[i].local);
+        }
+        for n in &outer.nodes {
+            if under.contains(&n.local) || under.contains(&n.parent) {
+                under.insert(n.local);
+                nodes.push(TNode::new(n.local, n.parent, n.ty, n.order.clone(), n.facets.clone()));
+            }
+        }
+        let rels = outer.rels.iter().filter(|x| under.contains(&x.from)).cloned().collect();
+        Template::collection(outer.source_root(), nodes, rels)
+    }
+
+    /// Whether an override reaching `env`'s copies sets `path` of node `i`.
+    pub(crate) fn overrides(&self, env: &Env, i: usize, path: LeafPath) -> bool {
+        env.overrides.iter().any(|(t, l, _)| *l == path && *t == self.nodes[i].target)
+            || matches!(&env.item, Some(Item { outer: Some((_, outer)), .. }) if self.overrides(outer, i, path))
     }
 
     fn collection(r: NodeId, nodes: Vec<TNode>, rels: Vec<Relation>) -> Template {
@@ -707,6 +732,8 @@ pub(crate) struct TemplateCache {
     bodies: HashMap<NodeId, Arc<Template>>,
     pictures: HashMap<(NodeId, String, crate::composition::Dims), Option<Arc<Template>>>,
     repeats: HashMap<NodeId, Arc<Template>>,
+    /// Parts of a template, by its revision and the node they are of: what
+    /// is under a repeat, or a shape a code model draws (`only`).
     subs: HashMap<(u64, NodeId), Arc<Template>>,
     subs_by_rev: HashMap<u64, Vec<NodeId>>,
     deps: HashMap<CacheKey, Vec<Key>>,
@@ -758,7 +785,7 @@ impl TemplateCache {
     }
 
     fn record_deps(&mut self, ck: CacheKey, raw: Vec<Key>) {
-        let mut seen = HashSet::with_capacity(raw.len());
+        let mut seen = HashSet::with_capacity_and_hasher(raw.len(), Default::default());
         let mut uniq = Vec::with_capacity(raw.len());
         for k in raw {
             if seen.insert(k) {
@@ -833,7 +860,7 @@ impl TemplateCache {
             return Vec::new();
         }
         let mut evicted = Vec::new();
-        let mut seen = HashSet::with_capacity(dirty.len());
+        let mut seen = HashSet::with_capacity_and_hasher(dirty.len(), Default::default());
         for ck in dirty {
             if seen.insert(ck.clone()) {
                 self.evict(&ck);
@@ -870,7 +897,7 @@ pub(crate) struct Templates<'c> {
 
 impl<'c> Templates<'c> {
     pub(crate) fn new(cache: &'c mut TemplateCache) -> Templates<'c> {
-        Templates { cache, own: HashMap::new(), used: Vec::new() }
+        Templates { cache, own: HashMap::default(), used: Vec::new() }
     }
 
     pub(crate) fn take_used(&mut self) -> Vec<CacheKey> {
@@ -944,14 +971,31 @@ impl<'c> Templates<'c> {
         if let Some(t) = self.cache.subs.get(&key) {
             return t.clone();
         }
-        let mut t = Template::sub(outer, l);
+        self.part(key, Template::sub(outer, l))
+    }
+
+    /// `Template::only`, kept as `sub`'s are.
+    pub(crate) fn only(&mut self, outer: &Template, ty: TypeId) -> Arc<Template> {
+        let l = outer.top_children.iter().map(|&i| &outer.nodes[i]).find(|n| n.ty == ty).map_or(outer.source_root(), |n| n.local);
+        let key = (outer.rev, l);
+        if let Some(t) = self.cache.subs.get(&key) {
+            return t.clone();
+        }
+        self.part(key, Template::only(outer, ty))
+    }
+
+    fn part(&mut self, key: (u64, NodeId), mut t: Template) -> Arc<Template> {
         t.rev = self.cache.alloc_rev();
         let t = Arc::new(t);
         self.cache.subs.insert(key, t.clone());
-        self.cache.subs_by_rev.entry(outer.rev).or_default().push(l);
+        self.cache.subs_by_rev.entry(key.0).or_default().push(key.1);
         t
     }
 
+    /// Whether any override may reach what is under `owner`.
+    pub(crate) fn overridden(&mut self, doc: Tree<'_>, owner: NodeId) -> bool {
+        owner.path().into_iter().any(|n| !self.own.entry(n).or_insert_with(|| Rc::new(expand::IndexedOverrides::from_vec(expand::own_overrides(doc, n)))).is_empty())
+    }
     /// Overrides reaching `owner`'s copies, weakest first, reading and
     /// indexing each enclosing authored node's overrides once per `Templates`
     /// pass (O(1) target-prefix bucket lookup per repeat item).

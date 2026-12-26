@@ -296,7 +296,7 @@ try {
     const tx = await iron.tx();
     const mode = tx.createParam('${setup.sceneId}', 'night', 0);
     const choice = tx.createCodeModel('${setup.sceneId}', { name: 'lighting', inputs: { mode },
-      source: 'function run(inputs) { return { data: { night: inputs.mode }, scene: [] }; }' });
+      source: 'defineModel(({ mode }) => ({ outputs: { night: mode } }))' });
     const made = await tx.commit('daylight');
     if (!made.ok) throw Error(JSON.stringify(made));
     const bind = await iron.tx();

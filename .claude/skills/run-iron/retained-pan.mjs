@@ -109,7 +109,7 @@ try {
           window.__iron.code.run(`
       const page=(await iron.index()).compositions.find(c=>c.dims==='2d').id;
       const tx=await iron.tx();
-      tx.createCodeModel(page,{name:'Grid',inputs:{},source:"function run(_,ui){const scene=[];for(let i=0;i<${n};i++)scene.push(ui.rect({key:'r'+i,x:40+13*(i%64),y:50+14*Math.floor(i/64),width:10,height:10,fill:i%2?'#bc128a':'#178dcc'}));return {scene}}"});
+      tx.createCodeModel(page,{name:'Grid',inputs:{},source:"defineModel((_,ui)=>{const scene=[];for(let i=0;i<${n};i++)scene.push(ui.rect({key:'r'+i,x:40+13*(i%64),y:50+14*Math.floor(i/64),width:10,height:10,fill:i%2?'#bc128a':'#178dcc'}));return {scene}})"});
       const r=await tx.commit('Pan grid');if(!r.ok)throw Error(JSON.stringify(r.errors));`),
         Number(count),
       );

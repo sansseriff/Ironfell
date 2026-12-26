@@ -56,9 +56,9 @@
     }
     if (!writes) await read();
   }
-  // Polled: the player advances the clock without telling the shell, and a
+  // Polled while it plays, though the rest of the panel holds still: the player advances the clock without telling the shell, and a
   // drag on the playhead is a gesture in the engine.
-  const timer = setInterval(read, 100);
+  const timer = setInterval(() => doc.motion !== "drag" && read(), 100);
   read();
 
   const FRAME = 1 / 30;

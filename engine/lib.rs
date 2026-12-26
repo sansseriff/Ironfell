@@ -17,6 +17,10 @@ mod pen;
 mod photos;
 mod picture;
 mod projection;
+#[path = "../core/render/pool.rs"]
+mod pool;
+#[path = "../core/render/target.rs"]
+mod target;
 #[path = "../core/render/retained_buffer.rs"]
 mod retained_buffer;
 mod shapes;
@@ -52,7 +56,7 @@ fn draw_from_doc(doc: &Store, id: NodeId) -> Option<Draw> {
     if get("mesh.asset").is_some_and(|v| v.as_str() == Some("cylinder")) {
         return Some(pulse());
     }
-    let geometry = solids::indexed(&get("mesh.geometry")?).ok()?;
+    let geometry = solids::indexed(&get("mesh.geometry")?, None).ok()?;
     let unlit = get("mesh.look").is_some_and(|v| v.as_str() == Some("unlit"));
     let finish = |k, default| {
         let v = get(k)
@@ -154,8 +158,6 @@ fn texture(d: &Device, [width, height]: [u32; 2], format: TextureFormat) -> Text
     })
 }
 
-#[path = "../core/answers.rs"]
-mod answers;
 mod protocol;
 #[cfg(any(test, debug_assertions))]
 mod document_replies;
@@ -227,6 +229,8 @@ struct Work {
     geometry_bytes: u64,
     projections: u64,
     placements: u64,
+    /// Shapes whose triangles were written over in place.
+    overwritten: u64,
     pan_replays: u64,
     zoom_replays: u64,
     prepared_draws: u64,

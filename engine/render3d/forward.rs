@@ -1,15 +1,15 @@
 //! Retained indexed forward pass shared by editor cameras and renderer probes.
 #[path = "../../core/render/gather.rs"]
 mod gather;
+use crate::pool::{Lent, Pool};
+use crate::target::Target;
 use gather::Gather;
+use std::cell::OnceCell;
 use std::rc::Rc;
 use wgpu::*;
-#[derive(Default)]
-pub struct Geometry {
-    pub vertices: Vec<[f32; 10]>,
-    pub indices: Vec<u32>,
-    pub lines: bool,
-}
+#[path = "geometry.rs"]
+mod geometry;
+pub use geometry::Geometry;
 pub struct Draw {
     pub geometry: Rc<Geometry>,
     /// Model matrix, local clip plane, RGBA and finish.
@@ -21,7 +21,7 @@ pub struct Draw {
 /// it is not drawn.
 #[derive(Clone, Default)]
 pub struct Picture {
-    pub view: Option<Rc<TextureView>>,
+    pub view: Option<Rc<Target>>,
     pub see_through: bool,
 }
 /// `object[26]` of an image plane (forward.wgsl).
@@ -34,7 +34,7 @@ impl Draw {
         let m = &self.object;
         m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5]) < 0.
     }
-    fn view(&self) -> *const TextureView {
+    fn view(&self) -> *const Target {
         let view = self.picture.as_ref().and_then(|p| p.view.as_ref());
         view.map_or(std::ptr::null(), Rc::as_ptr)
     }
@@ -53,12 +53,31 @@ pub struct Frame {
     pub clear: Color,
     pub draws: Vec<Draw>,
 }
+/// Part of a buffer. The small parts a frame sends share one, made when all
+/// of them are known: a write costs far more than the few numbers in it.
+#[derive(Clone)]
+struct Piece {
+    of: Rc<OnceCell<Lent>>,
+    at: std::ops::Range<u64>,
+}
+impl Piece {
+    fn slice(&self) -> BufferSlice<'_> {
+        self.of.get().expect("sent").slice(self.at.clone())
+    }
+}
+impl PartialEq for Piece {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.of, &other.of) && self.at == other.at
+    }
+}
+/// A part larger than this has a buffer of its own, which goes when it does.
+const SMALL: usize = 16 << 10;
 #[derive(Clone)]
 struct Slot {
     data: Rc<Geometry>,
     tinted_alpha: bool,
-    streams: [Buffer; 3],
-    indices: Buffer,
+    streams: [Piece; 3],
+    indices: Piece,
 }
 // The page owns rows and geometry. A camera owns only the view uniforms,
 // attachments and pipelines. Order is independent of stable slot numbers.
@@ -72,6 +91,8 @@ pub struct Buffers {
     pages: Vec<Page>,
     slots: Vec<Option<Rc<Slot>>>,
     cache: std::collections::HashMap<*const Geometry, std::rc::Weak<Slot>>,
+    /// Where the buffers of its meshes come from.
+    pub pool: Pool,
 }
 pub const SHADOW_SIZE: u32 = 2048;
 // Matching Lighting and Light in forward.wgsl. The shadow index is one
@@ -109,19 +130,19 @@ struct LightMap {
     uniform: Buffer,
     camera: BindGroup,
     bind: BindGroup,
-    depth: TextureView,
+    depth: Target,
 }
 impl LightMap {
     fn new(d: &Device, pass: &CameraPass, cast: bool) -> Self {
         let width = if cast { SHADOW_SIZE } else { 1 };
-        let depth = d.create_texture(&TextureDescriptor {
+        let depth: Target = d.create_texture(&TextureDescriptor {
             label: Some(if cast { "page shadow" } else { "no shadow" }),
             size: Extent3d { width, height: width, ..Default::default() },
             mip_level_count: 1, sample_count: 1, dimension: TextureDimension::D2,
             format: TextureFormat::Depth32Float,
             usage: TextureUsages::TEXTURE_BINDING | if cast { TextureUsages::RENDER_ATTACHMENT } else { TextureUsages::empty() },
             view_formats: &[],
-        }).create_view(&Default::default());
+        }).into();
         let uniform = buffer(d, size_of::<Lighting>() as u64, BufferUsages::UNIFORM);
         let camera = d.create_bind_group(&BindGroupDescriptor {
             label: None, layout: &pass.pipes[SHADOW].get_bind_group_layout(0),
@@ -184,17 +205,17 @@ pub struct CameraPass {
     pub hits: usize,
     pub builds: usize,
     // The paired depth lives in self.depth. A full pass destroys its validity.
-    background: Option<TextureView>,
-    opaque_key: Option<([u32; 2], Color, Vec<(bool, *const TextureView)>)>,
+    background: Option<Target>,
+    opaque_key: Option<([u32; 2], Color, Vec<(bool, *const Target)>)>,
 
-    depth: TextureView,
-    msaa: Option<TextureView>,
+    depth: Target,
+    msaa: Option<Target>,
 
     picture_layout: BindGroupLayout,
     sampler: Sampler,
     /// Bound by every draw that shows no picture.
     blank: BindGroup,
-    pictures: std::collections::HashMap<*const TextureView, (Rc<TextureView>, BindGroup)>,
+    pictures: std::collections::HashMap<*const Target, (Rc<Target>, BindGroup)>,
     packed: bool,
     pub coalesce: bool,
     pub writes: usize,
@@ -428,6 +449,7 @@ impl CameraPass {
         self.upload.rows = buffers.dirty.len();
         let mut changed = [Vec::new(), Vec::new()];
         let mut retired = Vec::new();
+        let (shared, mut small) = (Rc::new(OnceCell::new()), Vec::<u8>::new());
         for i in buffers.dirty.drain(..) {
             let draw = &frame.draws[i];
             while buffers.pages.len() <= i / len {
@@ -462,38 +484,48 @@ impl CameraPass {
             let slot = buffers.cache.entry(key).or_default();
             let next = slot.upgrade().unwrap_or_else(|| {
                 let old = prior.as_ref();
-                let mut upload = |data: &[u8], usage| {
-                    let b = buffer(d, data.len() as u64, usage);
-                    q.write_buffer(&b, 0, data);
+                let mut upload = |data: &[u8]| {
                     self.upload.geometry_bytes += data.len();
-                    b
-                };
-                let streams = std::array::from_fn(|j| {
-                    let range = [0..3, 3..6, 6..10][j].clone();
-                    if let Some(prev) = old
-                        && prev.data.vertices.len() == geo.vertices.len()
-                        && prev.data.vertices.iter().zip(&geo.vertices).all(|(a, b)| a[range.clone()] == b[range.clone()])
-                    {
-                        return prev.streams[j].clone();
+                    if data.len() <= SMALL {
+                        let at = small.len() as u64;
+                        small.extend_from_slice(data);
+                        return Piece { of: shared.clone(), at: at..small.len() as u64 };
                     }
-                    let mut column = Vec::with_capacity(range.len() * geo.vertices.len());
-                    for v in &geo.vertices {
-                        column.extend_from_slice(&v[range.clone()]);
-                    }
-                    upload(bytemuck::cast_slice(&column), BufferUsages::VERTEX)
-                });
-                let indices = match old {
-                    Some(prev) if prev.data.indices == geo.indices => prev.indices.clone(),
-                    _ => upload(bytemuck::cast_slice(&geo.indices), BufferUsages::INDEX),
+                    let b = buffers.pool.take(d, data.len() as u64);
+                    q.write_buffer(&b, 0, data);
+                    Piece { of: Rc::new(OnceCell::from(b)), at: 0..data.len() as u64 }
                 };
-                let slot_data =
-                    Rc::new(Slot { data: geo.clone(), tinted_alpha: geo.vertices.iter().any(|v| v[9] < 1.), streams, indices });
+                let (points, normals, colors, indices) = match old {
+                    Some(s) => (
+                        Rc::ptr_eq(&s.data.points, &geo.points).then(|| s.streams[0].clone()),
+                        Rc::ptr_eq(&s.data.normals, &geo.normals).then(|| s.streams[1].clone()),
+                        Rc::ptr_eq(&s.data.colors, &geo.colors).then(|| s.streams[2].clone()),
+                        Rc::ptr_eq(&s.data.indices, &geo.indices).then(|| s.indices.clone()),
+                    ),
+                    None => Default::default(),
+                };
+                let tinted_alpha = match old {
+                    Some(s) if colors.is_some() => s.tinted_alpha,
+                    _ => geo.colors.iter().any(|c| c[3] < 1.),
+                };
+                let streams = [
+                    points.unwrap_or_else(|| upload(bytemuck::cast_slice(&geo.points))),
+                    normals.unwrap_or_else(|| upload(bytemuck::cast_slice(&geo.normals))),
+                    colors.unwrap_or_else(|| upload(bytemuck::cast_slice(&geo.colors))),
+                ];
+                let indices = indices.unwrap_or_else(|| upload(bytemuck::cast_slice(&geo.indices)));
+                let slot_data = Rc::new(Slot { data: geo.clone(), tinted_alpha, streams, indices });
                 *slot = Rc::downgrade(&slot_data);
                 slot_data
             });
             buffers.shadow_dirty |= now && !geo.lines
                 && prior.as_ref().is_none_or(|s| s.streams[0] != next.streams[0] || s.indices != next.indices);
             retired.push(prior.replace(next));
+        }
+        if !small.is_empty() {
+            let b = buffers.pool.take(d, small.len() as u64);
+            q.write_buffer(&b, 0, &small);
+            let _ = shared.set(b);
         }
         drop(retired);
         if buffers.cache.len() > 2 * count.max(16) {
@@ -547,7 +579,7 @@ impl CameraPass {
                         usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
                         view_formats: &[],
                     })
-                    .create_view(&Default::default())
+                    .into()
                 });
                 self.pass(enc, self.background.as_ref().unwrap(), size, frame, buffers, 0..opaque, false, true, None);
                 self.opaque_key =
@@ -580,7 +612,7 @@ impl CameraPass {
                 self.gather = Some((n, gather::pipeline(d, format, n)));
             }
             // The tiles are a little larger where the target is not whole blocks.
-            let tiles = Gather::new(d, whole, Gather::area(whole, n), n, format);
+            let tiles = Gather::new(whole, n, gather::tile(d, Gather::area(whole, n), format));
             let own = tiles.tile.texture().size() != self.depth.texture().size();
             let kept = own.then(|| {
                 let samples = self.depth.texture().sample_count();
@@ -591,7 +623,7 @@ impl CameraPass {
             });
             for i in 0..tiles.count() {
                 self.pass(enc, &tiles.tile, size, frame, buffers, 0..count, false, false, Some((&tiles, i)));
-                tiles.put(d, enc, &self.gather.as_ref().unwrap().1, target, tiles.part(i), i == 0);
+                tiles.put(d, enc, &self.gather.as_ref().unwrap().1, target, &[(tiles.part(i), [0; 2])], i == 0);
             }
             if let Some(kept) = kept {
                 (self.depth, self.msaa) = kept;
@@ -639,8 +671,8 @@ impl CameraPass {
                 self.upload.shadow_draws += 1;
                 let slot = slot(i);
                 pass.set_bind_group(2, &buffers.pages[i / len].bind, &[]);
-                pass.set_vertex_buffer(0, slot.streams[0].slice(..));
-                pass.set_index_buffer(slot.indices.slice(..), IndexFormat::Uint32);
+                pass.set_vertex_buffer(0, slot.streams[0].slice());
+                pass.set_index_buffer(slot.indices.slice(), IndexFormat::Uint32);
                 let row = (i % len) as u32;
                 pass.draw_indexed(0..slot.data.indices.len() as u32, 0, row..row + run.len() as u32);
             }
@@ -661,7 +693,7 @@ impl CameraPass {
     ) {
         let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
             color_attachments: &[Some(RenderPassColorAttachment {
-                view: self.msaa.as_ref().unwrap_or(target),
+                view: self.msaa.as_deref().unwrap_or(target),
                 resolve_target: self.msaa.as_ref().map(|_| target),
                 depth_slice: None,
                 ops: Operations {
@@ -680,7 +712,7 @@ impl CameraPass {
             ..Default::default()
         });
         match tile {
-            Some((tiles, i)) => tiles.look(&mut pass, tiles.part(i)),
+            Some((tiles, i)) => tiles.look(&mut pass, tiles.part(i), [0; 2]),
             None => pass.set_viewport(0., 0., size[0] as f32, size[1] as f32, 0., 1.),
         }
         pass.set_bind_group(0, &self.camera_bind, &[]);
@@ -693,6 +725,7 @@ impl CameraPass {
         }
         let mut bound = None;
         let mut shown = None;
+        let mut piped = None;
         let mut run = |start: usize, end: usize, blend: bool| {
             let (slot, draw) = (buffers.slots[start].as_ref().unwrap(), &frame.draws[start]);
             let page = start / self.page_len;
@@ -710,11 +743,14 @@ impl CameraPass {
                 + 2 * usize::from(draw.double_sided)
                 + 4 * usize::from(blend)
                 + 8 * usize::from(draw.mirrored());
-            pass.set_pipeline(&self.pipes[k]);
-            for (j, stream) in slot.streams.iter().enumerate() {
-                pass.set_vertex_buffer(j as u32, stream.slice(..));
+            if piped != Some(k) {
+                pass.set_pipeline(&self.pipes[k]);
+                piped = Some(k);
             }
-            pass.set_index_buffer(slot.indices.slice(..), IndexFormat::Uint32);
+            for (j, stream) in slot.streams.iter().enumerate() {
+                pass.set_vertex_buffer(j as u32, stream.slice());
+            }
+            pass.set_index_buffer(slot.indices.slice(), IndexFormat::Uint32);
             pass.draw_indexed(
                 0..slot.data.indices.len() as u32,
                 0,
@@ -832,7 +868,7 @@ fn bind_picture(d: &Device, layout: &BindGroupLayout, sampler: &Sampler, view: &
     })
 }
 
-fn attachment(d: &Device, target: &Texture, samples: u32, format: TextureFormat) -> TextureView {
+fn attachment(d: &Device, target: &Texture, samples: u32, format: TextureFormat) -> Target {
     d.create_texture(&TextureDescriptor {
         label: None,
         size: target.size(),
@@ -843,7 +879,7 @@ fn attachment(d: &Device, target: &Texture, samples: u32, format: TextureFormat)
         usage: TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
     })
-    .create_view(&Default::default())
+    .into()
 }
 
 // Called by the native renderer harness, which owns GPU setup and readback.
@@ -857,15 +893,8 @@ pub(crate) fn check_forward_pages(
     a.page_len = 2;
     b.page_len = 2;
     let triangle = |alpha| {
-        Rc::new(Geometry {
-            vertices: vec![
-                [-0.5, -0.5, 0., 0., 0., 1., 1., 1., 1., alpha],
-                [0.5, -0.5, 0., 0., 0., 1., 1., 1., 1., alpha],
-                [0., 0.5, 0., 0., 0., 1., 1., 1., 1., alpha],
-            ],
-            indices: vec![0, 1, 2],
-            lines: false,
-        })
+        let vertices = [[-0.5, -0.5], [0.5, -0.5], [0., 0.5]].map(|[x, y]| [x, y, 0., 0., 0., 1., 1., 1., 1., alpha]);
+        Rc::new(Geometry::of(&vertices, vec![0, 1, 2], false))
     };
     let geo = triangle(1.);
     let mut frame = Frame { camera: Default::default(), clear: Color::BLACK, draws: vec![] };
@@ -909,7 +938,8 @@ pub(crate) fn check_forward_pages(
     assert_eq!(a.writes, 2);
     assert_eq!(render(&mut b, &mut page, &frame, &[]), 0);
     assert_eq!(center(), [255, 255, 0]);
-    frame.draws[2].geometry = triangle(0.5);
+    let faint = Rc::new(geo.colors.iter().map(|c| [c[0], c[1], c[2], 0.5]).collect());
+    frame.draws[2].geometry = Rc::new(Geometry { colors: faint, ..(*geo).clone() });
     assert_eq!(render(&mut a, &mut page, &frame, &[2]), 3 * 16);
     assert!(center()[0].abs_diff(128) <= 1);
     let old = Rc::downgrade(page.slots[2].as_ref().unwrap());

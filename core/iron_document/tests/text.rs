@@ -71,6 +71,52 @@ fn sizing_modes() {
     assert_eq!(store.local_bounds(fixed).unwrap().geometry.size(), kurbo::Size::new(120.0, 200.0));
 }
 
+/// A text's place is the point of its box it names, and it grows from there
+/// (text.md §9.1).
+#[test]
+fn a_text_is_placed_by_a_point_of_its_box() {
+    inter();
+    let mut store = Store::new();
+    let id = text(&mut store, str_slot("Hi"), "auto_width");
+    let set = |store: &mut Store, leaf: &str, v: Value| store.apply(tx("set", vec![Op::Set { id, path: path(leaf), slot: Slot::Const(v) }])).map(|_| ()).unwrap();
+    let frame = |store: &Store| store.local_bounds(id).unwrap().geometry;
+    let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-6, "{a} {b}");
+    set(&mut store, "text.anchor", Value::Enum("middle".into()));
+    set(&mut store, "text.baseline", Value::Enum("middle".into()));
+    for words in ["Hi", "A good deal wider"] {
+        set(&mut store, "text.content", Value::Str(words.into()));
+        let f = frame(&store);
+        (near(f.x0, -f.x1), near(f.y0, -f.y1));
+    }
+    set(&mut store, "text.anchor", Value::Enum("end".into()));
+    set(&mut store, "text.baseline", Value::Enum("alphabetic".into()));
+    let (f, m) = (frame(&store), iron_document::text::measure(&store, id));
+    near(f.x1, 0.0);
+    let runs = m.layout.run_placements();
+    near(runs[0].baseline + m.offset.y, 0.0);
+    // Its capitals stand on that line, and reach as far above it.
+    set(&mut store, "text.baseline", Value::Enum("capitals".into()));
+    set(&mut store, "text.content", Value::Str("H".into()));
+    let m = iron_document::text::measure(&store, id);
+    let ink = m.layout.inks().map(|i| i.bounds()).reduce(|a, b| a.union(b)).unwrap() + m.offset;
+    assert!((ink.y0 + ink.y1).abs() < 0.3, "{ink:?}");
+    // Another point, and it stays where it is, turned and stretched too.
+    set(&mut store, "transform2d.rot", Value::Number(0.7));
+    set(&mut store, "transform2d.sx", Value::Number(2.0));
+    let corners = |store: &Store| {
+        let (f, m) = (frame(store), kurbo::Affine::new(store.local_affine(id).0));
+        [(f.x0, f.y0), (f.x1, f.y0), (f.x1, f.y1)].map(|p| m * kurbo::Point::from(p))
+    };
+    let before = corners(&store);
+    for (anchor, baseline) in [(Some("start"), Some("top")), (Some("middle"), None), (None, Some("bottom")), (Some("end"), Some("alphabetic"))] {
+        let ops = iron_document::text::place_by(&store, id, anchor, baseline);
+        store.apply(tx("place", ops)).unwrap();
+        for (a, b) in before.iter().zip(corners(&store)) {
+            assert!(a.distance(b) < 1e-5, "{anchor:?} {baseline:?}: {a} {b}");
+        }
+    }
+}
+
 #[test]
 fn content_binds_through_fmt() {
     inter();

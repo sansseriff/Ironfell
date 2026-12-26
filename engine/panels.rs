@@ -8,14 +8,16 @@ use display_list::{DrawCmd, Recorded};
 use crate::solids::{Model, Shape};
 use crate::damage::{self, Damage};
 use crate::stage;
+use crate::target::{Sweep, Target};
 use glam::{Mat4, Vec3};
 use iron_document::{
     Value as DocValue,
     composition::{self, Dims},
 };
 use kurbo::{Affine, Rect};
+use iron_document::tables::{HashMap, HashSet};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet},
     rc::Rc,
     sync::Arc,
 };
@@ -80,14 +82,14 @@ pub struct Panels {
     /// `present` and `chrome` for a texture rather than the canvas.
     stack: [RenderPipeline; 2],
     /// A picture let go when its view moved, for the next move to draw into.
-    spare: Option<TextureView>,
+    spare: Option<Target>,
 }
 
 /// The 2D pages standing in 3D ones: how much of each shows, and its picture.
 #[derive(Default)]
 struct Planes {
     regions: HashMap<NodeId, Rect>,
-    pictures: HashMap<NodeId, Rc<TextureView>>,
+    pictures: HashMap<NodeId, Rc<Target>>,
 }
 
 /// How a 3D page is seen: the camera's place, and its lens.
@@ -104,14 +106,14 @@ struct Panel {
     hover: Vec<NodeId>,
     guides: kurbo::BezPath,
     policy: iron_document::contexts::Values,
-    output: Option<TextureView>,
+    output: Option<Target>,
     rect: [u32; 4],
     stamp: Option<(NodeId, [u32; 2], Affine, [f32; 2], f64)>,
     /// The selected nodes this page draws.
     mark: Vec<NodeId>,
     chrome: Option<Chrome>,
-    embeds: Vec<(NodeId, Option<NodeId>, NodeId, [u32; 2])>,
-    binding: Option<(TextureView, BindGroup)>,
+    embeds: Vec<Embed>,
+    binding: Option<(Target, BindGroup)>,
     scene: mesh::Scene,
     // When a zoom last reused `scene` at a scale it was not flattened for.
     rough: Option<f64>,
@@ -150,20 +152,20 @@ impl Panel {
 /// A finer picture of a panel, drawn a tile a frame. What changes meanwhile is
 /// drawn again once it is complete.
 struct Finer {
-    image: TextureView,
+    image: Target,
     tiles: u32,
     stale: Damage,
 }
 
 struct Chrome {
     bounds: Rect,
-    image: TextureView,
+    image: Target,
     binding: BindGroup,
 }
 
 struct Raster {
     key: mesh::TextureId,
-    view: Rc<TextureView>,
+    view: Rc<Target>,
     pixels: Vec<u8>,
 }
 /// `len` items now stand where `old` were. A layer is still open after each
@@ -221,18 +223,26 @@ struct Parts {
     gone: Vec<(Vec<NodeId>, std::ops::Range<usize>)>,
     /// Which parents hold a mask.
     masked: HashMap<NodeId, bool>,
+    /// Images with new pixels, and the textures to put them in.
+    pixels: HashMap<NodeId, Option<Raster>>,
 }
 impl Parts {
     fn any(&self) -> bool {
         !(self.here.is_empty() && self.new.is_empty() && self.gone.is_empty())
     }
 }
+/// A 3D view a page shows: its composition and camera, the item it is of, how
+/// large it is seen, and which of the page's items that is.
+type Embed = (NodeId, Option<NodeId>, NodeId, [u32; 2], usize);
 struct Page {
     missing: HashSet<String>,
     rasters: HashMap<NodeId, Raster>,
     dirty: bool,
     /// The items an edit redrew, when the rest of the page kept its drawing.
     patched: Option<Vec<usize>>,
+    /// Those of them that draw plain triangles and did before, under the same
+    /// clips, and whether they are the same ones, elsewhere.
+    plain: HashMap<usize, bool>,
     /// The edits this frame that gave a stretch of items another length or
     /// other layers, in the order they were made.
     splices: Vec<Splice>,
@@ -252,6 +262,9 @@ struct Page {
 /// Which of these children to keep so that their ranks rise and they hold the
 /// most shapes. Each is a rank and a number of shapes. No rank never stays.
 fn in_order(children: &[(Option<usize>, usize)]) -> Vec<bool> {
+    if children.iter().filter_map(|c| c.0).is_sorted_by(|a, b| a < b) {
+        return children.iter().map(|c| c.0.is_some()).collect();
+    }
     // The heaviest run ending at each rank, without those a lower rank beats.
     let mut ends = BTreeMap::<usize, (usize, usize)>::new();
     let mut last = vec![None; children.len()];
@@ -332,12 +345,75 @@ impl Page {
         motion::of(&self.motions, i).map_or(mesh::PAGE, |k| mesh::GROUPS + k as u32)
     }
 
+    /// Follow a splice: what stood in it is taken out, what comes after moves
+    /// along, and `next` comes in. Call it while the old items still stand.
+    fn reindex(&mut self, splice: &Splice, next: &[(projection::Item, Arc<Recorded>)]) {
+        let (old, len) = (&splice.old, splice.len);
+        for i in self.occurrences.values_mut().flatten().filter(|i| **i >= old.start) {
+            // Past every item, until the loop below takes it out.
+            *i = splice.follow(*i).unwrap_or(usize::MAX);
+        }
+        for (item, _) in &self.items[old.clone()] {
+            if let Some(at) = self.occurrences.get_mut(&item.id) {
+                at.retain(|i| *i != usize::MAX);
+                if at.is_empty() {
+                    self.occurrences.remove(&item.id);
+                }
+            }
+        }
+        let mut cut = vec![];
+        for (id, ranges) in self.groups.iter_mut() {
+            let first = ranges.partition_point(|r| r.end <= old.start);
+            let last = ranges.partition_point(|r| r.start < old.end);
+            for r in &mut ranges[last.max(first)..] {
+                *r = r.start - old.len() + len..r.end - old.len() + len;
+            }
+            if first < last {
+                let (start, end) = (ranges[first].start, ranges[last - 1].end);
+                let sides = [start..old.start, old.start + len..(end + len).saturating_sub(old.len())];
+                ranges.splice(first..last, sides.into_iter().filter(|r| r.start < r.end));
+                cut.push(*id);
+            }
+        }
+        for (i, (item, _)) in (old.start..).zip(next) {
+            for id in item.ancestors() {
+                let ranges = self.groups.entry(*id).or_default();
+                let k = ranges.partition_point(|r| r.end < i);
+                match ranges.get_mut(k).filter(|r| r.end == i) {
+                    Some(r) => r.end += 1,
+                    None => ranges.insert(k, i..i + 1),
+                }
+                if ranges.get(k + 1).is_some_and(|n| n.start == i + 1) {
+                    ranges[k].end = ranges.remove(k + 1).end;
+                }
+            }
+            let at = self.occurrences.entry(item.id).or_default();
+            at.insert(at.partition_point(|j| *j < i), i);
+        }
+        for id in cut {
+            // Two sides that nothing came between are one stretch.
+            let ranges = self.groups.get_mut(&id).unwrap();
+            ranges.dedup_by(|b, a| a.end == b.start && { a.end = b.end; true });
+            if ranges.is_empty() {
+                self.groups.remove(&id);
+            }
+        }
+    }
     fn index(&mut self) {
         self.occurrences.clear();
         self.groups.clear();
         for (i, (item, _)) in self.items.iter().enumerate() {
             index_item(&mut self.groups, &mut self.occurrences, i, item);
         }
+    }
+
+    /// Whether the index is what `index` would make.
+    fn indexed(&self) -> bool {
+        let (mut groups, mut occurrences) = Default::default();
+        for (i, (item, _)) in self.items.iter().enumerate() {
+            index_item(&mut groups, &mut occurrences, i, item);
+        }
+        self.groups == groups && self.occurrences == occurrences
     }
 
     /// One occurrence of a node, around an item in it: the items its drawing
@@ -467,7 +543,7 @@ impl Page {
         let made: HashSet<_> = delta.created.iter().copied().collect();
         let moved: HashSet<_> = delta.moved.iter().map(|m| m.0).collect();
         // Moved nodes that their neighbours' new order leaves in place.
-        let mut stay = HashSet::new();
+        let mut stay = HashSet::default();
         let here = |id: &NodeId| self.seen.nodes.contains(id) && tree.is_live(*id);
         // A relation can say what a `use` is a picture of.
         let ends = delta.relations.iter().flat_map(|r| [r.0, r.1]);
@@ -477,7 +553,7 @@ impl Page {
         // A new or lost facet reports its fields, which `update` reads, except
         // that a repeat's fields alone do not say its rows began or ended.
         let shaped = delta.geometry.shaped.iter().flatten().copied();
-        let mut repeats = HashMap::<_, bool>::new();
+        let mut repeats = HashMap::<_, bool>::default();
         for leaf in &delta.slots {
             use iron_document::FacetKind::{Repeat, When};
             *repeats.entry(leaf.node).or_default() |= matches!(leaf.path.facet, Repeat | When);
@@ -538,7 +614,7 @@ impl Page {
                 let order = |id| rank.get(id).copied().filter(|_| !made.contains(id));
                 let stays = in_order(&runs.iter().map(|(id, r)| (order(id), r.len())).collect::<Vec<_>>());
                 let mut kept: Vec<(usize, usize)> = vec![];
-                let mut lost = HashSet::new();
+                let mut lost = HashSet::default();
                 for ((id, r), stays) in runs.into_iter().zip(stays) {
                     if stays {
                         kept.push((rank[&id], r.start));
@@ -645,7 +721,8 @@ impl Page {
             let mut next = Vec::with_capacity(items.len());
             for (k, mut item) in items.into_iter().enumerate() {
                 let cmds = item.take_commands();
-                self.picture(doc, item.id, &cmds, None, gpu);
+                let prior = parts.pixels.get_mut(&item.id).and_then(Option::take);
+                self.picture(doc, item.id, &cmds, prior, gpu);
                 let same = |i: &usize| {
                     let (old, list) = &self.items[*i];
                     old.id == item.id && list.cmds() == cmds
@@ -663,7 +740,6 @@ impl Page {
             fresh.push((part, next));
         }
         // The last part first, so earlier item numbers still hold.
-        let mut reorder = false;
         let mut damage = std::mem::take(&mut self.damage);
         for (Part { path, old, .. }, next) in fresh.iter().rev() {
             gpu.work.parts += 1;
@@ -681,7 +757,8 @@ impl Page {
             if aligned {
                 touched.retain(|&k| {
                     let ((a, x), (b, y)) = (&was[k], &next[k]);
-                    !Arc::ptr_eq(x, y) || !b.same_place(a)
+                    // An image is drawn the same whatever its pixels.
+                    !Arc::ptr_eq(x, y) || !b.same_place(a) || parts.pixels.contains_key(&b.id)
                 });
             }
             let page = around(&self.motions, &path[..path.len() - 1])
@@ -694,9 +771,14 @@ impl Page {
                     }
                 }
             }
-            reorder |= !aligned;
+            if !aligned {
+                self.reindex(&splice, next);
+            }
             self.renumbered |= carry_motions(&mut self.motions, &splice, &path[..path.len() - 1], next);
-            *patched = patched.iter().filter_map(|&i| splice.follow(i)).collect();
+            // A shape that stayed may be here because it was edited just now.
+            if !aligned {
+                *patched = patched.iter().filter_map(|&i| splice.follow(i)).collect();
+            }
             patched.extend(touched.into_iter().map(|k| old.start + k));
             if !aligned || !splice.open.is_empty() {
                 self.splices.push(splice);
@@ -718,9 +800,7 @@ impl Page {
             }
             self.items.extend(rest);
         }
-        if reorder {
-            self.index();
-        }
+        debug_assert!(self.indexed(), "the page's index is not its items'");
         Ok(())
     }
 
@@ -773,6 +853,7 @@ impl Page {
             dirty: true,
             damage: Damage::all(),
             patched: None,
+            plain: HashMap::default(),
             splices: Vec::new(),
             renumbered: false,
             motions: Vec::new(),
@@ -782,8 +863,7 @@ impl Page {
             let commands = item.take_commands();
             let prior = old
                 .as_deref_mut()
-                .and_then(|p| p.rasters.remove(&item.id))
-                .filter(|r| !r.pixels.is_empty());
+                .and_then(|p| p.rasters.remove(&item.id));
             page.picture(doc, item.id, &commands, prior, gpu);
             let list = old
                 .as_deref()
@@ -824,6 +904,7 @@ impl Page {
     ) -> Result<(), (NodeId, &'static str)> {
         self.damage = Damage::default();
         self.patched = None;
+        self.plain.clear();
         self.dirty = delta.intersects(&self.seen.nodes);
         if !self.dirty {
             return Ok(());
@@ -832,6 +913,7 @@ impl Page {
         let mut roots = Parts::default();
         let unsettled = self.rearrange(doc, page, delta, &mut roots, gpu.work)?;
         let mut ids = BTreeMap::new();
+        let mut read = HashMap::<NodeId, Vec<iron_document::LeafPath>>::default();
         for leaf in delta.values.iter().chain(&delta.marks).chain(&delta.slots) {
             // Its background is under everything.
             if leaf.node == page {
@@ -840,10 +922,10 @@ impl Page {
             if !self.seen.nodes.contains(&leaf.node) || !doc.tree().is_live(leaf.node) {
                 continue;
             }
+            read.entry(leaf.node).or_default().push(leaf.path);
             // Metadata drives other graph leaves. The resolved drawing
             // consumers, including newly materialized repeats, report changes.
             match leaf.path.facet {
-                FacetKind::Raster => return Err((leaf.node, "raster source")),
                 FacetKind::Track
                 | FacetKind::Args
                 | FacetKind::Query
@@ -851,6 +933,9 @@ impl Page {
                 | FacetKind::Item
                 | FacetKind::Port => continue,
                 facet => {
+                    if facet == FacetKind::Raster && !roots.pixels.contains_key(&leaf.node) {
+                        roots.pixels.insert(leaf.node, self.rasters.remove(&leaf.node));
+                    }
                     let state = ids.entry(&leaf.node).or_insert((true, false));
                     state.0 &= !projection::encloses(facet) || facet == FacetKind::Appearance;
                     state.1 |= facet == FacetKind::Appearance;
@@ -928,26 +1013,48 @@ impl Page {
         affected.extend(moved.iter().copied());
         let mut edits = Vec::with_capacity(affected.len());
         for i in affected {
+            let (item, list) = &mut self.items[i];
+            let was = item.covers();
+            if self.motions.is_empty() && !moved.contains(&i) && read.get(&item.id).is_some_and(|c| item.go(doc, list, c)) {
+                self.damage.add(was);
+                self.damage.add(item.covers());
+                if mesh::plain(list.cmds()).is_some() {
+                    self.plain.insert(i, true);
+                }
+                marks.push(i);
+                gpu.work.leaf_patches += 1;
+                continue;
+            }
             let page = moved.contains(&i).then(|| self.moved(i).inverse());
-            let Some(item) = self.items[i].0.refresh(doc, page) else {
+            let changed = read.get(&self.items[i].0.id).map(Vec::as_slice);
+            let changed = if moved.contains(&i) { changed.or(Some(&[])) } else { changed };
+            let Some(item) = self.items[i].0.refresh(doc, page, changed) else {
                 roots.here.insert(self.items[i].0.path(), i);
                 continue;
             };
             edits.push((i, item));
         }
-        self.dirty = carried || !edits.is_empty() || roots.any();
-        marks.extend(edits.iter().map(|(i, _)| *i));
+        self.dirty = carried || !marks.is_empty() || !edits.is_empty() || roots.any();
+        // What drew nothing and draws nothing is not drawn again.
+        marks.extend(edits.iter().filter(|(i, new)| !(new.hidden && self.items[*i].0.hidden)).map(|(i, _)| *i));
         gpu.work.leaf_patches += edits.len() as u64;
         for (i, mut item) in edits {
             let moved = self.moved(i);
-            let (old, list) = &mut self.items[i];
-            for r in [&*old, &item].into_iter().filter(|i| !i.hidden).map(projection::Item::covers) {
+            let old = &self.items[i].0;
+            for r in [old, &item].into_iter().filter(|i| !i.hidden).map(projection::Item::covers) {
                 for m in self.motions.iter_mut().filter(|m| m.range.contains(&i)) {
                     m.bounds = m.bounds.union(r);
                 }
                 self.damage.add(moved.transform_rect_bbox(r));
             }
             let cmds = item.take_commands();
+            if !item.hidden && !old.hidden && item.same_clips(old) && mesh::plain(&cmds).is_some_and(|new| mesh::plain(self.items[i].1.cmds()).is_some_and(|old| new.0 == old.0)) {
+                self.plain.insert(i, self.items[i].1.cmds() == cmds);
+            }
+            if let Some(prior) = roots.pixels.get_mut(&item.id) {
+                self.picture(doc, item.id, &cmds, prior.take(), gpu);
+            }
+            let (old, list) = &mut self.items[i];
             if list.cmds() != cmds {
                 gpu.work.recordings += 1;
                 *list = Arc::new(Recorded::of(cmds));
@@ -972,8 +1079,8 @@ impl Page {
 struct Camera {
     stamp: (NodeId, forward::CameraData, u32, Rc<()>),
     renderer: forward::CameraPass,
-    target: TextureView,
-    image: TextureView,
+    target: Target,
+    image: Target,
 }
 
 // Panel images already contain premultiplied display-space bytes.
@@ -997,11 +1104,11 @@ fn path_hit(commands: &[DrawCmd], point: kurbo::Point, screen: Affine, reach: f6
     commands.iter().any(|cmd| match cmd {
         DrawCmd::Fill {
             transform,
-            shape: Shape::Path(path),
+            shape,
             fill_rule,
             ..
-        } => {
-            let winding = path.winding(transform.inverse() * point);
+        } if !matches!(shape, Shape::Series(_)) => {
+            let winding = shape.path().winding(transform.inverse() * point);
             match fill_rule {
                 peniko::Fill::NonZero => winding != 0,
                 peniko::Fill::EvenOdd => winding % 2 != 0,
@@ -1019,23 +1126,17 @@ fn path_hit(commands: &[DrawCmd], point: kurbo::Point, screen: Affine, reach: f6
                 Shape::Series(series) => series.contains(p, radius),
                 // Only a round solid stroke is a constant-radius envelope.
                 // For dashes, caps and corners use the renderer's stroker.
-                Shape::Path(path)
-                    if !style.dash_pattern.is_empty()
-                        || style.start_cap != kurbo::Cap::Round
-                        || style.end_cap != kurbo::Cap::Round
-                        || style.join != kurbo::Join::Round =>
-                {
-                    mesh::stroke(path, style, 0.1).contains(p)
+                _ if !style.dash_pattern.is_empty() || style.start_cap != kurbo::Cap::Round || style.end_cap != kurbo::Cap::Round || style.join != kurbo::Join::Round => {
+                    mesh::stroke(&shape.path(), style, 0.1).contains(p)
                 }
-                Shape::Path(path) => {
+                _ => {
                     // Give fine round strokes a CSS-pixel target even under nonuniform transforms.
                     let m = screen * *transform;
-                    path.segments().any(|seg| {
+                    shape.path().segments().any(|seg| {
                         seg.nearest(p, 0.1).distance_sq <= radius * radius
                             || (m * seg).nearest(m * p, 0.1).distance_sq <= reach * reach
                     })
                 }
-                _ => false,
             }
         }
         _ => false,
@@ -1152,10 +1253,11 @@ impl Panels {
                 if !near.inflate(reach, reach).contains(view.transform * at) {
                     return false;
                 }
-                let path = doc
-                    .tree()
-                    .ty_of(item.id)
-                    .is_some_and(|t| t.name() == "path");
+                // A copy's shape is hit where it is painted, as a path is: a
+                // code model's frame does not catch what is meant for inside it.
+                let path = doc.tree().ty_of(item.id).is_some_and(|t| {
+                    t.name() == "path" || (matches!(t.name(), "rect" | "ellipse") && item.id.repeat_item().is_some())
+                });
                 item.hit(doc, point, if path { Some((screen, reach)) } else { None })
                     && list.cmds().iter().all(|cmd| match cmd {
                         DrawCmd::PushClip { transform, shape } => shape
@@ -1224,9 +1326,9 @@ impl Panels {
             ),
             renderer: mesh::Renderer::new(&d),
             geometry: Default::default(),
-            panels: HashMap::new(),
-            worlds: HashMap::new(),
-            pages: HashMap::new(),
+            panels: HashMap::default(),
+            worlds: HashMap::default(),
+            pages: HashMap::default(),
             planes: Default::default(),
             clock: 0.,
             spare: None,
@@ -1288,6 +1390,7 @@ impl Panels {
     ) -> (Buffer, [u8; 3]) {
         let size = [view.rect[2], view.rect[3]];
         let kept: HashSet<_> = self.worlds.keys().copied().collect();
+        let _sweep = Sweep;
         let mut enc = self.d.create_command_encoder(&Default::default());
         let mut work = Work::default();
         let boxes = &boxes::Boxes::default();
@@ -1398,7 +1501,7 @@ impl Panels {
             self.worlds.clear();
             self.pages.clear();
             self.geometry.collect();
-            self.renderer.trim_scratch(&[]);
+            self.renderer.trim_scratch(&[], true);
             work.live_panels = 0;
             work.live_worlds = 0;
             work.shadow_maps = 0;
@@ -1415,6 +1518,9 @@ impl Panels {
             }
             _ => false,
         };
+        // All that was drawn before has been submitted.
+        self.geometry.pool.turn();
+        let _sweep = Sweep;
         let mut enc = self.d.create_command_encoder(&Default::default());
         let mut outputs = Vec::new();
         let mut previous = std::mem::take(&mut self.panels);
@@ -1440,6 +1546,7 @@ impl Panels {
         let mut collect = false;
         let mut trim = false;
         let mut refining = false;
+        let mut drew = false;
         // What stands in a 3D page is drawn before the page, the innermost first.
         let (standing, flat): (Vec<_>, Vec<_>) = views.iter().partition(|v| v.plane.is_some());
         for view in standing.into_iter().chain(flat) {
@@ -1567,25 +1674,28 @@ impl Panels {
             let translated = placed && !dirty;
             // Edits that kept every item in place redraw their segments alone,
             // and groups that only moved redraw none.
-            let patch = page
-                .filter(|_| {
-                    dirty
-                        && (same || placed)
-                        && strain <= 2.
-                        && !panel.sharpen_due()
-                        && panel.embeds.is_empty()
-                })
+            let kept_list = page.filter(|_| dirty && (same || placed) && strain <= 2. && !panel.sharpen_due());
+            // A shape whose triangles only moved has them written over, and
+            // nothing else is touched.
+            let patch = kept_list
                 .and_then(|p| {
                     let items = p.patched.as_deref()?;
-                    if panel.loading && !p.splices.is_empty() {
+                    // The picture of a 3D view has its place among the others.
+                    if !p.splices.is_empty() && (panel.loading || !panel.embeds.is_empty()) {
                         return None;
                     }
                     let mut parts = BTreeSet::new();
                     for s in &p.splices {
                         parts.extend(panel.scene.splice(&s.old, s.len, &s.open)?);
                     }
-                    if !items.is_empty() {
-                        parts.extend(panel.scene.segments_of(items)?);
+                    let rest: Vec<_> = items.iter().copied().filter(|&i| parts.is_empty() || !parts.contains(&panel.scene.segment_at(i))).collect();
+                    let left = gpu.overwrite(&mut panel.scene, p, &rest);
+                    // And it is as large as it is seen.
+                    if !panel.embeds.is_empty() && !left.is_empty() && !(same && left.iter().all(|&i| !p.items[i].0.embed)) {
+                        return None;
+                    }
+                    if !left.is_empty() {
+                        parts.extend(panel.scene.segments_of(&left)?);
                     }
                     panel.scene.anchor()?;
                     Some(parts.into_iter().map(|i| (i, panel.scene.segment(i))).collect::<Vec<_>>())
@@ -1615,7 +1725,7 @@ impl Panels {
                     w.used = true;
                 }
             } else if !rebuild {
-                for (id, _, _, _) in &panel.embeds {
+                for (id, ..) in &panel.embeds {
                     if let Some(w) = gpu.worlds.get_mut(id) {
                         w.used = true;
                         redraw |= w.dirty;
@@ -1637,6 +1747,7 @@ impl Panels {
                 changed = true;
                 *counts.entry(view.id.clone()).or_default() += 1;
                 collect |= rebuild || more || patched.is_some_and(|n| n > 0);
+                drew = true;
                 panel.stamp = Some(stamp);
                 gpu.work.note(|| {
                     format!(
@@ -1747,18 +1858,19 @@ impl Panels {
         if collect {
             self.geometry.collect();
         }
-        if collect || resized || trim {
+        if collect || resized || trim || refining {
             let active: Vec<_> = self
                 .panels
                 .values()
                 .flat_map(|p| {
                     p.output
                         .iter()
-                        .map(extent)
+                        .map(|v| extent(v))
                         .chain(p.chrome.iter().map(|c| extent(&c.image)))
                 })
                 .collect();
-            self.renderer.trim_scratch(&active);
+            // What is being drawn needs the same targets in the next frame.
+            self.renderer.trim_scratch(&active, !drew);
         }
         work.live_panels = self.panels.len() as u64;
         work.shadow_maps = self.worlds.values().filter(|w| w.buffers.has_map()).count() as u64;
@@ -1827,12 +1939,12 @@ impl Panels {
 /// A plane's page with its handles over it, as one picture. Without handles it
 /// is the page's own, drawn again in place, so it is wrapped anew each time to
 /// tell the 3D views that it changed.
-fn stack(d: &Device, enc: &mut CommandEncoder, pipes: &[RenderPipeline; 2], panel: &Panel, size: [u32; 2]) -> TextureView {
+fn stack(d: &Device, enc: &mut CommandEncoder, pipes: &[RenderPipeline; 2], panel: &Panel, size: [u32; 2]) -> Target {
     let page = &panel.binding.as_ref().expect("a drawn plane").0;
     let Some(c) = &panel.chrome else {
         return page.clone();
     };
-    let whole = texture(d, size, TextureFormat::Rgba8Unorm).create_view(&Default::default());
+    let whole = Target::from(texture(d, size, TextureFormat::Rgba8Unorm));
     let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
         color_attachments: &[Some(RenderPassColorAttachment {
             view: &whole,
@@ -1958,7 +2070,7 @@ struct Painter<'a> {
     worlds: &'a mut HashMap<NodeId, Scene3d>,
     planes: &'a mut Planes,
     clock: f64,
-    spare: &'a mut Option<TextureView>,
+    spare: &'a mut Option<Target>,
     /// Times larger each way to draw, then average.
     fine: u32,
     work: &'a mut Work,
@@ -2067,7 +2179,7 @@ fn frame_pixels(m: Affine, w: f64, h: f64) -> [u32; 2] {
 impl Painter<'_> {
     /// An image's pixels on the GPU, shared by all that show it, and whether
     /// any of it is see-through. Asks for one that has not arrived, once.
-    fn photo(&mut self, hash: &str, missing: &mut HashSet<String>) -> Option<(Rc<TextureView>, bool)> {
+    fn photo(&mut self, hash: &str, missing: &mut HashSet<String>) -> Option<(Rc<Target>, bool)> {
         let Some(photo) = self.photos.get_mut(hash) else {
             if missing.insert(hash.to_owned()) {
                 self.host.emit(json!({"ty":"imageNeeded","hash":hash}));
@@ -2128,7 +2240,7 @@ impl Painter<'_> {
             }
         }
         let mut raster = prior
-            .filter(|r| extent(&r.view) == [w, h])
+            .filter(|r| !r.pixels.is_empty() && extent(&r.view) == [w, h])
             .unwrap_or_else(|| {
                 let tex = self.d.create_texture(&TextureDescriptor {
                     label: Some("Iron raster"),
@@ -2146,7 +2258,7 @@ impl Painter<'_> {
                 });
                 Raster {
                     key: mesh::TextureId(0),
-                    view: Rc::new(tex.create_view(&Default::default())),
+                    view: Rc::new(tex.into()),
                     pixels: vec![],
                 }
             });
@@ -2362,8 +2474,7 @@ impl Painter<'_> {
         let mut layer = old
             .filter(|c| extent(&c.image) == pixels)
             .unwrap_or_else(|| {
-                let image = texture(self.d, pixels, TextureFormat::Rgba8Unorm)
-                    .create_view(&Default::default());
+                let image = Target::from(texture(self.d, pixels, TextureFormat::Rgba8Unorm));
                 let binding = self.d.create_bind_group(&BindGroupDescriptor {
                     label: Some("Interaction overlay"),
                     layout: &pipeline.get_bind_group_layout(0),
@@ -2382,9 +2493,10 @@ impl Painter<'_> {
         let list = Arc::new(outline);
         let mut scene = mesh::Scene::default();
         let mut geometry = mesh::Geometry::default();
+        geometry.pool = self.geometry.pool.clone();
         let m = Affine::translate(-bounds.origin().to_vec2());
         replay((self.d, self.q), &mut geometry, &mut scene, &list, None, m, None);
-        scene.pack(self.d, kurbo::Vec2::ZERO);
+        scene.pack((self.d, self.q, &geometry.pool), kurbo::Vec2::ZERO);
         self.work.overlay_pixels += u64::from(pixels[0]) * u64::from(pixels[1]);
         self.renderer.fine = 1;
         self.renderer.render(
@@ -2407,7 +2519,7 @@ impl Painter<'_> {
         patch: Option<Vec<(usize, std::ops::Range<usize>)>>,
         page: Option<&Page>,
         how: How,
-    ) -> TextureView {
+    ) -> Target {
         let doc = self.doc;
         let Panel {
             scene,
@@ -2446,7 +2558,7 @@ impl Painter<'_> {
         let spatial_start = self.work.spatial_ms;
         let started = now_ms();
         if let Some(parts) = patch {
-            self.patch(scene, page, parts, view.transform);
+            self.patch(scene, embeds, page, parts, view.transform, viewport);
         } else if more {
             *drawn = self.append(scene, page, *drawn, view.transform);
             *loading = *drawn < page.items.len();
@@ -2478,12 +2590,13 @@ impl Painter<'_> {
                 && !page.items.iter().any(|(item, _)| item.embed);
             let mut built = 0.;
             *drawn = page.items.len();
-            for (i, (item, list)) in page.items.iter().enumerate() {
+            for i in 0..page.items.len() {
                 let (before, tessellated) = (now_ms(), self.geometry.tessellated);
                 if !page.motions.is_empty() {
                     scene.frame(page.frame(i));
                 }
-                complete &= self.item(scene, embeds, page, item, list, view.transform, viewport);
+                scene.of(i);
+                complete &= self.item(scene, embeds, page, i, view.transform, viewport);
                 // Replaying geometry that is already built never cuts the page short.
                 if self.geometry.tessellated != tessellated {
                     built += now_ms() - before;
@@ -2498,7 +2611,7 @@ impl Painter<'_> {
             *loading = *drawn < page.items.len();
             self.work.placements += *drawn as u64;
             cameras.truncate(embeds.len());
-            self.work.batch_bytes += scene.pack(self.d, view.transform.translation()) as u64;
+            self.work.batch_bytes += scene.pack((self.d, self.q, &self.geometry.pool), view.transform.translation()) as u64;
             self.work.prepared_draws += scene.draw_count() as u64;
             if complete {
                 scene.retain(self.d, self.q, view.transform);
@@ -2508,7 +2621,7 @@ impl Painter<'_> {
         let pages = page;
         // Whether a 3D view was drawn with few samples.
         let mut views = false;
-        for (i, &(page, cam, id, pixels)) in embeds.iter().enumerate() {
+        for (i, &(page, cam, id, pixels, _)) in embeds.iter().enumerate() {
             let moving = self.worlds.get(&page).is_none_or(|w| w.dirty);
             // One that is moving is drawn quickly though its page is refined.
             self.fine = if how.all || how.refine && !moving { FINE } else { 1 };
@@ -2529,7 +2642,7 @@ impl Painter<'_> {
         self.fine = 1;
         if output.as_ref().is_none_or(|v| extent(v) != size) {
             *output = Some(
-                texture(self.d, size, TextureFormat::Rgba8Unorm).create_view(&Default::default()),
+                texture(self.d, size, TextureFormat::Rgba8Unorm).into(),
             );
         }
         let now = Some(now_ms());
@@ -2556,7 +2669,7 @@ impl Painter<'_> {
             if by != [0, 0] {
                 let old = output.take().unwrap();
                 let new = self.spare.take().filter(|v| extent(v) == size).unwrap_or_else(|| {
-                    texture(self.d, size, TextureFormat::Rgba8Unorm).create_view(&Default::default())
+                    texture(self.d, size, TextureFormat::Rgba8Unorm).into()
                 });
                 shift(self.enc, &old, &new, by);
                 (*output, *self.spare) = (Some(new), Some(old));
@@ -2577,7 +2690,7 @@ impl Painter<'_> {
         }
         if how.refine && !whole {
             let f = finer.get_or_insert_with(|| Finer {
-                image: texture(self.d, size, TextureFormat::Rgba8Unorm).create_view(&Default::default()),
+                image: texture(self.d, size, TextureFormat::Rgba8Unorm).into(),
                 tiles: 0,
                 stale: Damage::default(),
             });
@@ -2615,14 +2728,14 @@ impl Painter<'_> {
     fn item(
         &mut self,
         scene: &mut mesh::Scene,
-        embeds: &mut Vec<(NodeId, Option<NodeId>, NodeId, [u32; 2])>,
+        embeds: &mut Vec<Embed>,
         page: &Page,
-        item: &projection::Item,
-        list: &Arc<Recorded>,
+        index: usize,
         transform: Affine,
         viewport: Rect,
     ) -> bool {
         let doc = self.doc;
+        let (item, list) = &page.items[index];
         let m = transform * item.world;
         let r = m.transform_rect_bbox(item.bounds);
         let mut image = page.rasters.get(&item.id).map(|raster| {
@@ -2674,7 +2787,7 @@ impl Painter<'_> {
             let pixels = frame_pixels(m, w, h);
             let i = embeds.len();
             let key = mesh::TextureId(i as u64);
-            embeds.push((page, cam, item.id, pixels));
+            embeds.push((page, cam, item.id, pixels, index));
             let src = Affine::scale_non_uniform(pixels[0] as f64 / w, pixels[1] as f64 / h);
             image = Some((key, item.bounds, src, false));
         }
@@ -2716,13 +2829,13 @@ impl Painter<'_> {
         let mut more = true;
         while more && next < len {
             let first = next;
-            let mut fresh = scene.part();
+            let mut fresh = scene.part(first);
             loop {
                 if !page.motions.is_empty() {
                     fresh.frame(page.frame(next));
                 }
-                let (item, list) = &page.items[next];
-                self.item(&mut fresh, &mut Vec::new(), page, item, list, anchor, Rect::ZERO);
+                fresh.of(next);
+                self.item(&mut fresh, &mut Vec::new(), page, next, anchor, Rect::ZERO);
                 next += 1;
                 more = now_ms() - started < SLICE_MS;
                 if next == len
@@ -2732,7 +2845,7 @@ impl Painter<'_> {
                 }
             }
             self.work.placements += (next - first) as u64;
-            self.work.batch_bytes += scene.append(self.d, first..next, fresh) as u64;
+            self.work.batch_bytes += scene.append((self.d, self.q, &self.geometry.pool), first..next, fresh) as u64;
         }
         scene.retain(self.d, self.q, anchor);
         // During a rough zoom the kept list is already placed.
@@ -2740,35 +2853,53 @@ impl Painter<'_> {
         next
     }
 
+    /// Write over the triangles of those of `items` that have as many as
+    /// before. The others are returned.
+    fn overwrite(&mut self, scene: &mut mesh::Scene, page: &Page, items: &[usize]) -> Vec<usize> {
+        let Some(anchor) = scene.anchor() else { return items.to_vec() };
+        let mut items = items.to_vec();
+        items.sort_unstable();
+        items.dedup();
+        let new = items.into_iter().map(|i| {
+            let (item, list) = &page.items[i];
+            let m = anchor * item.world;
+            let new = page.plain.get(&i).map(|same| (m, (!same).then(|| self.geometry.plain(scene, page.frame(i), list, m)).flatten()));
+            (i, new.filter(|(_, t)| t.is_some() || page.plain[&i]))
+        });
+        let new = new.collect::<Vec<_>>();
+        self.work.overwritten += new.len() as u64;
+        let (left, sent) = scene.overwrite(self.q, new);
+        self.work.overwritten -= left.len() as u64;
+        self.work.batch_bytes += sent as u64;
+        left
+    }
+
     /// Redraw only the parts of a kept page that hold the changed items.
     fn patch(
         &mut self,
         scene: &mut mesh::Scene,
+        embeds: &[Embed],
         page: &Page,
         parts: Vec<(usize, std::ops::Range<usize>)>,
         view: Affine,
+        viewport: Rect,
     ) {
         let anchor = scene.anchor().expect("kept list");
         let changed = !parts.is_empty();
         for (index, items) in parts {
-            let mut fresh = scene.part();
+            let mut fresh = scene.part(items.start);
             self.work.placements += items.len() as u64;
             for i in items {
-                let (item, list) = &page.items[i];
                 if !page.motions.is_empty() {
                     fresh.frame(page.frame(i));
                 }
-                self.item(
-                    &mut fresh,
-                    &mut Vec::new(),
-                    page,
-                    item,
-                    list,
-                    anchor,
-                    Rect::ZERO,
-                );
+                fresh.of(i);
+                // A 3D view that is seen keeps the place it has among them.
+                let seen = embeds.iter().position(|e| e.4 == i);
+                let mut before = embeds[..seen.unwrap_or(0)].to_vec();
+                self.item(&mut fresh, &mut before, page, i, anchor, if seen.is_some() { viewport } else { Rect::ZERO });
             }
-            self.work.batch_bytes += scene.replace(self.d, index, fresh) as u64;
+            self.work.batch_bytes += scene.replace((self.d, self.q, &self.geometry.pool), index, fresh) as u64;
         }
         if changed {
             scene.retain(self.d, self.q, anchor);
@@ -2785,11 +2916,13 @@ impl Painter<'_> {
         cam: Option<NodeId>,
         embed: Option<NodeId>,
         view: &super::View,
-    ) -> TextureView {
+    ) -> Target {
         let doc = self.doc;
         let started = now_ms();
         let world = self.worlds.entry(page).or_insert_with(|| {
-            Scene3d::new(doc, page, &self.planes.regions, self.work)
+            let mut world = Scene3d::new(doc, page, &self.planes.regions, self.work);
+            world.buffers.pool = self.geometry.pool.clone();
+            world
         });
         world.used = true;
         self.hang(page);
@@ -2833,19 +2966,16 @@ impl Painter<'_> {
                     | TextureUsages::TEXTURE_BINDING
                     | TextureUsages::COPY_SRC,
             });
-            let target = tex.create_view(&Default::default());
-            let image = tex.create_view(&TextureViewDescriptor {
-                format: Some(TextureFormat::Rgba8Unorm),
-                ..Default::default()
-            });
+            let target = Target::from(tex);
+            let image = target.read_as(TextureFormat::Rgba8Unorm);
             if let Some(camera) = cameras.get_mut(i) {
-                camera.renderer.resize(self.d, &tex);
+                camera.renderer.resize(self.d, target.texture());
                 camera.target = target;
                 camera.image = image;
             } else {
                 cameras.push(Camera {
                     stamp: stamp.clone(),
-                    renderer: forward::CameraPass::new(self.d, &tex, 4),
+                    renderer: forward::CameraPass::new(self.d, target.texture(), 4),
                     target,
                     image,
                 });
@@ -2916,3 +3046,7 @@ fn linear(v: f32) -> f32 {
 #[cfg(all(test, target_os = "macos"))]
 #[path = "metal_test.rs"]
 mod metal_test;
+
+#[cfg(all(test, target_os = "macos", iron_scan))]
+#[path = "scan_test.rs"]
+mod scan_test;

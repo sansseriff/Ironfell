@@ -463,6 +463,14 @@ Open:
 
 ---
 
+### 9.1 To investigate: say plainly which CSS layout Iron has
+
+**Not started** (the user, 25 December 2026, "for another day"). Iron lays out with Taffy, which knows flexbox, grid and block. What is exposed is a part of that, in three vocabularies: the `layout` facet, the CSS names that agents write (`cssProps` in `code-tools.ts`), and `ui.stack` and `ui.grid` in programs, which are sums in JavaScript and not layout. Find out:
+
+- for each CSS layout property: does Taffy do it, does Iron expose it, under what name, does it differ from CSS, and what happens to one that is not supported (it should say so);
+- whether programs should lay out with the engine and not by sums;
+- one table of all this, for people and agents, made from the code so that it stays true.
+
 ## 10. Affordances (moved)
 
 Tables needed the select tool to treat one node type (`row`) differently, which

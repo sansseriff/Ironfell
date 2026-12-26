@@ -1,6 +1,7 @@
 //! Immutable display-list runs become device-local triangle buffers. Placement,
 //! clipping and sampled images are per occurrence, including atlas bakes.
 use super::display_list::{Brush, DrawCmd, Recorded, Shape};
+use iron_text::Glyph;
 use iron_document::{NodeId, retained::Series};
 use kurbo::{Affine, BezPath, Point, Rect, Shape as _};
 use lyon_tessellation::{
@@ -8,22 +9,33 @@ use lyon_tessellation::{
     path::{Path, math::point},
 };
 use peniko::{Color, Fill};
+use iron_document::tables::HashMap;
 use std::{
-    collections::HashMap,
+    borrow::Cow,
     sync::{Arc, Weak},
 };
 use wgpu::{util::DeviceExt, *};
 
 #[path = "gather.rs"]
 mod gather;
+#[path = "strip.rs"]
+mod strip;
+use crate::pool::{Lent, Pool};
+use crate::target::Target;
 use gather::Gather;
 pub(super) use gather::Part;
 
 #[derive(Copy, Clone, Eq, PartialEq, Hash)]
 pub(super) struct TextureId(pub u64);
-pub(super) type TextureBindings = HashMap<TextureId, TextureView>;
+pub(super) type TextureBindings = HashMap<TextureId, Target>;
 type Vertex = [f32; 8];
 type Triangles = VertexBuffers<Vertex, u32>;
+/// To keep: they start with room for 20 KB, and a rectangle's are 150 bytes.
+fn tight(mut t: Triangles) -> Triangles {
+    t.vertices.shrink_to_fit();
+    t.indices.shrink_to_fit();
+    t
+}
 
 fn vertex(p: Point, uv: Point, c: Color) -> Vertex {
     let [r, g, b, a] = c.components;
@@ -39,9 +51,23 @@ fn vertex(p: Point, uv: Point, c: Color) -> Vertex {
     ]
 }
 
+fn square(out: &mut Triangles, r: &Rect, m: Affine, color: Color) {
+    let first = out.vertices.len() as u32;
+    for p in [
+        Point::new(r.x0, r.y0),
+        Point::new(r.x1, r.y0),
+        Point::new(r.x0, r.y1),
+        Point::new(r.x1, r.y1),
+    ] {
+        out.vertices.push(vertex(m * p, p, color));
+    }
+    out.indices.extend([0, 1, 2, 2, 1, 3].map(|i| first + i));
+}
+
 fn fill(
     out: &mut Triangles,
     tess: &mut FillTessellator,
+    letters: &mut Letters,
     shape: &Shape,
     style: Option<&kurbo::Stroke>,
     rule: Fill,
@@ -52,36 +78,72 @@ fn fill(
     if let Shape::Rect(r) = shape
         && style.is_none()
     {
-        let first = out.vertices.len() as u32;
-        for p in [
-            Point::new(r.x0, r.y0),
-            Point::new(r.x1, r.y0),
-            Point::new(r.x0, r.y1),
-            Point::new(r.x1, r.y1),
-        ] {
-            out.vertices.push(vertex(m * p, p, color));
-        }
-        out.indices.extend([0, 1, 2, 2, 1, 3].map(|i| first + i));
-        return;
+        return square(out, r, m, color);
     }
     let tol = (0.06 / (scale * stretch(m)).max(0.0001)).clamp(1e-6, 1.);
+    // One colour over itself is itself, unless it lets some through.
     if style.is_none()
-        && let Shape::Path(p) = shape
+        && color.components[3] >= 1.
+        && let Shape::Letters(ink) = shape
     {
-        triangulate(out, tess, p, rule, m, color, tol);
+        for (glyph, at) in &ink.letters {
+            letters.put(out, tess, glyph, *at, m, color, tol);
+        }
+        ink.rules.iter().for_each(|r| square(out, r, m, color));
         return;
     }
     let path = match shape {
-        Shape::Circle(s) => s.to_path(tol),
-        Shape::RoundedRect(s) => s.to_path(tol),
-        _ => shape.to_path(),
+        Shape::Path(p) => Cow::Borrowed(&*p.0),
+        Shape::Letters(l) => Cow::Borrowed(l.path()),
+        Shape::Series(s) => Cow::Borrowed(&**s.fallback().outline()),
+        Shape::Circle(s) => Cow::Owned(s.to_path(tol)),
+        Shape::RoundedRect(s) => Cow::Owned(s.to_path(tol)),
+        _ => Cow::Owned(shape.to_path()),
     };
-    let path = if let Some(style) = style {
-        stroke(&path, style, tol)
-    } else {
-        path
+    let Some(style) = style else {
+        return triangulate(out, tess, &path, rule, m, color, tol);
     };
-    triangulate(out, tess, &path, rule, m, color, tol);
+    if let Some(s) = strip::stroke(&path, style, tol, color.components[3] < 1.) {
+        let first = out.vertices.len() as u32;
+        out.vertices.extend(s.points.iter().map(|p| vertex(m * *p, *p, color)));
+        out.indices.extend(s.indices.iter().map(|i| first + i));
+        return;
+    }
+    triangulate(out, tess, &stroke(&path, style, tol), rule, m, color, tol);
+}
+
+/// Letters as triangles, at the size and slant they are drawn: each is cut
+/// once, however often texts that have it change.
+#[derive(Default)]
+struct Letters {
+    cut: HashMap<LetterKey, (Weak<Glyph>, Triangles)>,
+}
+/// The outline, its size and slant, and how closely curves are followed.
+type LetterKey = (*const Glyph, [u64; 5]);
+impl Letters {
+    /// More than a page of text in several sizes and scripts.
+    const MOST: usize = 4096;
+
+    fn put(&mut self, out: &mut Triangles, tess: &mut FillTessellator, glyph: &Arc<Glyph>, at: Affine, m: Affine, color: Color, tol: f64) {
+        let [a, b, c, d, x, y] = at.as_coeffs();
+        let key = (Arc::as_ptr(glyph), [a, b, c, d, tol].map(f64::to_bits));
+        if self.cut.len() >= Self::MOST && !self.cut.contains_key(&key) {
+            self.cut.clear();
+        }
+        // The weak reference keeps the address from being another's.
+        let (_, t) = self.cut.entry(key).or_insert_with(|| {
+            let mut t = Triangles::new();
+            let sized = Affine::new([a, b, c, d, 0., 0.]) * &glyph.outline;
+            triangulate(&mut t, tess, &sized, Fill::NonZero, Affine::IDENTITY, Color::WHITE, tol);
+            (Arc::downgrade(glyph), tight(t))
+        });
+        let first = out.vertices.len() as u32;
+        out.vertices.extend(t.vertices.iter().map(|v| {
+            let p = Point::new(v[0] as f64 + x, v[1] as f64 + y);
+            vertex(m * p, p, color)
+        }));
+        out.indices.extend(t.indices.iter().map(|i| first + i));
+    }
 }
 
 /// A stroke's outline. kurbo 0.13 returns NaN points for some short straight
@@ -169,8 +231,9 @@ pub(super) fn stretch(m: Affine) -> f64 {
 
 struct Mesh {
     bounds: Rect,
-    vertices: Buffer,
-    indices: Buffer,
+    /// The vertices, then from `split` on the indices.
+    buffer: Lent,
+    split: u64,
     range: std::ops::Range<u32>,
 }
 fn vertex_bounds(vertices: impl Iterator<Item = Vertex>) -> Rect {
@@ -179,25 +242,25 @@ fn vertex_bounds(vertices: impl Iterator<Item = Vertex>) -> Rect {
         .reduce(|a, b| a.union(b))
         .unwrap()
 }
-fn upload(d: &Device, t: &Triangles) -> Option<Arc<Mesh>> {
+fn upload((d, q, pool): Gpu, t: &Triangles) -> Option<Arc<Mesh>> {
     if t.indices.is_empty() {
         return None;
     }
-    let buffer = |usage, contents| {
-        d.create_buffer_init(&util::BufferInitDescriptor {
-            label: Some("Iron retained triangles"),
-            usage,
-            contents,
-        })
-    };
-    let bounds = vertex_bounds(t.vertices.iter().copied());
-    Some(Arc::new(Mesh {
-        bounds,
-        vertices: buffer(BufferUsages::VERTEX, bytemuck::cast_slice(&t.vertices)),
-        indices: buffer(BufferUsages::INDEX, bytemuck::cast_slice(&t.indices)),
-        range: 0..t.indices.len() as u32,
-    }))
+    let split = size_of_val(&t.vertices[..]) as u64;
+    let buffer = pool.take(d, split + size_of_val(&t.indices[..]) as u64);
+    // Both at once: a write costs more than the copy that joins them.
+    let both = [bytemuck::cast_slice(&t.vertices), bytemuck::cast_slice::<_, u8>(&t.indices)].concat();
+    q.write_buffer(&buffer, 0, &both);
+    Some(Arc::new(Mesh::new(buffer, split, t)))
 }
+impl Mesh {
+    fn new(buffer: Lent, split: u64, t: &Triangles) -> Self {
+        let bounds = vertex_bounds(t.vertices.iter().copied());
+        Self { bounds, buffer, split, range: 0..t.indices.len() as u32 }
+    }
+}
+/// What uploads, and where buffers come from.
+pub(super) type Gpu<'a> = (&'a Device, &'a Queue, &'a Pool);
 
 /// Cumulative queue traffic. A second view of the same revision only adds a draw.
 #[derive(Default, Clone, Copy)]
@@ -310,7 +373,9 @@ pub(super) struct Geometry {
     pub tessellated: u64,
     lists: HashMap<usize, Entry>,
     tess: FillTessellator,
+    letters: Letters,
     ramps: Ramps,
+    pub pool: Pool,
 }
 
 #[derive(Clone, Default)]
@@ -318,10 +383,10 @@ enum Paint {
     #[default]
     Solid,
     Points(Buffer, u32, Color, Rect),
-    Composite(TextureView, TextureView, Composite),
+    Composite(Target, Target, Composite),
     Image(TextureId, Affine, bool),
     Ramp(Arc<TextureView>, [f32; 4], [f32; 4]),
-    Layer(TextureView, [f32; 4], [f32; 4]),
+    Layer(Target, [f32; 4], [f32; 4]),
 }
 #[derive(Clone, Copy)]
 pub(super) enum Effect {
@@ -349,9 +414,10 @@ impl Effect {
         }
     }
 }
-/// The distinct frames drawn inside a layer, and where each is.
+/// The distinct frames drawn inside a layer, and where each is. The first is
+/// the one it opened in.
 fn seen(inside: &mut Vec<u32>, frames: &[Affine]) -> Vec<(u32, Affine)> {
-    inside.sort_unstable();
+    inside[1..].sort_unstable();
     inside.dedup();
     inside.iter().map(|&f| (f, frames[f as usize])).collect()
 }
@@ -417,22 +483,33 @@ fn extent(d: &Draw) -> Rect {
     d.m.transform_rect_bbox(bounds)
 }
 
-/// What a layer of these covers, of the `area` that is wanted.
-fn composite_rect(draws: &[Draw], area: Rect) -> Rect {
+/// What all of `r` that lies in some of these `areas` fits in.
+fn cut(r: Rect, areas: &[Rect]) -> Rect {
+    areas.iter().map(|a| r.intersect(*a)).filter(|r| r.area() > 0.).reduce(|a, b| a.union(b)).unwrap_or_default()
+}
+
+fn rect_of([x, y, w, h]: &Part) -> Rect {
+    Rect::from_origin_size((*x as f64, *y as f64), (*w as f64, *h as f64))
+}
+/// Whether a box shows any of `d`. A clip is asked of all.
+fn shows(d: &Draw, part: &Part) -> bool {
+    matches!(d.mode, Mode::Enter | Mode::Leave) || extent(d).overlaps(rect_of(part).inflate(1., 1.))
+}
+
+/// What a layer of these covers, of the `areas` that are wanted.
+fn composite_rect(draws: &[Draw], areas: &[Rect]) -> Rect {
     draws
         .iter()
         .filter(|d| !matches!(d.mode, Mode::Enter | Mode::Leave))
         .map(extent)
         .reduce(|a, b| a.union(b))
-        .unwrap_or_default()
-        .expand()
-        .intersect(area)
+        .map_or(Rect::ZERO, |r| cut(r.expand(), areas))
 }
 
-/// Whether a layer's rectangle lies clear of the edges of the area drawn,
+/// Whether a layer's rectangle lies clear of the edges of an area drawn,
 /// which would have cut it.
-fn whole(r: Rect, area: Rect) -> bool {
-    r.x0 > area.x0 && r.y0 > area.y0 && r.x1 < area.x1 && r.y1 < area.y1
+fn whole(r: Rect, areas: &[Rect]) -> bool {
+    areas.iter().any(|area| r.x0 > area.x0 && r.y0 > area.y0 && r.x1 < area.x1 && r.y1 < area.y1)
 }
 
 /// How far an effect reaches past what is drawn in it, and where it moves it.
@@ -448,25 +525,26 @@ fn outset(effect: Effect) -> (f64, kurbo::Vec2) {
     (((3. * sigma / step).ceil() * step) as f64 + 1., kurbo::Vec2::new(x as f64, y as f64))
 }
 
-fn effect_rect(effect: Effect, draws: &[Draw], area: Rect) -> Rect {
+fn effect_rect(effect: Effect, draws: &[Draw], areas: &[Rect]) -> Rect {
     // Destination operators may also affect pixels outside the source.
     if matches!(effect, Effect::Blend(_)) {
-        return area;
+        return areas.iter().copied().reduce(|a, b| a.union(b)).unwrap_or_default();
     }
-    let r = composite_rect(draws, area);
+    let r = composite_rect(draws, areas);
     if r.is_zero_area() {
         return r;
     }
     // Keep the unshifted horizontal pass as well as the shifted vertical one.
     let (pad, by) = outset(effect);
     let padded = r.inflate(pad, pad);
-    padded.union(padded + by).expand().intersect(area)
+    cut(padded.union(padded + by).expand(), areas)
 }
 
 enum Op {
     /// What follows moves with this frame (`FIXED`, `PAGE`, or a moving group).
     Frame(u32),
-    Local(Arc<Triangles>, Affine),
+    /// Triangles, where they go, and whose they are (`Scene::of`).
+    Local(Arc<Triangles>, Affine, u32),
     Draw(Draw),
     Begin(Effect),
     End,
@@ -474,6 +552,10 @@ enum Op {
 #[derive(Default)]
 pub(super) struct Scene {
     ops: Vec<Op>,
+    /// The item being recorded, counted from its segment's first, and the
+    /// first item of a part.
+    item: u32,
+    base: usize,
     pan: Option<Pan>,
     // The view the ops were built for, and how far the view has moved since.
     anchor: Option<Affine>,
@@ -538,14 +620,14 @@ struct Kept {
 const KEPT_TEXELS: u64 = 16 << 20;
 impl Kept {
     /// The composite for another view: exact for whole-pixel pans, stretched
-    /// while a rough zoom is showing scaled geometry anyway.
-    fn placed(&self, frames: &[Affine]) -> Option<impl Iterator<Item = Draw> + '_> {
+    /// while a rough zoom is showing scaled geometry anyway. The layer opens
+    /// in `frame` now: a group that started to move took it from the page.
+    fn placed(&self, frame: u32, frames: &[Affine]) -> Option<impl Iterator<Item = Draw> + '_> {
         let still = |m: Affine| {
             let [a, b, c, d, ..] = m.as_coeffs();
             (a - 1.).abs().max(b.abs()).max(c.abs()).max((d - 1.).abs()) <= 1e-9
         };
-        let (frame, then) = self.frames[0];
-        let moved = shift(then, frames[frame as usize])?;
+        let moved = shift(self.frames[0].1, frames[frame as usize])?;
         let [.., x, y] = moved.as_coeffs();
         let whole = |v: f64| (v - v.round()).abs() < 1e-3;
         let moved = if !still(moved) {
@@ -626,13 +708,15 @@ fn splice_segments(
         if s.start < old.end {
             touched.end = i + 1;
         }
-        let end = if s.end >= old.end {
+        let mut end = if s.end >= old.end {
             s.end - old.len() + len
         } else {
             s.end.min(old.start + len)
-        };
-        if (old.start + 1..old.start + len).contains(&end) && open.contains(&(end - old.start)) {
-            return None;
+        }
+        .max(start);
+        // One that would end inside a layer takes the rest of it.
+        while (old.start + 1..old.start + len).contains(&end) && open.contains(&(end - old.start)) {
+            end += 1;
         }
         **s = start..end;
         start = end;
@@ -650,6 +734,42 @@ struct Segment {
     ops: usize,
     batches: usize,
     cover: Cover,
+    /// Where each of its items has its triangles, once one is written over.
+    places: Option<Vec<Option<Place>>>,
+    /// Which of its items made way for how many since it was drawn, one edit
+    /// after another. None when they went over its ends.
+    edits: Option<Vec<(std::ops::Range<usize>, usize)>>,
+}
+impl Segment {
+    fn new(items: std::ops::Range<usize>, ops: usize) -> Self {
+        Self { items, ops, batches: 0, cover: Cover::default(), places: None, edits: Some(vec![]) }
+    }
+    /// Where the item it drew as `of` is now, if it stayed.
+    fn now(&self, of: u32) -> Option<u32> {
+        let mut at = of as usize;
+        for (old, len) in self.edits.as_ref()? {
+            if at >= old.end {
+                at = at - old.len() + len;
+            } else if at >= old.start {
+                return None;
+            }
+        }
+        Some(at as u32)
+    }
+}
+/// Where the triangles of an item that has one run of them are.
+#[derive(Clone, Copy, PartialEq)]
+struct Place {
+    /// Its batch, and the op that draws that, from the segment's first.
+    batch: usize,
+    op: usize,
+    source: usize,
+    /// Its first vertex and index in the buffer.
+    vertex: u32,
+    index: u32,
+    frame: u32,
+    /// Whether it is in a layer that is see-through and no more.
+    faded: bool,
 }
 /// Where a segment draws, so one out of the area being drawn is passed over.
 #[derive(Default)]
@@ -704,13 +824,57 @@ impl Cover {
 }
 /// Enough items per segment that a page keeps few draws, few enough that an
 /// edit replays little.
-pub(super) const SEGMENT_ITEMS: usize = 256;
+pub(super) const SEGMENT_ITEMS: usize = 64;
 // Each scene owns only its last visible sources. Slices share the original
 // buffers (at most BATCH_BYTES each), never a chain of earlier batches.
-type Source = (Arc<Triangles>, Affine);
+#[derive(Clone)]
+struct Source {
+    t: Arc<Triangles>,
+    m: Affine,
+    /// The item it is of, from the segment's first.
+    of: u32,
+    /// How many vertices and indices it has place for in its buffer. One whose
+    /// outline changes gets some to spare, so the next can go where it is.
+    room: [u32; 2],
+}
+impl Source {
+    fn new(t: Arc<Triangles>, m: Affine, of: u32) -> Self {
+        let room = [t.vertices.len() as u32, t.indices.len() as u32];
+        Self { t, m, of, room }
+    }
+    fn fits(&self, room: [u32; 2]) -> bool {
+        self.t.vertices.len() as u32 <= room[0] && self.t.indices.len() as u32 <= room[1]
+    }
+    fn bytes(&self) -> usize {
+        self.room[0] as usize * size_of::<Vertex>() + self.room[1] as usize * 4
+    }
+    fn vertices(&self) -> impl Iterator<Item = Vertex> + '_ {
+        self.t.vertices.iter().map(|v| {
+            let mut v = *v;
+            let p = self.m * Point::new(v[0] as f64, v[1] as f64);
+            v[0] = p.x as f32;
+            v[1] = p.y as f32;
+            v
+        })
+    }
+    /// All its place holds, when that begins at `vertex`. What is to spare
+    /// repeats a vertex, so it draws nothing and reaches nowhere else.
+    fn fill(&self, vertex: u32, vertices: &mut Vec<Vertex>, indices: Option<&mut Vec<u32>>) {
+        let end = vertices.len() + self.room[0] as usize;
+        vertices.extend(self.vertices());
+        vertices.resize(end, vertices[end - self.room[0] as usize]);
+        if let Some(indices) = indices {
+            let end = indices.len() + self.room[1] as usize;
+            indices.extend(self.t.indices.iter().map(|i| vertex + i));
+            indices.resize(end, vertex);
+        }
+    }
+}
 struct Batch {
     sources: Vec<Source>,
     mesh: Arc<Mesh>,
+    /// Its first vertex in the buffer, which it may share.
+    vertex: u32,
 }
 
 fn source_bytes(t: &Triangles) -> usize {
@@ -720,10 +884,10 @@ fn source_bytes(t: &Triangles) -> usize {
 // The old batches hold strong references for the lifetime of this lookup.
 // Equal occurrences are interchangeable, even under different stencil state.
 type SourceKey = (*const Triangles, [u64; 6]);
-fn source_key((t, m): &Source) -> SourceKey {
+fn source_key(s: &Source) -> SourceKey {
     (
-        Arc::as_ptr(t),
-        m.as_coeffs().map(|x| if x == 0. { 0 } else { x.to_bits() }),
+        Arc::as_ptr(&s.t),
+        s.m.as_coeffs().map(|x| if x == 0. { 0 } else { x.to_bits() }),
     )
 }
 
@@ -732,7 +896,7 @@ fn source_key((t, m): &Source) -> SourceKey {
 #[derive(Default)]
 struct Locations {
     head: HashMap<SourceKey, usize>,
-    entries: Vec<((usize, u32), Option<usize>)>,
+    entries: Vec<((usize, u32), [u32; 2], Option<usize>)>,
 }
 impl Locations {
     fn of(old: &[Batch]) -> Self {
@@ -744,14 +908,16 @@ impl Locations {
     }
     fn prepend(&mut self, batch: usize, mut end: u32, sources: &[Source]) {
         for source in sources.iter().rev() {
-            end -= source.0.indices.len() as u32;
+            end -= source.room[1];
             let next = self.head.insert(source_key(source), self.entries.len());
-            self.entries.push(((batch, end), next));
+            self.entries.push(((batch, end), source.room, next));
         }
     }
-    fn take(&mut self, source: &Source) -> Option<(usize, u32)> {
+    /// Where a source is, which then has the room it has there.
+    fn take(&mut self, source: &mut Source) -> Option<(usize, u32)> {
         let head = self.head.get_mut(&source_key(source))?;
-        let (location, next) = self.entries[*head];
+        let (location, room, next) = self.entries[*head];
+        source.room = room;
         if let Some(next) = next {
             *head = next;
         }
@@ -767,13 +933,13 @@ struct Piece {
     reuse: Option<(usize, u32)>,
 }
 
-fn pieces(sources: &[Source], old: &mut Locations) -> Vec<Piece> {
+fn pieces(sources: &mut [Source], old: &mut Locations) -> Vec<Piece> {
     let mut out = Vec::<Piece>::new();
     let mut total = 0;
     let mut next = None;
     for source in sources {
-        let bytes = source_bytes(&source.0);
         let hit = old.take(source);
+        let bytes = source.bytes();
         if let Some(last) = out.last_mut()
             && hit == next
             && last.bytes + bytes <= BATCH_BYTES
@@ -788,7 +954,7 @@ fn pieces(sources: &[Source], old: &mut Locations) -> Vec<Piece> {
             });
         }
         total += bytes;
-        next = hit.map(|(batch, first)| (batch, first + source.0.indices.len() as u32));
+        next = hit.map(|(batch, first)| (batch, first + source.room[1]));
     }
     // Repeated insertions or interleaved animation can fragment a solid run.
     // Compact that run in paint order, allowing a few splits for sparse edits.
@@ -812,42 +978,31 @@ fn pieces(sources: &[Source], old: &mut Locations) -> Vec<Piece> {
     out
 }
 
-fn placed_vertices((t, m): &Source) -> impl Iterator<Item = Vertex> + '_ {
-    t.vertices.iter().map(|v| {
-        let mut v = *v;
-        let p = *m * Point::new(v[0] as f64, v[1] as f64);
-        v[0] = p.x as f32;
-        v[1] = p.y as f32;
-        v
-    })
-}
-
 impl Batch {
-    fn slice(&self, first: u32, sources: &[Source]) -> Arc<Mesh> {
+    fn slice(&self, first: u32, sources: &[Source]) -> (Arc<Mesh>, u32) {
         if sources.len() == self.sources.len() {
-            return self.mesh.clone();
+            return (self.mesh.clone(), self.vertex);
         }
-        let count = sources
-            .iter()
-            .map(|s| s.0.indices.len() as u32)
-            .sum::<u32>();
+        let (mut at, mut vertex) = (self.mesh.range.start, self.vertex);
+        for s in self.sources.iter().take_while(|s| (at < first).then(|| at += s.room[1]).is_some()) {
+            vertex += s.room[0];
+        }
+        let count = sources.iter().map(|s| s.room[1]).sum::<u32>();
         // Isolated filters need tight bounds even after hiding an occurrence.
-        let bounds = vertex_bounds(sources.iter().flat_map(placed_vertices));
-        Arc::new(Mesh {
-            vertices: self.mesh.vertices.clone(),
-            indices: self.mesh.indices.clone(),
-            range: first..first + count,
-            bounds,
-        })
+        let bounds = vertex_bounds(sources.iter().flat_map(Source::vertices));
+        let mesh = Mesh { buffer: self.mesh.buffer.clone(), split: self.mesh.split, range: first..first + count, bounds };
+        (Arc::new(mesh), vertex)
     }
 }
 
 fn pack_run(
-    d: &Device,
+    gpu: Gpu,
     ops: Vec<Op>,
     translation: kurbo::Vec2,
     old: &[Batch],
     lookup: &mut Locations,
+    // What each item had place for, where an edit draws a segment again.
+    rooms: &HashMap<u32, [u32; 2]>,
 ) -> (Vec<Op>, Vec<Batch>, usize) {
     // A document edit following a pan must not relocate every block.
     let camera = Affine::translate(translation);
@@ -876,31 +1031,36 @@ fn pack_run(
     let mut ops = ordered.into_iter().peekable();
     let mut uploads = 0;
     while let Some(op) = ops.next() {
-        let Op::Local(t, m) = op else {
+        let Op::Local(t, m, of) = op else {
             packed.push(op);
             continue;
         };
-        let mut run = vec![(t, local * m)];
-        while let Some(Op::Local(t, m)) = ops.next_if(|op| matches!(op, Op::Local(..))) {
-            run.push((t, local * m));
+        let mut run = vec![Source::new(t, local * m, of)];
+        while let Some(Op::Local(t, m, of)) = ops.next_if(|op| matches!(op, Op::Local(..))) {
+            run.push(Source::new(t, local * m, of));
         }
-        let plan = pieces(&run, lookup);
+        for s in &mut run {
+            match rooms.get(&s.of) {
+                Some(&room) if s.fits(room) => s.room = room,
+                // Whole triangles, or those after them would be of other corners.
+                Some(_) => s.room = s.room.map(|n| (n + n / 2).next_multiple_of(3)),
+                None => {}
+            }
+        }
+        let plan = pieces(&mut run, lookup);
         let mut run = run.into_iter();
         for piece in plan {
             let sources: Vec<_> = run.by_ref().take(piece.len).collect();
-            let mesh = if let Some((i, first)) = piece.reuse {
+            let (mesh, vertex) = if let Some((i, first)) = piece.reuse {
                 old[i].slice(first, &sources)
             } else {
                 let mut combined = Triangles::new();
                 for source in &sources {
                     let base = combined.vertices.len() as u32;
-                    combined.vertices.extend(placed_vertices(source));
-                    combined
-                        .indices
-                        .extend(source.0.indices.iter().map(|i| base + i));
+                    source.fill(base, &mut combined.vertices, Some(&mut combined.indices));
                 }
                 uploads += piece.bytes;
-                upload(d, &combined).unwrap()
+                (upload(gpu, &combined).unwrap(), 0)
             };
             packed.push(Op::Draw(Draw {
                 mesh: Some(mesh.clone()),
@@ -909,7 +1069,7 @@ fn pack_run(
                 mode: Mode::Over,
                 frame: PAGE,
             }));
-            batches.push(Batch { sources, mesh });
+            batches.push(Batch { sources, mesh, vertex });
         }
     }
     (packed, batches, uploads)
@@ -938,18 +1098,23 @@ impl Scene {
         self.groups.iter().zip(&self.details).map(ratio).fold(1., f64::max)
     }
     /// An empty scene for part of this one.
-    pub fn part(&self) -> Scene {
+    pub fn part(&self, first: usize) -> Scene {
         Scene {
+            base: first,
             details: self.details.clone(),
             ..Default::default()
         }
     }
+    /// What is recorded next is page item `i`'s.
+    pub fn of(&mut self, i: usize) {
+        self.item = (i - self.segments.last().map_or(self.base, |s| s.items.end)) as u32;
+    }
     /// The extra scale of the frame being recorded.
     fn detail(&self) -> f64 {
-        self.frame
-            .and_then(|f| self.details.get(f.checked_sub(GROUPS)? as usize))
-            .copied()
-            .unwrap_or(1.)
+        self.detail_of(self.frame.unwrap_or(PAGE))
+    }
+    fn detail_of(&self, frame: u32) -> f64 {
+        frame.checked_sub(GROUPS).and_then(|g| self.details.get(g as usize)).copied().unwrap_or(1.)
     }
     /// How far the effects round anything on the page can spread it, in all.
     pub(super) fn reach(&self) -> f64 {
@@ -1013,25 +1178,15 @@ impl Scene {
     pub fn cut(&mut self, end: usize, last: bool) {
         let first = self.segments.last().map_or(0, |s| s.items.end);
         if self.stack.is_empty() && (last || end - first >= SEGMENT_ITEMS) {
-            self.segments.push(Segment {
-                items: first..end,
-                ops: self.ops.len(),
-                batches: 0,
-                cover: Cover::default(),
-            });
+            self.segments.push(Segment::new(first..end, self.ops.len()));
         }
     }
-    pub fn pack(&mut self, d: &Device, translation: kurbo::Vec2) -> usize {
+    pub fn pack(&mut self, gpu: Gpu, translation: kurbo::Vec2) -> usize {
         let old = std::mem::take(&mut self.batches);
         let mut lookup = Locations::of(&old);
         let ops = std::mem::take(&mut self.ops);
         if self.segments.last().is_none_or(|s| s.ops < ops.len()) {
-            self.segments.push(Segment {
-                items: 0..0,
-                ops: ops.len(),
-                batches: 0,
-                cover: Cover::default(),
-            });
+            self.segments.push(Segment::new(0..0, ops.len()));
         }
         let mut ops = ops.into_iter();
         let mut start = 0;
@@ -1041,7 +1196,7 @@ impl Scene {
             let end = std::mem::replace(&mut segment.ops, 0);
             let run = ops.by_ref().take(end - start).collect();
             start = end;
-            let (packed, batches, bytes) = pack_run(d, run, translation, &old, &mut lookup);
+            let (packed, batches, bytes) = pack_run(gpu, run, translation, &old, &mut lookup, &HashMap::default());
             segment.ops = packed.len();
             segment.batches = batches.len();
             segment.cover = Cover::of(&packed, frame);
@@ -1052,6 +1207,10 @@ impl Scene {
         }
         uploads
     }
+    /// The segment that draws an item.
+    pub fn segment_at(&self, item: usize) -> usize {
+        self.segments.partition_point(|s| s.items.end <= item)
+    }
     /// The segments drawing `items`, when the kept list can be patched.
     pub fn segments_of(&self, items: &[usize]) -> Option<std::collections::BTreeSet<usize>> {
         self.anchor?;
@@ -1059,15 +1218,15 @@ impl Scene {
             return None;
         }
         let segment = |&item: &usize| {
-            let i = self.segments.partition_point(|s| s.items.end <= item);
+            let i = self.segment_at(item);
             (i < self.segments.len()).then_some(i)
         };
         items.iter().map(segment).collect()
     }
     /// Follow an edit that put `len` items where `old` were, and return the
     /// segments to draw again. `open` counts the new items after which a layer
-    /// is still open. None when a segment would end inside a layer, or grow
-    /// too large.
+    /// is still open: a segment that would end inside takes the rest of it.
+    /// None when one would grow too large.
     pub fn splice(
         &mut self,
         old: &std::ops::Range<usize>,
@@ -1075,8 +1234,17 @@ impl Scene {
         open: &[usize],
     ) -> Option<std::ops::Range<usize>> {
         self.anchor?;
+        let starts: Vec<_> = self.segments.iter().map(|s| s.items.start).collect();
         let mut items: Vec<_> = self.segments.iter_mut().map(|s| &mut s.items).collect();
-        splice_segments(&mut items, old, len, open)
+        let touched = splice_segments(&mut items, old, len, open)?;
+        for i in touched.clone() {
+            let (s, start) = (&mut self.segments[i], starts[i]);
+            match &mut s.edits {
+                Some(e) if touched.len() == 1 => e.push((old.start - start..old.end - start, len)),
+                edits => *edits = None,
+            }
+        }
+        Some(touched)
     }
     /// The items a segment draws.
     pub fn segment(&self, index: usize) -> std::ops::Range<usize> {
@@ -1091,17 +1259,12 @@ impl Scene {
         self.stack.is_empty()
     }
     /// Add the page's next `items` to a kept list. Call `retain` afterwards.
-    pub fn append(&mut self, d: &Device, items: std::ops::Range<usize>, fresh: Scene) -> usize {
-        self.segments.push(Segment {
-            items,
-            ops: 0,
-            batches: 0,
-            cover: Cover::default(),
-        });
-        self.replace(d, self.segments.len() - 1, fresh)
+    pub fn append(&mut self, gpu: Gpu, items: std::ops::Range<usize>, fresh: Scene) -> usize {
+        self.segments.push(Segment::new(items, 0));
+        self.replace(gpu, self.segments.len() - 1, fresh)
     }
     /// Replace one segment with newly recorded ops. Call `retain` afterwards.
-    pub fn replace(&mut self, d: &Device, index: usize, fresh: Scene) -> usize {
+    pub fn replace(&mut self, gpu: Gpu, index: usize, fresh: Scene) -> usize {
         let translation = self.anchor.expect("kept list").translation();
         let before = &self.segments[..index];
         let first = before.iter().map(|s| s.ops).sum::<usize>();
@@ -1113,7 +1276,8 @@ impl Scene {
             .splice(batch..batch + segment.batches, [])
             .collect();
         let mut lookup = Locations::of(&old);
-        let (ops, batches, bytes) = pack_run(d, fresh.ops, translation, &old, &mut lookup);
+        let rooms = old.iter().flat_map(|b| &b.sources).filter_map(|s| Some((segment.now(s.of)?, s.room))).collect();
+        let (ops, batches, bytes) = pack_run(gpu, fresh.ops, translation, &old, &mut lookup, &rooms);
         let range = first..first + segment.ops;
         // Layers never cross segments, so later ones only change index.
         for layers in [&mut self.kept, &mut self.held] {
@@ -1129,10 +1293,135 @@ impl Scene {
         segment.ops = ops.len();
         segment.batches = batches.len();
         segment.cover = Cover::of(&ops, frame);
+        segment.places = None;
+        segment.edits = Some(vec![]);
         self.ops.splice(range, ops);
         self.batches.splice(batch..batch, batches);
         bytes
     }
+    /// Where the items of segment `index` that have one run of triangles have
+    /// them. Its first op and batch are `op` and `batch`.
+    fn places(&self, index: usize, op: usize, batch: usize) -> Vec<Option<Place>> {
+        let s = &self.segments[index];
+        let mut out: Vec<Option<Place>> = vec![None; s.items.len()];
+        let mut twice = vec![];
+        let mut frame = index.checked_sub(1).map_or(PAGE, |i| self.segments[i].cover.last);
+        let mut batches = self.batches[batch..batch + s.batches].iter().enumerate().peekable();
+        // The layers it is in, and how many of them do more than let through.
+        let mut layers: Vec<bool> = vec![];
+        for (at, op) in self.ops[op..op + s.ops].iter().enumerate() {
+            match op {
+                Op::Frame(f) => frame = *f,
+                Op::Begin(e) => layers.push(matches!(e, Effect::Opacity(_))),
+                Op::End => drop(layers.pop()),
+                Op::Draw(d) => {
+                    let mine = |(_, b): &(usize, &Batch)| d.mesh.as_ref().is_some_and(|m| Arc::ptr_eq(m, &b.mesh));
+                    let Some((k, b)) = batches.next_if(mine) else { continue };
+                    // An effect needs to know exactly how far what is in it reaches.
+                    if layers.contains(&false) {
+                        continue;
+                    }
+                    let faded = !layers.is_empty();
+                    let (mut vertex, mut index) = (b.vertex, b.mesh.range.start);
+                    for (source, s) in b.sources.iter().enumerate() {
+                        if let Some(p) = out.get_mut(s.of as usize) {
+                            if p.replace(Place { batch: k, op: at, source, vertex, index, frame, faded }).is_some() {
+                                twice.push(s.of as usize);
+                            }
+                        }
+                        vertex += s.room[0];
+                        index += s.room[1];
+                    }
+                }
+                _ => {}
+            }
+        }
+        twice.into_iter().for_each(|i| out[i] = None);
+        out
+    }
+
+    /// Write items' new triangles over their old ones, where there is room for
+    /// them: nothing else is packed, uploaded or recorded again. What could
+    /// not be is returned, and how much was sent. Without triangles, an item
+    /// has those it had, elsewhere.
+    pub fn overwrite(&mut self, q: &Queue, items: Vec<(usize, Option<(Affine, Option<Arc<Triangles>>)>)>) -> (Vec<usize>, usize) {
+        let failed = |items: &[(usize, _)]| items.iter().map(|i: &(usize, _)| i.0).collect();
+        let Some(local) = self.anchor.map(|a| Affine::translate(-a.translation())) else { return (failed(&items), 0) };
+        let (mut left, mut sent) = (vec![], 0);
+        // By batch: the sources that changed, and whether how they join did.
+        let mut touched = std::collections::BTreeMap::<usize, Vec<(Place, bool)>>::new();
+        let mut at = (0, 0, 0);
+        for (item, new) in items {
+            while self.segments.get(at.0).is_some_and(|s| s.items.end <= item) {
+                at = (at.0 + 1, at.1 + self.segments[at.0].ops, at.2 + self.segments[at.0].batches);
+            }
+            let (index, op, batch) = at;
+            let Some((m, t)) = new.filter(|_| index < self.segments.len()) else {
+                left.push(item);
+                continue;
+            };
+            if self.segments[index].places.is_none() {
+                self.segments[index].places = Some(self.places(index, op, batch));
+            }
+            let s = &mut self.segments[index];
+            let place = s.places.as_ref().and_then(|p| p.get(item - s.items.start).copied().flatten());
+            let Some(p) = place else {
+                left.push(item);
+                continue;
+            };
+            let b = &mut self.batches[batch + p.batch];
+            let old = &mut b.sources[p.source];
+            let m = local * m;
+            // Curves are cut finer once they are drawn larger.
+            let fine = |m| stretch(m).max(1e-9).log2().ceil();
+            let same = || (fine(m) <= fine(old.m)).then(|| old.t.clone());
+            let Some(new) = t.or_else(same).map(|t| Source { t, m, of: old.of, room: old.room }).filter(|s| s.fits(old.room)) else {
+                left.push(item);
+                continue;
+            };
+            if p.faded {
+                // The pixels of its layer are to be made again.
+                let of = |at: &usize, k: &mut Kept| !(*at <= op + p.op && op + p.op <= k.end);
+                self.kept.retain(of);
+                self.held.retain(of);
+            }
+            let joins = !Arc::ptr_eq(&old.t, &new.t) && old.t.indices != new.t.indices;
+            *old = new;
+            let r = vertex_bounds(old.vertices());
+            if b.mesh.bounds.union(r) != b.mesh.bounds {
+                let old = &b.mesh;
+                b.mesh = Arc::new(Mesh { buffer: old.buffer.clone(), split: old.split, range: old.range.clone(), bounds: old.bounds.union(r) });
+                if let Op::Draw(d) = &mut self.ops[op + p.op] {
+                    d.mesh = Some(b.mesh.clone());
+                    let r = extent(d);
+                    s.cover.boxes.iter_mut().filter(|b| b.0 == p.frame).for_each(|b| b.1 = b.1.union(r));
+                }
+            }
+            touched.entry(batch + p.batch).or_default().push((p, joins));
+        }
+        for (batch, mut sources) in touched {
+            sources.sort_unstable_by_key(|s| s.0.source);
+            let b = &self.batches[batch];
+            let mut rest = &sources[..];
+            // Those near each other go together, with what is between them.
+            while let Some(&(first, _)) = rest.first() {
+                let n = rest.windows(2).take_while(|w| w[1].0.source - w[0].0.source <= 4).count();
+                let (mut vertices, mut indices) = (vec![], vec![]);
+                let joins = rest[..=n].iter().any(|s| s.1);
+                for s in &b.sources[first.source..=rest[n].0.source] {
+                    s.fill(first.vertex + vertices.len() as u32, &mut vertices, joins.then_some(&mut indices));
+                }
+                q.write_buffer(&b.mesh.buffer, first.vertex as u64 * size_of::<Vertex>() as u64, bytemuck::cast_slice(&vertices));
+                if joins {
+                    q.write_buffer(&b.mesh.buffer, b.mesh.split + first.index as u64 * 4, bytemuck::cast_slice(&indices));
+                }
+                sent += size_of_val(&vertices[..]) + size_of_val(&indices[..]);
+                rest = &rest[n + 1..];
+            }
+        }
+        (left, sent)
+    }
+
     pub fn draw_count(&self) -> usize {
         self.ops
             .iter()
@@ -1228,19 +1517,6 @@ impl Scene {
         self.stack.push(Some(draw.clone()));
         self.ops.push(Op::Draw(draw));
     }
-    pub fn clip_path(&mut self, d: &Device, p: &BezPath) {
-        let mut t = Triangles::new();
-        triangulate(
-            &mut t,
-            &mut FillTessellator::new(),
-            p,
-            Fill::NonZero,
-            Affine::IDENTITY,
-            Color::WHITE,
-            0.1,
-        );
-        self.clip(upload(d, &t), Affine::IDENTITY);
-    }
     pub fn image(
         &mut self,
         id: TextureId,
@@ -1266,6 +1542,16 @@ impl Scene {
     }
 }
 
+/// What an item draws, when it is of plain colours alone, and how much a layer
+/// round all of it lets through.
+pub(super) fn plain(cmds: &[DrawCmd]) -> Option<(f32, &[DrawCmd])> {
+    let solid = |c: &DrawCmd| matches!(c, DrawCmd::Fill { brush: Brush::Solid(_), .. } | DrawCmd::Stroke { brush: Brush::Solid(_), .. });
+    let (seen, inside) = match cmds {
+        [DrawCmd::PushOpacity { opacity, .. }, inside @ .., DrawCmd::PopLayer] => (*opacity, inside),
+        all => (1., all),
+    };
+    inside.iter().all(solid).then_some((seen, inside))
+}
 impl Geometry {
     #[cfg(all(feature = "mesh-bench", not(target_arch = "wasm32")))]
     pub fn gradient_widths(&self) -> Vec<u32> {
@@ -1291,6 +1577,21 @@ impl Geometry {
         self.lists.retain(|_, e| e.owner.strong_count() > 0);
         self.ramps.retain(|_, v| v.strong_count() > 0);
     }
+    /// All an item draws, when that is triangles of plain colours (`plain`).
+    pub fn plain(&mut self, scene: &Scene, frame: u32, list: &Recorded, base: Affine) -> Option<Arc<Triangles>> {
+        let scale = (stretch(base) * scene.detail_of(frame)).max(1.).log2().ceil().exp2();
+        let mut t = Triangles::new();
+        for cmd in plain(list.cmds())?.1 {
+            let (shape, transform, style, rule, color) = match cmd {
+                DrawCmd::Fill { shape, transform, brush: Brush::Solid(c), fill_rule } => (shape, *transform, None, *fill_rule, *c),
+                DrawCmd::Stroke { shape, transform, brush: Brush::Solid(c), style } if !matches!(shape, Shape::Series(_)) => (shape, *transform, Some(style), Fill::NonZero, *c),
+                _ => return None,
+            };
+            fill(&mut t, &mut self.tess, &mut self.letters, shape, style, rule, transform, color, scale);
+        }
+        (!t.indices.is_empty() && source_bytes(&t) <= BATCH_BYTES).then(|| Arc::new(tight(t)))
+    }
+
     pub fn run_item(
         &mut self,
         d: &Device,
@@ -1341,6 +1642,7 @@ impl Geometry {
                     fill(
                         &mut t,
                         &mut self.tess,
+                        &mut self.letters,
                         &Shape::Line(line),
                         Some(style),
                         Fill::NonZero,
@@ -1348,7 +1650,7 @@ impl Geometry {
                         Color::WHITE,
                         scale,
                     );
-                    stream.marker = upload(d, &t).map(|mesh| (style.clone(), scale, mesh));
+                    stream.marker = upload((d, q, &self.pool), &t).map(|mesh| (style.clone(), scale, mesh));
                 }
                 if let Some((_, _, mesh)) = &stream.marker {
                     let count = stream.positions.len();
@@ -1458,6 +1760,7 @@ impl Geometry {
                         fill(
                             &mut t,
                             &mut self.tess,
+                            &mut self.letters,
                             &Shape::RoundedRect(rect.to_rounded_rect(*radius)),
                             None,
                             Fill::NonZero,
@@ -1481,6 +1784,7 @@ impl Geometry {
                 fill(
                     &mut t,
                     &mut self.tess,
+                    &mut self.letters,
                     shape,
                     style,
                     rule,
@@ -1500,14 +1804,14 @@ impl Geometry {
                 && !t.indices.is_empty()
                 && source_bytes(&t) <= BATCH_BYTES;
             Run {
-                mesh: if pack { None } else { upload(d, &t) },
-                local: pack.then(|| Arc::new(t)),
+                mesh: if pack { None } else { upload((d, q, &self.pool), &t) },
+                local: pack.then(|| Arc::new(tight(t))),
                 end,
                 paint,
             }
         });
         if let Some(t) = &run.local {
-            scene.ops.push(Op::Local(t.clone(), base));
+            scene.ops.push(Op::Local(t.clone(), base, scene.item));
         } else if is_clip {
             scene.clip(run.mesh.clone(), base);
         } else if run.mesh.is_some() {
@@ -1624,6 +1928,8 @@ const COLOR_ONLY: usize = DIRECT + 1;
 const PIPELINES: usize = COLOR_ONLY + 1;
 /// Texels of multisampled targets kept besides the largest one.
 const SCRATCH_TEXELS: u64 = 8 << 20;
+/// How long a side a layer may have, enlarged, to be drawn whole.
+const LAYER_SIDE: u32 = 2048;
 /// Which targets to drop, oldest first in `texels`. The largest is the page,
 /// drawn on every view change, and on a 5K panel it alone passes the limit:
 /// evicting it for a small overlay would allocate both again every frame.
@@ -1642,7 +1948,7 @@ fn surplus(texels: &[u64]) -> Vec<usize> {
     drop
 }
 
-fn surface(d: &Device, size: Extent3d, format: TextureFormat, sample_count: u32) -> TextureView {
+fn surface(d: &Device, size: Extent3d, format: TextureFormat, sample_count: u32) -> Target {
     let mut usage = TextureUsages::RENDER_ATTACHMENT;
     if sample_count == 1 {
         usage |= TextureUsages::TEXTURE_BINDING;
@@ -1661,8 +1967,20 @@ fn surface(d: &Device, size: Extent3d, format: TextureFormat, sample_count: u32)
         usage,
         view_formats: &[],
     })
-    .create_view(&Default::default())
+    .into()
 }
+/// Targets of one size that hold nothing between passes.
+struct Scratch {
+    color: Target,
+    stencil: Option<Target>,
+    /// What an enlarged picture is resolved into.
+    tile: Option<Target>,
+    /// Trims since it was last drawn into.
+    idle: u32,
+}
+/// Trims a target outlives its last use. What is redrawn of a page in a drag
+/// comes in a few sizes that change places.
+const SCRATCH_IDLE: u32 = 20;
 pub(super) struct Renderer {
     /// Times larger each way to draw, then average (`gather.rs`).
     pub fine: u32,
@@ -1671,17 +1989,17 @@ pub(super) struct Renderer {
     pub only: Option<u32>,
     /// Segments passed over because they were out of the area drawn.
     pub passed: u64,
-    /// The box of the target being drawn, when it is not all of it.
-    part: Option<Part>,
     gather: HashMap<u32, RenderPipeline>,
     point_pipelines: [Option<(RenderPipeline, BindGroup)>; 4],
     pan_pipeline: [Option<(RenderPipeline, BindGroup)>; PIPELINES],
     pipelines: [RenderPipeline; PIPELINES],
     unit: Arc<Mesh>,
+    /// Bound by what draws no picture, as long as those bindings last.
+    empty: Target,
     solid: [BindGroup; PIPELINES],
     linear: Sampler,
     nearest: Sampler,
-    scratch: Vec<(TextureView, Option<TextureView>)>,
+    scratch: Vec<Scratch>,
     words: Vec<f32>,
     styles: Vec<f32>,
     offsets: Vec<(u64, u64)>,
@@ -1860,26 +2178,29 @@ impl Renderer {
         let nearest = d.create_sampler(&Default::default());
         let empty = surface(d, Extent3d::default(), COLOR, 1);
         let solid = std::array::from_fn(|i| bind(d, &pipelines[i], &empty, &nearest, &empty));
-        let unit = upload(
-            d,
-            &Triangles {
-                vertices: [(0., 0.), (1., 0.), (0., 1.), (1., 1.)]
-                    .map(|p| vertex(p.into(), p.into(), Color::WHITE))
-                    .to_vec(),
-                indices: vec![0, 1, 2, 2, 1, 3],
-            },
-        )
-        .unwrap();
+        let unit = Triangles {
+            vertices: [(0., 0.), (1., 0.), (0., 1.), (1., 1.)]
+                .map(|p| vertex(p.into(), p.into(), Color::WHITE))
+                .to_vec(),
+            indices: vec![0, 1, 2, 2, 1, 3],
+        };
+        let split = size_of_val(&unit.vertices[..]) as u64;
+        let buffer = d.create_buffer_init(&util::BufferInitDescriptor {
+            label: Some("Iron unit square"),
+            usage: Pool::USES,
+            contents: &[bytemuck::cast_slice::<_, u8>(&unit.vertices), bytemuck::cast_slice(&unit.indices)].concat(),
+        });
+        let unit = Mesh::new(buffer.into(), split, &unit);
         Self {
             fine: 1,
             only: None,
             passed: 0,
-            part: None,
-            gather: HashMap::new(),
+            gather: HashMap::default(),
             point_pipelines: [None, None, None, None],
             pan_pipeline: std::array::from_fn(|_| None),
             pipelines,
-            unit,
+            unit: Arc::new(unit),
+            empty,
             solid,
             linear: d.create_sampler(&SamplerDescriptor {
                 min_filter: FilterMode::Linear,
@@ -1893,11 +2214,16 @@ impl Renderer {
             offsets: Vec::new(),
         }
     }
-    /// Release transient attachments when their last matching view goes away.
+    /// Release transient attachments when their last matching view goes away,
+    /// and those of parts of one a little later, or `now`.
     /// Submitted commands retain their own references through WebGPU.
-    pub fn trim_scratch(&mut self, active: &[[u32; 2]]) {
-        self.scratch
-            .retain(|(v, _)| active.contains(&[v.texture().width(), v.texture().height()]));
+    pub fn trim_scratch(&mut self, active: &[[u32; 2]], now: bool) {
+        self.scratch.retain_mut(|s| {
+            s.idle += 1;
+            s.tile.take_if(|_| now);
+            let t = s.color.texture();
+            active.contains(&[t.width(), t.height()]) || !now && s.idle <= SCRATCH_IDLE
+        });
     }
 
     pub fn render(
@@ -1921,6 +2247,7 @@ impl Renderer {
                 textures,
                 &mut scene.placements[0],
                 scene.pan.as_mut(),
+                &[],
             );
             return;
         }
@@ -1932,7 +2259,7 @@ impl Renderer {
         let own = |s: &mut Scene, v| std::mem::replace(if seen { &mut s.placements } else { &mut s.loose }, v);
         let mut placements = own(scene, vec![]);
         let mut used = 0;
-        self.compose(scene, d, q, encoder, dst, textures, &mut placements, &mut used, seen);
+        self.compose(scene, d, q, encoder, dst, textures, &mut placements, &mut used, seen, &[]);
         placements.truncate(used);
         own(scene, placements);
         if only.is_none_or(|i| i + 1 == tiles(d, [size.width, size.height], self.fine)) {
@@ -1941,8 +2268,9 @@ impl Renderer {
     }
 
     /// Draw boxes of the page again, `fine` times larger, over a picture that
-    /// already shows the rest of it. What lies outside a box costs a look at
-    /// its bounds.
+    /// already shows the rest of it. What lies outside them costs a look at
+    /// its bounds. They are drawn beside each other in one pass, and put in
+    /// their places in another, since a pass costs more than what is in it.
     pub fn render_parts(
         &mut self,
         scene: &mut Scene,
@@ -1957,13 +2285,19 @@ impl Renderer {
         let (before, only) = (std::mem::replace(&mut self.fine, fine), self.only.take());
         let mut placements = std::mem::take(&mut scene.parts);
         let mut used = 0;
-        for part in boxes {
-            self.part = Some(*part);
-            self.compose(scene, d, q, encoder, dst, textures, &mut placements, &mut used, false);
+        let size = dst.texture().size();
+        let mut sheets = vec![boxes];
+        while let Some(boxes) = sheets.pop() {
+            if boxes.len() > 1 && Gather::sheet(d, boxes, Gather::most(d, [size.width, size.height], fine)).is_none() {
+                let (a, b) = boxes.split_at(boxes.len() / 2);
+                sheets.extend([a, b]);
+            } else if !boxes.is_empty() {
+                self.compose(scene, d, q, encoder, dst, textures, &mut placements, &mut used, false, boxes);
+            }
         }
         placements.truncate(used);
         scene.parts = placements;
-        (self.part, self.fine, self.only) = (None, before, only);
+        (self.fine, self.only) = (before, only);
     }
 
     fn compose(
@@ -1977,16 +2311,19 @@ impl Renderer {
         placements: &mut Vec<Placements>,
         used: &mut usize,
         bundle: bool,
+        boxes: &[Part],
     ) {
         let size = dst.texture().size();
-        let (part, only) = (self.part.take(), self.only.take());
-        let mut area = Rect::new(0., 0., size.width as f64, size.height as f64);
-        if let Some([x, y, w, h]) = part {
-            // A blurred layer needs what is beside the box as well.
+        let only = self.only.take();
+        let mut areas = vec![Rect::new(0., 0., size.width as f64, size.height as f64)];
+        if !boxes.is_empty() {
+            // A blurred layer needs what is beside a box as well.
             let around = scene.reach();
-            let r = Rect::from_origin_size((x as f64, y as f64), (w as f64, h as f64));
-            area = r.inflate(around, around).expand().intersect(area);
+            let near = |b: &Part| rect_of(b).inflate(around, around).expand().intersect(areas[0]);
+            areas = boxes.iter().map(near).collect();
         }
+        let areas = &areas[..];
+        let page = dst;
         let mut layers = vec![];
         let mut draws = vec![];
         // A fresh bundle records its placements unmoved; its frames move them.
@@ -1994,10 +2331,15 @@ impl Renderer {
         let frames = scene.frames();
         let mut frame = PAGE;
         let mut inside = Vec::new();
-        let mut record = |renderer: &mut Self, dst: &TextureView, draws: &[Draw]| {
+        let mut record = |renderer: &mut Self, dst: &TextureView, draws: &[Draw], boxes: &[Part]| {
             if *used == placements.len() {
                 placements.push(Placements::default());
             }
+            // A layer that is not large is one box, drawn at once and not in tiles.
+            let size = dst.texture().size();
+            let own = [[0, 0, size.width, size.height]];
+            let small = size.width.max(size.height) * renderer.fine <= LAYER_SIDE;
+            let boxes = if boxes.is_empty() && dst.texture() != page.texture() && small && !bundled && renderer.fine > 1 && common_pipeline(draws) != Some(DIRECT) { &own } else { boxes };
             renderer.pass(
                 d,
                 q,
@@ -2007,6 +2349,7 @@ impl Renderer {
                 textures,
                 &mut placements[*used],
                 scene.pan.as_mut().filter(|_| bundled),
+                boxes,
             );
             *used += 1;
         };
@@ -2024,7 +2367,7 @@ impl Renderer {
             {
                 next += s.ops;
                 // The first is the background. A bundle holds everything.
-                if s.ops > 0 && start > 0 && !bundled && !s.cover.meets(&frames, area) {
+                if s.ops > 0 && start > 0 && !bundled && !areas.iter().any(|a| s.cover.meets(&frames, *a)) {
                     ops.nth(s.ops - 1);
                     frame = s.cover.last;
                     background = false;
@@ -2055,7 +2398,7 @@ impl Renderer {
                     if layers.is_empty()
                         && let Some(kept) =
                             scene.held.get(&at).or_else(|| scene.kept.get(&at)).filter(|k| k.fine >= self.fine)
-                        && let Some(placed) = kept.placed(&frames)
+                        && let Some(placed) = kept.placed(frame, &frames)
                     {
                         draws.extend(placed);
                         while let Some((_, op)) = ops.next_if(|(i, _)| *i <= kept.end) {
@@ -2082,9 +2425,9 @@ impl Renderer {
                         ops.next();
                         // A flag occupies only its local bounds, even on a 5K
                         // target. Integer offsets preserve the sample grid.
-                        let r = composite_rect(&draws[start..], area);
+                        let r = composite_rect(&draws[start..], areas);
                         let outer = layers.is_empty();
-                    let keep = outer && !live && whole(r, area);
+                        let keep = outer && !live && whole(r, areas);
                         if r.is_zero_area() {
                             draws.truncate(start);
                             continue;
@@ -2100,8 +2443,8 @@ impl Renderer {
                         }
                         let back = surface(d, extent, COLOR, 1);
                         let src = surface(d, extent, COLOR, 1);
-                        record(self, &back, &draws[start..n]);
-                        record(self, &src, &draws[n..]);
+                        record(self, &back, &draws[start..n], &[]);
+                        record(self, &src, &draws[n..], &[]);
                         draws.truncate(start);
                         draws.push(Draw {
                             mesh: None,
@@ -2122,9 +2465,9 @@ impl Renderer {
                     }
                     // Keep all overlapping children in one group. The integer
                     // offset preserves the sample grid. Filters require outsets.
-                    let r = effect_rect(effect, &draws[n..], area);
+                    let r = effect_rect(effect, &draws[n..], areas);
                     let outer = layers.is_empty();
-                    let keep = outer && !live && whole(r, area);
+                    let keep = outer && !live && whole(r, areas);
                     if r.is_zero_area() {
                         draws.truncate(n);
                         continue;
@@ -2140,7 +2483,7 @@ impl Renderer {
                         }
                     }
                     let src = surface(d, extent, COLOR, 1);
-                    record(self, &src, &draws[n..]);
+                    record(self, &src, &draws[n..], &[]);
                     draws.truncate(n);
                     let scale = Affine::scale_non_uniform(r.width(), r.height());
                     let placed = Affine::translate(r.origin().to_vec2()) * scale;
@@ -2168,6 +2511,7 @@ impl Renderer {
                                 self,
                                 &temp,
                                 &[layer(scale, src.clone(), mode, [6., s, 0., 0.], [0.; 4])],
+                                &[],
                             );
                             if let Effect::Shadow(_, offset, c) = effect {
                                 draws.push(layer(
@@ -2201,13 +2545,12 @@ impl Renderer {
                 }
             }
         }
-        if let Some([x, y, w, h]) = part {
-            let r = Rect::from_origin_size((x as f64, y as f64), (w as f64, h as f64)).inflate(1., 1.);
-            draws.retain(|d| matches!(d.mode, Mode::Enter | Mode::Leave) || extent(d).overlaps(r));
+        if !boxes.is_empty() {
+            draws.retain(|d| boxes.iter().any(|b| shows(d, b)));
         }
-        (self.only, self.part) = (only, part);
-        record(self, dst, &draws);
-        (self.only, self.part) = (None, None);
+        self.only = only;
+        record(self, dst, &draws, boxes);
+        self.only = None;
     }
     fn pass(
         &mut self,
@@ -2219,39 +2562,51 @@ impl Renderer {
         textures: &TextureBindings,
         placements: &mut Placements,
         pan: Option<&mut Pan>,
+        boxes: &[Part],
     ) {
+        let parts = !boxes.is_empty();
         let size = dst.texture().size();
         let moving = pan.is_some();
         let common = if let Some(plan) = &pan {
             (!plan.stencil).then_some(COLOR_ONLY)
         } else {
             // A box goes over a picture, so it needs a target of its own.
-            common_pipeline(draws).map(|i| if self.part.is_some() { COLOR_ONLY } else { i })
+            common_pipeline(draws).map(|i| if parts { COLOR_ONLY } else { i })
         };
         let direct = common == Some(DIRECT);
         let index = |draw: &Draw| common.unwrap_or(draw.mode as usize);
         let fine = if direct { 1 } else { Gather::most(d, [size.width, size.height], self.fine) };
-        let [width, height] = match self.part {
-            Some(part) => Gather::room(part, fine),
-            None => Gather::area([size.width, size.height], fine),
+        let ([mut width, mut height], places) = if parts {
+            Gather::sheet(d, boxes, fine).expect("one box fits, and more were tried")
+        } else {
+            (Gather::area([size.width, size.height], fine), vec![])
         };
+        // What boxes are drawn in may be larger than they need, by not much.
+        let slot = self.scratch.iter().position(|s| {
+            let Extent3d { width: w, height: h, .. } = s.color.texture().size();
+            [w, h] == [width, height] || parts && w >= width && h >= height && w * h <= 2 * width * height
+        });
+        if let Some(i) = slot.filter(|_| parts) {
+            let size = self.scratch[i].color.texture().size();
+            [width, height] = [size.width, size.height];
+        }
         let area = Extent3d { width, height, depth_or_array_layers: 1 };
         let attachments = if direct {
             None
         } else {
-            let slot = self
-                .scratch
-                .iter()
-                .position(|(v, _)| v.texture().size() == area);
-            let mut pair = slot
+            let mut targets = slot
                 .map(|i| self.scratch.swap_remove(i))
-                .unwrap_or_else(|| (surface(d, area, COLOR, 4), None));
+                .unwrap_or_else(|| Scratch { color: surface(d, area, COLOR, 4), stencil: None, tile: None, idle: 0 });
+            targets.idle = 0;
             if common.is_none() {
-                pair.1.get_or_insert_with(|| surface(d, area, STENCIL, 4));
+                targets.stencil.get_or_insert_with(|| surface(d, area, STENCIL, 4));
             }
-            self.scratch.push(pair);
-            let texels = self.scratch.iter().map(|(v, _)| {
-                let t = v.texture();
+            if fine > 1 || parts {
+                targets.tile.get_or_insert_with(|| gather::tile(d, [width, height], COLOR));
+            }
+            self.scratch.push(targets);
+            let texels = self.scratch.iter().map(|s| {
+                let t = s.color.texture();
                 t.width() as u64 * t.height() as u64
             });
             for i in surplus(&texels.collect::<Vec<_>>()).into_iter().rev() {
@@ -2259,17 +2614,19 @@ impl Renderer {
             }
             self.scratch.last()
         };
-        let tiles = (fine > 1 || self.part.is_some())
-            .then(|| Gather::new(d, [size.width, size.height], [width, height], fine, COLOR));
-        let count = if self.part.is_some() { 1 } else { fine * fine };
+        let tiles = (fine > 1 || parts).then(|| {
+            let kept = attachments.and_then(|s| s.tile.clone());
+            Gather::new([size.width, size.height], fine, kept.unwrap_or_else(|| gather::tile(d, [width, height], COLOR)))
+        });
+        let count = if parts { 1 } else { fine * fine };
         let stencil = attachments
-            .and_then(|(_, v)| v.as_ref())
+            .and_then(|s| s.stencil.as_ref())
             .filter(|_| common.is_none());
         self.words.clear();
         self.styles.clear();
         self.offsets.clear();
         let mut groups = Vec::new();
-        let mut bound = HashMap::new();
+        let mut bound = HashMap::default();
         let point_slot = usize::from(moving) * 2 + usize::from(stencil.is_some());
         for draw in draws {
             let [a, b, c, e, x, y] = draw.m.as_coeffs().map(|v| v as f32);
@@ -2294,8 +2651,8 @@ impl Renderer {
                 0.,
             ];
             let mut sampler = &self.linear;
-            let mut backdrop = None;
-            let view = match &draw.paint {
+            let mut backdrop: Option<&TextureView> = None;
+            let view: Option<&TextureView> = match &draw.paint {
                 Paint::Composite(src, back, kind) => {
                     backdrop = Some(back);
                     if upright(draw) {
@@ -2360,8 +2717,7 @@ impl Renderer {
                 let (_, group) = self.point_pipelines[slot].get_or_insert_with(|| {
                     let module = d.create_shader_module(include_wgsl!("mesh.wgsl"));
                     let pipeline = Self::pipeline(d, &module, i, Mode::Over, true, moving);
-                    let empty = surface(d, Extent3d::default(), COLOR, 1);
-                    let group = bind(d, &pipeline, &empty, &self.nearest, &empty);
+                    let group = bind(d, &pipeline, &self.empty, &self.nearest, &self.empty);
                     (pipeline, group)
                 });
                 groups.push(group.clone());
@@ -2370,8 +2726,7 @@ impl Renderer {
             if moving && self.pan_pipeline[i].is_none() {
                 let module = d.create_shader_module(include_wgsl!("mesh.wgsl"));
                 let pipeline = Self::pipeline(d, &module, i, draw.mode, false, true);
-                let empty = surface(d, Extent3d::default(), COLOR, 1);
-                let group = bind(d, &pipeline, &empty, &self.nearest, &empty);
+                let group = bind(d, &pipeline, &self.empty, &self.nearest, &self.empty);
                 self.pan_pipeline[i] = Some((pipeline, group));
             }
             groups.push(match view {
@@ -2410,7 +2765,7 @@ impl Renderer {
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
             label: Some("Iron retained 2D"),
             color_attachments: &[Some(RenderPassColorAttachment {
-                view: attachments.map_or(dst, |(v, _)| v),
+                view: attachments.map_or(dst, |s| &s.color),
                 resolve_target: attachments.map(|_| tiles.as_ref().map_or(dst, |t| &t.tile)),
                 depth_slice: None,
                 ops: Operations {
@@ -2432,8 +2787,8 @@ impl Renderer {
             }),
             ..Default::default()
         });
-        if let Some(tiles) = &tiles {
-            tiles.look(&mut pass, self.part.unwrap_or_else(|| tiles.part(at)));
+        if let Some(tiles) = tiles.as_ref().filter(|_| !parts) {
+            tiles.look(&mut pass, tiles.part(at), [0; 2]);
         }
         // Both encoders use the same paint order, offsets and point instances.
         macro_rules! encode {
@@ -2456,7 +2811,7 @@ impl Renderer {
                         $out.set_bind_group(0, &groups[i], &[]);
                         previous = Some((index(draw), &groups[i]));
                     }
-                    $out.set_vertex_buffer(0, mesh.vertices.slice(..));
+                    $out.set_vertex_buffer(0, mesh.buffer.slice(..mesh.split));
                     let offsets = self.offsets[i];
                     if last.1 != offsets.1 {
                         $out.set_vertex_buffer(
@@ -2475,7 +2830,7 @@ impl Renderer {
                         last = offsets;
                         1
                     };
-                    $out.set_index_buffer(mesh.indices.slice(..), IndexFormat::Uint32);
+                    $out.set_index_buffer(mesh.buffer.slice(mesh.split..), IndexFormat::Uint32);
                     $out.draw_indexed(mesh.range.clone(), 0, 0..count);
                 }
             }};
@@ -2541,12 +2896,18 @@ impl Renderer {
                     }
                 }};
             }
-            encode!(pass, clip, 0..draws.len());
+            if !parts {
+                encode!(pass, clip, 0..draws.len());
+            }
+            for (part, place) in boxes.iter().zip(&places) {
+                tiles.as_ref().unwrap().look(&mut pass, *part, *place);
+                encode!(pass, clip, (0..draws.len()).filter(|i| shows(&draws[*i], part)));
+            }
         }
         drop(pass);
         if let Some(tiles) = &tiles {
-            let part = self.part.unwrap_or_else(|| tiles.part(at));
-            tiles.put(d, encoder, &self.gather[&fine], dst, part, self.part.is_none() && at == 0);
+            let put: Vec<_> = if parts { boxes.iter().copied().zip(places.iter().copied()).collect() } else { vec![(tiles.part(at), [0; 2])] };
+            tiles.put(d, encoder, &self.gather[&fine], dst, &put, at == 0 && (!parts || boxes == [[0, 0, size.width, size.height]]));
         }
         }
     }
@@ -2571,7 +2932,7 @@ mod tests {
         t.indices = vec![0, 1, 2];
         let t = Arc::new(t);
         (0..n)
-            .map(|i| (t.clone(), Affine::translate((i as f64, 0.))))
+            .map(|i| Source::new(t.clone(), Affine::translate((i as f64, 0.)), i as u32))
             .collect()
     }
 
@@ -2582,8 +2943,8 @@ mod tests {
         locations.prepend(1, 12, &old[4..]);
         locations.prepend(0, 18, &old[..4]); // Already a slice starting at 6.
         let mut visible = old[1..].to_vec();
-        visible[1].1 = Affine::translate((99., 0.));
-        let plan = pieces(&visible, &mut locations);
+        visible[1].m = Affine::translate((99., 0.));
+        let plan = pieces(&mut visible, &mut locations);
         assert_eq!(
             plan.iter().map(|p| (p.len, p.reuse)).collect::<Vec<_>>(),
             [
@@ -2594,7 +2955,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            vertex_bounds(visible[3..].iter().flat_map(placed_vertices)),
+            vertex_bounds(visible[3..].iter().flat_map(Source::vertices)),
             Rect::new(4., 0., 7., 0.)
         );
     }
@@ -2606,19 +2967,19 @@ mod tests {
         let mut locations = Locations::default();
         locations.prepend(0, 600, &old);
         assert_eq!(
-            pieces(&old, &mut locations),
+            pieces(&mut old, &mut locations),
             [Piece {
                 len: 200,
-                bytes: 200 * source_bytes(&old[0].0),
+                bytes: 200 * old[0].bytes(),
                 reuse: Some((0, 0))
             }]
         );
         old.reverse();
         assert_eq!(
-            pieces(&old, &mut locations),
+            pieces(&mut old, &mut locations),
             [Piece {
                 len: 200,
-                bytes: 200 * source_bytes(&old[0].0),
+                bytes: 200 * old[0].bytes(),
                 reuse: None
             }]
         );
@@ -2629,9 +2990,9 @@ mod tests {
         let sources = batch_sources(1300);
         let mut locations = Locations::default();
         let mut uploaded = 0;
-        let bytes = source_bytes(&sources[0].0);
+        let bytes = sources[0].bytes();
         for (step, visible) in sources.windows(1200).enumerate() {
-            let plan = pieces(visible, &mut locations);
+            let plan = pieces(&mut visible.to_vec(), &mut locations);
             assert!(plan.len() <= 3 * (1200 * bytes).div_ceil(BATCH_BYTES) + 8);
             assert_eq!(plan.iter().map(|p| p.len).sum::<usize>(), visible.len());
             locations = Locations::default();
@@ -2694,11 +3055,11 @@ mod tests {
         };
         let size = Rect::new(0., 0., 32., 20.);
         assert_eq!(
-            composite_rect(&[draw(1.25), draw(27.)], size),
+            composite_rect(&[draw(1.25), draw(27.)], &[size]),
             Rect::new(1., 5., 32., 16.)
         );
-        assert!(composite_rect(&[draw(-20.)], size).is_zero_area());
-        assert!(composite_rect(&[], size).is_zero_area());
+        assert!(composite_rect(&[draw(-20.)], &[size]).is_zero_area());
+        assert!(composite_rect(&[], &[size]).is_zero_area());
     }
 
     #[test]
@@ -2795,6 +3156,7 @@ mod tests {
             fill(
                 &mut t,
                 &mut FillTessellator::new(),
+                &mut Letters::default(),
                 &Shape::from(path),
                 Some(&style),
                 Fill::NonZero,
@@ -2828,6 +3190,7 @@ mod tests {
             fill(
                 &mut t,
                 &mut FillTessellator::new(),
+                &mut Letters::default(),
                 &Shape::Rect(Rect::new(0., 0., 5., 2.)),
                 None,
                 Fill::NonZero,
@@ -2884,8 +3247,9 @@ mod tests {
         assert_eq!(splice(10..10, 2, &[]), Some((2..3, vec![0..10, 10..22, 22..32])));
         assert_eq!(splice(0..0, 1, &[]), Some((1..2, vec![0..11, 11..21, 21..31])));
         assert_eq!(splice(30..30, 1, &[]), Some((3..4, vec![0..10, 10..20, 20..31])));
-        // A new layer may not cross a boundary, but may end on one.
-        assert_eq!(splice(8..12, 4, &[1, 2, 3]), None);
+        // A new layer moves a boundary it would cross to its end.
+        assert_eq!(splice(8..12, 4, &[1, 2, 3]), Some((1..3, vec![0..12, 12..20, 20..30])));
+        assert_eq!(splice(8..23, 15, &(1..15).collect::<Vec<_>>()), Some((1..4, vec![0..23, 23..23, 23..30])));
         assert!(splice(8..12, 4, &[1, 3]).is_some());
         assert_eq!(splice(3..4, 5000, &[]), None);
     }

@@ -114,6 +114,7 @@ export type DocumentCommand =
   | { op: 'commands' }
   | { op: 'inspect_bind'; node: string; leaf: string; expr: string }
   | { op: 'text_style'; node: string; patch: string }
+  | { op: 'text_point'; node: string; patch: string }
   | { op: 'fonts' }
   | { op: 'query_result'; node: string; seq: number; ok: boolean; payload: unknown }
   | { op: 'font_previews'; names: (string)[] }
@@ -235,6 +236,7 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'commands': return { fn: command.op, args: [] };
     case 'inspect_bind': return { fn: command.op, args: [command.node, command.leaf, command.expr] };
     case 'text_style': return { fn: command.op, args: [command.node, command.patch] };
+    case 'text_point': return { fn: command.op, args: [command.node, command.patch] };
     case 'fonts': return { fn: command.op, args: [] };
     case 'query_result': return { fn: command.op, args: [command.node, command.seq, command.ok, command.payload] };
     case 'font_previews': return { fn: command.op, args: [command.names] };
@@ -242,7 +244,7 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
 }
 
 export type EngineRequest =
-  | { ty: 'setUiInterest'; all: boolean; compositions: boolean; expressions: (string)[]; nodes: (string)[] }
+  | { ty: 'setUiInterest'; all: boolean; compositions: boolean; expressions: (string)[]; nodes: (string)[]; live: { all: boolean; expressions: boolean; nodes: string[] } }
   | { ty: 'resize'; dpr: number }
   | { ty: 'setPanelViewport'; id: string; kind: string; composition: string; x: number; y: number; w: number; h: number }
   | { ty: 'despawnPanel'; id: string }
@@ -284,13 +286,15 @@ export type EngineEvent =
   | { ty: 'imageNeeded'; hash: string }
   | { ty: 'presence'; frame: string }
   | { ty: 'peers'; clients: (number)[]; following: number | null }
-  | { ty: 'stateChanged'; version: number; sessionVersion: number; resolvedVersion: number; expressions: (string)[]; nodes: (string)[]; authored: boolean; structure: boolean; compositions: boolean; narratives: boolean; entities: boolean; reset: boolean; canUndo: boolean; canRedo: boolean }
+  | { ty: 'motion'; motion: string | null }
+  | { ty: 'stateChanged'; version: number; sessionVersion: number; resolvedVersion: number; expressions: (string)[]; nodes: (string)[]; authored: boolean; structure: boolean; compositions: boolean; narratives: boolean; entities: boolean; reset: boolean; moving: boolean; canUndo: boolean; canRedo: boolean }
   | { ty: 'cursor'; cursor: string }
   | { ty: 'tool'; tool: string }
   | { ty: 'convertQuestion'; question: unknown }
   | { ty: 'clipboard'; text: string }
   | { ty: 'fonts'; fonts: ({ family: string; file: string })[] }
   | { ty: 'queries'; requests: ({ node: string; seq: number; model: string; source: string; input: unknown; links: { field: string; node: string; path: string[] }[]; action?: { name: string; args: unknown; preview: boolean } })[]; reset: boolean }
+  | { ty: 'live'; asks: (unknown)[]; rest: (string)[]; back: (string)[] }
   | { ty: 'textEdit'; active: boolean; node: string; text: string; anchor: number; focus: number; caret: [number, number, number]; seq: number }
   | { ty: 'linkDrop'; spec: string; node: string; x: number; y: number }
   | { ty: 'focus'; panel: string; palette: string; keys: string; commands: string }
@@ -625,6 +629,7 @@ export interface DocumentReplies {
   commands: unknown;
   inspect_bind: DoneReply;
   text_style: DoneReply;
+  text_point: DoneReply;
   fonts: FontCatalog;
   query_result: unknown;
   font_previews: Previews;

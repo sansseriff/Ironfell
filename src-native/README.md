@@ -3,8 +3,11 @@
 Tauri owns one window with a transparent WKWebView over a Metal surface.
 The same `iron_engine` editor and retained renderer power the web app. Native
 uses wgpu 30 directly. The NSView display link drives the editor on the main
-thread. The webview runs Svelte and the JavaScript model loader. It sends
-answers over the bounded command queue. The editor itself runs without wasm.
+thread. The webview runs Svelte and the older models (`code:js`, URLs), which
+answer over the bounded command queue. Live models (`code:js`) run in the
+app itself, in JavaScriptCore on a thread of their own
+([models.rs](src/models.rs)), and answer within the frame that asked. The
+editor itself runs without wasm.
 See [TD-10 verification](../plans/rendering/implementation/native-engine.md).
 
 From the repository root, on Apple Silicon macOS 14 or newer:
@@ -14,18 +17,24 @@ bun install
 bun run native:build
 ```
 
-The unsigned local app is
+The local app is
 `target/aarch64-apple-darwin/dev-opt/bundle/macos/Iron Native.app`.
 `bun run native:run` runs the latest static frontend without packaging (first
 run `bun run native:ui`). The build uses the repository's dev-opt profile; do not
 use its timings as an optimized production performance claim.
 
+The build scripts sign the app for this machine alone, with one entitlement
+(`entitlements.plist`). Without it macOS interprets the live models' JavaScript
+instead of compiling it, about 20 times slower and without a warning. So after a
+bare `cargo build`, sign the binary as `native:run` does. A release signed with
+a Developer ID needs the same entitlement.
+
 `bun run native:dmg` builds the optimised app and a drag-to-Applications installer
 with the `native-release` profile (opt-level 3, fat LTO, one codegen unit,
 `panic = "abort"`, stripped):
 `target/aarch64-apple-darwin/native-release/bundle/dmg/Iron Native_0.0.1_aarch64.dmg`
-(the `.app` is beside it in `bundle/macos/`). It is unsigned, so the first launch
-needs right-click > Open. It runs the default frame mode (adaptive pacing, below).
+(the `.app` is beside it in `bundle/macos/`). It is not signed by a
+registered developer, so the first launch needs right-click > Open. It runs the default frame mode (adaptive pacing, below).
 Fat LTO relinks the whole graph on every build, so iterate with `dev-opt`.
 
 Automated workspace checks (run sequentially, with other builds/tests stopped):
@@ -54,6 +63,15 @@ Packaged cursor/CSP checks (six checks, then closes):
 ```sh
 IRON_NATIVE_SELF_TEST=1 IRON_NATIVE_CURSOR_TEST=1 'target/aarch64-apple-darwin/dev-opt/bundle/macos/Iron Native.app/Contents/MacOS/iron-native'
 ```
+
+Live models in the app (29 checks, ~40 s; it stops and says so if the window is
+covered or pressed, so leave it in front):
+
+```sh
+IRON_NATIVE_SELF_TEST=1 IRON_NATIVE_SCRIPT=src-native/test/live.js IRON_NATIVE_JS_POINTER=1 IRON_NATIVE_DRAG_TRACE=1 'target/aarch64-apple-darwin/dev-opt/bundle/macos/Iron Native.app/Contents/MacOS/iron-native'
+```
+
+`IRON_NATIVE_SCRIPT` runs any script in the page once it has loaded, without a rebuild.
 
 Native cursor images use 64px/2x rasters with keyword fallbacks. The CSP permits
 PNG data URLs used by rotated/generated cursors; image permission is independent

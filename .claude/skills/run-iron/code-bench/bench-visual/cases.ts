@@ -14,6 +14,7 @@
  * against and the physics of the final mounts, so the drawing and the oracle cannot
  * drift apart. It draws no number: images may carry only element names and view titles.
  */
+import { drawOf, wired } from "../wired";
 import { ui } from "../../../../../src-ui/model/scene";
 
 export type Label = "L1" | "P1" | "L2" | "DET";
@@ -73,7 +74,7 @@ export const VIEWS = [
 export const RAY = "#e03131";
 
 /** The document's trace and drawing. Plain JS: the page runs it, and so does `traceOf`. */
-export const TRACE_SOURCE = String.raw`function run({ L1, P1, L2, DET, beam_mm }, ui) {
+export const TRACE_SOURCE = wired(String.raw`function draw({ L1, P1, L2, DET, beam_mm }, ui) {
   // Relay C4: thin-lens paraxial trace from the source plane (z = 0) of two crossed fans of 9 rays.
   const X0 = ${LAYOUT.X0}, S = ${LAYOUT.S}, K = ${LAYOUT.K}, TOP = ${LAYOUT.TOP_Y}, SIDE = ${LAYOUT.SIDE_Y}, HALF = ${LAYOUT.HALF};
   const P1C = ${JSON.stringify(LAYOUT.P1C)}, P1K = ${LAYOUT.P1K}, DC = ${JSON.stringify(LAYOUT.DETC)}, DK = ${LAYOUT.DETK};
@@ -143,13 +144,13 @@ export const TRACE_SOURCE = String.raw`function run({ L1, P1, L2, DET, beam_mm }
     });
   }
   return { data, scene };
-}`;
+}`, ["spot_x_um", "spot_y_um", "rms_um", "throughput_pct", "on_detector", "elems", "at_stop", "at_det"]);
 
 export type TraceData = {
   spot_x_um: number | null; spot_y_um: number | null; rms_um: number | null; throughput_pct: number; on_detector: boolean;
   elems: Pose[]; at_stop: [number, number][]; at_det: [number, number][];
 };
-const traceFn = new Function(`return (${TRACE_SOURCE})`)() as (inputs: Record<string, unknown>, u: typeof ui) => { data: TraceData; scene: any[] };
+const traceFn = drawOf(TRACE_SOURCE) as (inputs: Record<string, unknown>, u: typeof ui) => { data: TraceData; scene: any[] };
 
 /** The same trace the page runs, on these mounts. */
 export function traceOf(mounts: Record<Label, Mount>, beam_mm = BEAM_MM) {

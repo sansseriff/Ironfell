@@ -307,6 +307,20 @@ fn a_path_keeps_its_stroke_and_text_its_letters() {
     assert!((get(&doc, t, "size.w").as_f64().unwrap() - (r.width() - 60.)).abs() < 1e-3);
 }
 
+/// Pulling one side leaves the other where it is, whichever point the text
+/// is placed by.
+#[test]
+fn a_text_placed_by_a_point_resizes_from_the_side_pulled() {
+    for points in ["", r#"text.anchor="middle" text.baseline="middle""#, r#"text.anchor="end" text.baseline="alphabetic""#, r#"text.baseline="capitals""#] {
+        let (mut doc, ids, v) = build(&format!(r#"<text id="$t" x="300" y="200" content="some words to wrap" font.size="20" {points}/>"#));
+        let t = ids["$t"];
+        let r = place(&doc, t);
+        drag(&mut doc, &[t], &v, Point::new(r.x1, r.center().y), Point::new(r.x1 - 60., r.center().y), 0);
+        let now = place(&doc, t);
+        assert!((now.x0 - r.x0).abs() < 1e-3 && (now.y0 - r.y0).abs() < 1e-3 && (now.x1 - (r.x1 - 60.)).abs() < 1e-3, "{points}: {r:?} {now:?}");
+    }
+}
+
 #[test]
 fn an_ellipse_opens_into_a_pie_and_a_ring() {
     let (mut doc, ids, v) = build(r#"<ellipse id="$e" x="100" y="100" rx="100" ry="100"/>"#);

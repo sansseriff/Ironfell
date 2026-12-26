@@ -254,7 +254,7 @@ try {
   const heat = await page.evaluate(() => window.__iron.code.run(`
     const page=(await iron.index()).compositions.find(c=>c.dims==="2d").id;
     const tx=await iron.tx();
-    tx.createCodeModel(page,{name:"Cells",inputs:{},source:"function run(_,ui){return {scene:[ui.raster({key:'cells',x:310,y:230,width:100,height:60,cols:2,rows:1,values:[0,1],palette:['#00ff00','#ff00ff']})]}}"});
+    tx.createCodeModel(page,{name:"Cells",inputs:{},source:"defineModel((_,ui)=>({scene:[ui.raster({key:'cells',x:310,y:230,width:100,height:60,cols:2,rows:1,values:[0,1],palette:['#00ff00','#ff00ff']})]}))"});
     const r=await tx.commit("Heat map"); if(!r.ok)throw Error(JSON.stringify(r.errors));
   `));
   assert.ok(heat.ok,JSON.stringify(heat));
@@ -285,7 +285,7 @@ try {
   assert.ok(originalMask.equals(await maskCrop()),"undo did not restore mask");
   const spatial=await page.evaluate(()=>window.__iron.code.run(`
     const tx=await iron.tx(),page=tx.createComposition('Instances','3d');
-    tx.createCodeModel(page,{name:'Cubes',inputs:{},source:"function run(_,ui){const scene=[];for(let i=0;i<1026;i++)scene.push(ui.mesh3d({key:'c'+i,shape:'box',pos:[i%38,0,Math.floor(i/38)],scale:[.8,.8,.8],color:i===1025?'#ff00ff':'#0088ff',unlit:true}));return {scene}}"});
+    tx.createCodeModel(page,{name:'Cubes',inputs:{},source:"defineModel((_,ui)=>{const scene=[];for(let i=0;i<1026;i++)scene.push(ui.mesh3d({key:'c'+i,shape:'box',pos:[i%38,0,Math.floor(i/38)],scale:[.8,.8,.8],color:i===1025?'#ff00ff':'#0088ff',unlit:true}));return {scene}})"});
     const r=await tx.commit("Cubes");if(!r.ok)throw Error(JSON.stringify(r.errors));return page.id;
   `));
   assert.ok(spatial.ok,JSON.stringify(spatial));

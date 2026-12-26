@@ -532,7 +532,7 @@ pub(crate) fn call_pure(id: FuncId, args: &[Value], work_so_far: u64) -> Option<
                 match view {
                     ListView::Series(data, dim) => {
                         let cost = check_work(work_so_far, data.len())?;
-                        let mut seen = std::collections::HashSet::with_capacity(data.len().min(1024));
+                        let mut seen = crate::tables::HashSet::with_capacity_and_hasher(data.len().min(1024), Default::default());
                         let mut out = Vec::new();
                         for &x in data {
                             let bits = if x.is_nan() {

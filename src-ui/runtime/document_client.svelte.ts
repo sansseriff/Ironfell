@@ -337,8 +337,21 @@ export class DocumentClient {
     };
   }
 
-  subscribe<T>(command: DocumentCommand, value: (result: T) => void, error?: (error: unknown) => void) {
-    return this.subscriptions.subscribe(command, value, error);
+  subscribe<T>(command: DocumentCommand, value: (result: T) => void, error?: (error: unknown) => void, panel?: string) {
+    return this.subscriptions.subscribe(command, value, error, panel);
+  }
+  /** What moves values that no commit has kept (EngineEvent `motion`). */
+  motion: 'drag' | 'play' | null = null;
+  private panelInUse: string | undefined;
+  /** The panel last pressed or focused. Every other holds still while something
+   *  moves (plans/specs/one-graph.md §2.8). */
+  usePanel(panel: string | undefined) {
+    this.panelInUse = panel;
+    this.subscriptions.use(panel);
+  }
+  /** Whether a panel that polls should leave the engine alone for now. */
+  holdsStill(panel: string | undefined) {
+    return this.motion !== null && (panel === undefined || panel !== this.panelInUse);
   }
   undo() { void this.runCommand('undo'); }
   redo() { void this.runCommand('redo'); }
@@ -729,6 +742,9 @@ export class DocumentClient {
       case 'scopeReady':
         for (const ready of this.scopeWaiters) ready();
         this.scopes?.ready();
+        return true;
+      case 'motion':
+        this.motion = data.motion as 'drag' | 'play' | null;
         return true;
       case 'stateChanged': {
         if (data.reset) this.replaceDocument();

@@ -109,7 +109,7 @@ the fresh-editor test on the same host.
 | Web | 75 | 8 | 11,140 | 39 |
 
 The native model worker returns through WKWebView and the bounded Tauri
-mailbox. No synchronous wait on the AppKit thread. On reload all 39 latest
+mailbox. No synchronous wait on the AppKit thread (since `OG-4` live models run in the app and are waited for). On reload all 39 latest
 model requests landed. Of 75 requests, 28 were superseded in JS. The 47
 accepted replies took 199/266 ms p50/p95 from request to acknowledgment,
 including 104/265 ms from JS delivery to acknowledgment. An earlier run

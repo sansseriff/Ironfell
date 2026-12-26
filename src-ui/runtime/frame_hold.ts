@@ -315,6 +315,7 @@ export class FrameHold {
     const starting = now - this.lastInput > QUIET_MS;
     this.lastInput = now;
     if (this.auto && starting) this.interactionStart(now);
+    this.wake();
   };
   // The mode controller (`auto`, §6g).
   private readonly auto: boolean;
@@ -349,6 +350,21 @@ export class FrameHold {
   private graceUntil = 0;
   private frameCallback: ((vsync: number) => void) | null = null;
   private running = false;
+  /**
+   * `auto`, between interactions, with no graph shown: there is nothing to
+   * hold or judge, so no frames are asked for and the page can rest.
+   */
+  private get asleep(): boolean {
+    return this.auto && !this.interacting && frameMode.graphs.size === 0;
+  }
+  private next(): void {
+    // The gap before the next frame will say nothing about the display.
+    if (this.asleep) this.lastVsync = NaN;
+    else this.wake();
+  }
+  private readonly wake = (): void => {
+    if (this.running && !this.raf && this.frameCallback) this.raf = requestAnimationFrame(this.frameCallback);
+  };
   /** Work first: between the forced layout and the frame going out (the guard's window). */
   private holdWindow = false;
   /** Work first: this frame's hold forced layout; and the flag for the frame whose `after` is being measured. */
@@ -400,7 +416,7 @@ export class FrameHold {
       this.holdWindow = false;
       // Work first: ask for the next frame now, after every other rAF callback
       // of this frame asked for theirs, so the hold runs last in it.
-      if (this.workFirst && this.running && this.frameCallback) this.raf = requestAnimationFrame(this.frameCallback);
+      if (this.workFirst) this.next();
       // A frame the hold did not wait for still carries the worker's frame if
       // that was sent before the page's frame went out (this task runs after).
       this.finishLog();
@@ -418,7 +434,9 @@ export class FrameHold {
     }
     window.addEventListener('resize', this.onResize, { passive: true });
     document.addEventListener('visibilitychange', this.onVisibility);
+    frameMode.wake = this.wake;
     const frame = (vsync: number) => {
+      this.raf = 0;
       this.laidOut = false;
       // The graph draws the frames so far before this frame's work and hold,
       // so its cost is the page's work, not added after the hold.
@@ -431,7 +449,7 @@ export class FrameHold {
       this.frame(vsync);
       this.laidOutSent = this.laidOut;
       this.channel.port2.postMessage(performance.now());
-      if (!this.workFirst) this.raf = requestAnimationFrame(frame);
+      if (!this.workFirst) this.next();
     };
     this.running = true;
     this.frameCallback = frame;
@@ -462,6 +480,8 @@ export class FrameHold {
     this.guard?.disconnect();
     this.guard = null;
     cancelAnimationFrame(this.raf);
+    this.raf = 0;
+    frameMode.wake = () => {};
     frameMode.set('off', 'frame modes stopped');
     for (const type of ['pointermove', 'pointerdown', 'wheel', 'keydown'] as const) {
       window.removeEventListener(type, this.onInput, true);

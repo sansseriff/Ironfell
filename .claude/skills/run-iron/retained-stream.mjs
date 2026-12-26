@@ -13,18 +13,12 @@ try {
     const result=await page.evaluate(code=>window.__iron.code.run(code),code);
     assert.ok(result.ok,JSON.stringify(result));return result.returned;
   };
-  const source=`defineModel({
-    state:()=>({xy:null}),
-    run({offset,t},ui,s){
-      if(!s.xy){
-        s.xy=new Float32Array(20000);
-        for(let i=0;i<10000;i++){s.xy[2*i]=60+5*(i%100);s.xy[2*i+1]=70+5*Math.floor(i/100)}
-      }
-      s.xy[0]=60+offset+Math.sin(t*4)*10;
-      return {data:{offset},scene:[ui.points({key:'gas',xy:s.xy,color:'#ff00ff',diameter:3})]};
-    }
-  })`;
-  const ids=await run(`
+  const source=`defineModel(({offset,t},ui)=>{
+    const start=new Float32Array(20000);
+    for(let i=0;i<10000;i++){start[2*i]=60+5*(i%100);start[2*i+1]=70+5*Math.floor(i/100)}
+    const xy=()=>{const now=start.slice();now[0]=60+offset()+Math.sin(t()*4)*10;return now};
+    return {outputs:{offset},scene:[ui.points({key:'gas',xy,color:'#ff00ff',diameter:3})]};
+  })`;  const ids=await run(`
     const page=(await iron.index()).compositions.find(c=>c.dims==='2d').id;
     const tx=await iron.tx(),offset=tx.createParam(page,'Offset',0),play=tx.createParam(page,'Play',false);
     const clock=tx.place('std:clock',page,{inputs:{playing:play.out()}});

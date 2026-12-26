@@ -170,7 +170,7 @@ fn same_f64(a: f64, b: f64) -> bool {
     a == b || (a.is_nan() && b.is_nan())
 }
 
-fn same_floats(a: &[f64], b: &[f64]) -> bool {
+pub(crate) fn same_floats(a: &[f64], b: &[f64]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(&x, &y)| same_f64(x, y))
 }
 

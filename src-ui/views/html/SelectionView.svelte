@@ -60,6 +60,7 @@
 
   const doc = controllerManager.docClient;
   const active = getContext<() => boolean>("iron-view-active") ?? (() => true);
+  const panelOf = getContext<() => string>("iron-panel");
 
   // Linking and Show in (ECM §7.2). Link takes the two picked pictures
   // (shift-click adds the second); a merge question opens the dialog.
@@ -138,7 +139,7 @@
     generation++;
     separateCorners = false; colorRows = COLOR_ROWS; inspected = null; inspections = []; setError = "";
     if (!nodes.length || !active()) return;
-    return doc.subscribe<(Inspected | null)[]>({ op: 'inspect_nodes', nodes }, show, e => { setError = String(e); });
+    return doc.subscribe<(Inspected | null)[]>({ op: 'inspect_nodes', nodes }, show, e => { setError = String(e); }, panelOf?.());
   });
   // Timing (a key, a clip) is not a picture: no picture actions in the title.
   const TIMED = ["key", "clip"];
@@ -310,7 +311,7 @@
   }
   $effect(() => {
     if (!inspected?.component) return;
-    const tick = () => void doc.command({ op: "clock_read" }).then((r) => { if (r.ok) clockT = r.t; }).catch(() => {});
+    const tick = () => !doc.holdsStill(panelOf?.()) && void doc.command({ op: "clock_read" }).then((r) => { if (r.ok) clockT = r.t; }).catch(() => {});
     tick();
     const id = setInterval(tick, 300);
     return () => clearInterval(id);

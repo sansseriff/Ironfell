@@ -315,8 +315,8 @@ fn component_slots_project_authored_children_into_template_layout() {
 #[test]
 fn cascade_of_stages_defined_once_and_overridden_per_instance() {
     let (mut store, c) = page();
-    let stage_js = "function run({ R, C }) { return { data: { fc: 1 / (2 * Math.PI * R * C) }, scene: [] }; }";
-    let sum_js = "function run({ a, b }) { return { data: { total: a + b }, scene: [] }; }";
+    let stage_js = "defineModel(({ R, C }) => ({ outputs: { fc: () => 1 / (2 * Math.PI * R() * C()) } }));";
+    let sum_js = "defineModel(({ a, b }) => ({ outputs: { total: () => a() + b() } }));";
     let a = apply(&mut store, json!([
         { "op": "create", "type": "library", "id": "$lib", "props": { "name": "library" } },
         { "op": "create", "type": "definition", "in": "$lib", "id": "$Stage", "props": { "name": "Stage" }, "children": [

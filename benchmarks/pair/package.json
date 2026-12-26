@@ -1,0 +1,1 @@
+{ "name": "iron-pair", "private": true, "description": "The same program in Iron and on a plain web page", "dependencies": { "three": "0.180.0" } }

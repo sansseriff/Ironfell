@@ -7,6 +7,7 @@
 
 import { CAPTURE_DECLARATIONS, EXPLANATION_DECLARATIONS } from '../runtime/protocol.generated';
 import { PRESENTATION_SIZE } from './capture-frame';
+import { LIVE_EXAMPLES, LIVE_MODELS } from './live-prompt';
 
 const [FRAME_W, FRAME_H] = PRESENTATION_SIZE;
 
@@ -209,7 +210,7 @@ interface ComponentSpec {
   width?: number; height?: number;
   inputs?: Record<string, { type?: string; default: unknown } | number | string | boolean>;
   outputs?: Record<string, string>;
-  kernel?: string;                // JS kernel: function run(inputs, ui) { return { data, scene?, size? } }; output ports bind to data[name]
+  kernel?: string;                // a code model's source (see CODE MODELS); an output port takes the model's output of its name
   slots?: string[];               // named slot groups ('default', 'header'…) that receive authored children of each placed instance
   build?: (c: { root: Ref; in(name: string): Out; size: { width: Out; height: Out }; stack: any; grid: any; slot(parentOrName?: Ref | string, name?: string): Ref;
     // Builds one reactive template. The callback runs once. key is an optional Iron formula such as "t => t.id".
@@ -263,7 +264,7 @@ interface Tx {
   grid(parent: NodeRef, o: StackOpts & { gridTemplateColumns: number | string; gridTemplateRows?: string; rowGap?: number }): Ref;
   out(node: NodeRef, name?: string): Out;     // a live value of an existing node, as ref.out(name)
   /** A reactive JavaScript model drawn in parent's composition (see CODE MODELS). Inputs: params, sliders, overrides, or other code models (their data).
-   *  In a stack it is a box like any other: width / height fix it, flexGrow / alignSelf size it, else the size run returns; ui.size is what it got. */
+   *  In a stack it is a box like any other: width / height fix it, flexGrow / alignSelf size it, else the size it returns; ui.size() is what it got. */
   createCodeModel(parent: NodeRef, o: BoxOpts & { name: string; inputs?: Record<string, NodeRef | Out>; source: string }): Ref;
   setCodeModel(id: NodeRef, o: { source?: string; inputs?: Record<string, NodeRef | Out>; rev?: string }): void;   // replacing a source: pass its rev
   editModel(id: string, old: string, replacement: string, o?: { rev?: string }): void; // unique literal match at commit, sequential edits; don't mix with source replacement
@@ -277,8 +278,9 @@ interface Tx {
   camera(parent: NodeRef, options: { name: string; position: Vec3; rotation?: Vec3; fov?: number; aspect?: number }): Ref; // 3D, looks down -Z, Euler XYZ and vertical fov in radians; pass to embed instead of view
   // Primitives (rect, ellipse, path, text, group…) using CSS/SVG props: x, y, width, height, fill, stroke,
   // strokeWidth, strokeDasharray, opacity, borderRadius, content, fontSize, fontWeight, fontFamily, textAlign,
-  // gap, padding, flexDirection, alignItems, justifyContent, flexGrow, alignSelf, position, gridColumn, gridRow.
-  // Text without a fill is '@ink', so it reads in both themes.
+  // textAnchor, dominantBaseline, gap, padding, flexDirection, alignItems, justifyContent, flexGrow, alignSelf, position, gridColumn, gridRow.
+  // Text without a fill is '@ink', so it reads in both themes. Its x, y is its top left, or the point that
+  // textAnchor 'middle' | 'end' and dominantBaseline 'middle' | 'capitals' | 'alphabetic' name: never measure a text to centre it.
   // createNode and component builder node props accept 'affords.style'. Use 'select: inert' for
   // click-through decoration, 'select: through' for a container whose children are targets,
   // 'drag: none; edit: none' for selectable fixed artwork. 'select: none' still allows control input.
@@ -311,28 +313,9 @@ interface Tx {
       pastEdge: { side: string; by: number; items: number; examples: string[] }[]; largestEmpty: { rect: number[]; share: number } | null }> }>;
 }
 
-// ---- CODE MODELS ------------------------------------------------------------
-// source is plain JavaScript (no TypeScript, no imports) defining
-//   function run(inputs, ui) { ...; return { data, scene, size? } }
-// Return size: [width, height] (or { width, height }) when placed inside a tx.stack or tx.grid so the layout allocates the room the model needs.
-// ui.size is { width, height }, the box the layout gave it (0 where nothing set one): draw to fill it.
-// It reruns whenever an input changes (a slider drag, a via drag): keep it a pure
-// function of inputs, under ~50 ms. No DOM, timers or network (animate with a clock input). inputs holds each
-// input's value: a number, text, an overrides record ({} when empty), or another
-// model's data. data: plain JSON others can read (iron.get(id).data, or as an input).
-// A chain of models (one's data feeding another's input) reruns together, upstream first.
-// A model that runs the same inputs again is not rerun. For memory between runs (a
-// simulation stepped by a clock input), declare it instead of using globals:
-//   defineModel({ state: () => ({ pos: [] }), resetOn: ['seed'], run(inputs, ui, state) { ... } })
-// state is yours to mutate; it starts fresh when the source or an input in resetOn changes.
-// Actions: what a press or a stroke does to the model, called with the inputs and state as they are:
-//   defineModel({ state, actions: { quench(args, inputs, state) { randomize(state); return { set: { T: 1.5 } } } }, run })
-// An action mutates state and may return set: { inputName: value } (an input read from a param, slider or
-// overrides). On a stroke, move previews set in run and linked models, cancel clears it and end
-// writes its own set as one undo step. Clear held stroke state on cancel and end. Call one from a std:button
-// (inputs: { model: m, action: 'quench' }) or a stroke over a scene item (drag: { action: 'paint' }).
-// Never bump a counter param to signal a model: call an action.
-// scene: keyed items, drawn natively by Iron, in composition px (3D: mesh3d only):
+${LIVE_MODELS}
+// Scene items, drawn natively by Iron in composition px (3D: mesh3d and polyline3 only). Where a type below says number,
+// string or a list, a function giving one does too (a signal is one): in any field but kind and key.
 
 type SceneItem =
   | { kind: 'circle'; key: string; cx: number; cy: number; r: number } & Paint & Interactive
@@ -344,11 +327,11 @@ type SceneItem =
   | { kind: 'path'; key: string; d: string; x?: number; y?: number } & Paint & Interactive   // SVG path data, offset by x, y
   | { kind: 'path'; key: string; xy: number[] | Float32Array; x?: number; y?: number } & Paint & Interactive   // points x0, y0, x1, y1…: a long curve without SVG text (NaN breaks it)
   | { kind: 'text'; key: string; x: number; y: number; content: string; fontSize?: number; fill?: string; fontWeight?: number; fontFamily?: string;   // fill: '@ink'…
-      textAnchor?: 'start' | 'middle' | 'end'; textAlign?: 'left' | 'center' | 'right'; dominantBaseline?: 'hanging' | 'middle' | 'alphabetic' | 'text-after-edge' } & Interactive
+      textAnchor?: 'start' | 'middle' | 'end'; textAlign?: 'left' | 'center' | 'right'; dominantBaseline?: 'hanging' | 'middle' | 'capitals' | 'alphabetic' | 'text-after-edge' } & Interactive   // capitals: the middle of its capital letters, for a label beside an icon
   | { kind: 'raster'; key: string; x: number; y: number; width?: number; height?: number; cols: number; rows: number;
       values: number[] | Float32Array; colormap?: 'viridis' | 'magma' | 'gray' | 'rdbu'; palette?: string[]; lo?: number; hi?: number } & Interactive
       // a grid drawn as one image: a lattice, a heatmap; values row by row, coloured by palette (spread lo–hi) or colormap,
-      // NaN clear; up to 4096 cells a side and 64 rasters, apart from the 5000 items. Never one rect per cell.
+      // NaN clear; up to 4096 cells a side. Never one rect per cell.
   | { kind: 'group'; key: string; x?: number; y?: number; opacity?: number; children: SceneItem[] }  // children keep their own keys
   | { kind: 'mesh3d'; key: string; shape: 'box' | 'cylinder' | 'sphere' | 'plane' | 'torus' | 'indexed'; pos: [number, number, number];
       geometry?: MeshGeometry;
@@ -378,10 +361,10 @@ interface Interactive {
   meta?: Record<string, unknown>;   // yours: read back via iron.query / humanDelta covers
   inert?: boolean;                  // the person can select any item and Delete it; true lets presses through a shape to what is under it.
                                     // A draggable item takes the press from fixed items drawn over it.
-  drag?: { action: string }         // 2D stroke: action(args, inputs, state) gets key (original item key), start, current,
+  drag?: { action: string }         // 2D stroke: the action gets key (original item key), start, current,
                                     // delta = current - start (all [x,y] in composition px), shift, alt, meta, phase and points.
-                                    // 'move': new points only. 'end' and 'cancel': entire path. Clear temporary state on both.
-                                    // Only 'end' writes set, as one undo step. Escape cancels; JS state is not automatically undone.
+                                    // 'move': new points only. 'end' and 'cancel': entire path.
+                                    // Only 'end' writes set, as one undo step. Escape cancels; ui.state is not undone.
     | {                             // a native drag: live preview, snaps, one undo step on release
     axis?: 'x' | 'y' | 'xy';
     drives: DragTarget | { x: DragTarget; y: DragTarget };  // what the drag writes
@@ -392,13 +375,21 @@ interface Interactive {
     snap?: number[];                // field values it snaps to within 6 px (a detent)
   };
 }
-// Every item needs a key that is stable across reruns and unique in the whole scene (groups included): it is the item's identity.
+// Every item needs a key that never changes and is unique in the whole scene (groups included): it is the item's identity.
 // The person can drag items with a drag; items without one stay where the model puts them.
 
 declare const ui: {
-  size: { width: number; height: number };   // the box the layout gave this model (0: none set)
+  size(): { width: number; height: number };   // the box the layout gave this model (0: none set)
+  derived<T>(f: () => T): () => T;
+  state<T>(first: T | (() => T)): (() => T) & { set(v: T): void; update(f: (v: T) => T): void };
+  buffer<T extends ArrayLike<unknown>>(first: T | (() => T)): (() => T) & { edit(f: (v: T) => void): void };
+  tick(f: (dt: number) => void, o?: { while?: () => boolean }): void;
+  each<T>(list: () => T[], key: (x: T, i: number) => string, make: (x: () => T, key: string, i: () => number) => SceneItem | SceneItem[]): SceneItem;
+  when(on: () => boolean, then: () => SceneItem | SceneItem[], otherwise?: () => SceneItem | SceneItem[]): SceneItem;
+  items(make: () => SceneItem[]): SceneItem;
+  untrack<T>(f: () => T): T;
   points(p: Omit<Extract<SceneItem, { kind: 'points' }>, 'kind'>): SceneItem;
-  // The layers of std:plot_panel for annotated scenes. Include ...p.grid before p.curve(), p.band(), p.point() etc.
+  // The layers of std:plot_panel for annotated scenes. Include p.grid before p.curve(), p.band(), p.point() etc.
   plot(o:{key:string;box:[number,number,number,number];x:PlotAxis;y:PlotAxis;right?:PlotAxis;baseline?:boolean}): PlotPanel;
   niceStep(span:number,count?:number):number;
   // Local axis +X, angles from +Y toward +Z. Trace the outer wall toward +X. For sharp edges repeat points with explicit normals.
@@ -437,16 +428,8 @@ const gap = tx.place('std:slider', controls, { inputs: { label: 'Gap', level: 30
 const n = tx.createParam(page, 'count', 6);
 const ov = tx.createOverrides(page, 'dot overrides');
 const model = tx.createCodeModel(controls, { name: 'dots', height: 120, inputs: { gap: gap.out('value'), n, ov }, source: ${'`'}
-function run({ gap, n, ov }, ui) {
-  const scene = [ui.line({ key: 'rest', x1: 0, y1: 60, x2: ui.size.width, y2: 60, stroke: '@grid' })], ys = [];
-  for (let i = 0; i < n; i++) {
-    const key = 'dot' + i, y = ov[key]?.y ?? 60;     // manual override, else the computed rest
-    ys.push(y);
-    scene.push(ui.circle({ key, cx: 16 + i * gap, cy: y, r: 8, fill: y === 60 ? '@series-1' : '@series-2', meta: { index: i },
-      drag: { axis: 'y', drives: ui.override('ov', key, 'y'), value: y, snap: [60] } }));   // ITEM 2: draggable with a detent
-  }
-  return { data: { spread: Math.max(...ys) - Math.min(...ys) }, scene };
-}${'`'} });
+${LIVE_EXAMPLES[0].source}
+${'`'} });
 const buttons = tx.stack(controls, { flexDirection: 'row', gap: 8, name: 'buttons' });
 tx.place('std:button', buttons, { inputs: { label: 'Reset drags', target: ov, to: '{}' } });   // set, toggle or step one value
 // One headline number with its unit, read against a reference; one colour per meaning, in drawing and legend.
@@ -477,22 +460,10 @@ await tx3.commit('remove crossed dots');
 const rotary = await iron.tx();
 const panel = rotary.createComposition('Angles', '2d');
 rotary.createCodeModel(panel, { name: 'angles', inputs: {
-  tilt: rotary.createParam(panel, 'tilt', 0), roll: rotary.createParam(panel, 'roll', 0)
+  tilt: rotary.createParam(panel, 'tilt', 0.4), roll: rotary.createParam(panel, 'roll', 1.2)
 }, source: ${'`'}
-const center = { tilt: 120, roll: 320 };
-defineModel({
-  state: { preview: {} },
-  actions: { turn({ key, current: [px, py], phase }, inputs, state) {
-    const next = { [key]: Math.atan2(py - 120, px - center[key]) };
-    state.preview = phase === 'move' ? next : {};
-    if (phase === 'end') return { set: next };
-  } },
-  run(inputs, ui, state) {
-    const angles = { ...inputs, ...state.preview };
-    return { scene: Object.keys(center).map(key => ui.circle({ key, r: 14, fill: '@accent',
-      cx: center[key] + 70 * Math.cos(angles[key]), cy: 120 + 70 * Math.sin(angles[key]), drag: { action: 'turn' } })) };
-  }
-})${'`'} });
+${LIVE_EXAMPLES[2].source}
+${'`'} });
 const proposed = await rotary.preview({ composition: panel });
 if (proposed.ok) await rotary.commit('Add rotary handles', proposed.version);
 
@@ -508,6 +479,16 @@ const look = await batch.preview({ composition: (await iron.index()).composition
 if (!look.ok) return look.errors;   // a missing, ambiguous or stale match names its line; nothing changed
 const done = await batch.commit('Double every scale', version);   // all or nothing, one undo step; refused if a source changed since read
 return { ok: done.ok, errors: done.errors, sources: done.sources, models: done.codeModels };
+
+// ---- IDIOM 6: a simulation: state, a buffer changed in place, a clock, a button and a plot ----
+const sim = await iron.tx();
+const stage = sim.createComposition('Gas', '2d');
+const running = sim.createParam(stage, 'running', true);
+const gas = sim.createCodeModel(stage, { name: 'gas', x: 40, y: 80, inputs: { count: sim.createParam(stage, 'count', 40), speed: sim.createParam(stage, 'speed', 60), running, seed: sim.createParam(stage, 'seed', 1) }, source: ${'`'}
+${LIVE_EXAMPLES[1].source}
+${'`'} });
+sim.place('std:button', stage, { x: 40, y: 32, width: 90, inputs: { label: gas.out('label'), model: gas, action: 'toggle' } });
+console.log(await sim.commit('Add a gas'));
 `;
 
 export const CODE_RULE = `FORMULA OR CODE: a formula ({ bind }) only wires values, or follows a drag or the cursor in the same frame (a part's x bound to a param, a colour to a token). Anything that is an algorithm (loops, searches, fits, layout, scales, ticks, path generation, statistics, colour maps, solvers) goes in a code model's source.

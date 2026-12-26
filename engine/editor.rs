@@ -125,8 +125,13 @@ pub struct Editor {
     dark: bool,
     announced: Vec<NodeId>,
     pub(super) marks: narrative::Marks,
-    interests: std::collections::HashSet<NodeId>,
+    interests: iron_document::tables::HashSet<NodeId>,
     all: bool,
+    live: request::Live,
+    live_nodes: iron_document::tables::HashSet<NodeId>,
+    /// What the panels that hold still have not heard of yet.
+    unsent: Unsent,
+    motion: Option<&'static str>,
     counts: BTreeMap<String, u64>,
     ticks: u64,
     continuous: bool,
@@ -137,6 +142,31 @@ pub struct Editor {
 
     timeline: Option<(NodeId, iron_document::timeline_view::Plan)>,
     keymaps: BTreeMap<String, String>,
+}
+/// What changed since the held panels were last told.
+#[derive(Default)]
+struct Unsent {
+    nodes: std::collections::BTreeSet<NodeId>,
+    structure: bool,
+    compositions: bool,
+    narratives: bool,
+    entities: bool,
+    session: bool,
+    /// The marks were not compared, so the next look compares them all.
+    marks: bool,
+}
+impl Unsent {
+    fn add(&mut self, now: Unsent, nodes: impl Iterator<Item = NodeId>) {
+        self.nodes.extend(nodes);
+        self.structure |= now.structure;
+        self.compositions |= now.compositions;
+        self.narratives |= now.narratives;
+        self.entities |= now.entities;
+        self.session |= now.session;
+    }
+    fn any(&self) -> bool {
+        !self.nodes.is_empty() || self.structure || self.compositions || self.narratives || self.entities || self.session
+    }
 }
 // Serialize only on a diagnostic read. No frame wake or shared memory required.
 #[derive(serde::Serialize)]
@@ -177,6 +207,7 @@ impl Work {
             asks,
             projections,
             placements,
+            overwritten,
             recordings,
             inserted,
             removed,
@@ -260,8 +291,36 @@ enum Gesture {
     Sequence(drags::Sequence, Click),
     Stroke(drags::Stroke),
 }
-fn queries(host: &Host, doc: &mut Store, requests: Vec<query::Request>, work: &mut Work) {
-    doc.link_batch(&requests);
+/// Tell the code models what changed, which are no longer shown, and which
+/// are not to run yet.
+fn tell(host: &Host, asks: Vec<query::Told>, rest: Vec<NodeId>, back: Vec<NodeId>, work: &mut Work) {
+    if asks.is_empty() && rest.is_empty() {
+        return;
+    }
+    work.asks += asks.len() as u64;
+    let asks: Vec<_> = asks
+        .into_iter()
+        .map(|a| {
+            let mut ask = json!({"node": a.node, "seq": a.seq, "input": query::to_plain(&a.input),
+                "data": match a.data { query::Data::Always => json!(true), query::Data::Never => json!(false), query::Data::Once => json!("once") }});
+            if let Some(source) = a.source {
+                ask["source"] = json!(&*source);
+                ask["links"] = a.links.iter().map(|l| json!({"field": l.field, "node": l.node, "path": l.path})).collect();
+            }
+            if let Some(dt) = a.dt {
+                ask["dt"] = json!(dt);
+            }
+            if let Some(x) = a.action {
+                ask["actions"] = json!([{"name": x.name, "args": x.args, "seq": a.seq}]);
+            }
+            ask
+        })
+        .collect();
+    host.emit(json!({"ty": "live", "asks": asks, "rest": rest, "back": back}));
+}
+fn queries(host: &Host, doc: &mut Store, mut requests: Vec<query::Request>, work: &mut Work, now: f64) {
+    let asks = doc.live_asks(&mut requests, now);
+    tell(host, asks, Vec::new(), doc.programs_back(), work);
     work.asks += requests.len() as u64;
     if work.trace.is_some() {
         for r in requests.iter().take(8) {
@@ -278,12 +337,7 @@ fn queries(host: &Host, doc: &mut Store, requests: Vec<query::Request>, work: &m
     if requests.is_empty() {
         return;
     }
-    let jobs:Vec<_>=requests.into_iter().map(|r|{
-        let links:Vec<_>=r.links.iter().map(|l|json!({"field":l.field,"node":l.node,"path":l.path})).collect();
-        let mut job=json!({"node":r.node,"seq":r.seq,"model":r.model,"source":r.source,"input":query::to_plain(&r.input),"links":links});
-        if let Some(a)=r.action {job["action"]=json!({"name":a.name,"args":a.args,"preview":a.preview});}
-        job
-    }).collect();
+    let jobs: Vec<_> = requests.into_iter().map(|r| json!({"node": r.node, "seq": r.seq, "model": &*r.model, "input": query::to_plain(&r.input)})).collect();
     host.emit(json!({"ty":"queries","requests":jobs,"reset":false}));
 }
 impl View {
@@ -392,6 +446,10 @@ impl Editor {
             marks: Default::default(),
             interests: Default::default(),
             all: false,
+            live: Default::default(),
+            live_nodes: Default::default(),
+            unsent: Default::default(),
+            motion: None,
             counts: BTreeMap::new(),
             ticks: 0,
             continuous: false,
@@ -418,6 +476,10 @@ impl Editor {
         self.interests.clear();
         self.marks = Default::default();
         self.all = false;
+        self.live = Default::default();
+        self.live_nodes.clear();
+        self.unsent = Default::default();
+        self.motion = None;
         self.modifiers = 0;
         self.panning = false;
         self.pressed = None;
@@ -837,29 +899,62 @@ impl Editor {
         let now = (now_ms() - self.start + self.ahead) / 1000.;
         // Send queued actions before advance can issue a newer request
         // for the same model (e.g. a clock tick during a stroke).
-        let actions = self.doc.take_action_batch();
-        queries(&self.host, &mut self.doc, actions, &mut self.work);
+        let actions = self.doc.take_action_requests();
+        queries(&self.host, &mut self.doc, actions, &mut self.work, now);
         let out = self.doc.advance(now);
         self.continuous = out.wake.continuous;
-        queries(&self.host, &mut self.doc, out.queries, &mut self.work);
+        queries(&self.host, &mut self.doc, out.queries, &mut self.work, now);
         let requests = self.doc.ask_queries(now).0;
-        queries(&self.host, &mut self.doc, requests, &mut self.work);
-        if !self.doc.pending_queries().is_empty() {
+        queries(&self.host, &mut self.doc, requests, &mut self.work, now);
+        let (asks, rest) = self.doc.live_data(now);
+        tell(&self.host, asks, rest, self.doc.programs_back(), &mut self.work);
+        // An answer may be what another waits for. Go round until none is, or
+        // the host has waited as long as a frame allows and brings nothing.
+        loop {
             let collect = now_ms();
-            let answers = self.host.collect();
+            let pending = !self.doc.pending_queries().is_empty();
+            // One may have come late, for what is no longer asked.
+            let live = self.host.live();
             self.work.model_collect_ms += now_ms() - collect;
-            for (id, seq, ok, payload) in answers {
-                let accepted = answers::take_answer(&mut self.doc, id, seq, ok, payload);
-                self.work
-                    .note(|| format!("Reply {id} / {seq} · accepted {accepted} · success {ok}"));
-                self.changed |= accepted;
+            if !pending && live.is_empty() {
+                break;
+            }
+            for bytes in live {
+                match self.doc.take_live(&bytes) {
+                    Ok(taken) => self.changed |= taken,
+                    Err(why) => self.work.note(|| why),
+                }
             }
             let requests = self.doc.ask_queries(now).0;
-            queries(&self.host, &mut self.doc, requests, &mut self.work);
+            let more = !requests.is_empty();
+            queries(&self.host, &mut self.doc, requests, &mut self.work, now);
+            if !more {
+                break;
+            }
         }
-        self.marks.catch_up(&mut self.doc);
+        let version = self.doc.authored().version().0;
+        let session = self.doc.session_version();
+        let authored = version != self.version;
+        let reset = self.reset;
+        let motion = if self.gesture.is_some() || self.doc.gesture_in_progress() {
+            Some("drag")
+        } else {
+            self.continuous.then_some("play")
+        };
+        // A commit reaches every panel, whatever goes on moving.
+        let moving = motion.is_some() && !authored && !reset;
+        let read_marks = !moving || self.live.expressions;
+        if read_marks {
+            self.marks.catch_up(&mut self.doc);
+        }
         let delta = self.doc.take_changes();
-        let expressions = self.marks.changed(&self.doc, &delta);
+        let expressions = if read_marks {
+            let missed = std::mem::take(&mut self.unsent.marks);
+            self.marks.changed(&self.doc, (!missed).then_some(&delta))
+        } else {
+            self.unsent.marks = true;
+            vec![]
+        };
         // Fonts and loads change boxes without changing a node.
         if self.reset || self.refresh {
             self.boxes.clear();
@@ -867,10 +962,6 @@ impl Editor {
             self.boxes.changed(&self.doc, &delta.geometry);
         }
         self.work.graph_ms += now_ms() - settled;
-        let version = self.doc.authored().version().0;
-        let session = self.doc.session_version();
-        let authored = version != self.version;
-        let reset = self.reset;
         let structure = reset || panels::scene_structure(&self.doc, &delta);
         let (compositions, narratives, entities) = document::lists_changed(self.doc.tree(), &delta);
         let default_changed = compositions && self.default_page.take().is_some();
@@ -1090,7 +1181,9 @@ impl Editor {
         if authored && !reset {
             self.host.emit(json!({"ty":"documentChanged","version":version}));
         }
-        if reset || self.announced != self.selection {
+        // A marquee's selection is not one yet.
+        let sweeping = matches!(self.gesture, Some((_, Gesture::Marquee(_) | Gesture::PointMarquee(..))));
+        if reset || (self.announced != self.selection && !sweeping) {
             self.announced = self.selection.clone();
             self.host.emit(json!({"ty":"selection","list":self.selection}));
         }
@@ -1099,19 +1192,39 @@ impl Editor {
         if reset || authored || nodes.iter().any(|n| !n.is_session()) {
             self.revision += 1;
         }
-        if authored
-            || reset
-            || structure
-            || session != self.session
-            || compositions || narratives || entities
-            || !expressions.is_empty()
-            || nodes.iter().any(|n| self.all || self.interests.contains(n))
-        {
+        if motion != self.motion {
+            self.motion = motion;
+            self.host.emit(json!({"ty":"motion","motion":motion}));
+        }
+        let say = |nodes: &[NodeId], expressions: &[String], s: &Unsent, moving: bool| {
             self.host.emit(
                 json!({"ty":"stateChanged","version":version,"sessionVersion":session,"resolvedVersion":self.revision,"nodes":nodes,"expressions":expressions,
-            "authored":authored,"structure":structure,"compositions":compositions,"narratives":narratives,"entities":entities,"reset":reset,
+            "authored":authored,"structure":s.structure,"compositions":s.compositions,"narratives":s.narratives,"entities":s.entities,"reset":reset,"moving":moving,
             "canUndo":self.doc.history().can_undo(),"canRedo":self.doc.history().can_redo()}),
             );
+        };
+        let now = Unsent {
+            structure,
+            compositions,
+            narratives,
+            entities,
+            session: session != self.session,
+            ..Default::default()
+        };
+        // Only a commit concerns nodes nobody asked to follow.
+        let heard = nodes.iter().copied().filter(|n| authored || self.all || self.interests.contains(n));
+        self.unsent.add(now, heard);
+        if !moving {
+            let all = std::mem::take(&mut self.unsent);
+            if authored || reset || all.any() || !expressions.is_empty() {
+                say(&Vec::from_iter(all.nodes.iter().copied()), &expressions, &all, false);
+            }
+        } else if self.live.all || self.live.expressions || !self.live_nodes.is_empty() {
+            let live: Vec<_> = nodes.iter().copied().filter(|n| self.live.all || self.live_nodes.contains(n)).collect();
+            if structure || !live.is_empty() || !expressions.is_empty() {
+                let now = Unsent { structure, ..Default::default() };
+                say(&live, &expressions, &now, true);
+            }
         }
         let active = self.trace.as_ref().and_then(|_| self.gesture_label());
         if let Some(trace) = &mut self.trace {
@@ -1308,7 +1421,8 @@ impl Editor {
                 let (node, seq, ok, payload) =
                     serde_json::from_value::<(NodeId, u64, bool, Value)>(json!(args))
                         .map_err(|e| e.to_string())?;
-                let taken = answers::take_answer(&mut self.doc, node, seq, ok, payload);
+                let answer = if ok { Ok(query::from_plain(&payload)) } else { Err(payload.as_str().map_or_else(|| payload.to_string(), str::to_owned)) };
+                let taken = self.doc.resolve_query(node, seq, answer);
                 self.work.note(|| {
                     format!("Async reply {node} / {seq} · accepted {taken} · success {ok}")
                 });
@@ -2601,7 +2715,9 @@ impl Editor {
                         self.specs.remove(&id);
                         self.changed = true;
                     }
-                    SetUiInterest { all, nodes, expressions, .. } => {
+                    SetUiInterest { all, nodes, expressions, live, .. } => {
+                        self.live_nodes = live.nodes.iter().filter_map(|n| n.parse().ok()).collect();
+                        self.live = live;
                         self.marks.subscribe(expressions);
                         self.all = all;
                         self.interests = nodes.into_iter().filter_map(|n| n.parse().ok()).collect();

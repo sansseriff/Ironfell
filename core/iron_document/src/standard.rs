@@ -506,7 +506,8 @@ struct Baked {
 
 /// A standard component's kernel answer for its library preview (bitter-lesson
 /// BL-3 follow-up 5): a preview is baked in Rust, where no kernel runs, so the
-/// plot's answer for the preview's inputs is kept beside its kernel.
+/// plot's answers for the preview's inputs are kept beside its kernel, each
+/// a packet as `src-ui/runtime/pack.ts` writes it, in hexadecimal digits.
 /// `tests/plot.rs` checks it against the kernel and rewrites it with
 /// `IRON_WRITE_PREVIEW=1`.
 pub fn kernel_preview(key: &str) -> Option<&'static str> {
@@ -548,8 +549,9 @@ fn bake(key: &str) -> Baked {
         let mut pending = due;
         for round in 1..=2 {
             for r in pending {
-                if let Some(payload) = r.input.field("kind").and_then(Value::as_str).and_then(|k| answer.get(k)) {
-                    store.resolve_query(r.node, r.seq, Ok(crate::query::from_plain(payload)));
+                let Some(kept) = r.input.field("kind").and_then(Value::as_str).and_then(|k| answer.get(k)?.as_str()).map(crate::query::live::unhex) else { continue };
+                for told in store.live_asks(&mut vec![r], round as f64) {
+                    let _ = store.take_live(&crate::query::live::addressed(told.node, told.seq, &kept));
                 }
             }
             pending = store.advance_queries(round as f64);
@@ -581,8 +583,8 @@ fn bake(key: &str) -> Baked {
             .map(|f| {
                 let mut f = f.clone();
                 for field in f.field_names() {
-                    if f.get(field).and_then(|s| s.expr()).is_some() {
-                        let path = crate::facet::LeafPath::new(f.kind(), field).expect("own field");
+                    let path = crate::facet::LeafPath::new(f.kind(), field).expect("own field");
+                    if f.get(field).and_then(|s| s.expr()).is_some() || store.reactive().driven_by(crate::Leaf { node: id, path }, crate::graph::ProducerId::PROGRAMS) {
                         if let Some(v) = store.resolved(id, path) {
                             let _ = f.set(field, Slot::Const(v));
                         }

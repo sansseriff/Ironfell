@@ -174,7 +174,7 @@ impl Editor {
     pub(super) fn fit_planes(&mut self, delta: &iron_document::Changes, refresh: bool) -> bool {
         let Some(gpu) = &mut self.gpu else { return false };
         let held = self.gesture.is_some() || self.doc.active_gesture().is_some();
-        let mut fresh = std::collections::HashSet::new();
+        let mut fresh = iron_document::tables::HashSet::default();
         for v in self.views.iter_mut().filter(|v| v.plane.is_some()) {
             if v.region.area() == 0. {
                 fresh.insert(v.plane);

@@ -4,7 +4,7 @@ use super::*;
 use crate::forward::{Draw, Frame};
 use iron_document::{
     FacetKind as F,
-    geom::{Affine3, local_affine3},
+    geom::{Affine3, Pose3},
 };
 
 /// The box a page's own camera frames, on its way to another.
@@ -31,6 +31,7 @@ enum Part {
 
 struct Placement {
     parent: NodeId,
+    pose: Pose3,
     local: Affine3,
     world: Affine3,
 }
@@ -142,10 +143,10 @@ impl Scene {
     pub fn new(doc: &Store, page: NodeId, regions: &HashMap<NodeId, Rect>, work: &mut Work) -> Self {
         let mut scene = Self {
             frame: Frame { camera: Default::default(), draws: vec![], clear: Color::BLACK },
-            models: HashMap::new(),
-            places: HashMap::new(),
-            primitives: HashMap::new(),
-            slots: HashMap::new(),
+            models: HashMap::default(),
+            places: HashMap::default(),
+            primitives: HashMap::default(),
+            slots: HashMap::default(),
             keys: vec![],
             free: vec![],
             retired: vec![],
@@ -156,7 +157,7 @@ impl Scene {
             arrived: false,
             image: Rc::new(()),
             waiting: vec![],
-            missing: HashSet::new(),
+            missing: HashSet::default(),
             mesh_bounds: None,
             extent: None,
             framing: None,
@@ -405,12 +406,14 @@ impl Scene {
         // The queue is parent first. A move propagates only as far as
         // changed world matrices. Descendants reuse their local matrices.
         let mut queue = BTreeSet::new();
-        let mut local = HashSet::new();
-        let mut shapes = HashSet::new();
-        let mut paints = HashSet::new();
-        let mut moved = HashSet::new();
-        let mut ordered = HashSet::new();
-        let mut order = HashSet::new();
+        // Which numbers of its own place each has to read again, a bit for each.
+        const ALL: u16 = u16::MAX;
+        let mut local = HashMap::<NodeId, u16>::default();
+        let mut shapes = HashSet::default();
+        let mut paints = HashSet::default();
+        let mut moved = HashSet::default();
+        let mut ordered = HashSet::default();
+        let mut order = HashSet::default();
         let cold = self.places.is_empty();
         let mut roots = Vec::new();
         if refresh || delta.geometry.everything() || !delta.loaded.is_empty() || !delta.unloaded.is_empty() {
@@ -426,7 +429,7 @@ impl Scene {
             }
             for &id in &delta.created {
                 if composition::composition_of(tree, id) == Some(page) {
-                    local.insert(id);
+                    local.insert(id, ALL);
                     shapes.insert(id);
                 }
             }
@@ -436,14 +439,19 @@ impl Scene {
                 }
             }
         }
-        for l in delta.values.iter().chain(&delta.marks).chain(&delta.slots) {
+        // A list that changed says nothing of what is in it: what it made, removed
+        // or moved is above. A node that starts or stops repeating is walked.
+        roots.extend(delta.slots.iter().filter(|l| matches!(l.path.facet, F::Repeat | F::When)).map(|l| l.node).filter(|id| self.places.contains_key(id)));
+        let (values, others) = (delta.values.iter().map(|l| (l, true)), delta.marks.iter().chain(&delta.slots).map(|l| (l, false)));
+        for (l, value) in values.chain(others) {
             let id = l.node;
             if !self.places.contains_key(&id) {
                 continue;
             }
             match l.path.facet {
                 F::Transform3d => {
-                    local.insert(id);
+                    let which = Pose3::paths().iter().position(|p| *p == l.path).filter(|_| value);
+                    *local.entry(id).or_default() |= which.map_or(ALL, |i| 1 << i);
                 }
                 F::Mesh if matches!(l.path.field, "roughness" | "metallic" | "look" | "cast_shadow") => {
                     paints.insert(id);
@@ -455,7 +463,6 @@ impl Scene {
                     paints.insert(id);
                 }
                 F::Camera => self.dirty = true,
-                F::Repeat | F::When => roots.push(id),
                 _ => {}
             }
         }
@@ -467,7 +474,7 @@ impl Scene {
                 if composition::composition_of(tree, id) != Some(page) || iron_document::expand::in_repeat_template(tree, id) {
                     self.remove(id);
                 } else {
-                    local.insert(id);
+                    local.insert(id, ALL);
                     if root == page || !self.places.contains_key(&id) {
                         shapes.insert(id);
                         paints.insert(id);
@@ -487,7 +494,7 @@ impl Scene {
             }
         }
         self.sheets = now;
-        for &id in &local {
+        for &id in local.keys() {
             queue.insert((tree.depth(id), id));
         }
         while let Some((depth, id)) = queue.pop_first() {
@@ -499,16 +506,21 @@ impl Scene {
                 continue;
             }
             let old = self.places.get(&id);
+            let which = local.get(&id).copied().unwrap_or(if old.is_some() { 0 } else { ALL });
+            let mut pose = old.filter(|_| which != ALL).map_or(Pose3::IDENTITY, |p| p.pose);
+            if tree.has(id, F::Transform3d) {
+                pose.read(&|l| doc.resolved(l.node, l.path), id, |i| which >> i & 1 == 1);
+            }
             let here = match old {
-                Some(p) if !local.contains(&id) => p.local,
-                _ => local_affine3(tree, &|l| doc.resolved(l.node, l.path), id),
+                Some(p) if p.pose == pose => p.local,
+                _ => pose.affine(),
             };
             let world = self.places.get(&parent).map_or(here, |p| p.world.then(here));
             if old.is_some_and(|p| p.parent == parent && p.local == here && p.world == world) {
                 continue;
             }
             let changed = old.is_none_or(|p| p.world != world);
-            self.places.insert(id, Placement { parent, local: here, world });
+            self.places.insert(id, Placement { parent, pose, local: here, world });
             if changed {
                 moved.insert(id);
                 if tree.has(id, F::Camera) {

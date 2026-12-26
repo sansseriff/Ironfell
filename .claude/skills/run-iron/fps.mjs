@@ -49,14 +49,6 @@ try {
         ]
       : 0;
   let cur;
-  let W;
-  for (const w of page.workers()) {
-    if (
-      await w.evaluate(() => !!globalThis.__ironModelTrace).catch(() => false)
-    )
-      W = w;
-  }
-  if (!W) throw Error("no trace worker");
   for (const [name, what, from, to] of P.filter((p) =>
     process.env.ORBITS ? p[1] === "orbit" : p[1] !== "orbit",
   )) {
@@ -85,7 +77,6 @@ try {
       Z = at(to);
     await page.mouse.move(...A);
     await page.mouse.down();
-    await W.evaluate(() => __ironModelTrace.start());
     await page.evaluate(async () => {
       globalThis.__s0 = await __iron.command({ op: "frame_stats" });
       globalThis.__f = [];
@@ -119,10 +110,6 @@ try {
         t0: __s0,
       };
     });
-    r.ev = await W.evaluate(() => {
-      __ironModelTrace.stop();
-      return __ironModelTrace.take();
-    });
     const mid = (
       await page.evaluate(() => __iron.command({ op: "frame_stats" }))
     ).work.presents;
@@ -134,28 +121,9 @@ try {
     console.log("\npresents in 0.5 s after release", aft - mid);
     await page.waitForTimeout(150);
     await page.keyboard.press("Meta+z");
-    const by = {};
-    for (const e of r.ev) {
-      if (!e.node) continue;
-      const o = (by[e.node] ??= { run: [], norm: [], bytes: 0, ans: 0 });
-      if (e.k === "eval" && !e.memo) {
-        o.run.push(e.runMs);
-        o.norm.push(e.normaliseMs);
-        o.bytes = e.bytes;
-      }
-      if (e.k === "deliver") {
-        o.ans += !e.dropped;
-        o.drop = (o.drop ?? 0) + e.dropped;
-      }
-    }
-
     console.log(
       `\n## ${name} · ${what}: inputs ${i}, rAF ${(r.f.length / 1.5).toFixed(0)}/s, gap p95 ${med(r.f, 0.95).toFixed(0)} ms`,
     );
-    for (const [k, o] of Object.entries(by).filter(([, o]) => o.run.length))
-      console.log(
-        `   ${nm(k)}: ${(o.ans / 1.5).toFixed(0)}/s, run ${med(o.run).toFixed(1)} ms, normalise ${med(o.norm).toFixed(1)} ms, ${(o.bytes / 1024).toFixed(0)} KB, dropped ${o.drop ?? 0}`,
-      );
     const w = {};
     for (const k in r.tm.work) {
       const d = r.tm.work[k] - r.t0.work[k];

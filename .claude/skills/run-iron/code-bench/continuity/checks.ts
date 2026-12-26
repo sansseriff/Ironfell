@@ -5,11 +5,12 @@
  * `{ pass, detail }`; `pass: null` means the check does not apply (its human edit skipped).
  */
 import type { Check } from "./script";
+import { SHAPES_JS } from "../shapes";
 
 export type CheckResult = { pass: boolean | null; detail: string };
 
 /** Helpers every page check can use. Reads only. */
-export const CHECK_LIB = String.raw`
+export const CHECK_LIB = SHAPES_JS + String.raw`
 const iron = window.__iron.code;
 const idx = await iron.index();
 const compId = (name) => idx.compositions.find((c) => c.name === name)?.id ?? null;
@@ -22,9 +23,9 @@ for (const m of idx.codeModels) {
   // composition is null for component kernels (the library's and the document's own); page models have one.
   models.push({ id: m.id, name: m.name, composition: m.composition, page: !!m.composition, status: m.status, error: m.error, src: String(full?.source ?? ''), data: full?.data ?? {} });
 }
-const values = await window.__iron.command({ op: 'leaf_json', nodes: idx.codeModels.map((m) => m.id), leaf: 'query.value' }).catch(() => ({}));
-const flat = (recs) => (recs ?? []).flatMap((r) => [r, ...flat(r.children)]);
-const recordsOf = (comp) => models.filter((m) => !comp || m.composition === comp).flatMap((m) => flat(values?.[m.id]?.scene));
+let shapes = null;
+/** What the page's own programs draw (or a composition's), each with its leaves. */
+const shapesOn = async (comp) => (shapes ??= await shapesOf((await H.items()).filter((i) => i.model))).filter((s) => !comp || s.composition === comp);
 let items = null;
 const H = {
   idx, main, placed: idx.placed, sliders, models,
@@ -35,13 +36,13 @@ const H = {
     const s = (items ?? []).find((i) => i.key === key && (!c || i.composition === c));
     return s ? { id: s.id, cx: (s.bounds[0] + s.bounds[2]) / 2, cy: (s.bounds[1] + s.bounds[3]) / 2 } : undefined;
   },
-  async sceneRecord(key, comp = 'main') { return recordsOf(compId(comp)).find((r) => r.key === key); },
+  async drawnShape(key, comp = 'main') { return (await shapesOn(compId(comp))).find((s) => s.key === key); },
   /** Every text a person can read on a composition (all when none): text nodes, drawn texts, part labels and titles. */
   async texts(comp) {
     const c = comp ? compId(comp) : null;
     if (comp && !c) return [];
     const nodes = await iron.find({ ...(c ? { in: c } : {}), type: 'text', leaves: ['text.content'] });
-    const drawn = recordsOf(c).filter((r) => r.kind === 'text').map((r) => r.content ?? r.text ?? '');
+    const drawn = (await shapesOn(c)).filter((s) => s.kind === 'text').map((s) => s.leaves['text.content'] ?? '');
     const parts = !comp || comp === 'main' ? idx.placed.flatMap((p) => [p.inputs?.label, p.inputs?.title]).filter((v) => typeof v === 'string') : [];
     return [...nodes.map((n) => n.leaves?.['text.content']?.resolved), ...drawn, ...parts].map((v) => String(v ?? '')).filter(Boolean);
   },

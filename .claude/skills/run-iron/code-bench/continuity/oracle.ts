@@ -17,7 +17,7 @@ const banks = (await iron.find({ type: 'group', name: 'banks' }))[0];
 const plot = idx.placed.find((p) => p.def === 'std:plot');
 const z = idx.codeModels.find((m) => m.name === 'zsum_v2');
 const src = (await iron.get(z.id)).source
-  .replace('run({ bulk, mid, hf,', 'run({ bulk, mid, hf, hf2,')
+  .replace('draw({ bulk, mid, hf,', 'draw({ bulk, mid, hf, hf2,').replace('"hf",', '"hf","hf2",')
   .replace('1 / (hf[i] + w * lmount));', '1 / (hf[i] + w * lmount) + (Array.isArray(hf2) ? 1 / (hf2[i] + w * lmount) : 0));')
   .replace('hf: mOhm(hf),', 'hf: mOhm(hf), hf2: Array.isArray(hf2) ? mOhm(hf2) : [],');
 const uses = new Map([...idx.placed, ...idx.sliders].map((p) => [p.name, p.id]));

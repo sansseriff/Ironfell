@@ -13,6 +13,7 @@ def ts_type(t):
     if t == 'bool': return 'boolean'
     if t in ['u8','u32','u64','i64','f32','f64','usize']: return 'number'
     if t in ['Json', 'Value', 'serde_json::Value']: return 'unknown'
+    if t == 'Live': return '{ all: boolean; expressions: boolean; nodes: string[] }'
     if t == 'FontRequest': return '{ family: string; file: string }'
     if t == 'MenuItem': return '{ id: string; label: string; icon: string; chord: string; enabled: boolean; reason: string; clip: string; runs: string }'
     if t == 'QueryRequest': return '{ node: string; seq: number; model: string; source: string; input: unknown; links: { field: string; node: string; path: string[] }[]; action?: { name: string; args: unknown; preview: boolean } }'

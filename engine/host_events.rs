@@ -13,9 +13,15 @@ pub enum EngineEvent {
     ImageNeeded { hash: String },
     Presence { frame: String },
     Peers { clients: Vec<u32>, following: Option<u32> },
-    /// UI read invalidation, coalesced at the end of a frame.
+    /// What is moving values that no commit has kept, if anything: `drag` or
+    /// `play` (a playhead, a glide or a simulation). Panels not in use hold
+    /// still until it is null again.
+    Motion { motion: Option<String> },
+    /// UI read invalidation, coalesced at the end of a frame. While `moving`
+    /// it is for the live reads alone; the rest hears of everything held at
+    /// the next commit, or when the motion ends.
     #[serde(rename_all = "camelCase")]
-    StateChanged { version: u32, session_version: u64, resolved_version: u64, expressions: Vec<String>, nodes: Vec<String>, authored: bool, structure: bool, compositions: bool, narratives: bool, entities: bool, reset: bool, can_undo: bool, can_redo: bool },
+    StateChanged { version: u32, session_version: u64, resolved_version: u64, expressions: Vec<String>, nodes: Vec<String>, authored: bool, structure: bool, compositions: bool, narratives: bool, entities: bool, reset: bool, moving: bool, can_undo: bool, can_redo: bool },
     Cursor { cursor: String },
     Tool { tool: String },
     ConvertQuestion { question: serde_json::Value },
@@ -28,6 +34,9 @@ pub enum EngineEvent {
     /// before taking `requests` (sent at the replacement, ahead of the new
     /// store's requests and of `StateChanged.reset`).
     Queries { requests: Vec<QueryRequest>, reset: bool },
+    /// What live models are told (iron_document `Told`) and which are no longer
+    /// shown. Their answers come as bytes (`Host::live`).
+    Live { asks: Vec<serde_json::Value>, rest: Vec<String>, back: Vec<String> },
     /// Text editing on the canvas (`text`): the draft and
     /// its selection (UTF-16 offsets) for the host's hidden textarea, and
     /// the caret's top-left and height in window px, where the textarea
@@ -97,13 +106,5 @@ pub struct QueryRequest {
     pub seq: u64,
     /// Which Model: to the web host, a URL to POST `input` to.
     pub model: String,
-    /// A code model's program (`code:js`); empty for a URL.
-    pub source: String,
     pub input: serde_json::Value,
-    /// Input fields that are another code model's data in the same batch
-    /// (`BL-4`): `{field, node, path}`.
-    pub links: Vec<serde_json::Value>,
-    /// A call to one of the model's actions (`BL-5`): `{name, args, preview}`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub action: Option<serde_json::Value>,
 }

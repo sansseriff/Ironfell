@@ -520,46 +520,60 @@ The rows are different kinds of step, added as if equal: the ratio says where to
 
 This is not new. [Incremental models](incremental-models.md) §1 counted the same on 23 December (1,615 bindings woken on the doublet, 175 whose field changed; the beam's layout 1.4 ms). §1 and §2.7 here were meant to end it, and `OG-1` to `OG-5` were called done without that part. `9a1509cc` made each reader compare its fields, which is cheaper than running it and is still a visit to every reader.
 
+**Corrections after council (25 December).** The table is good for finding waste and is no score: the beam has the best ratio and the worst time. "Properties that really change" comes from a separate run of the programs, not from the drag that gave the other rows. 59, 82 and 24 of them are a shape's bounds (`bb`), sent for picking as this page said, and read by nothing but tests: without them the ratios are 64, 32 and 99. And it missed the largest count of all, two list searches that grow with the square of the items (`lib.rs:2570` and `settle_presence`): about 24,000 comparisons on the doublet, worked out from the code. **The heatsink's plain page is not a fair one.** It draws what the programs' scenes hold, and the heatsink's body and its 18,000 colours are meshes of the document, which it never draws. Its 3.1 ms must not be compared with Iron's 7.4.
+
 ### The two ends of the graph: `OG-9` to `OG-13`
 
-**Status:** proposed 25 December, for council. Nothing here is built. It replaces the "flat list" proposed here earlier the same day, which left out what people place by hand.
+**Status:** second draft, 25 December, after the first council round (§10). Nothing here is built. The first draft gave drawing a list of its own with two writers, the document and the programs. Both reviewers refused it for the same reason: a program's shape would exist in the renderer and not in the document, and everything that asks about shapes would have to ask twice.
 
-**The rule:** once it is known which property changed, that is never widened to a record, a shape, a node or an answer.
+**The rule:** once it is known which property changed, that is never widened to a record, a shape, a node, an answer or its neighbours.
 
-**The drawing list.** The engine keeps one row for each thing drawn, with typed columns: place, outline, paint, text, for a solid its pose, material and geometry, and its group, order, owner and bounds. A row has a number and a generation. Drawing, picking, snapping, selection boxes and export read rows. It takes the place of `projection::Item`, which holds a node's recorded drawing now.
+**One owner.** Every shape on a page is a node of the document, and its values are resolved in one place: person's override, preview, glide, program, constant. What drawing keeps is made from those values, can be thrown away and made again, and has one writer.
 
-**Two writers, one for each kind of thing.**
+**Programs write leaves.** This is [model signals](model-signals.md) §2.1, approved with §2 here and measured there at 0.2 ms for 186 writes among 235 shapes (without decoding, text, meshes, the override check, repeat keys and drawing). The first draft did not mention it.
 
-- *What a person or an agent places* is in the document. A graph cell that drives a drawn property holds its row and column, and writes there when its value changes.
-- *What a program computes* is tracked by the program's own graph. Its runtime has one watcher for each live property, and sends (row, column, value). Rust writes them. There is no record, no list to walk and no copying formula. A shape that comes or goes is sent as such.
+- A program's shape is **one derived node of its own kind, with no formulas.** An answer says (item, property, value), and the value is published as the program's claim on that leaf. No record is merged, no list walked, no formula run.
+- **The repeat keeps** keys, order, `repeat.omit`, entering and leaving, and item scopes. It runs when a shape comes, goes or moves in the order, and not otherwise.
+- **An override wins,** and the program's value is kept up to date beneath it.
+- A small record that is not drawn holds key, name, `meta` and `drag`.
+- **Items have numbers across the thread,** given by the program's runtime and good for one setup of it. Rust maps them to nodes. A number is never a place in the renderer.
+- Each output, the size and the status are leaves. `query.value` goes.
 
-A column that changed is marked on its row. A new place moves the triangles there are. Only a new outline or text makes new ones.
-
-**A person's edit of a program's shape wins** (§2.4). A row with one keeps the program's value beneath it, in a side table that only such rows have.
-
-**Fields.** A formula that reads one field of a record links to that field. A source that knows which field changed sets that one. A formula that makes a whole new record has it compared once for each field that has readers, not once for each reader. A repeat visits the items that changed. A program's size, its status and each output are cells of their own, and `query.value` goes.
+**Drawing follows cells.** The graph's log of changes holds each cell's number and drops it when it is read (`graph.rs`, `drain`). It is kept. Each drawn node holds the numbers of the cells it draws from, made when it is first drawn, so a change says which property moved and no name is looked up. A place moves triangles that exist. A shape that changed does not have its neighbours placed again: today every item of its segment is, up to 256 (529 for 89 on the doublet, `Painter::patch`).
 
 | Step | What | Done when | Net lines |
 |---|---|---|---:|
-| `OG-9` | **Count, as a test.** The counters above, test-only. In Rust, with no browser: one property of one shape changes among 100, and among 10,000; one field of a record with 22 readers; one node moves. In the app: the six demo drags, steps for each changed property. Also: what makes up the 0.7 ms of a frame with one moving box | They run on today's engine and fail with today's numbers | +250 |
-| `OG-10` | **Programs write to the drawing list,** 2D shapes, one watcher a property. First a survey of everything that treats a program's shape as a node: selection, overrides, `repeat.omit`, timeline, convert to path, contexts, inspector, snapping, SVG export, `sceneItems` | On the doublet: engine thread at most 1.5 ms (3.5 now), at most 4 steps for each changed property. No list walk and no search by name at 100 or 10,000 shapes. Pictures equal. What the survey lists still works. The templates and lists for shapes are deleted | +600 |
-| `OG-11` | **Fields,** outputs and size as cells of their own | The beam's load drag runs layout 0 times. A field's change visits that field's readers only. `same_to` and `query.value` are gone | +100 |
-| `OG-12` | **The document's own nodes write to the list,** kind by kind: groups, clips, masks, shadows, gradients, tables, sliders, text, embeds | Pictures equal for each kind before its old path is deleted. `Paint`'s reads by name and `Item::refresh` are gone | −600 |
-| `OG-13` | **3D the same way.** Then, each with a short design first: a surface's colour worked out on the GPU from a formula and a few numbers, and the face of a cut filled by the engine | An airflow drag sends no vertex colours. The section program makes no cap | +500 |
+| `OG-9` | **Count, and compare fairly.** Fixed counters for each stage, each reported apart and never added: lookups, readers visited, list entries, formulas, layouts, shapes drawn and placed again, allocations, bytes copied and uploaded. One total that hides nothing: instructions, in a native test. One property of one shape changes among 100, 1,000 and 10,000, first, middle and last; also text, outline, 3D pose, output, insertion, order, a hidden page, two views, an override. **Controls that must fail:** a list walk, a stale answer and a needless outline put in on purpose. A plain heatsink that draws its body. Time by stage of all six drags, and of a frame with one moving box | They run on today's engine, fail where this page says it is wasteful, and find the controls | +450 |
+| `OG-10` | **Small repairs.** The two searches that grow with the square. A formula's inputs found by position, not by asking for the leaf (`graph.rs`, `evaluate`). `bb` no longer sent. A program that states no size and stretches is not measured to learn a width it does not decide | List searches grow with the items. Formulas with 5 and 100 inputs find no cell by name. The beam's load drag runs layout 0 times | +50 |
+| `OG-11` | **Programs write leaves.** First the survey of what treats a program's shape as a node, then one kind of shape the whole way: drawn, picked, selected, overridden, previewed, undone, omitted, exported, asleep, on two pages. Then every kind, 2D and 3D. Then the templates, the merged record and `query.value` are deleted | The graph's stage at most half of today's on the doublet and the beam. One property changed: 1 leaf written, 0 formulas, 0 list entries, at every N. The random history tests of `OG-3` pass. Pictures equal | +400 |
+| `OG-12` | **Drawing follows cells,** and neighbours stay | The projecting stage at most half. One shape moved: 0 finds by name, 0 neighbours placed again, 0 triangles made, at every N. `Paint`'s reads by text are gone | +200 |
+| — | **Measure, and choose what is next.** What is left of the doublet's frame is composing (0.9) and 3D (0.6), which nothing above touches. Whether what drawing keeps should become typed columns is decided here, from numbers | | 0 |
+| `OG-13` | Fields of records that a document's own formulas make: linked by field. Only if a page shows that it matters | Its readers alone are visited. `same_to` is gone | +100 |
 
-**It stops** if `OG-10` misses 1.5 ms on the doublet: find out why, and ask, before anything else is moved. Each step deletes what it replaces before it is called done, and says which parts of its row were not built.
+**It stops, and asks,** if `OG-11` or `OG-12` does not halve its own stage. The 1.5 ms of the first draft is no longer the test: `OG-9`'s stages say that about that much is composing and 3D.
 
-**What to expect,** processor time of all threads, ms a frame. "After" takes the drawing time of the 130-line engine above, which has no selection, undo or zoom: a best case, not a forecast.
+**Not here, each with a plan of its own:** colours of a surface worked out on the GPU, a cut's face filled by the engine, solid booleans, one watcher for each property of a program's shape. The last waits because some properties change together (a width moves a centred shape), plots and labels hand over finished shapes, and comparing costs 0.04 ms: what costs is making the shape again, 0.2 to 0.45 ms.
 
-| | now | after, at best | plain page (its programs under our runtime) |
+**What to expect,** all threads, ms a frame. Estimates from the stages of an instrumented build, which read high.
+
+| | now | after `OG-12` | plain page |
 |---|---:|---:|---:|
-| Doublet | 7.2 | 4.7, or 4.3 with a watcher a property | 4.3, or 3.9 |
-| Beam | 7.9 | 3.4 with layout asleep, 4.4 without | 3.8 |
-| Heatsink | 7.4 | 4.0 | 3.1 |
+| Doublet | 7.2 | about 5.8 | 4.3 |
+| Beam | 7.9 | about 5.2 | 3.8 |
 
-**Where it still does more than a page written by hand:** packing and unpacking across threads, marking links before anything runs (1,184 on the doublet to run 359 functions), bounds for picking (59 of the doublet's 186 writes), comparing a list that a document formula makes anew, undo and overrides, and the fixed cost of a frame.
+**So this does not reach 20% by itself.** It ends about 35% behind. The rest is in composing, 3D and making shapes again, and is chosen by measurement after `OG-12`. The first draft's 4.7 and 3.4 took the whole engine thread to be a 130-line renderer.
 
-**The smaller change to weigh against it.** Keep nodes and their formulas. Have drawing ask by ready-made leaf paths and not text, tell `Item::refresh` which leaves changed, link readers to fields, and send a shape's place apart from its outline. Perhaps a third of the work. It leaves three nodes and 22 formulas for each program shape, and has not been built or measured.
+**Each step** deletes what it replaces before it is called done, and lists the parts of its row that were not built.
+
+**Defects carried over from replaced plans.** A plan that is replaced must say what became of each.
+
+| Found | Where | Now |
+|---|---|---|
+| Repeats grow with the square of the items | `incremental-models.md` §2, `IM-1` | `OG-10`. It was lost when that plan was replaced |
+| All 22 readers of a shape's record visited | `incremental-models.md` §1 | `OG-11` |
+| Scene records and templates | `OG-5` | `OG-11` |
+| The beam's layout | `OG-6` | `OG-10` |
+| A linked program whose size alone changed did not say so | council, 25 December | fixed, with a test |
 
 **Each step is worth having alone.** After `OG-1` every formula in Iron is faster, even if nothing else is built.
 
@@ -600,3 +614,5 @@ well as go up, that a failure in the signals library spreads, and that the large
 Round 2 (`60c3291d`): *go with changes*, Astra 7.5/10 and Opus 7/10. Both agreed the shape is right and that models keep their own thread. They found that a slow model would have starved its readers through a whole drag, that a model reading its own size could never be ready, that two cells
 trading places would have looked like a loop, that a refused answer must take those built on it with it, that an action must outlive its picture, and that the forecast was about 1 ms hopeful. The rules above answer these. The graph's were built and tested in the prototype, the slow model's and the
 size loop's in a small simulation (`settle.mjs`), and the rest are tests for `OG-1` and `OG-3`. There was no third round.
+
+**On `OG-9` to `OG-13` (25 December), the same two at high effort.** Round 1 (`e824c043`): both *go with changes*, Opus 5.5/10 and Astra 6/10. Both: Iron is converging in the middle of the graph and not yet at its ends; the drawing list must not own a program's shapes; the counts find waste and are not a score; the small repairs come first; 3D features are separate. Opus found that writing leaves had been designed and measured and was left out, the searches that grow with the square, bounds nobody reads, and neighbours placed again. Astra found that the heatsink's plain page draws no body, that formulas still ask for their inputs by name, that a size alone was not sent, and that the size of a stretched group needs a rule. They differ on order: Opus would write leaves at once, Astra would change drawing first and try one kind of shape. The draft takes one kind first, then all, then drawing.

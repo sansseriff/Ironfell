@@ -18,12 +18,12 @@
 | 15–21 Nov (`bf7d13fa` … `1f416fd1`, "reactive engine", phases 0–5) | Owners, templates, demand, change sets, layout, repeats and constraints as native cells, the old pipeline deleted | At 700 meters: place 0.62 ms, structural edit 0.35, constant 0.17 | Tests for whole-document work begin (`6be431bd`): all 19 operations then grew with a hidden document |
 | 22 Nov (`7a5840ec` … `05df865c`, `EN-0` to `EN-2`) | One write channel, makers for each root | | |
 | 22–23 Nov (`EN-3` to `EN-5c`) | One patch algebra for every override, preview and clock | +11,800 net lines, no feature | **Reverted** (`cc9f3800`, [post-mortem](postmortem-universal-patch-algebra.md)) |
-| 23–30 Nov (`EN-7` to `EN-18`, [`handoff-engine.md`](../handoff-engine.md)) | Copies as virtual views, stamps, demand by owner, indexes for each page | 85 scaling rows flat. Memory a meter −27%. A definition edit first got 58% slower, then was fixed. Two "fewer lines" checkpoints missed (+3,355) | Work no longer grows with the document. What one change costs was not counted |
+| 23–30 Nov (`EN-7` to `EN-18`, [`handoff-engine.md`](../handoff-engine.md)) | Copies as virtual views, stamps, demand by owner, indexes for each page | 85 scaling rows flat, with exceptions kept on purpose (an edit's plan copied the store: 1.5 against 10.5 ms with six more copies). Memory a meter −27%. A definition edit first got 58% slower, then was fixed. Two "fewer lines" checkpoints missed (+3,355) | Most work no longer grows with the document. What one change costs from end to end was not counted |
 | 2 Dec (`222f71b6`) | Formulas compiled to bytecode, records with shared shapes | A search in one formula had cost 28 ms, against 0.11 in Rust | |
 | 7–13 Dec (`077bcbaa` … `f7bc3e82`) | Code models: algorithms move to JavaScript | | A model answers with its whole picture. Three nodes and 22 formulas for each shape |
 | 18–21 Dec (`39fb63b7`, `36baae72`) | A retained renderer in place of Bevy and Vello | Redraws only nodes that changed | Fed by the existing set of changed nodes |
-| 23 Dec ([`incremental-models.md`](../specs/incremental-models.md), [`model-signals.md`](../specs/model-signals.md)) | Two designs for answers that say what changed, both replaced the same day | Doublet 13.7 ms a frame. 1,615 bindings woken, 175 whose field changed | |
-| 23 Dec (`39977780`, `83b6b709`, `OG-1`) | The graph rewritten: cells in an array, numbered links | 1,000 formulas 2.5–3.4 → 0.87 ms. +167 lines, not −500 | Links between formulas are direct. Its two ends are as before |
+| 23 Dec ([`incremental-models.md`](../specs/incremental-models.md), [`model-signals.md`](../specs/model-signals.md)) | Two designs for answers that say what changed, both replaced the same day. The second had programs write straight to their shapes' leaves | Doublet 13.7 ms a frame. 1,615 bindings woken, 175 whose field changed. Leaf writes tried in Iron's store: 0.2 ms for 186, against 3.5 | Leaf writes were taken into the next plan and not built. Two list searches that grow with the square of the items were to be fixed, and were lost with the first plan |
+| 23 Dec (`39977780`, `83b6b709`, `OG-1`) | The graph rewritten: cells in an array, numbered links | 1,000 formulas 2.5–3.4 → 0.87 ms. +167 lines, not −500 | Links that say *who to run* are direct. A formula still asks for each input's leaf by name, with more than four inputs through a map. Its two ends are as before |
 | 23–25 Dec (`OG-2` to `OG-6`) | Models written with signals, sending what changed. Letters, lines and buffers reused | Doublet 9.7 → 5.4–5.6 ms of engine a frame | Changes merged back into whole records on arrival |
 | 25 Dec ([plan](../specs/one-graph.md) §6) | One slider step counted | 29 to 71 steps for each property that changes | `OG-9` to `OG-13`, proposed |
 
@@ -40,4 +40,13 @@
 - November: that work does not grow with the size of the document. Whole-document walks fail a test.
 - `OG-1`: the time of 1,000 formulas, and agreement with the old graph on random scripts.
 - `OG-3` to `OG-6`: the time of six drags.
+- Parts of the way were tested for one change: `retained-stream.mjs` checks that one edit uploads exactly eight bytes.
 - Nothing tested how much work **one changed property** causes from its source to the GPU. §1 of `incremental-models.md` had measured part of it.
+
+## What the council said (25 December)
+
+Both reviewers checked this note against git and corrected it in the places above. Both answer the question the same way: **converging in the middle of the graph** (growth with the document, links between formulas, errors, compiled formulas), **not yet at its ends** (a program's values coming in, changed values going out to drawing). Finding a cell and the copies were steps forward and not trade-offs. The order of work and what counts as needed did go back and forth.
+
+**Why it recurs, in their words.** Astra: the project "repeatedly adopts a framework's scheduler and leaves the granularity of producers, storage and consumers unchanged." Opus: "In Solid the last link is an effect holding the DOM node. Iron's last link is a set of names."
+
+**How to tell a gain that lasts:** a test fails when it is lost, and what it replaced was deleted in the same change.

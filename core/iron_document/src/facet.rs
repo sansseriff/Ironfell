@@ -389,6 +389,11 @@ facets! {
         // Styled parts (§2.1): JSON, `[{"start":0,"end":5,"weight":700}]`,
         // byte ranges of `content` and the properties they override.
         runs: Str = Value::Str(String::new()),
+        // The point of its box that the text's place is (§9.1): it grows
+        // from there. As SVG's `text-anchor` and `dominant-baseline`;
+        // `capitals` is the middle of its capital letters.
+        anchor: Enum = Value::Enum("start".to_owned()) => ["start", "middle", "end"],
+        baseline: Enum = Value::Enum("top".to_owned()) => ["top", "middle", "capitals", "alphabetic", "bottom"],
     }
 
     /// One style for a whole text node. `line_height` and `letter_spacing`

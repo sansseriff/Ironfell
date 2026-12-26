@@ -98,7 +98,7 @@ export type SceneItem =
   | ({ kind: 'polyline'; points: [number, number][]; closed?: boolean } & Paint & Interactive)
   | ({ kind: 'points'; xy: Float32Array; x?: number; y?: number; diameter?: number; color?: string; opacity?: number } & Interactive)
   | ({ kind: 'path'; d?: string; xy?: ArrayLike<number>; x?: number; y?: number } & Paint & Interactive)
-  | ({ kind: 'text'; x: number; y: number; content: string; fontSize?: number; fill?: string; textAnchor?: 'start' | 'middle' | 'end'; textAlign?: 'left' | 'center' | 'right'; dominantBaseline?: 'hanging' | 'top' | 'middle' | 'alphabetic' | 'text-after-edge' | 'bottom'; fontWeight?: number; fontFamily?: string; opacity?: number } & Interactive)
+  | ({ kind: 'text'; x: number; y: number; content: string; fontSize?: number; fill?: string; textAnchor?: 'start' | 'middle' | 'end'; textAlign?: 'left' | 'center' | 'right'; dominantBaseline?: 'hanging' | 'top' | 'middle' | 'capitals' | 'alphabetic' | 'text-after-edge' | 'bottom'; fontWeight?: number; fontFamily?: string; opacity?: number } & Interactive)
   | ({ kind: 'raster'; x: number; y: number; width?: number; height?: number; cols: number; rows: number; values: ArrayLike<number>;
        colormap?: 'viridis' | 'magma' | 'gray' | 'rdbu'; palette?: string[]; lo?: number; hi?: number } & Interactive)
   | ({ kind: 'mesh3d'; shape: MeshShape; geometry?: Geometry; clip?: Clip; pos: [number, number, number]; rot?: [number, number, number]; scale?: [number, number, number]; color?: string; opacity?: number; glass?: boolean; unlit?: boolean; castShadow?: boolean; roughness?: number; metallic?: number } & Interactive)
@@ -240,6 +240,15 @@ export function hexColour(c: unknown, fallback = '#00000000', tokens?: Tokens): 
   const parsed = cssColour(s);
   if (parsed) return parsed;
   throw new Error(`"${c}" is not a CSS colour`);
+}
+
+/** What each SVG word for a text's baseline is in Iron. */
+const BASELINES: Record<string, string> = { hanging: 'top', top: 'top', middle: 'middle', capitals: 'capitals', alphabetic: 'alphabetic', 'text-after-edge': 'bottom', bottom: 'bottom' };
+
+export function baseline(of: unknown): string {
+  const word = BASELINES[of as string];
+  if (!word) throw new Error(`dominantBaseline is ${Object.keys(BASELINES).join(', ')}, got ${JSON.stringify(of)}`);
+  return word;
 }
 
 let probe: OffscreenCanvasRenderingContext2D | null | undefined;

@@ -42,7 +42,7 @@ pub struct Done {
     pub version: Option<u64>,
 }
 
-// replies: inspect_patch inspect_animate set_run_mode inspect_list text_style detach table_edit inspect_bind
+// replies: inspect_patch inspect_animate set_run_mode inspect_list text_style text_point detach table_edit inspect_bind
 // ts: Done | Refusal
 pub type DoneReply = Done;
 

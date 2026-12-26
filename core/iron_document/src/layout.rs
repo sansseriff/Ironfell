@@ -593,6 +593,11 @@ pub(crate) fn lay_out(store: &dyn Reads, root: NodeId) -> (BTreeMap<Leaf, Value>
                 let off = match (e.kind, e.fill) {
                     // A resized ellipse is centred on its new box.
                     (Kind::Ellipse, [fw, fh]) if fw || fh => [if fw { -w / 2.0 } else { e.offset[0] }, if fh { -h / 2.0 } else { e.offset[1] }],
+                    // A text goes by its point, wherever that is in its new box.
+                    (Kind::Text | Kind::Cell, _) => {
+                        let at = text::placed_at(store, e.id, w, h);
+                        [-at.x, -at.y]
+                    }
                     _ => e.offset,
                 };
                 match store.layout_preview().and_then(|p| p.floating).filter(|(n, _)| *n == e.id) {
@@ -714,7 +719,11 @@ pub(crate) fn constrained_of(store: &dyn Reads, uses: &[NodeId]) -> BTreeMap<Lea
                     let x = constant(copy, "transform2d.x").unwrap_or(0.0);
                     let y = constant(copy, "transform2d.y").unwrap_or(0.0);
                     match (constant(copy, "size.w"), constant(copy, "size.h")) {
-                        (Some(sw), Some(sh)) if ty != "text" || word(store, copy, "text.sizing") == "fixed" => (x, y, sw, sh, true),
+                        (Some(sw), Some(sh)) if ty == "text" && word(store, copy, "text.sizing") == "fixed" => {
+                            let at = text::placed_at(store, copy, sw, sh);
+                            (x - at.x, y - at.y, sw, sh, true)
+                        }
+                        (Some(sw), Some(sh)) if ty != "text" => (x, y, sw, sh, true),
                         _ => (x, y, 0.0, 0.0, false),
                     }
                 }
@@ -747,8 +756,9 @@ pub(crate) fn constrained_of(store: &dyn Reads, uses: &[NodeId]) -> BTreeMap<Lea
                 put("radius.rx", nw / 2.0);
                 put("radius.ry", nh / 2.0);
             } else {
-                put("transform2d.x", nx);
-                put("transform2d.y", ny);
+                let at = if sized && ty == "text" { text::placed_at(store, copy, nw, nh) } else { kurbo::Vec2::ZERO };
+                put("transform2d.x", nx + at.x);
+                put("transform2d.y", ny + at.y);
                 if sized {
                     put("size.w", nw);
                     put("size.h", nh);

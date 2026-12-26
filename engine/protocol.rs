@@ -136,6 +136,7 @@ commands! {
     commands();
     inspect_bind(node: String, leaf: String, expr: String);
     text_style(node: String, patch: String);
+    text_point(node: String, patch: String);
     fonts();
     query_result(node: String, seq: u64, ok: bool, payload: Json);
     font_previews(names: Vec<String>);

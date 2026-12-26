@@ -278,6 +278,15 @@ impl TextLayout {
         &self.text
     }
 
+    /// Where the first line's letters stand, from the layout's top, and how
+    /// tall its capitals are.
+    pub fn first_line(&self) -> (f64, f64) {
+        let Some(line) = self.layout.lines().next() else { return (0.0, 0.0) };
+        let base = line.metrics().baseline as f64;
+        let capitals = line.runs().next().and_then(|r| r.metrics().cap_height).unwrap_or(line.metrics().ascent * 0.75);
+        (base, capitals as f64)
+    }
+
     /// The text cut into pieces for SVG `<tspan>`s: each line, split at
     /// `breaks` (style-run boundaries), with where the piece starts (its
     /// caret's x) and its line's baseline. Line breaks are left out.

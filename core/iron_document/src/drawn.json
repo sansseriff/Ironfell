@@ -5,5 +5,5 @@
   "path": ["transform2d.x", "transform2d.y", "path.d", "fill.color", "stroke.color", "stroke.width", "stroke.dash", "appearance.opacity"],
   "raster": ["transform2d.x", "transform2d.y", "size.w", "size.h", "raster.cols", "raster.rows", "raster.values", "raster.colormap", "raster.palette", "raster.lo", "raster.hi", "appearance.opacity"],
   "rect": ["transform2d.x", "transform2d.y", "size.w", "size.h", "corners.tl", "corners.tr", "corners.br", "corners.bl", "fill.color", "stroke.color", "stroke.width", "stroke.dash", "appearance.opacity"],
-  "text": ["transform2d.x", "transform2d.y", "text.content", "font.size", "font.weight", "fill.color", "appearance.opacity"]
+  "text": ["transform2d.x", "transform2d.y", "text.anchor", "text.baseline", "text.content", "font.size", "font.weight", "fill.color", "appearance.opacity"]
 }

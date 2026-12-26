@@ -11,6 +11,7 @@
  * intents (`tx_apply`) planned by Rust's edit planner, one transaction, one
  * undo step. Nothing here saves the whole document or writes markup.
  */
+import { baseline } from './scene';
 import { bind, definition, input as inputPort, output as outputPort, node as componentNode, repeat, kernel, drawn } from '../../core/iron_document/src/std/component';
 import type { ModelImage } from './images';
 import type { Picture } from './api';
@@ -278,7 +279,7 @@ export function cssProps(raw: Record<string, unknown>, opts: { three?: boolean; 
   const CSS: Record<string, string> = {
     ...BOX, castShadow: 'mesh.cast_shadow', fill: 'fill.color', fillOpacity: 'fill.opacity', stroke: 'stroke.color', strokeWidth: 'stroke.width',
     strokeDasharray: 'stroke.dash', strokeOpacity: 'stroke.opacity', opacity: 'appearance.opacity',
-    fontSize: 'font.size', fontWeight: 'font.weight', fontFamily: 'font.family', textAlign: 'font.align',
+    fontSize: 'font.size', fontWeight: 'font.weight', fontFamily: 'font.family', textAlign: 'font.align', textAnchor: 'text.anchor',
     gap: 'layout.gap', rowGap: 'layout.row_gap', gridTemplateColumns: 'layout.columns', gridTemplateRows: 'layout.rows', ...LIMITS,
   };
   for (const [k, v] of Object.entries(o)) {
@@ -297,6 +298,8 @@ export function cssProps(raw: Record<string, unknown>, opts: { three?: boolean; 
     } else if (k === 'borderRadius' || k === 'rx') {
       const [tl, tr, br, bl] = rad4(v);
       Object.assign(out, { 'corners.tl': tl, 'corners.tr': tr, 'corners.br': br, 'corners.bl': bl });
+    } else if (k === 'dominantBaseline') {
+      out['text.baseline'] = v instanceof Out ? v : baseline(v);
     } else if (k === 'flexDirection') {
       out['layout.mode'] = v === 'row' ? 'stack_x' : 'stack_y';
     } else if (k === 'alignItems') {

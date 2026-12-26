@@ -178,6 +178,35 @@ fn text_in_a_fixed_width_stack_wraps() {
     assert!(b.height() > 60.0, "wrapped: {b:?}");
 }
 
+/// A layout gives a text its box, whichever point of it is its place.
+#[test]
+fn a_text_placed_by_a_point_fills_the_same_box() {
+    inter();
+    let boxes = |points: &str| {
+        let mut store = Store::new();
+        let (tx, _) = iron_document::edit::transaction(
+            &store,
+            &format!(r##"<edit><composition id="$c" name="C" dims="2d"/>
+              <group in="$c" x="0" y="0" layout.mode="stack_y" layout.gap="5" layout.sizing_w="fixed" size.w="80">
+                <text content="a" {points}/><text content="several words that cannot fit" layout_item.w="fill" {points}/><text content="last" {points}/>
+              </group></edit>"##),
+            "test",
+            Actor::Human,
+        )
+        .unwrap();
+        let ids: Vec<NodeId> = tx.ops.iter().filter_map(|o| match o { Op::Create { id, ty, .. } if ty.name() == "text" => Some(*id), _ => None }).collect();
+        store.apply(tx).unwrap();
+        ids.iter().map(|&id| kurbo::Affine::new(store.local_affine(id).0).transform_rect_bbox(store.local_bounds(id).unwrap().geometry)).collect::<Vec<_>>()
+    };
+    let plain = boxes("");
+    assert!(plain[1].height() > plain[0].height() * 2.0, "wrapped: {plain:?}");
+    for points in [r#"text.anchor="middle" text.baseline="middle""#, r#"text.anchor="end" text.baseline="alphabetic""#, r#"text.baseline="bottom""#] {
+        for (a, b) in plain.iter().zip(boxes(points)) {
+            assert!((a.origin() - b.origin()).hypot() < 1e-6 && (a.size() - b.size()).to_vec2().hypot() < 1e-6, "{points}: {a:?} {b:?}");
+        }
+    }
+}
+
 #[test]
 fn add_auto_layout_keeps_the_arrangement_it_was_given() {
     let mut store = Store::new();

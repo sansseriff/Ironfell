@@ -30,7 +30,7 @@ export function others(v: unknown): unknown[] {
 }
 
 /** A leaf of Iron's as a program names it: what is not here has the last part of its own name. */
-const NAMES: Record<string, string> = { 'size.w': 'width', 'size.h': 'height', 'corners.tl': 'borderRadius', 'corners.tr': 'borderRadius', 'corners.br': 'borderRadius', 'corners.bl': 'borderRadius', 'fill.color': 'fill', 'stroke.color': 'stroke', 'stroke.width': 'strokeWidth', 'stroke.dash': 'strokeDasharray', 'path.d': 'outline', 'font.size': 'fontSize', 'font.weight': 'fontWeight', 'mesh.look': 'glass or unlit', 'mesh.cast_shadow': 'castShadow', 'mesh.asset': 'shape' };
+const NAMES: Record<string, string> = { 'size.w': 'width', 'size.h': 'height', 'corners.tl': 'borderRadius', 'corners.tr': 'borderRadius', 'corners.br': 'borderRadius', 'corners.bl': 'borderRadius', 'fill.color': 'fill', 'stroke.color': 'stroke', 'stroke.width': 'strokeWidth', 'stroke.dash': 'strokeDasharray', 'path.d': 'outline', 'text.anchor': 'textAnchor', 'text.baseline': 'dominantBaseline', 'font.size': 'fontSize', 'font.weight': 'fontWeight', 'mesh.look': 'glass or unlit', 'mesh.cast_shadow': 'castShadow', 'mesh.asset': 'shape' };
 const named = (leaf: string) => NAMES[leaf] ?? (leaf.startsWith('transform3d.') ? { r: 'rot', s: 'scale' }[leaf.length > 13 ? leaf[12] : ''] ?? 'pos' : leaf.split('.').at(-1)!);
 const brief = (v: unknown) => { const s = JSON.stringify(v, (_, x) => (ArrayBuffer.isView(x) ? Array.from(x as unknown as ArrayLike<number>) : typeof x === 'number' && Number.isFinite(x) ? +x.toPrecision(5) : x)) ?? 'nothing'; return s.length > 60 ? s.slice(0, 57) + '…' : s; };
 

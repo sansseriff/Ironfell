@@ -38,10 +38,11 @@ impl Sizing {
 #[derive(Clone, Debug)]
 pub struct Measured {
     pub layout: Arc<TextLayout>,
-    /// The node's box, from its origin: what bounds, picking and the
-    /// selection outline use.
+    /// The node's box, round its origin: what bounds, picking and the
+    /// selection outline use. Its corner is the origin, unless the text is
+    /// placed by another point (`text.anchor`, `text.baseline`).
     pub frame: Rect,
-    /// Where the layout's origin sits in the box (vertical alignment).
+    /// Where the layout's origin sits from the node's.
     pub offset: kurbo::Vec2,
     pub sizing: Sizing,
 }
@@ -120,7 +121,68 @@ pub fn measure_with(store: &dyn crate::reads::Reads, id: NodeId, text: &str, run
     };
     let valign = VAlign::parse(read(leaf!("font.valign")).and_then(|v| v.as_str().map(str::to_owned)).as_deref().unwrap_or("top"));
     let dy = if sizing == Sizing::Fixed { valign.offset(layout.height, fh - 2.0 * py) } else { 0.0 };
-    Measured { layout, frame: Rect::new(0.0, 0.0, fw, fh), offset: kurbo::Vec2::new(px, py + dy), sizing }
+    let offset = kurbo::Vec2::new(px, py + dy);
+    let point = point(store, id, fw, fh, || {
+        let (base, capitals) = layout.first_line();
+        (offset.y + base, capitals)
+    });
+    Measured { layout, frame: Rect::new(0.0, 0.0, fw, fh) - point, offset: offset - point, sizing }
+}
+
+/// The point of a text's box, `w` by `h`, that its place is. `line` says
+/// where its first line's letters stand in the box, and how tall capitals are.
+fn point(store: &dyn crate::reads::Reads, id: NodeId, w: f64, h: f64, line: impl FnOnce() -> (f64, f64)) -> kurbo::Vec2 {
+    let read = |leaf: crate::LeafPath| store.resolved(id, leaf);
+    let word = |v: &Option<Value>| v.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned();
+    point_of(&word(&read(leaf!("text.anchor"))), &word(&read(leaf!("text.baseline"))), w, h, line)
+}
+fn point_of(anchor: &str, baseline: &str, w: f64, h: f64, line: impl FnOnce() -> (f64, f64)) -> kurbo::Vec2 {
+    let across = match anchor {
+        "middle" => w / 2.0,
+        "end" => w,
+        _ => 0.0,
+    };
+    let down = match baseline {
+        "middle" => h / 2.0,
+        "bottom" => h,
+        "alphabetic" => line().0,
+        "capitals" => {
+            let (base, tall) = line();
+            base - tall / 2.0
+        }
+        _ => 0.0,
+    };
+    kurbo::Vec2::new(across, down)
+}
+
+/// Place a text by another point of its box and leave it where it is.
+pub fn place_by(store: &StoreCore, id: NodeId, anchor: Option<&str>, baseline: Option<&str>) -> Vec<crate::Op> {
+    use crate::{Op, Slot};
+    let word = |leaf: crate::LeafPath| store.resolved(id, leaf).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+    let m = measure(store, id);
+    let anchor = anchor.map_or_else(|| word(leaf!("text.anchor")), str::to_owned);
+    let baseline = baseline.map_or_else(|| word(leaf!("text.baseline")), str::to_owned);
+    let was = -m.frame.origin().to_vec2();
+    let (base, capitals) = m.layout.first_line();
+    let now = point_of(&anchor, &baseline, m.frame.width(), m.frame.height(), || (m.offset.y - m.frame.y0 + base, capitals));
+    let at = kurbo::Affine::new(store.local_affine(id).0) * (now - was).to_point();
+    let set = |path, v| Op::Set { id, path, slot: Slot::Const(v) };
+    let mut ops = vec![set(leaf!("text.anchor"), Value::Enum(anchor)), set(leaf!("text.baseline"), Value::Enum(baseline))];
+    for (path, v) in [(leaf!("transform2d.x"), at.x), (leaf!("transform2d.y"), at.y)] {
+        // One that a formula says stays where the formula has it.
+        if store.tree().leaf(id, path).is_none_or(|s| s.constant().is_some()) {
+            ops.push(set(path, Value::Number((v * 1e6).round() / 1e6)));
+        }
+    }
+    ops
+}
+
+/// That point in a box a layout or a constraint is about to give the text.
+pub(crate) fn placed_at(store: &dyn crate::reads::Reads, id: NodeId, w: f64, h: f64) -> kurbo::Vec2 {
+    point(store, id, w, h, || {
+        let m = measure(store, id);
+        (m.offset.y - m.frame.y0 + m.layout.first_line().0, m.layout.first_line().1)
+    })
 }
 
 /// How far a text's words sit inside its box: a table's cell padding, or

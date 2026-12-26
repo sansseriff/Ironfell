@@ -4,7 +4,7 @@ use super::*;
 #[path = "scene3d.rs"]
 mod scene3d;
 use scene3d::Scene as Scene3d;
-use display_list::{Brush, DrawCmd, Recorded};
+use display_list::{DrawCmd, Recorded};
 use crate::solids::{Model, Shape};
 use crate::damage::{self, Damage};
 use crate::stage;

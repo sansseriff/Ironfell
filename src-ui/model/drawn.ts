@@ -7,8 +7,7 @@
  * property changes is that leaf, and no other is looked at.
  */
 import table from '../../core/iron_document/src/drawn.json';
-import { hexColour as colourOf, indexedGeometry, INDEXED_MESH_SHAPE, MESH_SHAPES, type DragTarget, type Tokens } from './scene';
-import { measureText } from './text-measure';
+import { baseline, hexColour as colourOf, indexedGeometry, INDEXED_MESH_SHAPE, MESH_SHAPES, type DragTarget, type Tokens } from './scene';
 
 export type Props = Record<string, unknown>;
 /** What encloses a shape: where, and how faded. */
@@ -66,9 +65,6 @@ const noShort = (p: Props) => { if ('w' in p || 'h' in p) throw new Error('use w
 
 /** A path's points as they are, in an array of its own: the program may change its own in place. */
 const points = (v: ArrayLike<number>) => (ArrayBuffer.isView(v) ? (v as Float32Array).slice() : Array.from(v, (x) => (finite(x) ? x : NaN)));
-
-const measured = (p: Now) => measureText(String(p.get('content') ?? ''), { fontSize: or(p.get('fontSize'), 14), fontWeight: or(p.get('fontWeight'), 400) });
-const box = ['content', 'fontSize', 'fontWeight'];
 
 const triple = (k: string, i: number, d: number, less?: (p: Now, v: number) => number): Leaf => ({
   of: [k], always: !!less, value: (p) => { const v = p.get(k), x = Array.isArray(v) ? or(v[i], d) : d; return less ? less(p, x) : x; },
@@ -169,17 +165,13 @@ const kinds: Table = {
       for (const [old, want] of [['size', 'fontSize'], ['weight', 'fontWeight'], ['family', 'fontFamily'], ['align', 'textAnchor / textAlign'], ['baseline', 'dominantBaseline']]) if (old in p) throw new Error(`use ${want}, not ${old}`);
     },
     leaves: {
-      // Iron places a text by its top left. One anchored elsewhere is measured (BL-15).
-      'transform2d.x': place('x', ['x', 'textAnchor', 'textAlign', ...box], (p) => {
-        const middle = p.get('textAnchor') === 'middle' || p.get('textAlign') === 'center', end = p.get('textAnchor') === 'end' || p.get('textAlign') === 'right';
-        return num(p, 'x') - (middle ? measured(p).width / 2 : end ? measured(p).width : 0);
-      }),
-      'transform2d.y': place('y', ['y', 'dominantBaseline', ...box], (p) => {
-        const base = p.get('dominantBaseline') ?? 'alphabetic', y = num(p, 'y');
-        if (base === 'hanging' || base === 'top') return y;
-        const m = measured(p);
-        return y - (base === 'middle' ? m.height / 2 : base === 'text-after-edge' || base === 'bottom' ? m.height : m.ascent);
-      }),
+      // Its place is a point of its box, which the engine measures.
+      'transform2d.x': place('x', ['x'], (p) => num(p, 'x')), 'transform2d.y': place('y', ['y'], (p) => num(p, 'y')),
+      'text.anchor': { of: ['textAnchor', 'textAlign'], value: (p) => {
+        const [anchor, align] = [p.get('textAnchor'), p.get('textAlign')];
+        return anchor === 'middle' || align === 'center' ? 'middle' : anchor === 'end' || align === 'right' ? 'end' : 'start';
+      } },
+      'text.baseline': { of: ['dominantBaseline'], always: true, value: (p) => baseline(p.get('dominantBaseline') ?? 'alphabetic') },
       'text.content': { of: ['content'], value: (p) => String(p.get('content') ?? '') },
       'font.size': { of: ['fontSize'], value: (p) => or(p.get('fontSize'), 14) }, 'font.weight': { of: ['fontWeight'], value: (p) => or(p.get('fontWeight'), 400) },
       'fill.color': colour('fill', '#111111ff'), 'appearance.opacity': opacity,

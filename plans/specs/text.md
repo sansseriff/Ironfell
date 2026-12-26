@@ -315,12 +315,17 @@ hides W and H that the sizing mode computes.
 
 ### 9.1 Placing a text by a point
 
-**To build, with `OG-11` of [one-graph.md](one-graph.md)** (the user, 25 December 2026: "we should have built this a while ago"). `align` and `valign` place words inside a box that has room. Nothing places a text of its own width by its middle, its end or its baseline, so programs measure it first and move it themselves, and it is measured twice.
+**Built 26 December 2026** (`OG-11e` of [one-graph.md](one-graph.md)), after the user: "we should have built this a while ago". `align` and `valign` place words inside a box that has room. These say which point of its box a text's place is, and it grows from there:
 
-- **Across:** the point is the text's start, middle or end (SVG's `text-anchor`).
-- **Down:** the point is its top, middle, baseline or bottom (`dominant-baseline`: `hanging`, `middle`, `alphabetic`, `text-after-edge`). Also the middle of its capitals, which is what looks centred beside an icon or in a button.
-- The text's place **is** that point: when the words change it grows from there, and nothing else is written.
-- For people as well as programs: in the inspector beside alignment, on the canvas when a text is resized or snapped, and in what agents are told.
-- Measured once, by the engine. Selection, snapping, export and layout read the box as they do now.
+| Leaf | Words | In a program or the SDK |
+|---|---|---|
+| `text.anchor` | `start`, `middle`, `end` | `textAnchor` |
+| `text.baseline` | `top`, `middle`, `capitals` (the middle of its capital letters), `alphabetic`, `bottom` | `dominantBaseline` (`hanging` is `top`, `text-after-edge` is `bottom`) |
+
+- **One place knows it:** `text::measure` puts the box and the letters round the text's origin, as an ellipse has its box round its centre. Drawing, picking, selection, snapping, the caret and SVG read that box.
+- **A layout gives a text the same box,** whichever point it is placed by. So does a constraint. Pulling a side of it leaves the other side where it is.
+- **In the inspector:** Type settings, "Placed by". Choosing another point leaves the words where they are and moves X and Y (`text::place_by`).
+- A program no longer measures a text to place it. `ui.measure` stays, for programs that make room for one.
+- **Not built:** choosing the point on the canvas. The words of an SVG that is not Iron's are not imported yet; when they are, these two are what they say.
 
 Later, and not needed for that: justified text, and aligning and snapping texts to each other's baselines outside a stack.

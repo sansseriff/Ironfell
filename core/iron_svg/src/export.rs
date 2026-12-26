@@ -623,6 +623,8 @@ impl Writer<'_> {
             "h": m.frame.height(),
             "align": self.get(id, "font.align").map(|v| v.to_string()).unwrap_or_default(),
             "valign": self.get(id, "font.valign").map(|v| v.to_string()).unwrap_or_default(),
+            "anchor": self.get(id, "text.anchor").map(|v| v.to_string()).unwrap_or_default(),
+            "baseline": self.get(id, "text.baseline").map(|v| v.to_string()).unwrap_or_default(),
             "line_height": style.line_height,
         });
         attrs.push(("data-iron-text", own.to_string()));

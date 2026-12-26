@@ -278,8 +278,9 @@ interface Tx {
   camera(parent: NodeRef, options: { name: string; position: Vec3; rotation?: Vec3; fov?: number; aspect?: number }): Ref; // 3D, looks down -Z, Euler XYZ and vertical fov in radians; pass to embed instead of view
   // Primitives (rect, ellipse, path, text, group…) using CSS/SVG props: x, y, width, height, fill, stroke,
   // strokeWidth, strokeDasharray, opacity, borderRadius, content, fontSize, fontWeight, fontFamily, textAlign,
-  // gap, padding, flexDirection, alignItems, justifyContent, flexGrow, alignSelf, position, gridColumn, gridRow.
-  // Text without a fill is '@ink', so it reads in both themes.
+  // textAnchor, dominantBaseline, gap, padding, flexDirection, alignItems, justifyContent, flexGrow, alignSelf, position, gridColumn, gridRow.
+  // Text without a fill is '@ink', so it reads in both themes. Its x, y is its top left, or the point that
+  // textAnchor 'middle' | 'end' and dominantBaseline 'middle' | 'capitals' | 'alphabetic' name: never measure a text to centre it.
   // createNode and component builder node props accept 'affords.style'. Use 'select: inert' for
   // click-through decoration, 'select: through' for a container whose children are targets,
   // 'drag: none; edit: none' for selectable fixed artwork. 'select: none' still allows control input.
@@ -326,7 +327,7 @@ type SceneItem =
   | { kind: 'path'; key: string; d: string; x?: number; y?: number } & Paint & Interactive   // SVG path data, offset by x, y
   | { kind: 'path'; key: string; xy: number[] | Float32Array; x?: number; y?: number } & Paint & Interactive   // points x0, y0, x1, y1…: a long curve without SVG text (NaN breaks it)
   | { kind: 'text'; key: string; x: number; y: number; content: string; fontSize?: number; fill?: string; fontWeight?: number; fontFamily?: string;   // fill: '@ink'…
-      textAnchor?: 'start' | 'middle' | 'end'; textAlign?: 'left' | 'center' | 'right'; dominantBaseline?: 'hanging' | 'middle' | 'alphabetic' | 'text-after-edge' } & Interactive
+      textAnchor?: 'start' | 'middle' | 'end'; textAlign?: 'left' | 'center' | 'right'; dominantBaseline?: 'hanging' | 'middle' | 'capitals' | 'alphabetic' | 'text-after-edge' } & Interactive   // capitals: the middle of its capital letters, for a label beside an icon
   | { kind: 'raster'; key: string; x: number; y: number; width?: number; height?: number; cols: number; rows: number;
       values: number[] | Float32Array; colormap?: 'viridis' | 'magma' | 'gray' | 'rdbu'; palette?: string[]; lo?: number; hi?: number } & Interactive
       // a grid drawn as one image: a lattice, a heatmap; values row by row, coloured by palette (spread lo–hi) or colormap,

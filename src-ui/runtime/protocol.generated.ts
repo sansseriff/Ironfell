@@ -114,6 +114,7 @@ export type DocumentCommand =
   | { op: 'commands' }
   | { op: 'inspect_bind'; node: string; leaf: string; expr: string }
   | { op: 'text_style'; node: string; patch: string }
+  | { op: 'text_point'; node: string; patch: string }
   | { op: 'fonts' }
   | { op: 'query_result'; node: string; seq: number; ok: boolean; payload: unknown }
   | { op: 'font_previews'; names: (string)[] }
@@ -235,6 +236,7 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'commands': return { fn: command.op, args: [] };
     case 'inspect_bind': return { fn: command.op, args: [command.node, command.leaf, command.expr] };
     case 'text_style': return { fn: command.op, args: [command.node, command.patch] };
+    case 'text_point': return { fn: command.op, args: [command.node, command.patch] };
     case 'fonts': return { fn: command.op, args: [] };
     case 'query_result': return { fn: command.op, args: [command.node, command.seq, command.ok, command.payload] };
     case 'font_previews': return { fn: command.op, args: [command.names] };
@@ -627,6 +629,7 @@ export interface DocumentReplies {
   commands: unknown;
   inspect_bind: DoneReply;
   text_style: DoneReply;
+  text_point: DoneReply;
   fonts: FontCatalog;
   query_result: unknown;
   font_previews: Previews;

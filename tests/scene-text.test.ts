@@ -13,10 +13,16 @@ test('measure agrees with the engine layout', () => {
   expect(ui.measure('W', { fontSize: 20, fontWeight: 700 }).width).toBeGreaterThan(ui.measure('W', { fontSize: 20 }).width);
 });
 
-test('a centred text is centred on its anchor by its measured width', () => {
-  const [t] = drawn([ui.text({ key: 't', x: 100, y: 50, content: 'Cascade −3 dB', fontSize: 16, textAnchor: 'middle', dominantBaseline: 'hanging' })]);
-  const w = ui.measure('Cascade −3 dB', { fontSize: 16 }).width;
-  expect([t['transform2d.x'], t['transform2d.y']]).toEqual([100 - w / 2, 50]);
+test('a text says the point it is placed by, and the engine measures it', () => {
+  const [t, base, end] = drawn([
+    ui.text({ key: 't', x: 100, y: 50, content: 'Cascade −3 dB', fontSize: 16, textAnchor: 'middle', dominantBaseline: 'hanging' }),
+    ui.text({ key: 'base', x: 1, y: 2, content: 'a' }), ui.text({ key: 'end', x: 1, y: 2, content: 'a', textAlign: 'right', dominantBaseline: 'capitals' }),
+  ]);
+  expect(t).toMatchObject({ 'transform2d.x': 100, 'transform2d.y': 50, 'text.anchor': 'middle', 'text.baseline': 'top' });
+  expect(base).toMatchObject({ 'transform2d.y': 2, 'text.baseline': 'alphabetic' });
+  expect(end).toMatchObject({ 'text.anchor': 'end', 'text.baseline': 'capitals' });
+  expect(() => drawn([ui.text({ key: 't', x: 0, y: 0, content: 'x', dominantBaseline: 'under' as never })])).toThrow(/hanging/);
+  expect(cssProps({ textAnchor: 'middle', dominantBaseline: 'hanging' })).toEqual({ 'text.anchor': 'middle', 'text.baseline': 'top' });
 });
 
 test('labels overlap neither each other nor what they avoid', () => {

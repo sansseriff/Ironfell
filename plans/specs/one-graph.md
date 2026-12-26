@@ -548,7 +548,7 @@ This is not new. [Incremental models](incremental-models.md) §1 counted the sam
 | Defaults | written once, when the item is made |
 | `font-size` and `fontSize` to Iron's leaves | a table for each kind, looked up once, when the watcher is made |
 | Rectangles, circles and lines to path text | gone: Iron has a rectangle and an ellipse, and a line is a path of two points as numbers |
-| Text placed by its middle or baseline, by measuring it | Iron places it. It measures the text anyway, so now it is measured twice. A text gets two new leaves, for the anchor and the baseline |
+| Text placed by its middle or baseline, by measuring it | Iron places it. It measures the text anyway, so now it is measured twice. A text gets two new leaves, for the anchor and the baseline ([text.md §9.1](text.md#91-placing-a-text-by-a-point)) |
 | A group's place and opacity worked into each child | a real group: moving it is one write. Opacity then fades the group as one picture, as CSS does, where children overlap: **a visible change, shown to the user first** |
 | Bounds, rounding | gone |
 | Theme colours | the colour's own watcher reads the theme |
@@ -556,6 +556,14 @@ This is not new. [Incremental models](incremental-models.md) §1 counted the sam
 
 - **One watcher for each of Iron's properties,** made when the item is made: a function of the program's own functions. A circle's left edge is `() => cx() - r()` and its width `() => 2 * r()`, so properties that move together need no rule. It checks its one value and sends it.
 - **Finished shapes** (`ui.items`, and a plot or labels given as plain values) are matched by key and compared property by property, as Svelte and Solid treat a list of new objects. Plots and axes made in setup give live items, and are not compared.
+
+**Into a program, the same rule.** Today each program has one formula that makes a record of all its inputs, the theme's colours with them, and `Queries::tell` compares the whole of it, field by field, with what was told last. And a program that reads another gets its outputs as one record, so what reads `beam().sigmaMax` runs again when any output changes: half of the beam's 142 derived values run in a slider step and give what they gave before.
+
+- **Each input is a link of its own.** A slider, a formula's result, the size a layout gave, the theme, the clock or another program's output writes that one signal. What changed in a frame goes in one message.
+- **A record is followed by field.** What reads `beam().sigmaMax` follows `sigmaMax`. The program is written as before.
+- **A list says what moved.** When one item comes, goes or changes place the order of the whole scene is sent now. It becomes: this one, before that one.
+
+**A group is a shape like another.** It has its own place, opacity and clip, and what it holds is placed within it. Moving it is one write and wakes nothing inside. It hides nothing: hiding is what a component is for, with its inputs, outputs, named parts and slots.
 
 **Nothing works out what changed.** A change arrives as (item, property, value), is written, and marks what draws it. What is left of settling is reading the message, the writes, the page's own formulas that read them, and layout when a size changed. Two comparisons stay, and Svelte and Solid have both: a formula that gives an equal value stops there, and a list made anew by a formula is matched by key.
 
@@ -577,9 +585,10 @@ This is not new. [Incremental models](incremental-models.md) §1 counted the sam
 | `OG-9` | **Count, and compare fairly.** Fixed counters for each stage, each reported apart and never added: lookups, readers visited, list entries, formulas, layouts, items projected and placed, outlines cut, allocations, bytes copied and uploaded. Instructions in a native test, as the total that hides nothing. A program's rectangle moves by `x` among 100, 1,000 and 10,000: first, middle and last, and an equal write. Also text, outline, 3D pose, an output, and a page with a 3D picture. The values, bounds and picture equal a fresh store's. **Controls that must fail:** a list walk, a stale answer and a needless outline put in on purpose. Compose split into placing and the rest. **The matched pair** ([`benchmarks/pair`](../../benchmarks/pair/README.md), built 25 December): one program text, in Iron and on a plain page. Its instructions are the measure against a web page, and the demo's plain pages are no longer used for that | They run on today's engine. What fails today is recorded with its number, and may only fall | +450 |
 | `OG-10` | **Small repairs, after the baselines.** The three searches in a list for each item (`settle_repeats` twice, `settle_presence`). A formula's inputs found by position (`evaluate`). `bb` no longer sent, its check for finite numbers kept. **A program's size is a leaf of its own,** and the beam's readouts state theirs | List searches grow with the items. Formulas with 1, 4, 5 and 100 inputs find no cell by name, tracked reads as before. The beam's load drag runs layout 0 times. A box that hugs a program of no stated size is still measured | +100 |
 | `OG-11a` | **Programs write leaves: one kind of shape, the whole way.** First the survey of what treats a program's shape as a node: selection, overrides, omission, timeline, convert to path, contexts, inspector, snapping, SVG export, `sceneItems`, scene inspection, model status, templates. Then a rectangle: drawn, picked, selected, overridden through several hidden updates, previewed, gliding, undone, omitted, exported, asleep, in two groups | One property changed: 1 leaf written, 0 formulas, 0 list entries, no shape made again in the program, at every N. The random history test (`live_model.rs`) is given failure, a late answer, a restart, omission, override, undo and hiding, and passes. **Stop here, and show the user** the counts, the time and the lines | +350 |
-| `OG-11b` | **Every kind,** 2D and 3D. The templates, the merged record, `query.value` and `normaliseScene` are deleted | Settle at most 0.3 ms on the doublet (1.25 now, of which 0.6 is the list walk) and 0.5 on the beam. Pictures equal | −100 |
+| `OG-11b` | **Every kind,** 2D and 3D, with inputs, records and order as above. The templates, the merged record, `query.value` and `normaliseScene` are deleted | Settle at most 0.3 ms on the doublet (1.25 now, of which 0.6 is the list walk) and 0.5 on the beam. Pictures equal | −100 |
 | `OG-12` | **Drawing follows cells, and neighbours stay,** on pages with a 3D picture too | Project at most half. One shape moved: 0 finds by name, 0 neighbours placed, 0 triangles made, at every N. `Paint`'s reads by text are gone | +300 |
 | — | **Measure, and choose what is next** from the stages: what is left of compose and 3D, or typed columns for what drawing keeps | | 0 |
+| `OG-14` | **What Svelte and Solid already found, for programs.** A design first, tried by agents as `OG-2` was. State followed in depth by field (`$state`, `createStore`), a reactive map and set after Svelte's `SvelteMap` and `SvelteSet` (a signal for each key and one for the size, MIT), and a keyed list that moves the fewest items. In place of copying a whole list to add one | One entry of 10,000 changed: 1 reader runs, nothing copied. Agents write them right at the first try as often as now | +300 |
 | `OG-13` | Fields of records that a document's own formulas make, linked by field. Only if a page shows that it matters | Its readers alone are visited. `same_to` is gone | +100 |
 
 **It stops, and asks,** after `OG-11a`, and if `OG-11b` or `OG-12` misses its limit. The 1.5 ms of the first draft is no longer the test: compose and 3D are that much alone.
@@ -611,6 +620,9 @@ This is not new. [Incremental models](incremental-models.md) §1 counted the sam
 | A formula with a declared type finds the port by name and reads its type's text on every run | council, `types::declared` | open, counted by `OG-9` |
 | One changed number of a 3D pose reads all nine again | council, `scene3d.rs` | open, counted by `OG-9` |
 | Each change searches the held programs, and each run flushes them all | council, `query.rs` `stir`, `live_models.ts` | open: small with six, grows with programs |
+| A program's whole input is made and compared for one changed field | the user's question, `query.rs` `tell` | `OG-11b` |
+| What reads one output of a program runs when any changes | the same, `live.ts` | `OG-11b` |
+| One item moved sends the order of the whole scene | the same, `live.ts` `flush`, `pack.ts` | `OG-11b` |
 | A press searches the page's items from the top | council, `panels.rs` | open: once a press |
 | A linked program whose size alone changed did not say so | council, 25 December | fixed, with a test |
 

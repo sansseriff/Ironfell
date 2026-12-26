@@ -312,3 +312,15 @@ hides W and H that the sizing mode computes.
   view full of large emoji costs more to encode and rasterise than plain text
   (§5).
 - The caret does not blink: blinking would re-encode the overlay twice a second.
+
+### 9.1 Placing a text by a point
+
+**To build, with `OG-11` of [one-graph.md](one-graph.md)** (the user, 25 December 2026: "we should have built this a while ago"). `align` and `valign` place words inside a box that has room. Nothing places a text of its own width by its middle, its end or its baseline, so programs measure it first and move it themselves, and it is measured twice.
+
+- **Across:** the point is the text's start, middle or end (SVG's `text-anchor`).
+- **Down:** the point is its top, middle, baseline or bottom (`dominant-baseline`: `hanging`, `middle`, `alphabetic`, `text-after-edge`). Also the middle of its capitals, which is what looks centred beside an icon or in a button.
+- The text's place **is** that point: when the words change it grows from there, and nothing else is written.
+- For people as well as programs: in the inspector beside alignment, on the canvas when a text is resized or snapped, and in what agents are told.
+- Measured once, by the engine. Selection, snapping, export and layout read the box as they do now.
+
+Later, and not needed for that: justified text, and aligning and snapping texts to each other's baselines outside a stack.

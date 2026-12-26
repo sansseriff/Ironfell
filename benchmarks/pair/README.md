@@ -4,7 +4,7 @@
 
 ```sh
 (cd benchmarks/pair && bun install)            # three.js, here only
-BASE=http://localhost:5185/Ironfell/ bun benchmarks/pair/run.mjs [still flat solid both] [--rounds 2] [--shots DIR] [--threads]
+BASE=http://localhost:5185/Ironfell/ bun benchmarks/pair/run.mjs [still flat solid both] [--rounds 2] [--shots DIR] [--threads] [--floor]
 ```
 
 About 65 s for all. `still` moves the handle alone: what a frame costs before anything else changes. Run it alone. It counts what macOS counts for all of Chrome's processes. **Compare instructions, not milliseconds:** the processor runs slower when it has less to do, so a page can do less and take longer (`solid` below). `--shots` saves both pictures: look at them after any change to either side.
@@ -18,3 +18,5 @@ About 65 s for all. `still` moves the handle alone: what a frame costs before an
 | `both` | 120, 114 | 36, 43 | 11.8, 10.4 | 8.0, 8.1 |
 
 Known differences: Iron frames its 3D picture with a thin line. The plain page draws each box by itself, as a simple three.js page does. It has no undo, selection or saved document.
+
+**`--floor`** adds `straight.ts` on the flat pages: the least the same design can cost, on one thread and on Iron's three. A property gets its place in the GPU's buffer when the shape is made, and a change is a number and that place. It has no document, zoom, themes or undo, and knows only the shapes of these programs. What Iron costs above it is what to explain.

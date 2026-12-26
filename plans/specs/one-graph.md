@@ -476,6 +476,26 @@ A code model is a program with signals, `code:js`, everywhere: the 43 of the dem
 - **Known:** undo pressed within a millisecond or two of a stroke's release comes before the stroke is written, because its last action is the model's to answer. Only a script is that quick.
 - **Two finished experiments still speak of `run()`** (`code-bench/e3`, `code-bench/vfs`): they compare ways of writing a document from before this plan, and are left as they were.
 
+### Why Iron is still slower than a plain page (25 December)
+
+Processor time by thread, from Chrome traces, both sides warmed up, ms a frame. 1600 × 1000 at 2×, M5, Chrome 159, iron_engine WebGPU. JavaScript still being compiled in helper threads (0.3 to 1.4 on both sides) is left out.
+
+| | doublet | beam | heatsink |
+|---|---:|---:|---:|
+| Iron: engine thread | 3.5 | 5.1 | 4.1 |
+| Iron: models' thread | 2.0 | 1.2 | 1.4 |
+| Iron: Chrome's graphics process | 1.3 | 0.8 | 0.9 |
+| Iron: page and input | 0.4 | 0.8 | 1.0 |
+| Plain page: main thread, models and SVG | 2.8 | 2.6 | 1.9 |
+| Plain page: Chrome's graphics process | 1.5 | 1.2 | 1.2 |
+
+- **The gap is the engine's own thread.** The models cost about the same on both sides, and the graphics process slightly less for Iron.
+- **Little changes in a frame:** 114, 191 and 30 shapes. A frame with 1 box moving costs the engine 0.7 ms, each further moving box 9 µs (SVG 3), a text 23 (11), a line of 50 points 22 (19). 300 boxes that do **not** move cost 0.1 to 0.6 ms a frame.
+- **The browser is not out of reach.** A flat engine of 130 lines (`.agents/bench/plain/flat2d.ts`: a list of shapes, triangles in one buffer, letters from an atlas, one draw call) draws the same pages from the same models in 1.0, 0.6 and 0.7 ms beside the models. SVG takes 0.8, 0.9 and 1.2. It has no picking, selection, undo, themes or zoom, and misses a few letters.
+- **Why the engine takes 4 to 8 times that:** each shape a model draws is an entry of a repeat, made of three nodes (shape, decoration, label) with some 25 formulas, whatever it is. A box is written as SVG path text, sent, parsed and cut again. The beam lays its page out twice a frame (1.0 ms) though nothing in it is laid out anew, and changed texts are measured again (0.2 to 0.3).
+
+**Proposed:** what a model draws is a flat list the engine keeps, draws and picks from, outside the document's graph. The document keeps the model, its inputs, overrides, undo and what people place by hand. This is the part of §2 that `OG-5` left out.
+
 **Each step is worth having alone.** After `OG-1` every formula in Iron is faster, even if nothing else is built.
 
 ## 7. What would stop it

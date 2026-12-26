@@ -5,11 +5,11 @@ here=${0:A:h}; root=${here:h:h}; out=${IRON_SCAN:-/tmp/iron-scan}; act=${SCAN_AC
 typeset -A sizes; sizes=(shapes "100 1000" texts "100 1000" nodes "100 1000" solids "100 1000" joins "100 1000" first "100 1000" linked "4 40" bars "12 120" programs "10 100" inputs "10 100" outputs "10 100" boards "10 100")
 allow=; [[ $1 = --allow ]] && { allow=1; shift; }
 kinds=(${@:-${(k)sizes}})
-build() { # count | time
+build() { # count | time, which is optimised as the web build is
   printf '#!/bin/sh\nexec "$@" --cfg iron_scan --check-cfg "cfg(iron_count)" %s\n' "$([[ $1 = count ]] && echo '-C instrument-coverage --cfg iron_count')" > $out/$1.new
   cmp -s $out/$1.new $out/$1.sh || mv $out/$1.new $out/$1.sh; chmod +x $out/$1.sh
   LLVM_PROFILE_FILE=$out/build-%m.profraw CARGO_TARGET_DIR=$out/$1 CARGO_PROFILE_TEST_DEBUG_ASSERTIONS=false RUSTC_WORKSPACE_WRAPPER=$out/$1.sh \
-    cargo test -p iron_engine --lib --target aarch64-apple-darwin --no-run --message-format json 2> $out/$1.log | grep -o '"executable":"[^"]*iron_engine[^"]*"' | cut -d'"' -f4 > $out/$1.bin || { grep -A6 '^error' $out/$1.log | head -40; return 1; }
+    CARGO_PROFILE_TEST_OPT_LEVEL=$([[ $1 = time ]] && echo 3 || echo 1) cargo test -p iron_engine --lib --target aarch64-apple-darwin --no-run --message-format json 2> $out/$1.log | grep -o '"executable":"[^"]*iron_engine[^"]*"' | cut -d'"' -f4 > $out/$1.bin || { grep -A6 '^error' $out/$1.log | head -40; return 1; }
 }
 step() { # build, page-size, steps, asks log
   LLVM_PROFILE_FILE=$res/$2.profraw SCAN_LOG=$4 SCAN_STEPS=$3 SCAN_DOC=$out/pages/$2.json SCAN_MODELS=$here/models.ts SCAN_SLIDER='#4' "$(<$out/$1.bin)" --ignored --exact panels::scan_test::one_change --nocapture > $res/$2.$1.txt 2>&1 || { tail -5 $res/$2.$1.txt; return 1; }

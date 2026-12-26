@@ -194,20 +194,36 @@ impl Affine3 {
     }
 }
 
+/// The numbers of a 3D transform: where it is, how it is turned, how large.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pose3(pub [f64; 9]);
+impl Pose3 {
+    pub const IDENTITY: Pose3 = Pose3([0., 0., 0., 0., 0., 0., 1., 1., 1.]);
+
+    pub fn paths() -> &'static [LeafPath; 9] {
+        static PATHS: std::sync::LazyLock<[LeafPath; 9]> =
+            std::sync::LazyLock::new(|| ["x", "y", "z", "rx", "ry", "rz", "sx", "sy", "sz"].map(|f| LeafPath::new(FacetKind::Transform3d, f).expect("declared field")));
+        &PATHS
+    }
+    /// Read again those of its numbers `which` says.
+    pub fn read(&mut self, read: &dyn Fn(Leaf) -> Option<Value>, id: NodeId, which: impl Fn(usize) -> bool) {
+        for (i, &path) in Self::paths().iter().enumerate().filter(|(i, _)| which(*i)) {
+            self.0[i] = read(Leaf { node: id, path }).and_then(|v| v.as_f64()).unwrap_or(Self::IDENTITY.0[i]);
+        }
+    }
+    pub fn affine(&self) -> Affine3 {
+        let [x, y, z, rx, ry, rz, sx, sy, sz] = self.0;
+        Affine3::from_trs([x, y, z], [rx, ry, rz], [sx, sy, sz])
+    }
+}
+
 /// A node's own 3D transform. A node without `transform3d` is the identity.
 pub fn local_affine3(doc: Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, id: NodeId) -> Affine3 {
-    if !doc.has(id, FacetKind::Transform3d) {
-        return Affine3::IDENTITY;
+    let mut pose = Pose3::IDENTITY;
+    if doc.has(id, FacetKind::Transform3d) {
+        pose.read(read, id, |_| true);
     }
-    let axis = |field, default| {
-        let path = LeafPath::new(FacetKind::Transform3d, field).expect("declared field");
-        read(Leaf { node: id, path }).and_then(|v| v.as_f64()).unwrap_or(default)
-    };
-    Affine3::from_trs(
-        ["x", "y", "z"].map(|a| axis(a, 0.)),
-        ["rx", "ry", "rz"].map(|a| axis(a, 0.)),
-        ["sx", "sy", "sz"].map(|a| axis(a, 1.)),
-    )
+    pose.affine()
 }
 
 /// The node's local space to its composition's 3D space: every live

@@ -109,8 +109,9 @@ impl Model {
                 let after = surface(data.as_ref().ok_or_else(|| format!("{id}: missing mesh.geometry"))?);
                 let previous = old.as_ref().filter(|m| m.asset == asset);
                 let before = previous.and_then(|m| m.data.as_ref()).map(surface);
-                let make = || indexed(&after).map_err(|e| format!("invalid indexed geometry: {id}: {e}"));
-                if let (Some(prev), Some(before)) = (previous, before)
+                let was = before.as_ref().zip(previous.map(|m| &*m.shape.geometry));
+                let make = || indexed(&after, was).map_err(|e| format!("invalid indexed geometry: {id}: {e}"));
+                if let (Some(prev), Some(before)) = (previous, &before)
                     && ["positions", "indices"].iter().all(|k| before.field(k) == after.field(k))
                 {
                     // The synchronization revision can change without any new stream.
@@ -142,7 +143,8 @@ impl Model {
             let [x,y,z,w] = coefficients.as_ref() else { return Err(error()) };
             let plane = Vec4::new(*x as f32, *y as f32, *z as f32, *w as f32);
             if !plane.is_finite() || plane.truncate() == Vec3::ZERO { return Err(error()); }
-            let cap = clip.field("cap").map(|v| Shape::new(indexed(v)?)).transpose()
+            let had = old.as_ref().and_then(|m| Some((m.data.as_ref()?.field("clip")?.field("cap")?, &*m.shape.cap.as_ref()?.geometry)));
+            let cap = clip.field("cap").map(|v| Shape::new(indexed(v, had)?)).transpose()
                 .map_err(|e| format!("{id}: invalid clip.cap: {e}"))?;
             Rc::new(Shape { plane: Some(plane), cap, ..(*shape).clone() })
         } else {
@@ -180,11 +182,7 @@ fn card(data: &Value) -> Geometry {
         let v = if y > 0. { t } else { b };
         [x * half[0], y * half[1], 0., u, v, 0., 1., 1., 1., 1.].map(|n| n as f32)
     };
-    Geometry {
-        vertices: vec![corner(-1., 1.), corner(1., 1.), corner(1., -1.), corner(-1., -1.)],
-        indices: vec![1, 0, 3, 1, 3, 2],
-        lines: false,
-    }
+    Geometry::of(&[corner(-1., 1.), corner(1., 1.), corner(1., -1.), corner(-1., -1.)], vec![1, 0, 3, 1, 3, 2], false)
 }
 
 /// A 2D page standing in a 3D one: its corner on the node's origin, down and to
@@ -192,11 +190,7 @@ fn card(data: &Value) -> Geometry {
 pub fn sheet(width: f64, height: f64) -> Geometry {
     let (w, h) = ((width / crate::stage::PX_PER_UNIT) as f32, (height / crate::stage::PX_PER_UNIT) as f32);
     let corner = |u: f32, v: f32| [w * u, -h * v, 0., u, v, 0., 1., 1., 1., 1.];
-    Geometry {
-        vertices: vec![corner(0., 0.), corner(1., 0.), corner(1., 1.), corner(0., 1.)],
-        indices: vec![1, 0, 3, 1, 3, 2],
-        lines: false,
-    }
+    Geometry::of(&[corner(0., 0.), corner(1., 0.), corner(1., 1.), corner(0., 1.)], vec![1, 0, 3, 1, 3, 2], false)
 }
 
 fn line(points: Option<&Value>) -> Option<Geometry> {
@@ -207,26 +201,32 @@ fn line(points: Option<&Value>) -> Option<Geometry> {
     let vertex = |p: &[f64]| [p[0] as f32, p[1] as f32, p[2] as f32, 0., 0., 1., 1., 1., 1., 1.];
     let vertices: Vec<_> = points.chunks_exact(3).map(vertex).collect();
     let indices = (1..vertices.len() as u32).flat_map(|i| [i - 1, i]).collect();
-    Some(Geometry { vertices, indices, lines: true })
+    Some(Geometry::of(&vertices, indices, true))
 }
 
-/// Triangles from a `mesh.geometry` record, or why it is not one.
-pub fn indexed(value: &Value) -> Result<Geometry, String> {
+/// Triangles from a `mesh.geometry` record, or why it is not one. `before` is
+/// what it was and the triangles made from that: parts that are the same are
+/// not looked at again.
+pub fn indexed(value: &Value, before: Option<(&Value, &Geometry)>) -> Result<Geometry, String> {
     if !matches!(value, Value::Record { .. }) {
         return Err("mesh.geometry must be a record".into());
     }
     let field = |name: &str| match value.field(name) {
         None => Ok(None),
         Some(v) => match v.as_series() {
-            Some((s, _)) => Ok(Some(s.clone())),
+            Some((s, _)) => Ok(Some(s)),
             None => Err(format!("geometry.{name} must be a numeric series")),
         },
     };
     let need = |name: &str| field(name)?.ok_or_else(|| format!("geometry.{name} must be a numeric series"));
+    let same = |names: &[&str]| before.filter(|(was, _)| names.iter().all(|n| was.field(n) == value.field(n))).map(|(_, made)| made);
     let size = |name: &str, len: usize| format!("invalid geometry.{name} length ({len})");
-    let finite = |name: &str, s: &[f64]| match s.iter().all(|v| (*v as f32).is_finite()) {
-        true => Ok(()),
-        false => Err(format!("geometry.{name} contains non-finite f32 values")),
+    let triples = |name: &str, s: &[f64]| -> Result<Rc<Vec<[f32; 3]>>, String> {
+        let made: Vec<_> = s.chunks_exact(3).map(|p| [p[0] as f32, p[1] as f32, p[2] as f32]).collect();
+        match made.iter().flatten().all(|v| v.is_finite()) {
+            true => Ok(Rc::new(made)),
+            false => Err(format!("geometry.{name} contains non-finite f32 values")),
+        }
     };
     let positions = need("positions")?;
     if !(MIN_INDEXED_POSITIONS..=MAX_INDEXED_POSITIONS).contains(&positions.len()) || positions.len() % 3 != 0 {
@@ -237,58 +237,67 @@ pub fn indexed(value: &Value) -> Result<Geometry, String> {
         return Err(size("indices", raw.len()));
     }
     let count = positions.len() / 3;
-    for &i in raw.iter() {
-        if !i.is_finite() || i < 0. || i.fract() != 0. {
-            return Err("geometry.indices must contain non-negative integer vertex indices".into());
-        }
-        if i >= count as f64 {
-            return Err(format!("geometry.indices vertex index {i} out of range (vertices: {count})"));
-        }
-    }
-    finite("positions", &positions)?;
-    let vectors = |s: &[f64]| -> Vec<Vec3> {
-        s.chunks_exact(3).map(|p| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32)).collect()
+    let points = match same(&["positions"]) {
+        Some(made) => made.points.clone(),
+        None => triples("positions", positions)?,
     };
-    let points = vectors(&positions);
-    let indices: Vec<u32> = raw.iter().map(|&i| i as u32).collect();
+    let indices = match same(&["indices"]) {
+        Some(made) if made.points.len() <= count => made.indices.clone(),
+        _ => {
+            for &i in raw.iter() {
+                if !i.is_finite() || i < 0. || i.fract() != 0. {
+                    return Err("geometry.indices must contain non-negative integer vertex indices".into());
+                }
+                if i >= count as f64 {
+                    return Err(format!("geometry.indices vertex index {i} out of range (vertices: {count})"));
+                }
+            }
+            Rc::new(raw.iter().map(|&i| i as u32).collect())
+        }
+    };
     let normals = if let Some(given) = field("normals")? {
         if given.len() != positions.len() {
             return Err(size("normals", given.len()));
         }
-        finite("normals", &given)?;
-        vectors(&given)
+        match same(&["normals"]) {
+            Some(made) => made.normals.clone(),
+            None => triples("normals", given)?,
+        }
+    } else if let Some(made) = same(&["normals", "positions", "indices"]) {
+        made.normals.clone()
     } else {
         let mut normals = vec![Vec3::ZERO; count];
         for t in indices.chunks_exact(3) {
-            let [a, b, c] = [t[0], t[1], t[2]].map(|i| i as usize);
-            let cross = (points[b] - points[a]).cross(points[c] - points[a]);
-            for i in [a, b, c] {
-                normals[i] += cross;
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from(points[i as usize]));
+            let cross = (b - a).cross(c - a);
+            for i in t {
+                normals[*i as usize] += cross;
             }
         }
-        normals.into_iter().map(Vec3::normalize_or_zero).collect()
+        Rc::new(normals.into_iter().map(|n| n.normalize_or_zero().to_array()).collect())
     };
     if let Some(uvs) = field("uvs")? {
         if uvs.len() != count * 2 {
             return Err(size("uvs", uvs.len()));
         }
-        finite("uvs", &uvs)?;
-    }
-    let colors = field("colors")?;
-    if let Some(c) = &colors {
-        if c.len() != count * 4 {
-            return Err(size("colors", c.len()));
-        }
-        if !c.iter().all(|v| (0. ..=1.).contains(v)) {
-            return Err("geometry.colors values must be in [0, 1]".into());
+        if !uvs.iter().all(|v| (*v as f32).is_finite()) {
+            return Err("geometry.uvs contains non-finite f32 values".into());
         }
     }
-    let vertex = |(i, (p, n)): (usize, (&Vec3, &Vec3))| {
-        let c = colors.as_ref().map_or([1.; 4], |c| [0, 1, 2, 3].map(|j| c[i * 4 + j] as f32));
-        [p.x, p.y, p.z, n.x, n.y, n.z, c[0], c[1], c[2], c[3]]
+    let colors = match field("colors")? {
+        Some(c) if c.len() != count * 4 => return Err(size("colors", c.len())),
+        given => match (same(&["colors"]), given) {
+            (Some(made), _) if made.colors.len() == count => made.colors.clone(),
+            (_, None) => Rc::new(vec![[1.; 4]; count]),
+            (_, Some(c)) => {
+                if !c.iter().all(|v| (0. ..=1.).contains(v)) {
+                    return Err("geometry.colors values must be in [0, 1]".into());
+                }
+                Rc::new(c.chunks_exact(4).map(|c| [c[0] as f32, c[1] as f32, c[2] as f32, c[3] as f32]).collect())
+            }
+        },
     };
-    let vertices = points.iter().zip(&normals).enumerate().map(vertex).collect();
-    Ok(Geometry { vertices, indices, lines: false })
+    Ok(Geometry { points, normals, colors, indices, lines: false })
 }
 
 /// Where a ray meets a solid.
@@ -395,12 +404,11 @@ impl Tree {
 
 impl Shape {
     pub fn new(geometry: Geometry) -> Result<Rc<Self>, String> {
-        let point = |v: &[f32; 10]| Vec3::new(v[0], v[1], v[2]);
         let whole = (Vec3::INFINITY, Vec3::NEG_INFINITY);
         // Vertices no triangle uses are neither seen nor hit.
-        let used = geometry.indices.iter().map(|&i| point(&geometry.vertices[i as usize]));
+        let used = geometry.indices.iter().map(|&i| Vec3::from(geometry.points[i as usize]));
         let (lo, hi) = used.fold(whole, |(lo, hi), p| (lo.min(p), hi.max(p)));
-        if !geometry.vertices.iter().all(|v| point(v).is_finite()) || !lo.is_finite() {
+        if !geometry.points.iter().flatten().all(|v| v.is_finite()) || !lo.is_finite() {
             return Err("its geometry is not finite".into());
         }
         Ok(Rc::new(Self { geometry: Rc::new(geometry), lo, hi, tree: Rc::default(), plane: None, cap: None }))
@@ -412,10 +420,7 @@ impl Shape {
         (self.hi - self.lo) * 0.5
     }
     fn triangle(&self, i: usize) -> [Vec3; 3] {
-        [0, 1, 2].map(|j| {
-            let v = self.geometry.vertices[self.geometry.indices[i * 3 + j] as usize];
-            Vec3::new(v[0], v[1], v[2])
-        })
+        [0, 1, 2].map(|j| Vec3::from(self.geometry.points[self.geometry.indices[i * 3 + j] as usize]))
     }
     /// The box round it as posed. A turned box holds more than the shape.
     pub fn around(&self, pose: &DAffine3) -> Option<(DVec3, DVec3)> {
@@ -435,8 +440,7 @@ impl Shape {
             return r;
         }
         let used = self.geometry.indices.iter().map(|&i| {
-            let v = self.geometry.vertices[i as usize];
-            pose.transform_point3(DVec3::new(v[0] as f64, v[1] as f64, v[2] as f64))
+            pose.transform_point3(Vec3::from(self.geometry.points[i as usize]).as_dvec3())
         });
         used.fold(whole, |(lo, hi), p| (lo.min(p), hi.max(p)))
     }
@@ -525,28 +529,23 @@ pub fn cylinder() -> Geometry {
             }
         }
     }
-    Geometry { vertices, indices, lines: false }
+    Geometry::of(&vertices, indices, false)
 }
 
 // A patch has outward winding along du × dv. Duplicate cube corners so
 // each face retains its flat normal, and close both curved seams.
 fn primitive(asset: &str) -> Geometry {
-    let mut g = Geometry {
-        vertices: vec![],
-        indices: vec![],
-        lines: false,
-    };
+    let (mut vertices, mut indices) = (Vec::new(), Vec::new());
     let mut patch = |cols: u32, rows: u32, point: &dyn Fn(f32, f32) -> (Vec3, Vec3)| {
-        let base = g.vertices.len() as u32;
+        let base = vertices.len() as u32;
         for j in 0..=rows {
             for i in 0..=cols {
                 let (p, n) = point(i as f32 / cols as f32, j as f32 / rows as f32);
-                g.vertices
-                    .push([p.x, p.y, p.z, n.x, n.y, n.z, 1., 1., 1., 1.]);
+                vertices.push([p.x, p.y, p.z, n.x, n.y, n.z, 1., 1., 1., 1.]);
                 if i < cols && j < rows {
                     let a = base + j * (cols + 1) + i;
                     let b = a + cols + 1;
-                    g.indices.extend([a, a + 1, b, b, a + 1, b + 1]);
+                    indices.extend([a, a + 1, b, b, a + 1, b + 1]);
                 }
             }
         }
@@ -586,5 +585,5 @@ fn primitive(asset: &str) -> Geometry {
             )
         });
     }
-    g
+    Geometry::of(&vertices, indices, false)
 }

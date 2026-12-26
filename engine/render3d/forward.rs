@@ -6,12 +6,9 @@ use crate::target::Target;
 use gather::Gather;
 use std::rc::Rc;
 use wgpu::*;
-#[derive(Default)]
-pub struct Geometry {
-    pub vertices: Vec<[f32; 10]>,
-    pub indices: Vec<u32>,
-    pub lines: bool,
-}
+#[path = "geometry.rs"]
+mod geometry;
+pub use geometry::Geometry;
 pub struct Draw {
     pub geometry: Rc<Geometry>,
     /// Model matrix, local clip plane, RGBA and finish.
@@ -73,7 +70,7 @@ pub struct Buffers {
     shadow_dirty: bool,
     pages: Vec<Page>,
     slots: Vec<Option<Rc<Slot>>>,
-    cache: iron_document::tables::HashMap<*const Geometry, std::rc::Weak<Slot>>,
+    cache: std::collections::HashMap<*const Geometry, std::rc::Weak<Slot>>,
     /// Where the buffers of its meshes come from.
     pub pool: Pool,
 }
@@ -198,7 +195,7 @@ pub struct CameraPass {
     sampler: Sampler,
     /// Bound by every draw that shows no picture.
     blank: BindGroup,
-    pictures: iron_document::tables::HashMap<*const Target, (Rc<Target>, BindGroup)>,
+    pictures: std::collections::HashMap<*const Target, (Rc<Target>, BindGroup)>,
     packed: bool,
     pub coalesce: bool,
     pub writes: usize,
@@ -472,26 +469,26 @@ impl CameraPass {
                     self.upload.geometry_bytes += data.len();
                     b
                 };
-                let streams = std::array::from_fn(|j| {
-                    let range = [0..3, 3..6, 6..10][j].clone();
-                    if let Some(prev) = old
-                        && prev.data.vertices.len() == geo.vertices.len()
-                        && prev.data.vertices.iter().zip(&geo.vertices).all(|(a, b)| a[range.clone()] == b[range.clone()])
-                    {
-                        return prev.streams[j].clone();
-                    }
-                    let mut column = Vec::with_capacity(range.len() * geo.vertices.len());
-                    for v in &geo.vertices {
-                        column.extend_from_slice(&v[range.clone()]);
-                    }
-                    upload(bytemuck::cast_slice(&column))
-                });
-                let indices = match old {
-                    Some(prev) if prev.data.indices == geo.indices => prev.indices.clone(),
-                    _ => upload(bytemuck::cast_slice(&geo.indices)),
+                let (points, normals, colors, indices) = match old {
+                    Some(s) => (
+                        Rc::ptr_eq(&s.data.points, &geo.points).then(|| s.streams[0].clone()),
+                        Rc::ptr_eq(&s.data.normals, &geo.normals).then(|| s.streams[1].clone()),
+                        Rc::ptr_eq(&s.data.colors, &geo.colors).then(|| s.streams[2].clone()),
+                        Rc::ptr_eq(&s.data.indices, &geo.indices).then(|| s.indices.clone()),
+                    ),
+                    None => Default::default(),
                 };
-                let slot_data =
-                    Rc::new(Slot { data: geo.clone(), tinted_alpha: geo.vertices.iter().any(|v| v[9] < 1.), streams, indices });
+                let tinted_alpha = match old {
+                    Some(s) if colors.is_some() => s.tinted_alpha,
+                    _ => geo.colors.iter().any(|c| c[3] < 1.),
+                };
+                let streams = [
+                    points.unwrap_or_else(|| upload(bytemuck::cast_slice(&geo.points))),
+                    normals.unwrap_or_else(|| upload(bytemuck::cast_slice(&geo.normals))),
+                    colors.unwrap_or_else(|| upload(bytemuck::cast_slice(&geo.colors))),
+                ];
+                let indices = indices.unwrap_or_else(|| upload(bytemuck::cast_slice(&geo.indices)));
+                let slot_data = Rc::new(Slot { data: geo.clone(), tinted_alpha, streams, indices });
                 *slot = Rc::downgrade(&slot_data);
                 slot_data
             });
@@ -861,15 +858,8 @@ pub(crate) fn check_forward_pages(
     a.page_len = 2;
     b.page_len = 2;
     let triangle = |alpha| {
-        Rc::new(Geometry {
-            vertices: vec![
-                [-0.5, -0.5, 0., 0., 0., 1., 1., 1., 1., alpha],
-                [0.5, -0.5, 0., 0., 0., 1., 1., 1., 1., alpha],
-                [0., 0.5, 0., 0., 0., 1., 1., 1., 1., alpha],
-            ],
-            indices: vec![0, 1, 2],
-            lines: false,
-        })
+        let vertices = [[-0.5, -0.5], [0.5, -0.5], [0., 0.5]].map(|[x, y]| [x, y, 0., 0., 0., 1., 1., 1., 1., alpha]);
+        Rc::new(Geometry::of(&vertices, vec![0, 1, 2], false))
     };
     let geo = triangle(1.);
     let mut frame = Frame { camera: Default::default(), clear: Color::BLACK, draws: vec![] };
@@ -913,7 +903,8 @@ pub(crate) fn check_forward_pages(
     assert_eq!(a.writes, 2);
     assert_eq!(render(&mut b, &mut page, &frame, &[]), 0);
     assert_eq!(center(), [255, 255, 0]);
-    frame.draws[2].geometry = triangle(0.5);
+    let faint = Rc::new(geo.colors.iter().map(|c| [c[0], c[1], c[2], 0.5]).collect());
+    frame.draws[2].geometry = Rc::new(Geometry { colors: faint, ..(*geo).clone() });
     assert_eq!(render(&mut a, &mut page, &frame, &[2]), 3 * 16);
     assert!(center()[0].abs_diff(128) <= 1);
     let old = Rc::downgrade(page.slots[2].as_ref().unwrap());

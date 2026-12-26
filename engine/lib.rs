@@ -56,7 +56,7 @@ fn draw_from_doc(doc: &Store, id: NodeId) -> Option<Draw> {
     if get("mesh.asset").is_some_and(|v| v.as_str() == Some("cylinder")) {
         return Some(pulse());
     }
-    let geometry = solids::indexed(&get("mesh.geometry")?).ok()?;
+    let geometry = solids::indexed(&get("mesh.geometry")?, None).ok()?;
     let unlit = get("mesh.look").is_some_and(|v| v.as_str() == Some("unlit"));
     let finish = |k, default| {
         let v = get(k)

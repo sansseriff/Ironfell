@@ -6,7 +6,8 @@
 
 1. **`OG-9`.** Start from where the instructions go, since the matched pair says Iron does two to three times a plain page's work and nobody knows in which stage. Then the counters and the tests that may only fall.
 2. **`OG-10`,** one repair at a time, each with its count before and after.
-3. **`OG-11a`:** the survey first, then a rectangle the whole way. Stop. Show the user the counts, the pair, the lines and what was not built.
+3. **`OG-10b`:** the settling loop. `bounce.mjs` and `diamond.mjs` in `.agents/bench/plain/` show the faults (git-ignored: make them tests).
+4. **`OG-11a`:** the survey first, then a rectangle the whole way. Stop. Show the user the counts, the pair, the lines and what was not built.
 
 After each step: the pair (`benchmarks/pair`), the counts, and what of its row was not built, said plainly.
 

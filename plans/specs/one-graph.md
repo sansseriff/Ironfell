@@ -532,7 +532,7 @@ This is not new. [Incremental models](incremental-models.md) §1 counted the sam
 
 **Programs write leaves.** This is [model signals](model-signals.md) §2.1, approved with §2 here and measured there at 0.2 ms for 186 writes among 235 shapes (without decoding, text, meshes, the override check, repeat keys and drawing). The first draft did not mention it.
 
-- A program's shape is **one derived node, of a kind there is** (`path`, `text`, `raster`, `mesh`, `line3`), **with no formulas.** An answer says (item, property, value), and the value is published as the program's claim on that leaf. No record is merged, no list walked, no formula run. Values are checked for type and for being finite on arrival.
+- A program's shape is **one derived node, of a kind there is** (`rect`, `ellipse`, `path`, `text`, `group`, `raster`, `mesh`, `line3`), **with no formulas.** An answer says (item, property, value), and the value is published as the program's claim on that leaf. No record is merged, no list walked, no formula run. Values are checked for type and for being finite on arrival.
 - **What a program last said is kept, by item and property,** in place of the merged record. It is the claim itself. A node made later takes its values from there and the program is not asked: an omission undone, a second group showing the same program, a page that wakes. What it costs in memory is measured.
 - **The repeat keeps** keys, order, `repeat.omit`, entering and leaving, and item scopes. It runs when a shape comes, goes or moves in the order, and not otherwise. It may join several programs, as now.
 - **An override wins.** The store keeps the set of overridden leaves, since an override and a default are both constants to the graph. The program's value is kept up to date beneath it, and taking the override away shows the newest.
@@ -540,7 +540,22 @@ This is not new. [Incremental models](incremental-models.md) §1 counted the sam
 - A small record that is not drawn holds key, name, `meta` and `drag`.
 - **Items have numbers across the thread,** given by the program's runtime, good for one setup and never used twice in it. One number may be several nodes. An answer is taken whole or not at all, and one from an earlier setup, a deleted node, an undo or a restarted worker is dropped before it touches anything. After a drop the program answers whole.
 - Each output, the size and the status are leaves. `query.value` goes.
-- **In the program, each live property has its own watcher** and writes the fields it decides, and nothing is made again or compared to learn what changed. A width that also moves a centred shape writes both. Only shapes handed over finished (a plot, `ui.items`) are compared, since they come whole.
+- **`normaliseScene` goes,** and nothing takes its place as a step that sees a whole shape. It turned every kind into one record of a path and a text, because one template of a path and a text drew them all. With nodes of their own kind there is nothing to translate into. Its work goes to where it is done once:
+
+| What it does for a whole shape, each time | Then |
+|---|---|
+| Says what is wrong: a missing key, an old name, an unknown action | once, when the item is made: its set of properties never changes |
+| Defaults | written once, when the item is made |
+| `font-size` and `fontSize` to Iron's leaves | a table for each kind, looked up once, when the watcher is made |
+| Rectangles, circles and lines to path text | gone: Iron has a rectangle and an ellipse, and a line is a path of two points as numbers |
+| Text placed by its middle or baseline, by measuring it | Iron places it. It measures the text anyway, so now it is measured twice. A text gets two new leaves, for the anchor and the baseline |
+| A group's place and opacity worked into each child | a real group: moving it is one write. Opacity then fades the group as one picture, as CSS does, where children overlap: **a visible change, shown to the user first** |
+| Bounds, rounding | gone |
+| Theme colours | the colour's own watcher reads the theme |
+| What a drag drives | written once. Its present value is a property like another |
+
+- **One watcher for each of Iron's properties,** made when the item is made: a function of the program's own functions. A circle's left edge is `() => cx() - r()` and its width `() => 2 * r()`, so properties that move together need no rule. It checks its one value and sends it.
+- **Finished shapes** (`ui.items`, and a plot or labels given as plain values) are matched by key and compared property by property, as Svelte and Solid treat a list of new objects. Plots and axes made in setup give live items, and are not compared.
 
 **Nothing works out what changed.** A change arrives as (item, property, value), is written, and marks what draws it. What is left of settling is reading the message, the writes, the page's own formulas that read them, and layout when a size changed. Two comparisons stay, and Svelte and Solid have both: a formula that gives an equal value stops there, and a list made anew by a formula is matched by key.
 
@@ -562,7 +577,7 @@ This is not new. [Incremental models](incremental-models.md) §1 counted the sam
 | `OG-9` | **Count, and compare fairly.** Fixed counters for each stage, each reported apart and never added: lookups, readers visited, list entries, formulas, layouts, items projected and placed, outlines cut, allocations, bytes copied and uploaded. Instructions in a native test, as the total that hides nothing. A program's rectangle moves by `x` among 100, 1,000 and 10,000: first, middle and last, and an equal write. Also text, outline, 3D pose, an output, and a page with a 3D picture. The values, bounds and picture equal a fresh store's. **Controls that must fail:** a list walk, a stale answer and a needless outline put in on purpose. Compose split into placing and the rest. **The matched pair** ([`benchmarks/pair`](../../benchmarks/pair/README.md), built 25 December): one program text, in Iron and on a plain page. Its instructions are the measure against a web page, and the demo's plain pages are no longer used for that | They run on today's engine. What fails today is recorded with its number, and may only fall | +450 |
 | `OG-10` | **Small repairs, after the baselines.** The three searches in a list for each item (`settle_repeats` twice, `settle_presence`). A formula's inputs found by position (`evaluate`). `bb` no longer sent, its check for finite numbers kept. **A program's size is a leaf of its own,** and the beam's readouts state theirs | List searches grow with the items. Formulas with 1, 4, 5 and 100 inputs find no cell by name, tracked reads as before. The beam's load drag runs layout 0 times. A box that hugs a program of no stated size is still measured | +100 |
 | `OG-11a` | **Programs write leaves: one kind of shape, the whole way.** First the survey of what treats a program's shape as a node: selection, overrides, omission, timeline, convert to path, contexts, inspector, snapping, SVG export, `sceneItems`, scene inspection, model status, templates. Then a rectangle: drawn, picked, selected, overridden through several hidden updates, previewed, gliding, undone, omitted, exported, asleep, in two groups | One property changed: 1 leaf written, 0 formulas, 0 list entries, no shape made again in the program, at every N. The random history test (`live_model.rs`) is given failure, a late answer, a restart, omission, override, undo and hiding, and passes. **Stop here, and show the user** the counts, the time and the lines | +350 |
-| `OG-11b` | **Every kind,** 2D and 3D. The templates, the merged record and `query.value` are deleted | Settle at most 0.3 ms on the doublet (1.25 now, of which 0.6 is the list walk) and 0.5 on the beam. Pictures equal | −100 |
+| `OG-11b` | **Every kind,** 2D and 3D. The templates, the merged record, `query.value` and `normaliseScene` are deleted | Settle at most 0.3 ms on the doublet (1.25 now, of which 0.6 is the list walk) and 0.5 on the beam. Pictures equal | −100 |
 | `OG-12` | **Drawing follows cells, and neighbours stay,** on pages with a 3D picture too | Project at most half. One shape moved: 0 finds by name, 0 neighbours placed, 0 triangles made, at every N. `Paint`'s reads by text are gone | +300 |
 | — | **Measure, and choose what is next** from the stages: what is left of compose and 3D, or typed columns for what drawing keeps | | 0 |
 | `OG-13` | Fields of records that a document's own formulas make, linked by field. Only if a page shows that it matters | Its readers alone are visited. `same_to` is gone | +100 |
@@ -591,7 +606,7 @@ This is not new. [Incremental models](incremental-models.md) §1 counted the sam
 | All 22 readers of a shape's record visited | `incremental-models.md` §1 | `OG-11` |
 | Scene records and templates | `OG-5` | `OG-11` |
 | The beam's layout | `OG-6` | `OG-10` |
-| A width that changes becomes new path text, sent, read and cut again | "Why Iron is still slower" above, `scene.ts` | open: the likeliest next missing half, says council |
+| A width that changes becomes new path text, sent, read and cut again | "Why Iron is still slower" above, `scene.ts` | `OG-11`: a rectangle is a rectangle |
 | A program makes a whole shape again for one property | above, `live.ts` `item` | `OG-11a` |
 | A formula with a declared type finds the port by name and reads its type's text on every run | council, `types::declared` | open, counted by `OG-9` |
 | One changed number of a 3D pose reads all nine again | council, `scene3d.rs` | open, counted by `OG-9` |

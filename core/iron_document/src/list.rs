@@ -370,7 +370,7 @@ pub(crate) fn call_pure(id: FuncId, args: &[Value], work_so_far: u64) -> Option<
                     (None, None) => err(format!("{} has no field {name:?}; fields: {}", shape.kind(), shape.keys().join(", "))),
                 },
                 (Value::Record { .. }, None) => err("get: the field name must be text"),
-                (v, _) => err(format!("get takes a record, got {}", v.kind().name())),
+                (v, _) => crate::vm::here(v).and_then(|v| err(format!("get takes a record, got {}", v.kind().name()))),
             },
             _ => arity(func, 2, args.len()),
         },

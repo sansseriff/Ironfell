@@ -192,14 +192,19 @@ impl Picture {
     /// another.
     pub(crate) fn lose(&mut self, node: NodeId) -> Option<Value> {
         let there = |v: &Value| matches!(v, Value::Away(a) if matches!(**a, Away::There { .. }));
-        if !self.data().any(|(_, v)| there(v)) {
-            return None;
-        }
-        let left: Vec<_> = self.data().map(|(k, v)| (k, if there(v) { Value::Away(Arc::new(Away::Failed(format!("output {k:?} of {node} went with the worker")))) } else { v.clone() })).collect();
-        let Some(Value::Record { shape, vals }) = &self.value else { return None };
-        let now = shape.keys().iter().zip(vals.iter()).map(|(k, v)| (*k, if *k == "data" { Value::record("record", left.clone()) } else { v.clone() }));
-        self.value = Some(Value::record("record", now.collect::<Vec<_>>()));
-        self.value.clone()
+        let lost: Vec<_> = self.data().filter(|(_, v)| there(v)).map(|(k, _)| (k, format!("output {k:?} of {node} went with the worker"))).collect();
+        self.fail(lost).then(|| self.value.clone()).flatten()
+    }
+
+    /// These outputs cannot be had, each for a reason, till they are said again. Whether there are any.
+    pub(crate) fn fail(&mut self, which: Vec<(&'static str, String)>) -> bool {
+        let Some(Value::Record { shape, vals }) = self.value.as_ref().filter(|_| !which.is_empty()) else { return false };
+        let mut data: BTreeMap<_, _> = self.data().map(|(k, v)| (k, v.clone())).collect();
+        data.extend(which.into_iter().map(|(k, why)| (k, Value::Away(Arc::new(Away::Failed(why))))));
+        let mut now: BTreeMap<_, _> = shape.keys().iter().copied().zip(vals.iter().cloned()).collect();
+        now.insert("data", Value::record("record", data));
+        self.value = Some(Value::record("record", now));
+        true
     }
 
     /// Apply an answer that did not fail, all of it or none, with its outputs

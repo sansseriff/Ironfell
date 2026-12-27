@@ -183,15 +183,20 @@ type May = Vec<f64>;
 impl World {
     fn begins(&mut self, k: usize) -> Option<f64> {
         let a = self.param(k % PARAMS);
-        match self.kind(k).begins { 0 => Some(0.), 1 => Some(a), _ => self.u(k) }
+        match self.kind(k).begins { 0 => Some(0.), 1 => Some(a), _ => self.u(k).ok() }
     }
-    /// What `k` reads as `u`: what the one it reads shows.
-    fn u(&mut self, k: usize) -> Option<f64> {
-        match self.from(k) {
-            From::Param(p) => Some(self.param(p)),
-            From::Direct(j) => self.said(j).map(|s| s[3]),
-            From::Missing(j) => self.said(j).map(|s| if s[0] % 2. != 0. { 77. } else { s[2] }),
-            From::Formula(j) => Some(1. + self.said(j).map_or(0., |s| s[3])),
+    /// Whether the output `v` of `k` fails, and nothing else of it.
+    fn broken(&mut self, k: usize) -> bool { self.param(k % PARAMS) == 3. && self.kind(k).wrong == 2 }
+    /// What `k` reads as `u`: what the one it reads shows, or what is said of it.
+    fn u(&mut self, k: usize) -> Result<f64, &'static str> {
+        let from = self.from(k);
+        let Some(j) = from.program() else { let From::Param(p) = from else { unreachable!() }; return Ok(self.param(p)) };
+        let Some(s) = self.said(j) else { return Err("has not answered yet") };
+        match from {
+            From::Missing(_) => Ok(if s[0] % 2. != 0. { 77. } else { s[2] }),
+            _ if self.broken(j) => Err("three"),
+            From::Formula(_) => Ok(1. + s[3]),
+            _ => Ok(s[3]),
         }
     }
     /// Those whose inputs may be others when these params, or these programs, are.
@@ -223,7 +228,7 @@ fn run(m: &Rc<Models>, steps: &[Step]) -> Result<(), String> {
         w.step(s);
         let moved = |w: &mut World, expect: &mut [Expect], params: &[usize], from: &[usize]| for k in w.reached(params, from) { expect[k].moved = true; expect[k].after = true; expect[k].shifted = true; };
         match *s {
-            Param(p, v) => { params[p] = vec![v]; moved(&mut w, &mut expect, &[p], &[]); }
+            Param(p, v) => { params[p] = vec![v]; was[p] = v; moved(&mut w, &mut expect, &[p], &[]); }
             // It undid what there was then: with an action on its way, one thing or the other.
             Undo | Redo => for p in 0..PARAMS {
                 let v = w.param(p);
@@ -294,16 +299,19 @@ fn check(w: &mut World, expect: &mut [Expect]) -> Result<(), String> {
             stands()?;
             continue;
         }
-        // An output that nobody reads may go wrong unheard.
-        let read = (0..PROGRAMS).any(|j| w.from(j) == From::Direct(k) || w.from(j) == From::Formula(k));
-        if a == 3. && kind.wrong != 0 && (kind.wrong != 2 || read || !error.is_empty()) {
+        // An output that goes wrong is wrong for who reads it.
+        if a == 3. && ![0, 2].contains(&kind.wrong) {
             if !error.contains("three") { return Err(format!("{name}: it should say what is wrong")); }
             stands()?;
             continue;
         }
-        let Some(u) = w.u(k) else {
-            if error.contains("the model it reads") { stands()?; continue; }
-            return Err(format!("{name}: what it reads has shown nothing"));
+        // One that broke was never asked for what is read of it now.
+        let stuck = from.program().is_some_and(|j| w.param(j % PARAMS) == 9. || w.param(j % PARAMS) == 3. && w.kind(j).wrong != 0 || w.u(j).is_err());
+        let u = match w.u(k) {
+            Err(why) if error.contains(why) => { stands()?; continue }
+            Err(why) => return Err(format!("{name}: {why:?} is wrong with what it reads")),
+            _ if stuck && (error.contains("has not come yet") || error.contains("went with the worker")) => { stands()?; continue }
+            Ok(u) => u,
         };
         if !error.is_empty() && !(e.noted && ["bad", "changed", "three", "ran longer"].iter().any(|w| error.contains(w))) { return Err(format!("{name}: nothing is wrong with it")); }
         let Some([sa, su, ss, sv]) = said else { return Err(format!("{name}: it should show something")) };
@@ -317,7 +325,7 @@ fn check(w: &mut World, expect: &mut [Expect]) -> Result<(), String> {
         let reader = w.readers[k];
         if w.e.document().tree().leaf(reader, "let.value".parse().unwrap()).unwrap().expr().is_some() {
             let read = w.get(reader, "let.value").as_f64();
-            if read != Some(sv) { return Err(format!("{name}: a formula has its v as {read:?}")); }
+            if !w.broken(k) && read != Some(sv) { return Err(format!("{name}: a formula has its v as {read:?}")); }
         }
     }
     Ok(())

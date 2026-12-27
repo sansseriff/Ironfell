@@ -186,6 +186,8 @@ pub(crate) struct Programs {
     /// After a loss nobody is known to have caused: these go alone.
     alone: BTreeSet<NodeId>,
     event: u64,
+    /// The newest event when it was last looked what is another.
+    synced: u64,
     /// The event as whose consequence the document is written now.
     writing: Option<u64>,
     /// Something the document plays moved in the last frame.
@@ -316,6 +318,8 @@ impl StoreCore {
         let woken = self.reactive.take_woken(FacetKind::Query);
         self.touch_queries(woken);
         let event = self.programs.event;
+        // Any that came since the last look may have touched them.
+        let since = Since { oldest: event.min(std::mem::replace(&mut self.programs.synced, event) + 1), newest: event };
         for n in std::mem::take(&mut self.programs.touched) {
             if !Tree::of(&self.docs).is_live(n) || !self.owner_index.query_owner.contains_key(&n) {
                 continue;
@@ -326,7 +330,7 @@ impl StoreCore {
                     self.programs.ticking.insert(n);
                 }
                 self.programs.all.insert(n, p);
-                self.programs.give_work(n, Since { oldest: event, newest: event });
+                self.programs.give_work(n, since);
             }
             let source = self.program_source(n);
             let plain = if self.reactive.input_of(n).is_none() { self.read_query(n, "input") } else { None };
@@ -341,11 +345,14 @@ impl StoreCore {
             if p.plain.1 != plain {
                 (p.plain, p.changed, p.stopped, work) = ((batch, plain), event, None, true);
             }
-            // What nobody has asked for yet is worked out now.
-            work |= wants.iter().any(|(k, how)| [k, "*"].iter().all(|k| p.wants.get(k).is_none_or(|had| had < how)));
+            // What nobody has asked for yet is worked out now, and is not known until then.
+            let new: Vec<&'static str> = wants.iter().filter(|(k, how)| [**k, "*"].iter().all(|k| p.wants.get(k).is_none_or(|had| had < how))).map(|(k, _)| *k).collect();
+            work |= !new.is_empty();
+            let unknown = new.into_iter().filter(|k| !["", "*"].contains(k) && !p.wants.contains_key(k) && !p.wants.contains_key("*"));
+            p.picture.fail(unknown.map(|k| (k, format!("output {k:?} of {n} has not come yet"))).collect());
             self.programs.say.insert(n);
             if work {
-                self.programs.give_work(n, Since { oldest: event, newest: event });
+                self.programs.give_work(n, since);
             }
         }
         for (n, (oldest, newest)) in std::mem::take(&mut self.reactive.due) {
@@ -811,7 +818,10 @@ impl StoreCore {
             }
             // Before the first answer, the placeholder: readers always have a
             // value of the answer's shape.
-            if let Some(v) = value.or_else(|| self.read_query(n, "initial")) {
+            let none = || Value::Away(Arc::new(Away::Failed(format!("{n}, which it reads, has not answered yet"))));
+            let initial = || self.read_query(n, "initial").filter(|v| !matches!(v, Value::Number(x) if x.is_nan())).unwrap_or_else(none);
+            {
+                let v = value.unwrap_or_else(initial);
                 match v.field("size") {
                     // Its size apart: a layout reads that, and not the rest.
                     Some(size) => put("size", size.clone()),

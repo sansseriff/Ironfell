@@ -27,7 +27,9 @@ The first design made the edges signals and left both halves in charge. The seco
 
 **Nothing is ticked off as sent.** A field has the number of the batch it first belongs to, a scope (§5) the number of the batch it was last handed. What is newer goes along. A new scope was handed nothing, so everything is newer.
 
-**Circles.** Programs that read each other are an error in the graph's own words ("a cycle"), as formulas that read each other are. Going round eight times goes. One circle is right and stays: what a program says is laid out, and it is told its box. It is cut where the box goes in: `_ui.size` is read as what the layout last gave, and makes no link. So a program and a text that shows its output can stand in one row, as today. When the box is another after the graph has settled, that is work for the program, at most twice for each edit (`keep`, as now).
+**Every event has a number, and what follows from it carries it.** An edit, a call of an action, the loss of a worker: each takes the next number. A program that gets work keeps the number of the *oldest* event it has not answered. When an answer is taken in, what the graph then works out, and the work that makes for others, has the number that answer was for. What an action writes has the number of its call. A clock's step has none. So at any moment the document can say whether all that follows from the events up to some number is done. Three rules below ask just that.
+
+**Circles.** Programs that read each other are an error in the graph's own words ("a cycle"), as formulas that read each other are. Going round eight times goes. One circle is right and stays: what a program says is laid out, and it is told its box. It is cut where the box goes in: `_ui.size` is read as what the layout last gave, and makes no link. So a program and a text that shows its output can stand in one row, as today. A program is told its box after the fact: when it is another once the graph has settled, that is work for the program, with the same number. So in one change a program may run on its old box and then again on the new one. That is the price of the cut and is allowed. Where it never comes to rest (a program that writes a long text when it is wide, and a neighbour that takes what is left), it is told twice for one number and then keeps the box it has, until another event. Only `_ui.size` is cut. A field that reads a box by a formula is a link like any other.
 
 **What it costs.** One crossing for each stage that has work, instead of one for a chain of links. A crossing was measured at 5 to 15 µs, with the machine busy. Of the demo's 43 programs 14 read no other, 21 stand in a chain of two, 4 in one of three and 4 in one of four. So a page there needs up to four crossings, some 60 µs of a frame's 8 ms. A native chain of two answers in 0.2 ms today, its work included. In step 1 a whole stage is measured (pack, wait, take in, settle), before anything is taken out.
 
@@ -46,14 +48,14 @@ Nobody has to wait for that decision, because nobody has run on it: a program th
 
 ## 4. An action
 
-**One at a time, in the order they were called,** over all programs, each done before the next begins. So two that each add one to the same param add two. It goes when no program has other work, so everything is up to date and every box is what the last answers made it. A hidden page does not matter. If it had to wait for a late program, it goes with the turn that follows that one's answer, whatever has come in since: else a click would never land while something plays that is slower than the frame. It then acts on what the person saw. Then two halves, as in Rust, where an edit is written first and worked out after:
+**One at a time, in the order they were called,** over all programs, each done before the next begins. So two that each add one to the same param add two. **It goes when all that follows from events before its call is done:** in every program that is needed, boxes and what earlier actions wrote too. What was edited after it does not hold it up, so a click lands also while something plays that is slower than the frame. It then sees all that was done before it, and perhaps more. (A program that waits for its fields to rest, `debounce`, holds nobody up.) A hidden page does not matter. Then two halves, as in Rust, where an edit is written first and worked out after:
 
 1. **The program says what to write.** Nothing is drawn or given yet.
-2. **The document writes it, or refuses,** and hands the program out again with what its inputs are now. Refused: its state is put back as it was before the first half, and it says so. Limited (a slider that ends at 4) is written: the program is told 4. An action that writes nothing is one turn, and those of one program that follow each other share it: the worker takes them in order until one writes, and says how far it came. So a stroke that is faster than its program stays with the hand.
+2. **The document writes it, or refuses,** and hands the program out again with what its inputs are now. Refused: its state is put back as it was before the first half, and it says so. With that decision the action is over. What it wrote may have broken an input of its own program, or an edit has: the second half then waits like any turn, the write stands, and an order to put the state back is carried out though the program has no turn. Limited (a slider that ends at 4) is written: the program is told 4. An action that writes nothing is one turn, and those of one program that follow each other share it: the worker takes them in order until one writes, and says how far it came. So a stroke that is faster than its program stays with the hand.
 
 So the worker never holds a value the document has not. Today it does, and draws 7 with a slider at 4.
 
-**It belongs to the program it was called of.** Its source has changed since, waiting or out: refused. The program is deleted, cannot be made, is to blame, stands in a circle, or has an input that fails: refused at once, with the reason. The worker was lost before the answer came: nothing of it has happened, and it goes again.
+**It belongs to the program it was called of.** Its source has changed since, waiting or out: refused. The program is deleted, cannot be made, is to blame, stands in a circle, or has an input that fails: refused, with the reason. That too is decided only when what came before it is done: an input may fail for a moment, while a formula has the new choice and the old answer. The worker was lost before the answer came: nothing of it has happened, and it goes again.
 
 **When an edit came in between.** Every edit has a number, an action the number of the moment it was called, and what it writes counts as done at that moment. While an action waits, the document notes which leaves were edited, and by what number. The action writes through the bindings as they are; if a leaf on the way (the input, a binding between, the value itself) was edited *after it was called*, that edit stands and the action is refused. Two clicks: the first one's write is older than the second click, so both count. An edit in between and its undo are both later: refused. No values are compared, so equal ones cannot fool it.
 
@@ -65,9 +67,9 @@ It is owned by a scope with a number that is never used again. All that is said 
 
 - **Made** when it is to run and has none: with its source and all its fields. That is the only way one is made, also after the worker was lost.
 - **Hidden:** it has no turns. The graph does that already for whatever nobody sees: its cells rest. State and buffers stay where they are. What a shown program reads is needed, so it is worked out though its page is hidden, through any number of steps, as for a formula. *It is never put away to save memory;* that can come when a document needs it.
-- **Its source changed, or which inputs it has:** a new scope, and its state begins again. (That is a loss for an input that is added: today its state is kept. An input that reads something else, a program or a param, is only a field that changed.) The old one goes at once. What it gave stands under the program's name until the new one gives something, as its picture does. A picture of the old one that was still on its way counts; an action of it does not (§4). The making failed: that scope is gone, and the next change makes another.
-- **The worker is lost** (it crashed or a program did not end): all scopes are, and all programs that are needed have work, in the order of their stages. How-manieth a value is goes on counting where it was: a program made again *because of a loss* gives the same handles for its first answer. All that read it are made again too, so they get what is there now.
-- **Who is to blame** is not made again until an edit or an action has come *after* the loss **and** its source or a field of it is another. What it reads, made again after the loss, gives the same handles and is no change; and a clock is no edit. So a program that hangs on what another gives takes the worker down once. (Today it does so for good, and no other program keeps its state.) To blame is the scope whose function ran, so a source that has been replaced meanwhile is not. In shared memory the worker writes whose function runs, as now. Without it: the programs of the lost batch are handed out one at a time, and the one that is alone when the worker is lost again is it.
+- **Its source changed, or which inputs it has:** a new scope, and its state begins again. (That is a loss for an input that is added: today its state is kept. An input that reads something else, a program or a param, is only a field that changed.) The old one goes at once. What it gave stays in the worker under the program's name until the new one gives something, as its picture does in the document. A picture of the old one that was still on its way counts; an action of it does not (§4). The making failed: that scope is gone, and the next change makes another.
+- **The worker is lost** (it crashed or a program did not end): all scopes are, and all that was only there: what handles stood for has no value any more, which is a failure of the field that holds one ("went with the worker"). All programs that are needed have work, with the number of the loss, in the order of their stages. One gives something again: what reads it has its field back. One cannot: what reads it says so, and keeps its picture.
+- **Who is to blame** is not made again until its source or a field of it is another *because of an edit or an action after the loss* (their numbers are higher). What it reads, made again after the loss, has the number of the loss and does not count, and a clock's step has none. So a program that hangs on what another gives takes the worker down once. (Today it does so for good, and no other program keeps its state.) To blame is the scope whose function ran, so a source that has been replaced meanwhile is not. In shared memory the worker writes whose function runs, as now. Without it: the programs of the lost batch are handed out one at a time, and the one that is alone when the worker is lost again is it, so the worker is lost twice.
 
 **Time** is an event of a frame. A program with a clock gets the time since its last, if it is shown and up to date; `ui.tick` caps a step at 0.1 s as now, so time it slept through is not made up. A step that fails is put back, and the clock stands until something else changes. If only the picture fails, time goes on.
 
@@ -89,7 +91,7 @@ back            { run, turns: [{ scope, actions done: n, set | failed: why |
 | shapes, outputs, size | what this scope last had counted; a new scope: nothing, and the picture is replaced whole. A turn that failed adds its changes to the next. |
 
 - **Late.** The frame waits for a batch as long as now (8 ms); nothing else can happen meanwhile, the engine's thread stands still. Past that the frame is shown with what there is, and says `pending`. Edits come, the graph settles as always, and nothing is handed out: there is one worker. When the answer comes, stages *above* the late one go first, then from the bottom again. So a program that is always late, or dragged all the time, does not starve what reads it.
-- **A turn on a mix** (a late answer, and other inputs that are newer) is the one case in which that happens. Its picture is marked `stale` and it runs again. An action or a step in it counts, by the rule in §4: the alternative is one that never comes. A clock's next step is not work that others wait for, else a slow clock would keep all others from theirs.
+- **A turn on a mix** (a late answer, and other inputs that are newer) is the one case in which that happens. Its picture is marked `stale` and it runs again. An action in it counts, since all that came before it is done (§4). So does a step.
 - **A packet Rust cannot read** is a fault of our own code: the worker is taken as lost, since it counts what it sent as told, and the batch's programs are handed out one at a time to find whose it is. The reader checks a turn wholly before it changes anything, and has no `expect`.
 
 **What the document keeps for a program:** its scope; its picture; its waiting actions; whether its clock runs, and since when; why it failed. Which fields are newer, and whether it has work, its cell says. Whether it is out, the batch says.
@@ -107,9 +109,9 @@ back            { run, turns: [{ scope, actions done: n, set | failed: why |
 **A second way of working it out, to compare with.** The test's programs come from a small family (sums, counters, state that begins again with an input, switches that fail, sizes, clocks, actions). The test follows the same steps itself, one after the other, without a worker, and keeps what each param, state, picture and action *may* be by now. Mostly that is one thing. It is more where signals leave it open: values that came and went while a program had no turn (2, then 1 again) may have made its state begin again or not; a lost worker makes all states begin again; an action and an undo in one moment may go either way. At rest the document must be one of these. That catches what is lost, which the first test did not: it accepted an action that did nothing. (Built, for params, state and pictures. It fails some 11 of 50 seeds on today's code.)
 
 - **Steps at random:** params, sources, bindings (direct, with a default, through a formula, through layout, to another program with the same value), circles made and undone, pages shown and hidden, actions one after the other, of several programs on one param, and with edits between, strokes faster than their program, inputs with limits, formulas that fail, a text that shows a program's output in its own row, a hang on what another gives, undo and redo, programs deleted and brought back, late answers, a worker lost at any moment, programs that never end, one-time reads.
-- **In between,** at each frame: no program ran on a mix unless something was late (each writes down the version of what it read), nothing hidden had a turn that nobody needed, nothing ran twice without a reason, the worker was not lost twice for one edit.
+- **In between,** at each frame: no program ran on a mix unless something was late (each writes down the version of what it read), nothing hidden had a turn that nobody needed, nothing ran twice without a reason, the worker was not lost more than once for one edit (twice without shared memory).
 - **Values:** random ones, also strange, from a program to Rust and back. **Bytes:** random damage to good packets, and random packets, into the reader and what applies them. No panic, and the picture as before or a good one.
-- **By name:** `src-native/src/programs_cases.rs` has the council's cases as the shortest document and steps that show each. Seven of twelve fail on the code before this.
+- **By name:** `src-native/src/programs_cases.rs` has the council's cases as the shortest document and steps that show each. Eight of fourteen fail on the code before this.
 - **Done means:** the test finds each of the 36 faults when it is put back (as a patch, where one can be), and 20,000 runs of 40 steps find none, native and in Chrome. The pair no slower.
 
 **If it finds another *kind* of fault once §2 is built, the design is wrong:** stop and say so.
@@ -127,14 +129,14 @@ A program is in the first state from the left that fits.
 | **Bound to another program** | a field changes, or it leaves the circle | ← a field changes | ← | ← | ← | ← |
 | **Needed again** | – | – | – | has work, if anything is newer than its batch or it has no scope | – | – |
 | **Not needed any more** | – | – | the answer counts | – | – | no more turns |
-| **Action called** | refused, with the reason | refused, with the reason | waits its turn (§4) | is needed for it | made, then the action | its turn (§4) |
-| **Write refused** | – | – | state put back, said | same | – | – |
-| **Write limited** | – | – | written; the field says what is so | same | – | – |
+| **Action's turn to be decided** (§4) | refused, with the reason | refused, with the reason | waits its turn (§4) | is needed for it | made, then the action | its turn (§4) |
+| **An answer with a write comes,** and is refused | state put back, said, without a turn | – | state put back, said | same | said | same |
+| or is limited | written; the action is over | – | written; the field says what is so | same | written | same |
 | **Frame of a clock** | no | no | the time adds up, to 0.1 s | no | no | a step, if it is shown |
 | **A step throws** | – | – | put back; the clock stands until a change | same | – | – |
 | **The picture fails** | – | – | last picture and outputs stand; state and clock go on | same | – | – |
 | **Making it fails** | – | – | no scope; the last picture and what was given stand; actions refused | same | – | – |
-| **Worker lost** | no scope | stays to blame | no scope; to blame, or its action goes again | no scope | – | no scope, has work |
+| **Worker lost** | no scope; an action that was out goes again | stays to blame | no scope; to blame, or its action goes again | no scope | – | no scope, has work |
 | **Deleted** | forgotten | forgotten | the answer is dropped | dropped | forgotten | dropped, actions refused |
 | **An output is wanted, or no longer** | noted | noted | noted | is needed for it | noted | has work, if wanted and not there |
 
@@ -157,18 +159,26 @@ This table is the specification. Each row and column is a kind the random test c
 
 | Second round | |
 |---|---|
-| A follower that hangs brings the worker down for ever | Same handles after a loss, and only an edit after it lifts blame (§5). |
+| A follower that hangs brings the worker down for ever | Only what an edit after the loss changed lifts blame (§5). |
 | An old action writes for a program that was replaced | Refused (§4). |
 | Two programs add to one param at once | One action at a time, over all (§4). |
-| An action on a mix, or one that never comes | Waits for rest, but not longer than one late answer (§4). |
+| An action on a mix, or one that never comes | It waits for what came before it, and for nothing else (§4). |
 | An output asked for that has not changed · failed and well again | Sent whole · each is said (§6). |
 | An action on a program with a failed input | Refused at once (§4). |
 | States of §8 that overlap | They have an order (§8). |
 | A text with a program's output in the program's row is "a cycle" | Cut at `_ui.size` (§2). |
 | Formulas wait for a slow program that is not theirs | They never wait (§2). |
 | A stroke queues up behind its program | Steps that write nothing share a turn (§4). |
-| `size → layout → B`, and an action of B | It waits until no program has other work, boxes too (§4). |
+| `size → layout → B`, and an action of B | Boxes are among what came before it (§4). |
 | A pass that halts: callers of `run`, false circles, heights of stages | The pass does not halt (§2). |
+
+| Third round | |
+|---|---|
+| A click after an increment that a late program has not passed on yet | What an earlier action wrote is an event before it (§2, §4). |
+| A handle outlives its value | It fails when the worker is lost; blame no longer hangs on handles (§5). |
+| An input that fails only for a moment, and an action that is refused for it | Decided when what came before is done (§4). |
+| An action whose own write breaks its input | The action is over with the write (§4). |
+| A box that never rests | Told twice for one number (§2). |
 
 ## 10. Size and steps
 
@@ -198,7 +208,6 @@ Some 400 lines fewer if nothing is forgotten; the council's guess for the first 
 Not taken:
 - *Rust must be able to refuse a turn after it was good* (Astra, first round). It need not (§3), and then nobody has to be told to take anything back. Both now agree.
 - *Rust sends the worker the order and the worker keeps to it* (Opus, first round). Then a program again runs on what the document has not taken in. It now agrees.
-- *An action never runs on a mix* (Astra). Opus would let it. It waits as long as one late answer, and then goes: a click that never lands while something plays is worse than one that acts on what was on the screen.
 
 ## 12. What may be wrong with it
 

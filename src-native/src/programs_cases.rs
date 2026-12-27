@@ -199,3 +199,25 @@ fn a_broken_output_that_is_looked_at_leaves_the_picture_alone() {
     c.rest();
     assert_eq!((c.num("t", "transform2d.x"), c.text("p", "query.error").as_str()), (2., ""));
 }
+
+#[test]
+fn a_click_sees_what_the_one_before_it_wrote_through_a_slow_program() {
+    let slow = "({ x }, ui) => ({ outputs: { v: () => x() }, scene: [ui.text({ key: 't', x: 0, y: 0, content: () => { const t = Date.now(); while (Date.now() - t < 30) ; return 'x' + x(); } })] })";
+    let mut c = Case::new(&(param("x", 0.) + &program("one", "a: $x", ADDS) + &program("slow", "x: $x", slow)
+        + &program("copy", "x: get(get($slow, 'data', record()), 'v', 0)", "({ x }) => ({ outputs: { v: () => x() } })")
+        + &program("two", "a: $x, d: get(get($copy, 'data', record()), 'v', 0)", "({ a, d }) => ({ actions: { add: () => ({ set: { a: d() + 1 } }) } })")));
+    c.call("one", "add");
+    c.call("two", "add");
+    c.rest();
+    assert_eq!(c.num("x", "let.value"), 2.);
+}
+
+#[test]
+fn an_input_that_fails_for_a_moment_costs_no_click() {
+    let mut c = Case::new(&(param("y", 0.) + r#"<let id="$name" name="name" value="{= 'a'}"/>"# + &program("of", "name: $name", "({ name }) => ({ outputs: { all: () => ({ [name()]: 5 }) } })")
+        + &program("p", "y: $y, u: get(get(get($of, 'data', record()), 'all', record(a: 0, b: 0)), $name)", "({ y, u }) => ({ actions: { take: () => ({ set: { y: u() } }) } })")));
+    c.edit(r#"<set id="$name" value="{= 'b'}"/>"#);
+    c.call("p", "take");
+    c.rest();
+    assert_eq!(c.num("y", "let.value"), 5.);
+}

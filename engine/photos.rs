@@ -21,10 +21,13 @@ pub struct Photo {
     first: Option<Vec<u8>>,
 }
 impl Photo {
+    /// Premultiplied, as all that is uploaded is.
     pub fn pixels(&mut self) -> Vec<u8> {
-        self.first
-            .take()
-            .unwrap_or_else(|| decode_bytes(&self.png).expect("verified PNG").1)
+        let mut all = self.first.take().unwrap_or_else(|| decode_bytes(&self.png).expect("verified PNG").1);
+        if self.see_through {
+            all.as_chunks_mut().0.iter_mut().for_each(|p| *p = iron_document::raster::premultiplied(*p));
+        }
+        all
     }
 }
 pub fn supply(bin: &mut Bin, hash: &str, png: &str) -> Result<UVec2, String> {
@@ -212,4 +215,16 @@ fn decode_bytes(bytes: &[u8]) -> Option<(UVec2, Vec<u8>)> {
         }
     }
     Some((size, rgba))
+}
+
+#[test]
+fn a_see_through_picture_is_uploaded_premultiplied() {
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGNocFBoOJFi9B8ADrgDvhRkOMwAAAAASUVORK5CYII=";
+    let hash = format!("{:x}", Sha256::digest(base64::engine::general_purpose::STANDARD.decode(png).unwrap()));
+    let mut bin = Bin::default();
+    supply(&mut bin, &hash, png).unwrap();
+    // Also when it is decoded again.
+    for _ in 0..2 {
+        assert_eq!(bin.get_mut(&hash).unwrap().pixels(), [64, 32, 16, 128, 200, 100, 50, 255]);
+    }
 }

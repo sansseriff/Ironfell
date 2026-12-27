@@ -130,6 +130,19 @@ const told = (r) => r.codeModels.find((m) => m.id === agent.index.id) ?? {};
 say(agent.bad.ok && told(agent.bad).status === 'error' && !!told(agent.bad).error && agent.listed.kind === 'feed', `a commit says why a feed failed: ${told(agent.bad).error}`);
 say(told(agent.good).status === 'ready' && told(agent.good).dataKeys[0] === 'xy' && agent.index.dataKeys[0] === 'xy', 'mended by a guarded edit, a commit waits for its first frame');
 say(/points are a Float32Array/.test(JSON.stringify(agent.points)), `a list is not points: ${agent.points.leaves['path.d'].error}`);
+// One that has nothing to say while a clock moves its input; one replaced that waits before it is asked; one behind a program that an edit reaches.
+const owed = await run(`const page = '${ids.page}', spin = (ms) => 'for (const till = performance.now() + ' + ms + '; performance.now() < till;);', timed = async (tx) => { const t = performance.now(), r = await tx.commit('owed'); return { ms: Math.round(performance.now() - t), late: !!r.timedOut, models: r.codeModels.map((m) => [m.id, m.error ?? '']) }; };
+  let tx = await iron.tx(); const c = tx.createCodeModel(page, { name: 'runs', source: 'defineModel(({}, ui) => { const n = ui.state(0); ui.tick(() => n.set(n() + 1)); return { outputs: { n: () => n() } }; })' }), s = tx.createFeed(page, { name: 'silent', inputs: { n: c.out('n') }, source: 'defineFeed(({ n }) => () => { ' + spin(150) + ' })' });
+  tx.createNode(page, 'text', { name: 'silence', x: 0, y: 760, content: s.out('n') }); const silent = await timed(tx);
+  tx = await iron.tx(); tx.delete(s); tx.delete(c); await tx.commit('gone');
+  tx = await iron.tx(); const k = tx.createParam(page, 'k2', 1), f = tx.createFeed(page, { name: 'one', inputs: { k }, source: 'defineFeed(({ k }) => () => { ' + spin(100) + ' if (k() === 1) throw Error("one"); return { n: k() }; })' }), a = tx.createCodeModel(page, { name: 'behind', inputs: { k, n: f.out('n') }, source: 'defineModel(({ k, n }) => ({ outputs: { v: () => k() + n() } }))' });
+  tx.createNode(page, 'text', { name: 'v', x: 0, y: 780, content: a.out('v') }); await tx.commit('make');
+  tx = await iron.tx(); tx.setParam(k, 2); const behind = await timed(tx);
+  tx = await iron.tx(); tx.set(f, { 'query.debounce': 0.4 }); tx.setCodeModel(f, { source: 'defineFeed(() => () => { throw Error("another") })' }); const replaced = await timed(tx);
+  return { silent, behind, replaced, f: f.id, a: a.id };`);
+say(!owed.silent.late && owed.silent.ms < 2000, `one that rests while its input goes on moving is waited for once: ${owed.silent.ms} ms`);
+say(owed.behind.models.length === 1 && owed.behind.models[0][0] === owed.a, `an edit that reaches one says nothing of it: ${JSON.stringify(owed.behind.models)}`);
+say(owed.replaced.models.some(([id, e]) => id === owed.f && /another/.test(e)), `another source is waited for, though it is asked later: ${owed.replaced.ms} ms, ${JSON.stringify(owed.replaced.models)}`);
 // A later edit: on the hidden page; of an input that a clock moves; one that makes the feed fail. And what is no program is not listed as one.
 const later = await run(`const timed = async (tx) => { const t = performance.now(), r = await tx.commit('later'); return { ...r, ms: Math.round(performance.now() - t) }; }, wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const make = async (page, name) => { const tx = await iron.tx(), k = tx.createParam(page, name + ' k', 1); const f = tx.createFeed(page, { name, inputs: { k }, source: 'defineFeed(({ k }) => () => { if (k() === 9) throw new Error("nine"); return { k: k(), xy: Float32Array.of(k(), 2) }; })' }); tx.createPoints(page, { name: name + ' drawn', xy: f.out('xy') }); await tx.commit(name); await wait(700); return [k.id, f.id]; };

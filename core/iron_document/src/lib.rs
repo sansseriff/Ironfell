@@ -3776,7 +3776,8 @@ impl StoreCore {
         let leaves = ids.iter().map(|&node| Leaf { node, path }).collect::<Vec<_>>();
         let mut waiting: BTreeSet<_> = ids.iter().copied().collect();
         self.pull_read_inputs(&leaves, Some(&mut waiting));
-        waiting.into_iter().collect()
+        // A feed on the way is waited for only until it has begun.
+        waiting.into_iter().filter(|n| ids.contains(n) || !self.is_feed(*n) || self.query_busy(*n)).collect()
     }
 
     /// Scope a picture to the pages, entities and cross-page reads it shows.

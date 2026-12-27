@@ -600,6 +600,8 @@ line when it is done or has a plan.
    random test runs in the native app and not in Chrome; `retained-images` fails now
    and then; three `code-bench` checks miss their files; `iron_solve`'s
    `three_link_chain_reaches_a_target` has failed since before the Bevy split.
+9. **What a commit does not say:** a program whose input reads an HTTP query's answer is not waited for
+   when an edit changes that query (as before feeds); `iron.index` has it.
 
 ### Native agents · integrated
 

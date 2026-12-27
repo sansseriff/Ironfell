@@ -102,16 +102,16 @@ test('one that never ends is stopped, and begins again when an input changes', (
 test('what changes while it is at work goes with the next question, as one', () => {
   const { feeds, taken, failed, tick, run } = engine();
   const source = `defineFeed(({ x }) => () => { if (x() === 1) return; if (x() === 2) throw new Error('two'); return { x: x() }; })`;
-  // That it rests for an input that was replaced meanwhile is not said, and that it fails is; neither is taken for an answer to the new one.
+  // That it rests, or fails, for an input that was replaced meanwhile is said, and not taken for an answer to the new one.
   for (const [i, x] of [1, 2].entries()) {
     feeds.request('#1', 200 * i + 1, source, told({ x }));
     workers[0].hear();
     for (let k = 2; k < 100; k++) feeds.request('#1', 200 * i + k, source, told({ x: 10 * k }));
     expect(workers[0].in.length).toBe(0);
-    workers[0].say();
+    workers[0].say(); tick();
     expect(workers[0].in.length).toBe(1);
     run(); tick();
-    expect(taken.splice(0)).toEqual([{ node: '#1', seq: 200 * i + 99, frame: { x: 990 } }]);
+    expect(taken.splice(0)).toEqual([...(i ? [] : [{ node: '#1', seq: 1, frame: undefined }]), { node: '#1', seq: 200 * i + 99, frame: { x: 990 } }]);
     feeds.request('#1', 200 * i + 100, source, told({ x: 1 }));
     run(); tick(); run(); tick(); taken.length = 0;
   }

@@ -111,6 +111,8 @@ struct State {
     /// in: a frame of an older source is dropped.
     newest: u64,
     since: Option<u64>,
+    /// A feed's source that has said something: a frame, that it rests, or why it has none.
+    told: Option<Arc<str>>,
     /// Someone asked for its answer, whoever sees it: until it has one.
     looked: bool,
 }
@@ -176,7 +178,7 @@ impl Queries {
             st.see(read, n, now);
             // It is a feed no more: the host ends it, and it is asked anew if it is one again.
             if st.since.is_some() && st.seen.as_ref().is_none_or(|s| *s.0 != *FEED) {
-                (st.since, st.pending, st.asked) = (None, None, None);
+                (st.since, st.pending, st.asked, st.told) = (None, None, None, None);
                 self.ended.push(n);
             }
             let debounce = read(leaf(n, "debounce")).and_then(|v| v.as_f64()).filter(|d| d.is_finite()).unwrap_or(0.0).max(0.0);
@@ -237,6 +239,9 @@ impl Queries {
                 t.model(doc, n, "answer", st.answered_seq, if st.error.is_some() { "error" } else if out.contains_key(&leaf(n, "value")) { "changed" } else { "equal" });
             }
             st.published_seq = st.answered_seq;
+            if st.since.is_some_and(|first| st.published_seq >= first) {
+                st.told = st.asked.as_ref().map(|a| a.1.clone());
+            }
         }
         ((out, gone), due)
     }
@@ -270,11 +275,12 @@ impl Queries {
     }
 
     pub(crate) fn busy(&self, n: NodeId) -> bool {
-        match self.states.get(&n).and_then(|s| Some((s.published_seq, s.since?))) {
-            // A feed goes on by itself: only what a source gives first is waited for.
-            Some((published, first)) => published < first,
-            None => self.dirty.contains(&n) || self.waiting.contains(&n),
-        }
+        self.dirty.contains(&n) || self.waiting.contains(&n)
+    }
+
+    /// Whether feed `n` has said something, in what was published, from `source`.
+    pub(crate) fn told(&self, n: NodeId, source: &str) -> bool {
+        self.states.get(&n).is_some_and(|s| s.told.as_deref() == Some(source))
     }
 
     /// Visit `nodes` at the next advance.

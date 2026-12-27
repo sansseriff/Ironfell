@@ -633,8 +633,14 @@ fn parse_id(s: &str) -> Result<NodeId, String> {
 impl StoreCore {
     /// Whether the query `n` (a code model) has work left: an input it has
     /// not asked about, or an answer not yet published. False once its
-    /// status leaves say how it answered its newest input.
+    /// status leaves say how it answered its newest input. A feed goes on by
+    /// itself: only what its source says first is waited for, or told of by an
+    /// edit, whatever its inputs do meanwhile (plans/specs/shared-memory.md §4).
     pub fn query_busy(&self, n: NodeId) -> bool {
+        if self.is_feed(n) {
+            let field = |field| self.resolved(n, LeafPath { facet: FacetKind::Query, field });
+            return field("input").is_some() && !self.queries.told(n, field("source").as_ref().and_then(crate::Value::as_str).unwrap_or_default());
+        }
         self.queries.busy(n) || self.program_busy(n) || self.reactive.is_woken(n, FacetKind::Query)
     }
 
@@ -673,7 +679,9 @@ impl StoreCore {
         let mut changes = crate::changes::Changes::default();
         changes.note(self.tree(), &self.docs.gone, tx.ops.iter().chain(&tx.derived_ops), &tx.inverse);
         let nodes = changes.created.into_iter().chain(changes.slots.iter().map(|l| l.node)).collect();
-        self.model_targets(nodes, changes.slots, false)
+        let mut models = self.model_targets(nodes, changes.slots, false);
+        models.retain(|&n| !self.is_feed(n) || self.query_busy(n));
+        models
     }
 
     /// The automatic layout report follows the pending edit, including

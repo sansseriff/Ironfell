@@ -776,15 +776,21 @@ fn a_feed_s_frames_are_taken_as_they_come() {
     store.advance_queries(0.7);
     assert!(store.resolved(f, path("query.error")).unwrap().as_str().unwrap().contains("malformed"));
     // Another source: what the old one had under way is dropped.
+    set(&mut store, f, "query.debounce", Value::Number(0.5));
+    assert_eq!((store.committed_models(store.authored().version()), store.query_busy(f)), (vec![], false));
+    // An edit waits for it from the moment that it is made, also before it is asked.
     set(&mut store, f, "query.source", Value::Str("two".into()));
+    assert_eq!((store.committed_models(store.authored().version()), store.query_busy(f)), (vec![f], true));
+    assert!(store.advance_queries(0.75).is_empty() && store.query_busy(f));
+    set(&mut store, f, "query.debounce", Value::Number(0.));
     let third = store.advance_queries(0.8);
     assert_eq!(&*third[0].source, "two");
     assert!(store.take_frame(f, second[0].seq, &frame(9.)));
     store.advance_queries(0.9);
-    assert_eq!(text(&store), "pending 7 (old)");
+    assert_eq!((&*text(&store), store.query_busy(f)), ("pending 7 (old)", true));
     assert!(store.take_frame(f, third[0].seq, &frame(10.)));
     store.advance_queries(1.);
-    assert_eq!(text(&store), "ready 10");
+    assert_eq!((&*text(&store), store.query_busy(f)), ("ready 10", false));
     // Nobody sees it: it is not taken, and the host keeps it.
     store.set_observe_all(false);
     store.advance(1.1);

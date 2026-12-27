@@ -62,10 +62,11 @@ export class Feeds {
     clearTimeout(feed.timer);
     feed.timer = undefined;
     // Said at once, for inputs may never rest. The next frame ends it.
-    if (failed !== undefined) this.failed(node, feed.seq, failed);
-    // That it has nothing to say to what is no more so is no news.
-    if (!bytes && feed.next) return this.ask(node, feed);
-    if (failed !== undefined) return;
+    if (failed !== undefined) {
+      this.failed(node, feed.seq, failed);
+      if (feed.next) this.ask(node, feed);
+      return;
+    }
     feed.came = bytes ?? new Uint8Array();
     this.came();
   }
@@ -82,7 +83,7 @@ export class Feeds {
       const { came } = feed;
       if (!came || !take(node, feed.seq, came)) continue;
       feed.came = null;
-      if (came.length) this.ask(node, feed);
+      if (came.length || feed.next) this.ask(node, feed);
     }
   }
 

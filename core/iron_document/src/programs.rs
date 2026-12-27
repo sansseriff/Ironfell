@@ -78,6 +78,8 @@ pub(crate) struct Program {
     handed: u64,
     answered: u64,
     wants: BTreeMap<&'static str, u8>,
+    /// Which outputs its last good answer was asked for: what it says of others is not known.
+    known: BTreeSet<&'static str>,
     since: Option<Since>,
     /// The newest event that a field of its changed for.
     changed: u64,
@@ -340,8 +342,9 @@ impl StoreCore {
             // What nobody has asked for yet is worked out now, and is not known until then.
             let new: Vec<&'static str> = wants.iter().filter(|(k, how)| [**k, "*"].iter().all(|k| p.wants.get(k).is_none_or(|had| had < how))).map(|(k, _)| *k).collect();
             work |= !new.is_empty();
-            let unknown = new.into_iter().filter(|k| !p.wants.contains_key(k) && !p.wants.contains_key("*"));
-            p.picture.fail(unknown.map(|output| (output, Away::Coming { node: n, output })).collect());
+            let coming = |k: &&str| p.picture.data().any(|(had, v)| had == *k && matches!(v, Value::Away(a) if matches!(**a, Away::Coming { .. })));
+            let unknown: Vec<_> = wants.keys().copied().filter(|k| !p.known.contains(k) && !p.known.contains("*") && !coming(k)).collect();
+            p.picture.fail(unknown.into_iter().map(|output| (output, Away::Coming { node: n, output })).collect());
             self.programs.say.insert(n);
             if work {
                 self.programs.give_work(n, since);
@@ -706,6 +709,7 @@ impl StoreCore {
             }
             return;
         }
+        p.known = p.wants.keys().copied().collect();
         let fresh = t.fresh;
         let mut said = std::mem::take(&mut t.outputs);
         // One that is new says all of it, and one nobody wants may be another by now.

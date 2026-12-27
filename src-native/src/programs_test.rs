@@ -553,7 +553,7 @@ fn programs_and_the_document_agree_whatever_happens() {
 fn what_was_found_stays_found() {
     use self::{From, Kind};
     let m = Rc::new(models());
-    let found: [&[Step]; 6] = [
+    let found: [&[Step]; 7] = [
         // One on a hidden page that came back was not known to be read from the page that is shown.
         &[From(0, From::Direct(1)), From(1, From::Direct(0)), Delete(0), Show(1), From(0, From::Param(1))],
         // What a program had yet to do after its action was done in the next one's turn, who was to blame when it hung.
@@ -566,6 +566,8 @@ fn what_was_found_stays_found() {
         &[From(2, From::Missing(1)), Settle, Write(1, 4.), Delete(2)],
         // One worker was lost before a batch went, and that batch had the blame: so for each after it, for ever.
         &[Param(1, 9.), Settle, Write(2, 3.), Settle, Undo, Param(2, 5.), Tick(2), Delete(3), Kind(3, Kind { wrong: 2, begins: 2, clock: true }), Lose, Param(2, 2.), From(2, From::Missing(1)), Reader(0, true), Settle],
+        // One that failed was thought to have given what it was asked for, and a reader had nothing for it, and not why.
+        &[Param(0, 3.), Kind(0, Kind { wrong: 1, begins: 1, clock: false }), From(1, From::Whole(0)), Settle, From(2, From::Numbers(0, false))],
     ];
     for steps in found { run(&m, steps).unwrap_or_else(|why| panic!("{why}\n{steps:?}")); }
 }

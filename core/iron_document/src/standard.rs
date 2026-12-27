@@ -120,8 +120,7 @@ include!(concat!(env!("OUT_DIR"), "/components.rs"));
 
 /// Code that Iron brings for programs to import, `std:<name>` (`imports.rs`): its name, what it is for, its source.
 pub const MODULES: &[(&str, &str, &str)] = &[
-    ("motion", "motion between the states of anything that goes in steps, from the keys of its shapes", include_str!("std/motion.module.js")),
-    ("structures", "data structures drawn from their data: a row of memory, a heap, a tree or graph, a stack or queue", include_str!("std/structures.module.js")),
+    ("motion", "motion between the states of anything that goes in steps, from the keys of its shapes, and lines that stay at what they join", include_str!("std/motion.module.js")),
 ];
 pub(crate) fn module(name: &str) -> Option<&'static str> {
     MODULES.iter().find(|m| m.0 == name).map(|m| m.2)

@@ -1,0 +1,49 @@
+// std:motion: what is between two states follows from the keys of their shapes, and lines stay at what they join.
+import { expect, test } from 'bun:test';
+import { compile, wire } from '../src-ui/model/live';
+
+const motion = await Bun.file('core/iron_document/src/std/motion.module.js').text();
+type Shape = Record<string, any>;
+const play = (states: string, draw: string) => {
+  const m = wire(compile(`//@imports ${JSON.stringify({ 'std:motion': motion })}\nimport { join, steps, trace } from 'std:motion'; const box = (ui, key, x, y, more) => ui.rect({ key, x, y, width: 20, height: 20, fill: '#000000', ...more });
+defineModel(({ at }, ui) => ({ scene: steps(ui, ${states}, at, ${draw}) }));`), { at: 0, _ui: { tokens: [['muted', '#94a3b8']] } });
+  return (at: number) => { m.set({ at }); const f = m.flush(); if (f.errors) throw new Error(f.errors.join('; ')); return new Map([...(m as unknown as { records: Map<string, Shape> }).records].map(([k, v]) => [k, { ...v }])); };
+};
+/** Where a line begins and ends. */
+const ends = (it: Shape) => { const n = String(it['path.d']).match(/-?[\d.]+(?:e-?\d+)?/g)!.map(Number); return [n[0], n[1], n[4], n[5]].map((x) => Math.round(x)); };
+
+test('what is in both states goes there with its size and colours, and what comes or goes fades', () => {
+  const at = play(`[{ x: 0, fill: '#000000', old: true }, { x: 100, fill: '#ff0000' }]`, `(s) => [box(ui, 'a', s.x, 0, { fill: s.fill }), s.old && box(ui, 'old', 0, 50), !s.old && box(ui, 'new', 0, 90)]`);
+  const half = at(0.3);
+  expect([half.get('a')!['transform2d.x'], half.get('a')!['fill.color'], half.get('old')!['appearance.opacity'], half.get('new')!['appearance.opacity']]).toEqual([50, '#800000ff', 0.5, 0.5]);
+  // Then it stands, and the next state is the same picture.
+  expect([at(0.7).get('a')!['transform2d.x'], at(1).get('a')!['transform2d.x'], [...at(1).keys()]]).toEqual([100, 100, ['a', 'new']]);
+  expect(at(0.3)).toEqual(half);
+});
+
+test('other words fade in where the old ones were, and are never two at once', () => {
+  const at = play(`[{ t: 'one' }, { t: 'two' }]`, `(s) => ui.text({ key: 'note', x: 0, y: 0, content: s.t })`);
+  const seen = [0, 0.15, 0.45, 1].map((x) => { const n = at(x).get('note')!; return [n['text.content'], n['appearance.opacity'] ?? 1]; });
+  expect(seen.map((s) => s[0])).toEqual(['one', 'one', 'two', 'two']);
+  expect([seen[0][1], seen[3][1], seen[1][1] < 1, seen[1][1] > 0]).toEqual([1, 1, true, true]);
+});
+
+test('a line goes from edge to edge, moves with its shapes, and is the same one when a tree turns', () => {
+  // p over x over y, then p over y over x: x and y change places in height only.
+  const at = play(`[{ y: { p: 0, x: 100, y: 200 }, in: [['p', 'x'], ['x', 'y']] }, { y: { p: 0, x: 200, y: 100 }, in: [['p', 'y'], ['y', 'x']] }]`,
+    `(s) => [s.in.map(([a, b]) => join(a, b)), Object.entries(s.y).map(([k, y]) => box(ui, k, k === 'p' ? 100 : k === 'x' ? 200 : 300, y))]`);
+  const first = at(0), half = at(0.3), then = at(1);
+  expect([...first.keys()]).toEqual(['join-p-x', 'join-x-y', 'p', 'x', 'y']);
+  expect(ends(first.get('join-x-y')!)).toEqual([220, 120, 300, 200]);
+  // Halfway the two are level, and the line between them is level and whole; the one from above is on its way from x to y.
+  expect([ends(half.get('join-x-y')!), half.get('join-x-y')!['appearance.opacity'] ?? 1]).toEqual([[220, 160, 300, 160], 1]);
+  expect([...half.keys()]).toEqual(['join-p-x', 'join-x-y', 'p', 'x', 'y']);
+  expect([...then.keys()].slice(0, 2)).toEqual(['join-p-y', 'join-y-x']);
+});
+
+test('a shape has what it gets only later, keeps its place in the pile, and a join to nothing says so', () => {
+  const at = play(`[{}, { stroke: '#ff0000' }, {}]`, `(s, k) => [box(ui, 'a', k * 10, 0, s), box(ui, 'b', 0, 0)]`);
+  at(0); at(0.5);
+  expect([at(1).get('a')!['stroke.color'], [...at(1.3).keys()], at(2).get('a')!['stroke.color']]).toEqual(['#ff0000ff', ['a', 'b'], '#00000000']);
+  expect(() => play(`[{}]`, `() => [join('a', 'b'), box(ui, 'a', 0, 0)]`)(0)).toThrow('a join goes to "b", and no shape has that key');
+});

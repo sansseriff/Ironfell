@@ -50,7 +50,7 @@ declare const iron: {
   pick(view: CameraView, pixel: [number, number]): Promise<MeshHit[]>; // geometric hits, not raster visibility
   raycast(comp: string, origin: Vec3, direction: Vec3): Promise<(MeshInfo & { distance: number; point: Vec3; triangle: number })[]>; // nearest triangle per mesh, sorted, two-sided
   index(): Promise<Index>;                    // the outline (also the iron_index tool)
-  library: {                                  // parts to place instead of drawing: sliders, buttons, clocks, plots, readouts… and code to import: motion between steps, data structures…
+  library: {                                  // parts to place instead of drawing: sliders, buttons, clocks, plots, readouts… and code to import: motion between steps…
     list(): Promise<{ name: string; title: string; about: string }[]>;
     describe(name: string): Promise<string>;  // its inputs, outputs, example, AND full template/kernel source
   };
@@ -417,6 +417,7 @@ declare const ui: {
   override(input: string, key: string, field: string): DragTarget;  // field of entry key in the overrides input named input
   input(name: string): DragTarget;                                   // a number param input itself
   fmt(x: number, digits?: number): string;
+  mix(from: string, to: string, t: number): string;  // the colour t of the way between two, tokens too, in the theme shown
   measure(content: string, o?: { fontSize?: number; fontWeight?: number }): { width: number; height: number; ascent: number; lines: number };  // as Iron will draw it
   /** Text items that overlap neither each other nor the avoid boxes: each sits right, left, above or below its
    *  anchor point. Use it for labels on a drawing (pins, vias, curve ends) instead of hand-picked offsets. */

@@ -4,10 +4,10 @@
 // starts: the page is warmed up first, and what its helper threads still do is told apart. --threads says it by thread.
 // A page that plays by itself is counted by the sixtieth of a second: Iron draws nothing when nothing changed, and that is no dearer frame.
 // macOS. Needs Vite (BASE). Run alone: bun run.mjs [pages] [--rounds 2] [--shots DIR] [--threads].
-// --look DIR only takes both pictures of each page.
+// --look DIR only takes both pictures of each page, --film DIR 96 of Iron's.
 import { dlopen, ptr } from 'bun:ffi';
 import { createRequire } from 'node:module'; import { PAGES, PLAYS, PROGRAMS, VIEW } from './programs.js';
-const root = new URL('../../', import.meta.url).pathname, { chromium } = createRequire(root + '.claude/skills/run-iron/')('playwright-core'), BASE = process.env.BASE ?? 'http://localhost:5185/Ironfell/', args = process.argv.slice(2), flag = (n, d) => (args.includes(n) ? args[args.indexOf(n) + 1] : d), rounds = +flag('--rounds', 1), shots = flag('--shots'), looks = flag('--look'), pages = args.filter((x) => x in PAGES), sleep = (t) => new Promise((r) => setTimeout(r, t)), MS = 3000, WARM = +flag('--warm', 12000);
+const root = new URL('../../', import.meta.url).pathname, { chromium } = createRequire(root + '.claude/skills/run-iron/')('playwright-core'), BASE = process.env.BASE ?? 'http://localhost:5185/Ironfell/', args = process.argv.slice(2), flag = (n, d) => (args.includes(n) ? args[args.indexOf(n) + 1] : d), rounds = +flag('--rounds', 1), shots = flag('--shots'), looks = flag('--look'), film = flag('--film'), pages = args.filter((x) => x in PAGES), sleep = (t) => new Promise((r) => setTimeout(r, t)), MS = 3000, WARM = +flag('--warm', 12000);
 const built = await Bun.build({ entrypoints: [root + 'benchmarks/pair/plain.ts'], minify: true }); if (!built.success) throw new AggregateError(built.logs); const script = await built.outputs[0].text();
 const least = await Bun.build({ entrypoints: [root + 'benchmarks/pair/straight.ts'], minify: true }); if (!least.success) throw new AggregateError(least.logs); const straight = await least.outputs[0].text();
 const { proc_pid_rusage, proc_pidinfo } = dlopen('/usr/lib/libproc.dylib', { proc_pid_rusage: { args: ['i32', 'i32', 'ptr'], returns: 'i32' }, proc_pidinfo: { args: ['i32', 'i32', 'u64', 'ptr', 'i32'], returns: 'i32' } }).symbols;
@@ -42,6 +42,9 @@ const all = pages.length ? pages : Object.keys(PAGES), sides = (page) => [['Iron
 const launch = () => chromium.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] }), sum = (of) => Object.values(of).reduce((a, b) => a + b, 0);
 /** Look at both and measure nothing: what they show at the start and a while later. */
 if (looks) { const waits = [...all]; await Promise.all([0, 1, 2].map(async () => { for (let page; (page = waits.shift());) { let like; for (const [what, open] of sides(page)) { const b = await launch(), v = await open(b, page, like); like ??= v; const { p, handle, zoom } = v; if (!PLAYS.includes(page)) { await p.mouse.move(...handle); await p.mouse.down(); for (let i = 0; i <= 10; i++) { await p.mouse.move(handle[0] + 36 * zoom * i, handle[1]); await sleep(30); } } await sleep(900); await p.screenshot({ path: `${looks}/${page}-${what}.png`, clip: v.clip }); await b.close(); } } })); process.exit(0); }
+/** What Iron shows from one end of the handle's track to the other, or for as long, as pictures to make a film of. */
+if (film) { const waits = [...all]; await Promise.all([0, 1].map(async () => { for (let page; (page = waits.shift());) { const b = await launch(), { p, handle, zoom, left, clip } = await iron(b, page), plays = PLAYS.includes(page), n = 96; if (!plays) { await p.mouse.move(...handle); await p.mouse.down(); }
+  for (let i = 0; i < n; i++) { if (!plays) { await p.mouse.move(left + (100 + 900 * (0.02 + 0.96 * i / (n - 1))) * zoom, handle[1]); await sleep(25); } await p.screenshot({ path: `${film}/${page}-${String(i).padStart(3, '0')}.jpg`, type: 'jpeg', quality: 92, clip }); } await b.close(); } })); process.exit(0); }
 /** One side of a page: its frames, and million instructions a frame by process and by thread, with what a page that rests costs a sixtieth of a second. */
 async function measure(page, what, open, like) {
   const b = await launch(), v = await open(b, page, like), { p, handle, zoom } = v, plays = PLAYS.includes(page), go = (ms) => (plays ? sleep(ms) : stroke(p, handle, zoom, ms));

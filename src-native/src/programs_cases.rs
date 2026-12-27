@@ -10,7 +10,8 @@ use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
 struct Case { e: Editor, m: Rc<Models>, asks: Rc<Cell<usize>>, ids: BTreeMap<String, NodeId> }
 impl Case {
     /// A page `$c` and what `xml` puts in the document. Every `$name` in it is one for the steps.
-    fn new(xml: &str) -> Self {
+    fn new(xml: &str) -> Self { let mut c = Self::made(xml); c.rest(); c }
+    fn made(xml: &str) -> Self {
         let (m, asks) = (Rc::new(models()), Rc::new(Cell::new(0)));
         m.reset();
         let (asked, answering, count, loud) = (m.clone(), m.clone(), asks.clone(), std::env::var("SAY").is_ok());
@@ -28,9 +29,7 @@ impl Case {
         let saved = e.document().save();
         e.dispatch("load", &[serde_json::json!(saved)]).unwrap();
         e.message(Request::SetPanelViewport { id: "main".into(), kind: "composition".into(), composition: "A".into(), x: 0., y: 0., w: 800., h: 600. });
-        let mut c = Case { e, m, asks, ids };
-        c.rest();
-        c
+        Case { e, m, asks, ids }
     }
     fn tick(&mut self) { self.m.begin(); self.e.tick(); }
     fn ticks(&mut self, n: usize) { for _ in 0..n { self.tick(); std::thread::sleep(Duration::from_millis(4)); } }
@@ -409,4 +408,100 @@ fn all_of_a_program_that_cannot_run_is_not_a_part_of_it() {
     c.edit(r#"<set id="$b" input="{= record(u: get($p.query.value, 'data', record()))}"/>"#);
     c.rest();
     assert!(c.text("b", "query.error").contains("come yet"), "{} {}", c.num("t", "transform2d.x"), c.text("b", "query.error"));
+}
+
+/// Programs in a chain; `p`'s box is what they leave, by a formula.
+fn formula_box(n: usize) -> (f64, f64) {
+    let mut xml = param("x", 1.);
+    let mut left = "900".to_owned();
+    for i in 0..n {
+        let from = if i == 0 { "$x".to_owned() } else { format!("get(get($a{}, 'data', record()), 'v', 0)", i - 1) };
+        xml += &program(&format!("a{i}"), &format!("a: {from}"), "({ a }) => ({ outputs: { v: () => a() } })");
+        left += &format!(" - get(get($a{i}, 'data', record()), 'v', 0)");
+    }
+    xml += &format!(r#"<let id="$w" name="w" value="{{= {left}}}"/>"#);
+    xml += &program("p", "_ui: record(size: list($w, 20))", "({}, ui) => ({ outputs: { w: () => ui.size().width } })");
+    xml += &shows("t", "p", "w");
+    let mut c = Case::new(&xml);
+    c.edit(r#"<set id="$x" value="12"/>"#);
+    c.rest();
+    (c.num("t", "transform2d.x"), c.num("w", "let.value"))
+}
+#[test]
+fn a_box_that_a_formula_makes_of_a_chain_is_right_at_rest() { for n in 1..6 { let (thinks, is) = formula_box(n); assert_eq!(thinks, is, "{n} programs"); } }
+/// The same in a row, whose texts do not glide.
+fn row_box(n: usize) -> (f64, f64) {
+    let mut xml = param("x", 1.) + r#"<group in="$c" id="$row" name="row" layout.mode="stack_x" layout.gap="8" layout.sizing_w="fixed" w="900"/>"#;
+    for i in 0..n {
+        let from = if i == 0 { "$x".to_owned() } else { format!("get(get($a{}, 'data', record()), 'v', 0)", i - 1) };
+        xml += &program(&format!("a{i}"), &format!("a: {from}"), "({ a }) => ({ outputs: { v: () => a(), t: () => 'x'.repeat(a()) } })");
+        xml += &format!(r#"<text in="$row" id="$t{i}" name="t{i}" content="{{= get(get($a{i}, 'data', record()), 't', '')}}"/>"#);
+    }
+    xml += r#"<rect in="$row" id="$s" name="s" h="20" w="10" layout_item.w="fill"/>"#;
+    xml += &program("p", "_ui: record(size: list($s.size.w, $s.size.h))", "({}, ui) => ({ outputs: { w: () => ui.size().width } })");
+    xml += &shows("w", "p", "w");
+    let mut c = Case::new(&xml);
+    c.e.document().set_motion(false);
+    c.edit(r#"<set id="$x" value="12"/>"#);
+    c.e.document().set_motion(false);
+    c.rest();
+    (c.num("w", "transform2d.x"), c.num("s", "size.w"))
+}
+#[test]
+fn a_box_beside_a_chain_is_right_at_rest() { for n in 1..6 { let (thinks, is) = row_box(n); assert_eq!(thinks, is, "{n} programs"); } }
+
+#[test]
+fn a_reader_of_all_fails_with_one_output() {
+    for (input, reads) in [("get($a, 'data', record())", "({ v, w }) => ({ outputs: { s: () => 10 * v() + w() } })"), ("record(d: get($a, 'data', record()))", "({ d }) => ({ outputs: { s: () => 10 * d().v + d().w } })")] {
+        let mut c = Case::new(&(param("x", 1.) + &program("a", "a: $x", "({ a }) => ({ outputs: { v: () => a(), w: () => { if (a() === 2) throw new Error('two'); return 5; } } })")
+            + &format!(r##"<code_model in="$c" id="$b" name="b" model="code:js" debounce="0" source="defineModel({reads})" input="{{= {input}}}"/>"##) + &shows("t", "b", "s")));
+        assert_eq!(c.num("t", "transform2d.x"), 15.);
+        c.edit(r#"<set id="$x" value="2"/>"#);
+        c.rest();
+        assert_eq!(c.num("t", "transform2d.x"), 15.);
+        assert!(c.text("b", "query.error").contains("two"), "{input}: {}", c.text("b", "query.error"));
+        c.edit(r#"<set id="$x" value="3"/>"#);
+        c.rest();
+        assert_eq!((c.num("t", "transform2d.x"), c.text("b", "query.error")), (35., String::new()));
+    }
+}
+
+#[test]
+fn an_edit_in_the_turn_of_a_step_that_fails_is_drawn() {
+    let src = "({ x }, ui) => { const n = ui.state(0); ui.tick(() => { if (x() === 2) throw new Error('no'); n.set(n() + 1); }, { while: () => true }); return { outputs: { x: () => x() } }; }";
+    let mut c = Case::made(&(param("x", 1.) + &program("p", "x: $x", src) + &shows("t", "p", "x")));
+    c.ticks(8);
+    c.edit(r#"<set id="$x" value="2"/>"#);
+    c.rest();
+    assert_eq!(c.num("t", "transform2d.x"), 2.);
+    assert!(c.text("p", "query.error").contains("no"), "{}", c.text("p", "query.error"));
+    c.edit(r#"<set id="$x" value="3"/>"#);
+    c.ticks(8);
+    assert_eq!((c.num("t", "transform2d.x"), c.text("p", "query.error")), (3., String::new()));
+}
+
+#[test]
+fn an_action_that_hangs_is_dropped_and_the_program_goes_on() {
+    let mut c = Case::new(&(program("p", "kind: 'counter'", "({}, ui) => { const n = ui.state(0); return { outputs: { n: () => n() }, actions: { add: () => { n.set(n() + 1); }, slow: () => { const t = Date.now(); while (Date.now() - t < 700) ; } } }; }") + &shows("t", "p", "n")));
+    c.call("p", "slow");
+    c.rest();
+    assert!(c.text("p", "query.error").contains("ran longer"), "{}", c.text("p", "query.error"));
+    for _ in 0..3 { c.call("p", "add"); }
+    c.rest();
+    assert_eq!((c.num("t", "transform2d.x"), c.text("p", "query.error")), (3., String::new()));
+}
+
+#[test]
+fn a_stroke_whose_end_is_refused_is_over() {
+    let mut c = Case::new(&(param("x", 1.) + r#"<let id="$bad" name="bad" value="1"/>"# + &program("p", "a: $x, u: $bad", "({ a, u }) => ({ outputs: { a: () => a() }, actions: { drag: ({ to }) => ({ set: { a: to } }) } })") + &shows("t", "p", "a")));
+    let drag = |c: &mut Case, phase: &str, to: f64| { let id = c.ids["p"]; c.e.document().call_action(id, "drag", serde_json::json!({"phase": phase, "to": to})).unwrap(); };
+    drag(&mut c, "move", 50.);
+    c.rest();
+    assert_eq!(c.num("t", "transform2d.x"), 50.);
+    c.edit(r#"<set id="$bad" value="{= get(record(), 'none')}"/>"#);
+    drag(&mut c, "end", 60.);
+    c.rest();
+    c.edit(r#"<set id="$bad" value="2"/>"#);
+    c.rest();
+    assert_eq!((c.num("t", "transform2d.x"), c.num("x", "let.value")), (1., 1.));
 }

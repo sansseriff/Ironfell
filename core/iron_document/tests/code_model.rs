@@ -116,10 +116,10 @@ fn deleting_a_drawn_item_omits_its_key_until_undone() {
 }
 
 /// BL-17: a code model returns `size: { w, h }`, Taffy lays out with it and
-/// resizes a `fill` sibling, while hysteresis (≤ 2 px) and the 2-pass cap per
-/// edit stop oscillation.
+/// resizes a `fill` sibling, while hysteresis (≤ 2 px) and a limit on how often
+/// it is told its box for one edit stop oscillation.
 #[test]
-fn a_kernel_sizes_itself_in_a_layout_with_hysteresis_and_two_pass_cap() {
+fn a_kernel_sizes_itself_in_a_layout_and_ends_if_it_never_rests() {
     let mut store = Store::new();
     edit(&mut store, r##"<edit>
       <composition id="$c" name="C" dims="2d"/>
@@ -159,15 +159,16 @@ fn a_kernel_sizes_itself_in_a_layout_with_hysteresis_and_two_pass_cap() {
     assert!(told(&mut store, 0.22).is_empty());
     assert_eq!(store.resolved(named(&store, "n"), path("let.value")), Some(Value::Number(5.0)));
     assert_eq!(iron_document::layout::lay_out_count(), before);
-    // A new edit: it is told its box twice, and may say another size twice.
+    // One that says another size each time it is told its box: that ends after eight.
     set(&mut store, 2.0);
-    for (at, w, fills) in [(0.3, 300., 384.), (0.4, 340., 344.), (0.5, 400., 344.)] {
-        let due = told(&mut store, at);
-        assert_eq!(due.len(), 1);
+    for i in 0..9 {
+        let due = told(&mut store, 0.3 + 0.01 * i as f64);
+        assert_eq!(due.len(), 1, "{i}");
+        let w = 300. + 10. * i as f64;
         answer(&mut store, &due, |_| says(w, 140.0));
-        assert_eq!(store.resolved(fill, path("size.w")), Some(Value::Number(fills)));
+        assert_eq!(store.resolved(fill, path("size.w")), Some(Value::Number(684. - w)));
     }
-    assert!(told(&mut store, 0.6).is_empty(), "2-pass cap held size at 340");
+    assert!(told(&mut store, 0.6).is_empty(), "it goes on for ever");
 }
 
 /// The SDK's `settled` (bitter-lesson `BL-10`): a code model is busy from the

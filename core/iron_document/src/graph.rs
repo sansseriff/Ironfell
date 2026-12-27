@@ -775,13 +775,17 @@ pub(crate) struct Field {
     pub(crate) error: Option<String>,
     /// The first batch that is to have this value.
     pub(crate) batch: u64,
-    /// The program's own box: for what it was last told, and how often.
-    told: Option<((u64, u64), u8)>,
+    /// The program's own box: what it is another for, and what it was last
+    /// told for, and how often.
+    of: (u64, u64),
+    told: ((u64, u64), u8),
     /// It is another than was said (`Reactive::capped`).
     kept: bool,
 }
-/// How often in what follows from one event a program is told its box.
-const BOXES: u8 = 2;
+/// How often in what follows from one event a program is told its box: once
+/// for each program in a chain above it that moves it, and one whose box
+/// follows from its own answers, and never rests, ends here.
+const BOXES: u8 = 8;
 
 impl Input {
     /// The input `expr` is, whose formula reads `reads`: a field that was in
@@ -794,7 +798,7 @@ impl Input {
             let slots = (0..reads.len() as u32).filter(|i| leaves.contains(&reads[*i as usize])).collect();
             let was = old.iter().position(|f| f.name == name).map(|i| old.swap_remove(i));
             let (value, batch) = was.map_or((None, 0), |f| (f.value, f.batch));
-            Field { name, link: crate::query::link(e).filter(|_| !name.is_empty()), expr: e.clone(), compiled: Default::default(), slots, value, error: None, batch, told: None, kept: false }
+            Field { name, link: crate::query::link(e).filter(|_| !name.is_empty()), expr: e.clone(), compiled: Default::default(), slots, value, error: None, batch, of: (0, 0), told: ((0, 0), 0), kept: false }
         }).collect();
         Input { other: !fields.iter().map(|f| f.name).eq(had), fields, outs: Vec::new(), seen: 0 }
     }
@@ -807,6 +811,16 @@ impl Input {
         let own = self.fields.iter().filter(|f| !f.name.starts_with("_ui.")).filter_map(|f| Some((f.name, f.value.clone()?)));
         let ui = (!ui.is_empty()).then(|| ("_ui", Value::record("record", ui)));
         Some(Value::record("record", own.chain(ui)))
+    }
+}
+/// Why a part of `v` cannot be told to a program. All of it may be what
+/// another program has where it runs (`there`).
+fn away(v: &Value, there: bool) -> Option<String> {
+    match v {
+        Value::Away(a) if there && matches!(**a, crate::value::Away::There { .. }) => None,
+        Value::Away(a) => Some(a.to_string()),
+        Value::Record { vals, .. } => vals.iter().find_map(|v| away(v, false)),
+        _ => None,
     }
 }
 /// A leaf of a query, or of a program.
@@ -1971,6 +1985,14 @@ impl Reactive {
             return (nth.as_ref().map(there).map_err(|why| format!("{}: {why}", field.name)), Vec::new());
         }
         let (v, _, missing) = self.evaluate_as(doc, c, false, (&field.expr, &field.compiled), &|v, _| Ok(v));
+        // Nothing of it may be away: it would be nothing at all where it is told.
+        let v = v.and_then(|v| {
+            let away = match &v {
+                Value::Record { vals, .. } if field.name.is_empty() => vals.iter().find_map(|v| away(v, true)),
+                v => away(v, true),
+            };
+            away.map_or(Ok(v), Err)
+        });
         (v.map_err(|why| if field.name.is_empty() { why } else { format!("{}: {why}", field.name) }), missing)
     }
 
@@ -2003,10 +2025,8 @@ impl Reactive {
                 Ok(v) if field.value.as_ref() == Some(&v) && field.error.is_none() => {}
                 Ok(v) => {
                     if field.name == "_ui.size" && field.value.is_some() {
-                        let told = field.told.filter(|t| t.0 == now).map_or(0, |t| t.1) + 1;
-                        field.told = Some((now, told.min(BOXES + 1)));
-                        capped = told > BOXES;
-                        field.kept = capped;
+                        capped = field.told.0 == now && field.told.1 >= BOXES;
+                        (field.of, field.kept) = (now, capped);
                     }
                     if !capped {
                         (field.value, field.error, field.batch, changed) = (Some(v), None, batch, true);
@@ -2078,6 +2098,13 @@ impl Reactive {
     /// What program `n` reads, if a formula says it.
     pub(crate) fn input_of(&self, n: NodeId) -> Option<&Input> {
         self.formula(output(n, "input"))?.program.as_deref()
+    }
+    /// Program `n`, which had batch `handed`, is told its box if that is another.
+    pub(crate) fn tell_box(&mut self, n: NodeId, handed: u64) {
+        let Some(c) = self.find(output(n, "input")).filter(|c| self.input_at(*c).is_some()) else { return };
+        for f in self.input_mut(c).fields.iter_mut().filter(|f| f.name == "_ui.size" && f.batch > handed) {
+            f.told = (f.of, if f.told.0 == f.of { f.told.1 + 1 } else { 1 });
+        }
     }
     /// After how many others program `n` stands.
     pub(crate) fn stage(&self, n: NodeId) -> u32 {

@@ -97,8 +97,8 @@ test('a clock: one step for all the time that passed, and it says whether it run
   // An hour away is one short step.
   expect(go({ dt: 3600 })[0].outputs).toEqual({ t: 0.17, n: 2 });
   go({ dt: 0.01 }); go({ dt: 0.01 });
-  // A step that throws did not happen, and the clock stands until something changes.
-  expect(go({ dt: 0.01 })[0]).toMatchObject({ failed: 'Error: no', runs: false });
+  // A step that throws did not happen, though the rest did, and the clock stands until something changes.
+  expect(go({ dt: 0.01 })[0]).toMatchObject({ refused: 'Error: no', runs: false, outputs: undefined });
   expect(go({ fields: { on: true } })[0].runs).toBe(true);
 });
 

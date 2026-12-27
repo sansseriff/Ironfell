@@ -131,8 +131,6 @@ pub(crate) struct Program {
     /// Why its last action came to nothing, until another is called or an
     /// input changes: its picture is good all the same.
     refused: Option<String>,
-    /// The size it reported last changed for this event, so often.
-    sized: ((u64, u64), u8),
 }
 
 /// An action as it was called: when, and of which program.
@@ -344,7 +342,7 @@ impl StoreCore {
             let mut work = p.source != source;
             if work {
                 // One that could not be made, or took the worker down, is another program now.
-                (p.source, p.stopped, p.changed) = (source, None, event);
+                (p.source, p.stopped, p.refused, p.changed) = (source, None, None, event);
             }
             if p.plain.1 != plain {
                 (p.plain, p.changed, p.stopped, work) = ((batch, plain), event, None, true);
@@ -353,7 +351,7 @@ impl StoreCore {
             let new: Vec<&'static str> = wants.iter().filter(|(k, how)| [**k, "*"].iter().all(|k| p.wants.get(k).is_none_or(|had| had < how))).map(|(k, _)| *k).collect();
             work |= !new.is_empty();
             if new.contains(&"") && !self.reactive.given.contains_key(&(n, "")) {
-                self.reactive.given.insert((n, ""), Err(format!("not all of {n} has come yet")));
+                self.reactive.given.insert((n, ""), Err(format!("all that {n} gives has not come yet")));
                 self.reactive.look_again(leaf(n, "value"));
             }
             let unknown = new.into_iter().filter(|k| !["", "*"].contains(k) && !p.wants.contains_key(k) && !p.wants.contains_key("*"));
@@ -508,6 +506,7 @@ impl StoreCore {
         if self.programs.looks.contains(&n) {
             wants.insert("*", 2);
         }
+        self.reactive.tell_box(n, handed);
         let told = (anew || wants != p.wants).then(|| wants.clone());
         p.wants = wants;
         if anew {
@@ -555,6 +554,11 @@ impl StoreCore {
             };
             let a = self.programs.acts.pop_front().expect("the first");
             self.refuse(n, format!("{}: {}", a.action.name, why.unwrap_or_default()));
+            // It never heard of it: what a stroke shows ends all the same.
+            if let Some(p) = self.programs.all.get_mut(&n) {
+                p.undo = true;
+                self.programs.give_work(n, Since { oldest: number, newest: number });
+            }
             self.acts_done();
         }
         None
@@ -679,7 +683,6 @@ impl StoreCore {
             return Ok(());
         }
         self.acts_done();
-        let event = (self.reactive.event, if self.reactive.event == u64::MAX { self.programs.frame } else { 0 });
         let p = self.programs.all.get_mut(&node).expect("checked");
         if let Some(why) = t.failed.take() {
             p.error = Some(why);
@@ -721,13 +724,8 @@ impl StoreCore {
         }
         // A size it reports settles (`BL-17`).
         if let (Some(next), Some(prev)) = (t.size, p.picture.value().and_then(crate::query::size_of)) && next != [0., 0.] {
-            if p.sized.0 != event {
-                p.sized = (event, 0);
-            }
-            if (next[0] - prev[0]).abs() <= 2. && (next[1] - prev[1]).abs() <= 2. || p.sized.1 >= 2 {
+            if (next[0] - prev[0]).abs() <= 2. && (next[1] - prev[1]).abs() <= 2. {
                 t.size = Some(prev);
-            } else {
-                p.sized.1 += 1;
             }
         }
         p.picture.apply(&mut t, node, Value::record("record", data))?;
@@ -758,7 +756,7 @@ impl StoreCore {
         self.reactive.follow(lost.oldest, lost.newest, self.programs.frame);
         let to_blame = out.as_ref().and_then(|o| {
             let named = o.turns.iter().find(|t| owner != 0 && t.1 == owner).map(|t| t.0);
-            named.or_else(|| self.programs.all.iter().find(|(_, p)| owner != 0 && p.made.is_some() && p.owner == owner).map(|(n, _)| *n)).or(if let [(n, _)] = o.turns[..] { Some(n) } else { None })
+            named.or(if let [(n, _)] = o.turns[..] { Some(n) } else { None })
         });
         if let Some(o) = &out && to_blame.is_none() {
             self.programs.alone.extend(o.turns.iter().map(|t| t.0));
@@ -784,6 +782,9 @@ impl StoreCore {
                 // What came while it hung may have been what it needs.
                 p.stopped = (p.changed <= at).then_some(Stopped::Blamed(at));
                 if self.programs.acts.front().is_some_and(|a| a.node == n && a.number <= at) {
+                    // That was its action, and the program may be good without
+                    // it. If not, it is to blame the next time.
+                    (p.stopped, p.error, p.refused) = (None, None, Some(why.to_owned()));
                     self.programs.acts.pop_front();
                     self.acts_done();
                 }

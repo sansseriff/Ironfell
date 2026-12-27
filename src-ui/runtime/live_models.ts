@@ -93,7 +93,8 @@ export class LiveModels {
         h.model.set(this.fields(t, h.kinds));
       }
       if (t.dt === undefined) h.stands = false;
-      else try { h.model.tick(t.dt); } catch (e) { h.stands = true; throw e; }
+      // A step that fails did not happen. All else that is new did.
+      else try { h.model.tick(t.dt); } catch (e) { h.stands = true; a.refused = text(e); }
       for (const { name, args } of t.actions ?? []) {
         a.acted = (a.acted ?? 0) + 1;
         let set: Record<string, unknown> | undefined;

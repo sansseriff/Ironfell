@@ -344,7 +344,8 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, outputs: 
   /** The state as it was before a step, and that put back: a step that failed, or was refused, did not happen. */
   const snap = () => held.map((s) => s.set());
   const back = (was: (object | null)[]) => held.forEach((s, i) => s.back(was[i]));
-  let before: (object | null)[] = [];
+  let before: (object | null)[] | null = null;
+  const unveil = () => { for (const k in preview) show(k, authored[k]); preview = {}; };
 
   const def = during('setup', () => setup(inputs, ui));
   if (!def || typeof def !== 'object') throw new Error('the setup returns { outputs, actions, scene }');
@@ -542,22 +543,22 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, outputs: 
       const f = Object.hasOwn(actions, name) ? actions[name] : undefined;
       if (!f) throw new Error(`the model has no action "${name}" (actions: ${Object.keys(actions).join(', ') || 'none'})`);
       // An action sees the inputs as they were before its own preview.
-      for (const k in preview) show(k, authored[k]);
-      preview = {};
-      before = snap();
+      unveil();
+      const was = snap();
+      before = null;
       let set: Record<string, unknown> | undefined;
       try {
         turn++;
         set = data(owned(me, () => during('act', () => f(args) ?? undefined))?.set) as Record<string, unknown> | undefined;
         for (const k of Object.keys(set ?? {})) if (!(k in cells)) throw new Error(`the action "${name}" sets "${k}", which is no input (inputs: ${names.join(', ')})`);
-      } catch (e) { back(before); throw e; }
+      } catch (e) { back(was); throw e; }
       if (!set || args.phase === 'cancel') return;
-      if (args.phase !== 'move') return set;
+      if (args.phase !== 'move') { before = was; return set; }
       preview = set;
       for (const k in set) show(k, set[k]);
     },
-    /** What the last action had written was refused: it did not happen. */
-    undo: () => back(before),
+    /** What the last action had written was refused: it did not happen. Nor does a stroke go on whose end was. */
+    undo() { unveil(); if (before) back(before); before = null; },
     /** Whether the model wants time, and give it some. */
     running: () => owned(me, () => ticks.some((t) => !t.on || !!during('act', t.on))),
     tick(dt: number) {

@@ -21,20 +21,20 @@ const PARAMS: usize = 3;
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Kind { wrong: usize, begins: usize, clock: bool }
 const WRONG: [&str; 4] = ["nowhere", "its picture", "an output", "its beginning"];
-const BEGINS: [&str; 3] = ["0", "() => a()", "() => u()"];
+const BEGINS: [&str; 3] = ["0", "() => a()", "() => U()"];
 impl Kind {
     fn all() -> impl Iterator<Item = Kind> { (0..24).map(|i| Kind { wrong: i % 4, begins: i / 4 % 3, clock: i >= 12 }) }
     fn source(self) -> String {
         let at = |n: usize| if self.wrong == n { "if (a() === 3) throw new Error('three'); " } else { "" };
-        let begins = if self.wrong == 3 { format!("() => {{ {}return {}; }}", at(3), ["0", "a()", "u()"][self.begins]) } else { BEGINS[self.begins].into() };
-        format!("defineModel(({{ a, u }}, ui) => {{ const s = ui.state({begins}), n = ui.state({}), v = () => 10 * a() + u() + s(); ui.tick(() => n.set(n() + 1), {{ while: () => n() < 3 }}); return {{ outputs: {{ v: () => {{ {}return v(); }}, w: () => a() % 2 ? undefined : s() }},
-          actions: {{ put: ({{ to }}) => {{ s.set(to); }}, write: ({{ to }}) => ({{ set: {{ a: to }} }}), bad: () => {{ s.set(-1); throw new Error('bad'); }} }},
-          scene: [ui.text({{ key: 't', x: 0, y: 0, content: () => {{ {}while (a() === 9) ; return [a(), u(), s(), v(), n(), ui.size().width].join(' '); }} }})] }}; }})", if self.clock { 0 } else { 3 }, at(2), at(1))
+        let begins = if self.wrong == 3 { format!("() => {{ {}return {}; }}", at(3), ["0", "a()", "U()"][self.begins]) } else { BEGINS[self.begins].into() };
+        format!("defineModel(({{ a, u }}, ui) => {{ const U = () => u()?.v ?? u(), s = ui.state({begins}), n = ui.state({}), v = () => 10 * a() + U() + s(); ui.tick(() => n.set(n() + 1), {{ while: () => n() < 3 }}); return {{ outputs: {{ v: () => {{ {}return v(); }}, w: () => a() % 2 ? undefined : s() }},
+          actions: {{ put: ({{ to }}) => {{ s.set(to); }}, write: ({{ to }}) => ({{ set: {{ a: to }} }}), bad: () => {{ s.set(-1); throw new Error('bad'); }}, hang: () => {{ while (true) ; }} }},
+          scene: [ui.text({{ key: 't', x: 0, y: 0, content: () => {{ {}while (a() === 9) ; return [a(), U(), s(), v(), n(), ui.size().width].join(' '); }} }})] }}; }})", if self.clock { 0 } else { 3 }, at(2), at(1))
     }
 }
 /// Where a program's `u` comes from.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum From { Param(usize), Direct(usize), Missing(usize), Formula(usize) }
+enum From { Param(usize), Direct(usize), Missing(usize), Formula(usize), Whole(usize) }
 impl From {
     fn text(self, of: &[NodeId], params: &[NodeId]) -> String {
         let out = |j: usize, k: &str, or: f64| format!("get(get({}.query.value, 'data', record()), '{k}', {or})", of[j]);
@@ -42,13 +42,14 @@ impl From {
             From::Param(p) => format!("{}.let.value", params[p]),
             From::Direct(j) => out(j, "v", 0.),
             From::Missing(j) => out(j, "w", 77.),
+            From::Whole(j) => format!("get({}.query.value, 'data', record())", of[j]),
             From::Formula(j) => format!("1 + {}", out(j, "v", 0.)),
         }
     }
-    fn program(self) -> Option<usize> { match self { From::Param(_) => None, From::Direct(j) | From::Missing(j) | From::Formula(j) => Some(j) } }
+    fn program(self) -> Option<usize> { match self { From::Param(_) => None, From::Direct(j) | From::Missing(j) | From::Formula(j) | From::Whole(j) => Some(j) } }
 }
 #[derive(Clone, Debug, PartialEq)]
-enum Step { Param(usize, f64), Kind(usize, Kind), From(usize, From), Show(usize), Put(usize, f64), Write(usize, f64), Bad(usize), Undo, Redo, Tick(usize), Late(bool), Reader(usize, bool), Lose, Delete(usize), Settle }
+enum Step { Param(usize, f64), Kind(usize, Kind), From(usize, From), Show(usize), Put(usize, f64), Write(usize, f64), Bad(usize), Undo, Redo, Tick(usize), Late(bool), Reader(usize, bool), Lose, Delete(usize), Move(usize, f64), Hang(usize), Motion(bool), Settle }
 use Step::*;
 
 /// What a program's picture says: a, u, s, v, how far its clock is, and how wide its box.
@@ -56,6 +57,8 @@ type Said = [f64; 6];
 
 struct World {
     e: Editor, m: Rc<Models>, late: Rc<Cell<bool>>, dead: Rc<Cell<bool>>, asks: Rc<Cell<usize>>, params: Vec<NodeId>, programs: Vec<NodeId>, scenes: Vec<NodeId>, readers: Vec<NodeId>, boxes: Vec<NodeId>,
+    /// Whose stroke has not ended.
+    strokes: std::collections::BTreeSet<usize>,
     shown: usize, kinds: Vec<(String, Kind)>, froms: Vec<(String, From)>,
 }
 impl World {
@@ -85,16 +88,16 @@ impl World {
         let first = Kind { wrong: 0, begins: 0, clock: false };
         let mut xml = String::from(r#"<composition id="$c0" name="A" dims="2d"/><composition id="$c1" name="B" dims="2d"/>"#);
         for p in 0..PARAMS { xml += &format!(r#"<let id="$x{p}" name="x{p}" value="{p}"/>"#); }
-        // On each page a text that shows the first program's `v`, and beside it what is left: every program's box.
+        // On each page texts that show the `v` of its programs, on the first of all, and beside them what is left: every program's box.
         for page in 0..2 {
-            xml += &format!(r##"<group in="$c{page}" id="$row{page}" name="row{page}" layout.mode="stack_x" layout.sizing_w="fixed" size.w="700"><rect id="$b{page}" name="b{page}" w="100" h="10" layout_item.w="fill"/><text name="v" content="{{= fmt(get(get($m{page}, 'data', record()), 'v', 0))}}"/></group>"##);
+            xml += &format!(r##"<group in="$c{page}" id="$row{page}" name="row{page}" layout.mode="stack_x" layout.sizing_w="fixed" size.w="700"><rect id="$b{page}" name="b{page}" w="100" h="10" layout_item.w="fill"/><text name="v" content="{{= fmt(get(get($m{page}, 'data', record()), 'v', 0))}}"/>{}</group>"##, (0..PROGRAMS).filter(|k| *k != page && (page == 0 || k % 2 == page)).map(|k| format!(r#"<text name="v{k}" content="{{= fmt(get(get($m{k}, 'data', record()), 'v', 0))}}"/>"#)).collect::<String>());
         }
         for k in 0..PROGRAMS {
             let page = k % 2;
             xml += &format!(r##"<code_model in="$c{page}" id="$m{k}" name="m{k}" model="code:js" debounce="0" source="{}" input="{{= record(a: $x{}, u: $x0, _ui: record(size: list($b{page}.size.w, 10)))}}"/>
               <group in="$c{page}" id="$s{k}" name="s{k}" repeat.each="{{= get($m{k}, 'scene', list())}}"><text name="t" x="0" y="0" content=""/></group><let id="$r{k}" name="r{k}" value="0"/>"##, first.source(), k % PARAMS);
         }
-        let mut w = World { e, m, late, dead, asks, params: vec![], programs: vec![], scenes: vec![], readers: vec![], boxes: vec![], shown: 0, kinds: vec![], froms: vec![] };
+        let mut w = World { e, m, late, dead, asks, params: vec![], programs: vec![], scenes: vec![], readers: vec![], boxes: vec![], strokes: Default::default(), shown: 0, kinds: vec![], froms: vec![] };
         let plan = edit::plan(w.e.document(), &format!("<edit>{xml}</edit>"), None).unwrap_or_else(|f| panic!("{}", f.message()));
         let ids = |c: &str, n: usize| (0..n).map(|i| plan.aliases[&format!("${c}{i}")]).collect::<Vec<_>>();
         (w.params, w.programs, w.scenes, w.readers, w.boxes) = (ids("x", PARAMS), ids("m", PROGRAMS), ids("s", PROGRAMS), ids("r", PROGRAMS), ids("b", 2));
@@ -150,7 +153,9 @@ impl World {
                 self.remember(k, from);
             }
             Show(page) => self.show(page),
-            Put(k, to) | Write(k, to) => { let _ = self.e.document().call_action(self.programs[k], if matches!(s, Put(..)) { "put" } else { "write" }, serde_json::json!({"to": to})); }
+            Put(k, to) | Write(k, to) => { if matches!(s, Write(..)) { self.strokes.remove(&k); } let _ = self.e.document().call_action(self.programs[k], if matches!(s, Put(..)) { "put" } else { "write" }, serde_json::json!({"to": to})); }
+            Move(k, to) => { self.strokes.insert(k); let _ = self.e.document().call_action(self.programs[k], "write", serde_json::json!({"phase": "move", "to": to})); }
+            Hang(k) => { let _ = self.e.document().call_action(self.programs[k], "hang", serde_json::json!({})); }
             Bad(k) => { let _ = self.e.document().call_action(self.programs[k], "bad", serde_json::json!({})); }
             Undo => { let _ = self.e.document().undo(0); self.all_there(); }
             Redo => { let _ = self.e.document().redo(0); self.all_there(); }
@@ -165,12 +170,15 @@ impl World {
                 if self.shown == 0 { self.tick(); }
                 self.all_there();
             }
+            Motion(on) => { self.e.document().set_motion(on); }
             Settle => {}
         }
     }
     /// Until nothing moves: two ticks that ask nothing, with nothing awaited.
     fn settle(&mut self) -> Result<(), String> {
         self.late.set(false);
+        // A stroke that is still on comes to nothing.
+        for k in std::mem::take(&mut self.strokes) { let _ = self.e.document().call_action(self.programs[k], "write", serde_json::json!({"phase": "cancel", "to": 0})); }
         let (mut quiet, start) = (0, std::time::Instant::now());
         for n in 0.. {
             // One that never ends is stopped after a quarter of a second or two.
@@ -245,7 +253,8 @@ impl World {
         self.from(k).program().is_some_and(|j| { let a = self.param(j % PARAMS); a == 9. || a == 3. && self.kind(j).wrong != 0 || self.said(j).is_none() || self.blamed(j) || self.stuck(j) })
     }
     /// Whether an action of `k` must do something: not when it cannot begin, never ends, or may have no input.
-    fn able(&mut self, k: usize) -> bool { let a = self.param(k % PARAMS); a != 9. && !(a == 3. && self.kind(k).wrong == 3) && !self.stuck(k) && !self.blamed(k) }
+    /// Nor while a stroke of one that it reads may make that fail.
+    fn able(&mut self, k: usize) -> bool { let mut at = Some(k); for _ in 0..PROGRAMS { let Some(j) = at else { break }; if self.strokes.contains(&j) { return false; } at = self.from(j).program(); } let a = self.param(k % PARAMS); a != 9. && !(a == 3. && self.kind(k).wrong == 3) && !self.stuck(k) && !self.blamed(k) }
 }
 
 fn run(m: &Rc<Models>, steps: &[Step]) -> Result<(), String> {
@@ -293,6 +302,9 @@ fn run(m: &Rc<Models>, steps: &[Step]) -> Result<(), String> {
                 if able { expect[k].after = false; }
             }
             Bad(k) => expect[k].noted = true,
+            // What it shows of itself is another for a while, and nothing in the document.
+            Move(k, _) => { expect[k].noted = true; moved(&mut w, &mut expect, &[], &[k]); }
+            Hang(k) => { shaken = true; expect[k].noted = true; moved(&mut w, &mut expect, &[], &(0..PROGRAMS).collect::<Vec<_>>()); }
             Lose => { shaken = true; moved(&mut w, &mut expect, &[], &(0..PROGRAMS).collect::<Vec<_>>()); }
             Delete(k) => {
                 if writing { for p in 0..PARAMS { let v = w.param(p); params[p].push(v); } moved(&mut w, &mut expect, &[0, 1, 2], &[]); }
@@ -315,6 +327,8 @@ fn run(m: &Rc<Models>, steps: &[Step]) -> Result<(), String> {
         // One that never ends takes the worker with it, and what all others had there.
         if (0..PROGRAMS).any(|k| w.param(k % PARAMS) == 9.) { moved(&mut w, &mut expect, &[], &(0..PROGRAMS).collect::<Vec<_>>()); }
         if *s != Settle && i + 1 != steps.len() { continue; }
+        let strokes: Vec<_> = w.strokes.iter().copied().collect();
+        moved(&mut w, &mut expect, &[], &strokes);
         let at = |what: String| format!("after step {i}, {s:?}: {what}");
         w.settle().map_err(&at)?;
         writing = false;
@@ -333,7 +347,7 @@ fn run(m: &Rc<Models>, steps: &[Step]) -> Result<(), String> {
 
 fn check(w: &mut World, expect: &mut [Expect]) -> Result<(), String> {
     // Those on the page that is shown, and those they read.
-    let mut awake: Vec<usize> = (0..PROGRAMS).filter(|k| k % 2 == w.shown).collect();
+    let mut awake: Vec<usize> = (0..PROGRAMS).filter(|k| w.shown == 0 || k % 2 == w.shown).collect();
     let mut i = 0;
     while i < awake.len() { if let Some(j) = w.from(awake[i]).program() && !awake.contains(&j) { awake.push(j); } i += 1; }
     for k in awake {
@@ -399,12 +413,12 @@ fn steps(seed: u64, n: usize) -> Vec<Step> {
     let mut out = Vec::new();
     while out.len() < n {
         let k = dice(PROGRAMS);
-        out.push(match dice(32) {
+        out.push(match dice(36) {
             0..=6 => Param(dice(PARAMS), if dice(150) == 0 { 9. } else { dice(6) as f64 }),
             7..=8 => Kind(k, self::Kind { wrong: dice(4), begins: dice(3), clock: dice(3) == 0 }),
             // Now and then one that reads itself, through another or none.
             9..=11 if dice(8) == 0 => From(k, self::From::Direct(dice(PROGRAMS))),
-            9..=11 => From(k, match (dice(4), k) { (0, _) | (_, 0) => self::From::Param(dice(PARAMS)), (1, _) => self::From::Direct(dice(k)), (2, _) => self::From::Missing(dice(k)), _ => self::From::Formula(dice(k)) }),
+            9..=11 => From(k, match (dice(4), k) { (0, _) | (_, 0) => self::From::Param(dice(PARAMS)), (1, _) => if dice(3) == 0 { self::From::Whole(dice(k)) } else { self::From::Direct(dice(k)) }, (2, _) => self::From::Missing(dice(k)), _ => self::From::Formula(dice(k)) }),
             12..=13 => Show(dice(2)),
             14..=15 => Put(k, 100. + dice(9) as f64),
             16..=17 => Write(k, dice(6) as f64),
@@ -415,6 +429,9 @@ fn steps(seed: u64, n: usize) -> Vec<Step> {
             24 => Late(dice(2) == 0),
             25 => Reader(k, dice(2) == 0),
             26 => if dice(3) == 0 { Lose } else { Delete(k) },
+            27..=29 => Move(k, dice(6) as f64),
+            30 if dice(5) == 0 => Hang(k),
+            30 => Motion(dice(2) == 0),
             _ => Settle,
         });
     }
@@ -428,6 +445,7 @@ fn programs_and_the_document_agree_whatever_happens() {
     let mut wrong = 0;
     for seed in from..=to {
         let mut all = steps(seed, 40);
+        all.push(Settle);
         let Err(mut why) = run(&m, &all) else { continue };
         wrong += 1;
         // Fewer steps, while it still fails.

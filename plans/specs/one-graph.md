@@ -796,6 +796,51 @@ Warmed up, in million instructions a frame, Iron and the plain page: bars 22.6 a
 
 **Looked at and left:** vertices of 16 bytes in place of 32. Copying 440 KB a frame is few instructions. What costs is the number of writes and passes.
 
+### OG-12 · What getting a WebGPU picture onto the screen costs (26 December)
+
+Chrome 159, Metal, M5. The pair's `still`, 1600 × 1000 CSS pixels at 2×. These are **million CPU instructions per drag update** in the browser and helpers, renderer processes and graphics process, respectively. The tiny engine uses the same three threads as iron_engine. One change at a time, first from the original opaque canvas, then from premultiplied. Each row is a separate launch, 3 seconds measured after warming the drag. The computer was shared. Counts vary even between repeats. Private targets and missing draws are controls that cannot show the requested picture.
+
+| Tiny engine on WebGPU unless marked | Browser | Page | Graphics | Observation |
+|---|---:|---:|---:|---|
+| SVG | 2.38 | 2.28 | 1.46 | Same input |
+| Opaque, preferred BGRA, one canvas, writeBuffer, single sample, one submit, late acquisition, no labels or timestamps | 2.39 | 2.68 | 8.26 | Draw only on change |
+| Repeat | 2.91 | 2.62 | 7.52 | Noise floor for small differences |
+| Page thread | 3.04 | 2.56 | 7.33 | Same order as worker |
+| Premultiplied | 3.30 | 2.40 | 6.81 | Also cheaper in repeats below |
+| RGBA8 | 3.12 | 2.96 | 16.09 | Much dearer |
+| Add copy and sampling usage | 3.46 | 2.62 | 7.66 | No clear saving |
+| 1× backing | 2.83 | 2.63 | 4.00 | Fewer pixels |
+| 540 CSS px tall at 2× | 3.01 | 2.62 | 5.25 | Cost follows backing area |
+| Offset by 2 px | 2.91 | 2.62 | 7.51 | Little effect |
+| translateZ(0) | 3.00 | 2.65 | 7.50 | Little effect |
+| Skip moving value upload | 3.08 | 2.62 | 7.31 | Almost all cost survives |
+| Four mapped staging buffers | 3.12 | 2.70 | 7.33 | No reliable gain |
+| Extra empty submit | 3.42 | 2.86 | 7.99 | No gain |
+| Acquire before upload | 3.48 | 2.65 | 7.68 | Little effect |
+| Same draw to a permanent private texture | 2.34 | 2.00 | 1.19 | No presentation |
+| Private, no writes | 3.05 | 2.00 | 1.09 | Small upload cost |
+| Clear only | 3.82 | 2.68 | 8.04 | Removing geometry is insufficient |
+| Acquire alone | 3.37 | 2.59 | 8.75 | Browser still has to present |
+| No GPU work | 3.29 | 2.06 | 0.50 | Input, programs and compositor |
+| Present on every animation tick | 3.02 | 3.01 | 9.89 | Extra presents per update |
+| Labels | 2.93 | 2.67 | 8.31 | Within variation |
+| Write timestamps | 2.91 | 2.65 | 7.82 | Within variation |
+| 4× MSAA | 3.93 | 2.70 | 8.34 | Single sample still expensive |
+| Reset canvas width every frame | 2.86 | 2.65 | 8.48 | No gain |
+| Premultiplied, repeat | 2.94 | 2.41 | 7.28 | Reference for following rows |
+| Copy private texture to canvas | 3.07 | 2.46 | 8.21 | Presentation remains |
+| Scissor to 120 × 120 | 2.99 | 2.41 | 7.81 | Presentation remains |
+| CSS clip to middle fifth | 2.98 | 2.46 | 7.87 | Presentation remains |
+| 320 × 200 CSS size only | 2.93 | 2.43 | 7.51 | Same backing |
+| 320 × 200 backing | 2.94 | 2.41 | 2.24 | Loses detail |
+| Present alternate updates | 2.89 | 2.10 | 3.98 | Half as many pictures |
+| Explicit BGRA | 2.95 | 2.43 | 7.84 | As preferred |
+| Upload initial values only | 2.97 | 2.42 | 7.76 | Unchanged pixels still cost |
+
+On another two pairs the graphics counts were 8.43 and 8.46 opaque, 7.63 and 7.99 premultiplied. The tiny engine now uses premultiplied like iron_engine. Its clear is opaque and all blends preserve that alpha.
+
+In the first run unnamed graphics threads accounted for 6.06 million instructions per update, against 0.15 for SVG and 0.29 for the private texture. In separate three-second `sample` windows 107 of 109 samples on Metal's command queue were in IOGPUCommandQueueSubmitCommandBuffers → iokit_user_client_trap for the visible tiny engine, 60 of 61 in iron_engine, 8 of 9 in SVG and 13 of 13 for the private texture. Sampling identifies where that thread spends time. It cannot attribute instructions inside the kernel. The backing-size and private-target controls implicate submission of the presentable surface. WebGPU gives no guarantee the next canvas texture keeps the previous pixels. Keep the full-size final composition and optimize what goes into it.
+
 ### What was left of `OG-11`: `OG-11e` (26 December)
 
 **Text placed by a point is built** ([text.md](text.md) §9.1). A program gives the place, and the engine measures.

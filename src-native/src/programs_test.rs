@@ -164,35 +164,108 @@ impl World {
     }
 }
 
-/// What may be in a program's state, and that it was told to go wrong or to write.
-#[derive(Clone, Default)]
-struct Expect { s: Vec<f64>, noted: bool }
+/// What a program's state may be. While it is not known in which order things
+/// reached it, there is more than one.
+#[derive(Clone)]
+struct Expect {
+    /// What it is, or was last set to since; and all it may have been set to.
+    is: f64, set: Vec<f64>,
+    /// What it began with, whether that may have been another since, and since it was last set.
+    began: f64, moved: bool, after: bool,
+    /// Its picture when it last went well, and whether it may since have gone well with another.
+    said: Option<Said>, shifted: bool,
+    /// It was told to go wrong, or to write, or to do what it could not.
+    noted: bool,
+}
+/// What a param may be: exactly this, once it was edited; more, while an action or an undo raced.
+type May = Vec<f64>;
+
+impl World {
+    fn begins(&mut self, k: usize) -> Option<f64> {
+        let a = self.param(k % PARAMS);
+        match self.kind(k).begins { 0 => Some(0.), 1 => Some(a), _ => self.u(k) }
+    }
+    /// What `k` reads as `u`: what the one it reads shows.
+    fn u(&mut self, k: usize) -> Option<f64> {
+        match self.from(k) {
+            From::Param(p) => Some(self.param(p)),
+            From::Direct(j) => self.said(j).map(|s| s[3]),
+            From::Missing(j) => self.said(j).map(|s| if s[0] % 2. != 0. { 77. } else { s[2] }),
+            From::Formula(j) => Some(1. + self.said(j).map_or(0., |s| s[3])),
+        }
+    }
+    /// Those whose inputs may be others when these params, or these programs, are.
+    fn reached(&mut self, params: &[usize], from: &[usize]) -> Vec<usize> {
+        let mut all = from.to_vec();
+        for k in 0..PROGRAMS {
+            let by = self.from(k);
+            let own = params.contains(&(k % PARAMS)) || matches!(by, From::Param(p) if params.contains(&p));
+            if !all.contains(&k) && (own || by.program().is_some_and(|j| all.contains(&j))) { all.push(k); }
+        }
+        all
+    }
+    /// Whether an action of `k` can do anything: not when it cannot begin, or never ends.
+    fn able(&mut self, k: usize) -> bool { let a = self.param(k % PARAMS); a != 9. && !(a == 3. && self.kind(k).wrong == 3) }
+}
 
 fn run(m: &Rc<Models>, steps: &[Step]) -> Result<(), String> {
     m.reset();
     let mut w = World::new(m.clone());
-    let mut expect = vec![Expect { s: vec![0.], noted: false }; PROGRAMS];
+    let mut expect = vec![Expect { is: 0., set: vec![], began: 0., moved: false, after: false, said: None, shifted: true, noted: false }; PROGRAMS];
     w.settle()?;
-    // What each param may be, for what actions wrote.
-    let mut params: Vec<Vec<f64>> = (0..PARAMS).map(|p| vec![w.param(p)]).collect();
+    let mut params: Vec<May> = (0..PARAMS).map(|p| vec![w.param(p)]).collect();
+    let mut was: Vec<f64> = params.iter().map(|p| p[0]).collect();
+    // Whether an action that writes may still be on its way.
+    let mut writing = false;
     let loud = std::env::var("SAY").is_ok();
     for (i, s) in steps.iter().enumerate() {
         if loud { println!("{i} {s:?}"); }
         w.step(s);
+        let moved = |w: &mut World, expect: &mut [Expect], params: &[usize], from: &[usize]| for k in w.reached(params, from) { expect[k].moved = true; expect[k].after = true; expect[k].shifted = true; };
         match *s {
-            Param(..) | Undo | Redo => for p in 0..PARAMS { let v = w.param(p); if !params[p].contains(&v) { params[p].push(v) } },
-            Write(k, to) => { params[k % PARAMS].push(to); expect[k].noted = true; }
-            Put(k, to) => { expect[k].s.push(to); expect[k].noted = true; }
+            Param(p, v) => { params[p] = vec![v]; moved(&mut w, &mut expect, &[p], &[]); }
+            // It undid what there was then: with an action on its way, one thing or the other.
+            Undo | Redo => for p in 0..PARAMS {
+                let v = w.param(p);
+                if writing { params[p].push(v); } else { params[p] = vec![v]; }
+                moved(&mut w, &mut expect, &[0, 1, 2], &(0..PROGRAMS).collect::<Vec<_>>());
+            },
+            Write(k, to) => {
+                let p = k % PARAMS;
+                if w.able(k) && !writing { params[p] = vec![to]; } else { params[p].push(to); }
+                (writing, expect[k].noted) = (true, true);
+                moved(&mut w, &mut expect, &[p], &[]);
+            }
+            Put(k, to) => {
+                let able = w.able(k);
+                let e = &mut expect[k];
+                e.set.push(to);
+                // What it was before may also stay, if it could not do it.
+                if able { e.is = to; e.after = false; } else { e.moved = true; e.after = true; }
+                // The program may be another before it is done.
+                e.noted = true;
+                moved(&mut w, &mut expect, &[], &[k]);
+                if able { expect[k].after = false; }
+            }
             Bad(k) => expect[k].noted = true,
+            self::Kind(k, _) | self::From(k, _) => {
+                // What was called of the one before may not be done.
+                if writing { let p = k % PARAMS; params[p].push(was[p]); }
+                moved(&mut w, &mut expect, &[], &[k]);
+            }
             _ => {}
         }
+        // One that never ends takes the worker with it, and what all others had there.
+        if (0..PROGRAMS).any(|k| w.param(k % PARAMS) == 9.) { moved(&mut w, &mut expect, &[], &(0..PROGRAMS).collect::<Vec<_>>()); }
         if *s != Settle && i + 1 != steps.len() { continue; }
         let at = |what: String| format!("after step {i}, {s:?}: {what}");
         w.settle().map_err(&at)?;
+        writing = false;
         for p in 0..PARAMS {
             let v = w.param(p);
-            if !params[p].contains(&v) { return Err(at(format!("x{p} is {v}, and should be one of {:?}", params[p]))); }
+            if !params[p].contains(&v) { return Err(at(format!("x{p} is {v}, and should be {:?}", params[p]))); }
             params[p] = vec![v];
+            was[p] = v;
         }
         check(&mut w, &mut expect).map_err(&at)?;
     }
@@ -207,32 +280,40 @@ fn check(w: &mut World, expect: &mut [Expect]) -> Result<(), String> {
     for k in awake {
         let (id, kind, from, a) = (w.programs[k], w.kind(k), w.from(k), w.param(k % PARAMS));
         let (said, error, status) = (w.said(k), w.get(id, "query.error").as_str().unwrap_or_default().to_owned(), format!("{:?}", w.get(id, "query.status")));
+        let e = expect[k].clone();
         let name = format!("m{k} ({kind:?}, u from {from:?}, a {a}): shows {said:?}, {status}, {error:?}");
+        // One that is wrong says why, and shows what it last did.
+        let stands = || match (said, e.said) {
+            (Some(s), _) if s[3] != 10. * s[0] + s[1] + s[2] => Err(format!("{name}: its picture is of two times")),
+            (now, was) if !e.shifted && now != was => Err(format!("{name}: it showed {was:?}, and nothing it reads has changed")),
+            (None, Some(was)) => Err(format!("{name}: it showed {was:?}, and that is gone")),
+            _ => Ok(()),
+        };
         if a == 9. {
             if !error.contains("ran longer") { return Err(format!("{name}: it never ends, and should say so")); }
+            stands()?;
             continue;
         }
-        if a == 3. && kind.wrong != 0 {
+        // An output that nobody reads may go wrong unheard.
+        let read = (0..PROGRAMS).any(|j| w.from(j) == From::Direct(k) || w.from(j) == From::Formula(k));
+        if a == 3. && kind.wrong != 0 && (kind.wrong != 2 || read || !error.is_empty()) {
             if !error.contains("three") { return Err(format!("{name}: it should say what is wrong")); }
+            stands()?;
             continue;
         }
-        let up = match from.program() { Some(j) => (w.said(j), w.kind(j)), None => (None, kind) };
-        let u = match (from, up.0) {
-            (From::Param(p), _) => w.param(p),
-            (From::Direct(_), Some(j)) => j[3],
-            (From::Missing(_), Some(j)) => if j[0] % 2. != 0. { 77. } else { j[2] },
-            (From::Formula(_), Some(j)) => 1. + j[3],
-            (From::Formula(_), None) => 1.,
-            // It reads one that never went well.
-            (_, None) => { if error.contains("the model it reads") { continue; } return Err(format!("{name}: what it reads has shown nothing")); }
+        let Some(u) = w.u(k) else {
+            if error.contains("the model it reads") { stands()?; continue; }
+            return Err(format!("{name}: what it reads has shown nothing"));
         };
-        if !error.is_empty() && !(expect[k].noted && (error.contains("bad") || error.contains("changed"))) { return Err(format!("{name}: nothing is wrong with it")); }
+        if !error.is_empty() && !(e.noted && ["bad", "changed", "three", "ran longer"].iter().any(|w| error.contains(w))) { return Err(format!("{name}: nothing is wrong with it")); }
         let Some([sa, su, ss, sv]) = said else { return Err(format!("{name}: it should show something")) };
         if sa != a || su != u || sv != 10. * sa + su + ss { return Err(format!("{name}: it should have a {a}, u {u}")); }
-        let begins = [0., a, u][kind.begins];
-        if ss != begins && !expect[k].s.contains(&ss) { return Err(format!("{name}: its state should be {begins} or one of {:?}", expect[k].s)); }
-        // From here on it is this, or what it begins with.
-        expect[k] = Expect { s: vec![ss], noted: !error.is_empty() };
+        // Its state is what it was last set to, unless it had a reason to begin again since.
+        let began = w.begins(k).expect("it has its inputs");
+        let fits = if ss == e.is { !e.after || began == e.began || e.set.contains(&ss) } else { ss == began && e.after || e.moved && e.after && e.set.contains(&ss) };
+        if !fits { return Err(format!("{name}: its state should be {}{}", e.is, if e.after { format!(", or {began}, or one of {:?}", e.set) } else { String::new() })); }
+        // From here on it is this.
+        expect[k] = Expect { is: ss, set: vec![], began, moved: false, after: false, said, shifted: false, noted: !error.is_empty() };
         let reader = w.readers[k];
         if w.e.document().tree().leaf(reader, "let.value".parse().unwrap()).unwrap().expr().is_some() {
             let read = w.get(reader, "let.value").as_f64();

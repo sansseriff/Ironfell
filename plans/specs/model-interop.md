@@ -1,7 +1,9 @@
 # Model interoperability: jobs, live sessions and local acceleration
 
-**Status:** Proposal, pending user approval; planning only. No Model protocol,
-transport, runtime output store or native integration has been implemented.
+**Status:** Proposal. Two parts exist: a job from a URL (a `query`,
+`reactivity.md` §8), and since 27 December 2026 a session that streams, for
+JavaScript in the page (a *feed*, [`shared-memory.md`](shared-memory.md) §4). No
+transport to another process and no native integration has been implemented.
 **Date:** 2026-10-16.
 **Scope:** The opaque scientific/computational Models of vision 02, not the LLM
 authoring client in `src-ui/model/`. Defines a portable contract for external

@@ -105,6 +105,18 @@ In the page I would transfer rather than share. The producer loses access when i
 
 **Example 2: a field from Python.** Iron creates a file with room for three frames. Python writes one, then sends "buffer 2, frame 318". Moving a million cells took 0.48 ms a frame. When I killed a C producer in mid-stream, no frame was torn.
 
+**Built, for JavaScript in the page** (27 December, `query.rs`, `feeds.ts`, `feed_worker.ts`)
+
+- **In the document** a feed is a `query` with `model="feed:js"`: its code in `source`, its inputs in `input`. An agent writes `tx.createFeed(page, { name, inputs, source })`, and `tx.createPoints(page, { xy: feed.out('xy') })` draws it with no program in between.
+- **The code** is `defineFeed((inputs) => { …; return (dt) => ({ xy }); })`. The setup keeps the state, inputs are signals, and the inner function gives the next frame, or nothing: then it rests until an input changes.
+- **It never waits and is never waited for.** Each has a sandboxed worker of its own. It works out the next frame once the engine has taken the last, so it cannot run ahead, and one that nobody sees stops by itself. The engine takes at most one frame of each at the start of a tick, before all else.
+- **Two buffers and not three:** the frame is copied once in the worker, then handed over. So the author may go on using their own arrays.
+- **A frame carries the number of the inputs it used.** One of older inputs is shown and marked `stale`, so a drag never stops the picture. One of another source is dropped (that is the epoch).
+- **If it throws,** the last frame stays, `stale`, with why in `error`; it goes on when an input changes. A loop without end holds up only itself, and another source ends it. Deleting the feed ends its worker, and undoing that starts it from the beginning.
+- **Measured** in Chrome on an Apple M5, 60 frames a second: with 100,000 particles the engine's thread is busy for 1.4 ms a frame, a program that reads all of them included; with 1,000,000 for 7.9 ms.
+
+Not there: the description of the outputs (1.) with units and shapes, which wants typed outputs; a recording that repeats; feeds in the native app, which says so in `error`; wasm, processes and the network as producers. Each of those is another way to fill the same `take_frame`.
+
 **What to borrow**
 
 - **Arrow:** describe once, send many; data given away no longer changes.

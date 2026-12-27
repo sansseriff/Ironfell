@@ -35,6 +35,9 @@ export const LIVE_MODELS = String.raw`// ---- CODE MODELS ----------------------
 // unique in the whole scene. Under ui.group, x, y and opacity may be live and children is a list.
 // outputs: { name: signal, function or constant }: plain data others read as model.out('name'), or whole as an input (the
 // record of its outputs: m().spread), and you as iron.get(id).data. Models that read one another answer in the same frame.
+// Many numbers come in two kinds, and each stays what it is for whoever reads it. A list ([1, 2, 3]) is for everyday values: formulas
+// work with it, actions can set it. A typed array (Float32Array) is for heavy data, thousands of points and more: a formula only
+// passes it on, or reads its len, min, max, first, last or at(...); compute on it in a model. An action cannot set one: Array.from(a).
 // size: [width, height], or a function of it, when the model sits in a tx.stack or tx.grid, so the layout gives it the room it needs.
 // actions: { name(args) { ... } }: what a press or a stroke does. Read signals, write state, and return { set: { input: value } } to
 // change inputs (one undo step). During a stroke, set on 'move' is a preview: inputs read as they were BEFORE the stroke, so

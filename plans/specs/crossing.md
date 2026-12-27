@@ -93,13 +93,26 @@ back            { run, turns: [{ scope, actions done: n, set | failed: why |
 
 - **Late.** The frame waits for a batch as long as now (8 ms); nothing else can happen meanwhile, the engine's thread stands still. Past that the frame is shown with what there is, and says `pending`. Edits come, the graph settles as always, and nothing is handed out: there is one worker. When the answer comes, stages *above* the late one go first, then from the bottom again. So a program that is always late, or dragged all the time, does not starve what reads it.
 - **A turn on a mix** (a late answer, and other inputs that are newer) is the one case in which that happens. Its picture is marked `stale` and it runs again. An action in it counts, since all that came before it is done (§4). So does a step.
-- **A packet Rust cannot read** is a fault of our own code: the worker is taken as lost, since it counts what it sent as told, and the batch's programs are handed out one at a time to find whose it is. The reader checks a turn wholly before it changes anything, and has no `expect`.
+- **A packet Rust cannot read,** or one that does not answer what was asked, is a fault of our own code: the worker is taken as lost, since it counts what it sent as told, and the batch's programs are handed out one at a time to find whose it is. The whole packet is checked before any of it is taken in: whose turns, no more actions than were sent, and shapes that fit.
 
 **What the document keeps for a program:** its scope; its picture; its waiting actions; whether its clock runs, and since when; why it failed. Which fields are newer, and whether it has work, its cell says. Whether it is out, the batch says.
 
 **What stays of today's rules,** by name: `initial` (§2); a size settles within two pixels and two passes (`keep`); `debounce`, which gives the program work only when its fields have rested; the numbers that `settled` waits by, now the batch a scope was handed and the batch it answered; `pending` for whoever asks is "to run or out, and needed", so a hidden program with changed fields is not pending and the editor can rest.
 
-**Values** have one door: whatever a program says goes through `data()` where it is said, inside its turn, with the reader's own limits. Past it, packing cannot fail. A handle stands for what went through that door. A typed array stays one for a program that reads it, on either way: Rust remembers of a list of numbers that it came typed. Requests stay JSON in this change: turning them into bytes is another matter, and changes no rule.
+**Values** have one door: whatever a program says goes through `data()` where it is said, inside its turn, with the reader's own limits. Past it, packing cannot fail. A handle stands for what went through that door. What goes to the worker is written as what comes back is (`tell.rs` and `unpack.ts`, `pack.ts` and `query/live.rs`): the same tags, so a value is the same by every way. (First built as JSON, which cost 420 µs for 10,000 numbers, and had no NaN, no infinity and no typed arrays.) One thing Rust cannot tell apart: a number that is NaN by itself and `null` are both nothing, and come as `null` through a formula. In a list a gap is NaN on both ways.
+
+**Many numbers, two kinds** (the user, 27 December). Neither ever becomes the other unless the author says so.
+
+| | A list `[1, 2, 3]` | A typed array `Float32Array` |
+|---|---|---|
+| For | everyday values | heavy data |
+| A formula | does anything with it | passes it on whole, or reads its `len`, `min`, `max`, `first`, `last` or `at(…)`. Else it fails, and says to do it in a program or to make a list with `series(…)` |
+| An action, a file, undo | yes | no: an action that sets one is refused |
+| To another program | copied as raw numbers, if a formula stands between | stays where it is: Rust passes on which it is of what the output holds, though it went through a formula, a record or a component |
+| Drawn | yes | yes |
+| The same | when all its numbers are | when it is of the same kind and all its bytes are |
+
+So heavy data never comes back from Rust to a program. That is a rule and no optimisation: a formula has no way to make another typed array. (After the worker is lost, what Rust still holds is sent whole.) `array.rs` has the kind in Rust, `data()` in `live.ts` the door.
 
 **What must stay open for large data and for plugins** ([shared-memory.md](shared-memory.md)): a handle names who holds the value, a program in the worker or, one day, a *feed* (a simulation in wasm or another process that hands over whole frames). Drawing may become a reader of its own kind, which needs the bytes and not the values. A feed is never in a batch: its frame comes from outside, once a tick. Sharing the graph's values themselves was looked at and is not wanted: once a program is late both sides run at once, and it would read a new `a` with an old `b`.
 
@@ -224,7 +237,10 @@ The worker's side is a third smaller and decides nothing. The guess left out wha
 - A shape's number is never used twice, also not by a program that was deleted for good and brought back.
 - The inputs of a hidden program that is asked for are worked out too.
 
-**Still so:** a list of numbers through a direct link is a typed array in the program that reads it, and one through a formula in Rust is a plain list.
+- What is edited is noted when the edit was good, and what comes back (an undone deletion) or is made anew counts as edited. A change of session state, the theme, the fonts or the selection is an event too.
+- What an action came to is said until an input changes. That it hung is said until something later does.
+
+**After the sixth round** (27 December): lists and typed arrays (§6), the batch in bytes, and twelve faults, each with a case by name. Some 500 lines more, of which 330 are the two new files, with the reader's side in `unpack.ts` as the third.
 
 **Checked:** the random test (§7) has losses, deletions, circles, clocks, strokes, hangs, motion, links to all of a program and boxes from a layout in it, and 20,000 seeds of 40 steps are clean. It found some ten faults in the first build of this, and four more once it had what the fourth and fifth reviews of the code asked for. All are put right. Each was at an event that §8 names, and none asked for another structure. All of the council's sequences pass by name (`programs_cases.rs`). Speed is the same: on six pages of the pair the page's thread and the programs take 5.5 to 25 million instructions a frame, within 4% of before and to both sides of it.
 
@@ -250,7 +266,8 @@ Not taken:
 
 ## 12. What may be wrong with it
 
-- **A step in the chain is a crossing.** Good for 4 steps. A document with 40 in a row would pay 0.6 ms.
+- **A step in the chain is a crossing.** Good for 4 steps. Measured in the native app on 27 December, a frame with one small number: 40 programs side by side 0.18 ms, 40 in a row 0.47 ms, 40 in a row with a formula between each two 0.51 ms. So it is the length that costs, and neither the number of programs nor the formulas. Twelve cylindrical plots of nine parts each (data, bounds, three axes, their ticks, a legend, with formulas between; 108 programs) take 0.76 ms and four crossings, as one plot does. If real documents ever wait more than 1 ms a frame for crossings: several stages in one batch, with Rust's own evaluator in the worker for the formulas between, and not a second one in JavaScript.
+- **A list through a formula is copied** down to the program: 10,000 numbers some 0.2 ms a step, where a typed array costs what a straight link does. 100,000 in four steps come too late.
 - **One slow program holds up all other programs,** also those that do not read it. It did already: there is one worker. Formulas and layouts go on.
 - **A hidden program keeps its memory.**
 - **A program that hangs on whatever it is given,** while something plays that it reads, brings the worker down again and again, as today.

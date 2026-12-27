@@ -1,4 +1,4 @@
-//! Typed arrays (plans/specs/crossing.md §7): many numbers that a program
+//! Typed arrays (plans/specs/crossing.md §6): many numbers that a program
 //! gives, of the kind it gave them (`Float32Array`), beside the lists that
 //! formulas work with. A formula passes one on whole, or asks how long it is,
 //! for one number, the least or the greatest: what works on all of them is a

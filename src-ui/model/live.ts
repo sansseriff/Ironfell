@@ -135,7 +135,7 @@ const DEEPEST = 64, WIDEST = 0xffff;
  * A copy of what a model says as data, which does not change behind the
  * reader's back. It throws at what is not data, here where the model is
  * known, so all that is packed can be. A list stays a list and a typed array
- * the kind it is, whoever reads it (crossing.md §7); a gap among numbers is NaN.
+ * the kind it is, whoever reads it (crossing.md §6); a gap among numbers is NaN.
  */
 export function data(v: unknown, deep = 0): unknown {
   switch (typeof v) {

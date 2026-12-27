@@ -319,3 +319,179 @@ fn metal_shapes_written_over_match_a_fresh_editor() {
         assert!(over > 90, "few were written over: {over}");
     }
 }
+
+/// A page kept through its edits, to hold against one opened afresh.
+struct Kept {
+    d: Device,
+    q: Queue,
+    editor: Editor,
+    names: std::collections::BTreeMap<String, NodeId>,
+}
+impl Kept {
+    fn new(xml: &str) -> Self {
+        iron_text::engine().register(std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../public/fonts/Inter.ttf")).unwrap());
+        let adapter = pollster::block_on(Instance::default().request_adapter(&Default::default())).unwrap();
+        let (d, q) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let mut doc = Store::new();
+        let plan = iron_document::edit::plan(&doc, &format!("<edit>{xml}</edit>"), None).unwrap_or_else(|e| panic!("{}", e.message()));
+        let input = TransactionInput { label: "fixture".into(), actor: Actor::Human, ts: 0, idempotency_key: None, exact: plan.exact, ops: plan.ops };
+        doc.apply(input).unwrap();
+        let mut editor = open(&d, &q, 1, &doc.save());
+        pixels(&mut editor);
+        Self { d, q, editor, names: plan.aliases.into_iter().collect() }
+    }
+    fn page(shapes: &str) -> Self {
+        Self::new(&format!(r##"<composition id="$page" name="page" dims="2d"><rect name="paper" x="-60" y="-60" w="400" h="300" color="#ffffff"/>{shapes}</composition>"##))
+    }
+    /// Make one edit, `$name` for a shape of the page, and give how many
+    /// pixels are then further than `far` from a page opened with it.
+    fn edit(&mut self, xml: &str, far: u8) -> usize {
+        let mut xml = format!("<edit>{xml}</edit>");
+        for (name, id) in self.names.iter().rev() {
+            xml = xml.replace(&format!("\"{name}\""), &format!("\"{id}\""));
+        }
+        let (tx, _) = iron_document::edit::transaction(&self.editor.doc, &xml, "test", Actor::Human).unwrap_or_else(|e| panic!("{e}"));
+        self.editor.doc.apply(tx).unwrap();
+        let kept = pixels(&mut self.editor);
+        let saved = self.editor.dispatch("save", &[]).unwrap();
+        let fresh = pixels(&mut open(&self.d, &self.q, 1, &saved));
+        kept.chunks(4).zip(fresh.chunks(4)).filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > far)).count()
+    }
+}
+fn boxes(count: usize, across: usize, step: usize, side: usize) -> String {
+    (0..count).map(|i| format!(r##"<rect id="$n{i}" x="{}" y="{}" w="{side}" h="{side}" color="#3366aa"/>"##, i % across * step, i / across * step)).collect()
+}
+
+/// A group large enough to be carried whole starts to move in the edit that
+/// changes its first shape, whose segment its start is in.
+#[test]
+fn metal_a_group_starts_to_move_as_a_shape_of_it_changes() {
+    for child in [0, 1, 127] {
+        let mut kept = Kept::page(&format!(r#"<group id="$g" x="0" y="0">{}</group>"#, boxes(128, 16, 13, 6)));
+        assert_eq!(kept.edit(&format!(r#"<set id="$g" x="5"/><set id="$n{child}" w="8"/>"#), 64), 0, "shape {child}");
+    }
+}
+
+/// All of a group goes with it, however far: also what is in none of the
+/// segments that were drawn again when it started.
+#[test]
+fn metal_a_group_goes_far() {
+    for count in [100, 250, 500] {
+        let mut kept = Kept::page(&format!(r#"<group id="$g" x="0" y="0">{}</group>"#, boxes(count, 30, 2, 1)));
+        for x in [60, 120, 180, 100] {
+            assert_eq!(kept.edit(&format!(r#"<set id="$g" x="{x}"/>"#), 0), 0, "{count} shapes at {x}");
+        }
+    }
+}
+
+/// What an edit asks of a shape follows it when others leave in the same edit.
+#[test]
+fn metal_shapes_change_as_others_leave() {
+    let mut kept = Kept::page(&boxes(160, 16, 13, 6));
+    assert_eq!(kept.edit(r#"<delete id="$n0"/><set id="$n127" x="15"/><set id="$n128" w="10"/>"#, 0), 0);
+    let mut kept = Kept::page(&boxes(400, 25, 9, 6));
+    let moves: String = (99..300).map(|i| format!(r#"<set id="$n{i}" x="{}"/>"#, i % 25 * 9 + 2)).collect();
+    assert_eq!(kept.edit(&format!(r##"<delete id="$n3"/><set id="$n200" color="#ee2211"/>{moves}"##), 0), 0);
+}
+
+/// Boxes side by side in one sheet, one of them nearer the picture's corner
+/// than it is to the sheet's.
+#[test]
+fn metal_boxes_packed_beyond_the_corner() {
+    let at = [(120, 40, 45, 17), (80, 100, 16, 16), (21, 22, 11, 15)];
+    let shapes: String = at.iter().enumerate().map(|(i, (x, y, w, h))| format!(r##"<rect id="$n{i}" x="{x}" y="{y}" w="{w}" h="{h}" color="#3366aa"/>"##)).collect();
+    let recolour: String = (0..3).map(|i| format!(r##"<set id="$n{i}" color="#22cc44"/>"##)).collect();
+    assert_eq!(Kept::page(&shapes).edit(&recolour, 0), 0);
+}
+
+/// A copy exactly on another has triangles of its own, and leaves with them.
+#[test]
+fn metal_a_copy_leaves_the_place_of_another() {
+    let mut kept = Kept::new(r##"<composition id="$page" name="page" dims="2d"><rect name="paper" x="-60" y="-60" w="400" h="300" color="#eeeeee"/></composition>
+        <library name="library"><definition id="$cell" name="cell"><template notation="free"><rect name="box" x="0" y="0" w="30" h="20" color="#cc2211"/><ellipse name="e" x="30" y="0" rx="6" ry="6" color="#2211cc"/></template></definition></library>"##);
+    let page = kept.names["$page"];
+    let copy = r#"<use in="$page" name="u" instance.def="$cell" instance.mode="linked" notation="free" x="20" y="20"/>"#;
+    assert_eq!(kept.edit(copy, 0), 0);
+    let before = kept.editor.doc.tree().children(page).to_vec();
+    assert_eq!(kept.edit(copy, 0), 0);
+    let new = kept.editor.doc.tree().children(page).iter().copied().find(|n| !before.contains(n) && !n.is_expanded()).unwrap();
+    for x in [60, 120] {
+        assert_eq!(kept.edit(&format!(r#"<set id="{new}" transform2d.x="{x}"/>"#), 0), 0, "at {x}");
+    }
+}
+
+/// Every kind of edit at once, in any order: shapes that join and leave, go,
+/// are recoloured, turned and faded, on the page and in groups that go too.
+#[test]
+fn metal_any_edits_match_a_fresh_editor() {
+    let steps: usize = std::env::var("STEPS").ok().and_then(|s| s.parse().ok()).unwrap_or(20);
+    for seed in 1..=4u64 {
+        let mut s = seed.wrapping_mul(0x9E3779B97F4A7C15) | 1;
+        let mut random = move |n: usize| {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            (s >> 33) as usize % n
+        };
+        let shape = |i: usize, home: &str, random: &mut dyn FnMut(usize) -> usize| {
+            let at = format!(r#"{home}name="n{i}" x="{}" y="{}""#, random(240), random(140));
+            match i % 6 {
+                0 | 1 => format!(r##"<rect {at} w="{}" h="7" color="#3366aa"/>"##, 3 + random(12)),
+                2 => format!(r##"<ellipse {at} rx="5" ry="4" color="#aa6633" stroke.color="#113355" stroke.width="1" opacity="{}"/>"##, [1.0, 0.5][random(2)]),
+                3 => format!(r##"<text {at} content="{i}" font.size="9" color="#222222"/>"##),
+                4 => format!(r##"<path {at} d="M 0 0 L 12 3 L 5 11 Z" color="#33aa66"/>"##),
+                _ => format!(r##"<rect {at} w="9" h="9" gradient.start="#ff0000" gradient.end="#0000ff"/>"##),
+            }
+        };
+        let mut xml = String::new();
+        for g in 0..5 {
+            let inside: String = (0..70).map(|i| shape(g * 70 + i, "", &mut random)).collect();
+            xml += &match g {
+                1 => format!(r#"<group name="g{g}" opacity="0.7" x="0" y="0">{inside}</group>"#),
+                3 => inside,
+                _ => format!(r#"<group name="g{g}" x="0" y="0">{inside}</group>"#),
+            };
+        }
+        let mut kept = Kept::page(&xml);
+        let page = kept.names["$page"];
+        let mut next = 1000;
+        for step in 0..steps {
+            let tree = kept.editor.doc.tree();
+            let (groups, mut all): (Vec<_>, Vec<_>) = tree.children(page)[1..].iter().partition(|n| tree.ty_of(**n).unwrap().name() == "group");
+            groups.iter().for_each(|g| all.extend(tree.children(*g).iter().copied()));
+            let mut gone = std::collections::HashSet::new();
+            let mut xml = String::new();
+            for _ in 0..random(2) * (1 + random(3)) {
+                next += 1;
+                let home = [page, groups[random(groups.len())]][random(2)];
+                xml += &shape(next, &format!(r#"in="{home}" "#), &mut random);
+            }
+            for _ in 0..random(2) * (1 + random(3)) {
+                let n = all[random(all.len())];
+                if gone.insert(n) {
+                    xml += &format!(r#"<delete id="{n}"/>"#);
+                }
+            }
+            let run = if random(3) == 0 { 90 } else { random(12) };
+            for n in all.iter().skip(random(all.len())).take(run).filter(|n| !gone.contains(n)) {
+                xml += &format!(r#"<set id="{n}" transform2d.x="{}"/>"#, random(240));
+            }
+            for _ in 0..random(6) {
+                let n = all[random(all.len())];
+                if !gone.contains(&n) {
+                    xml += &match random(3) {
+                        0 => format!(r##"<set id="{n}" fill.color="#{:06x}"/>"##, random(1 << 24)),
+                        1 => format!(r#"<set id="{n}" transform2d.rot="{}"/>"#, random(7)),
+                        _ => format!(r#"<set id="{n}" appearance.opacity="{}"/>"#, [1.0, 0.5, 0.0][random(3)]),
+                    };
+                }
+            }
+            if random(3) == 0 {
+                xml += &format!(r#"<set id="{}" x="{}" y="{}"/>"#, groups[random(groups.len())], random(6) * 16, random(6) * 16);
+            }
+            // The edge of a carried letter may cross a sample of a pixel.
+            let far = kept.edit(&xml, 70);
+            assert!(far <= 3, "seed {seed}, step {step}: {far} pixels far off after {xml}");
+        }
+    }
+}

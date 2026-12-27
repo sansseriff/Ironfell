@@ -4,6 +4,7 @@ import { expect, test } from 'bun:test';
 import { pulse } from '../src-ui/model/live';
 import { LiveModels, type LiveAsk, type LiveRun } from '../src-ui/runtime/live_models';
 import { LiveRunner } from '../src-ui/runtime/live_runner';
+import { Packer } from '../src-ui/runtime/pack';
 
 const up = `defineModel(({ a }, ui) => ({ outputs: { twice: () => { if (a() < 0) throw new Error('below zero'); return 2 * a(); } }, scene: [ui.text({ key: 'a', x: 0, y: 0, content: () => 'a ' + a() })],
   actions: { set: ({ to }) => ({ set: { a: to } }) } }))`;
@@ -156,4 +157,90 @@ test('a model nobody asked, whose size alone changes, says so, once', () => {
   expect(said.find((s) => s.node === '#b')).toEqual({ node: '#b', size: { w: 10, h: 20 } });
   expect(move(2, 80)).toEqual([{ node: '#b', size: { w: 80, h: 20 } }]);
   expect(move(3, 80)).toEqual([]);
+});
+
+/** Models whose answers are kept as they were given to the packer. */
+function answers() {
+  const live = new LiveModels(), said: any[] = [];
+  (live as unknown as { pack: unknown }).pack = { start() { said.length = 0; }, model(a: any) { said.push({ ...a, outputs: a.outputs && structuredClone(a.outputs), drawn: a.change && [...a.change.made, ...a.change.said.map((s: any) => s.it)].map((it: any) => it.values[0]), change: undefined }); }, taken() { return null; } };
+  let run = 0;
+  return (asks: Partial<LiveAsk>[], rest: string[] = []) => {
+    live.run({ run: ++run, asks: asks.map((a) => ({ node: '#a', seq: run, input: {}, ...a })), rest, back: [] });
+    return [...said];
+  };
+}
+const bar = "scene: [ui.rect({ key: 'b', x: () => 1 / x(), y: 0, width: 5, height: 5 })]";
+
+test('a picture that fails at first is all sent once it can be drawn', () => {
+  const go = answers();
+  expect(go([{ source: `defineModel(({ x }, ui) => ({ ${bar} }))`, input: { x: 0 } }])).toMatchObject([{ failed: expect.stringContaining('finite') }]);
+  expect(go([{ input: { x: 2 } }])).toMatchObject([{ fresh: true, drawn: [0.5] }]);
+  expect(go([{ input: { x: 4 } }])).toMatchObject([{ fresh: false, drawn: [0.25] }]);
+});
+
+test('an action that throws loses nothing else: not the picture, nor the actions after it', () => {
+  const go = answers();
+  go([{ source: `defineModel(({ x }, ui) => ({ ${bar}, actions: { bad() { throw new Error('oops'); }, good: () => ({ set: { x: 8 } }) } }))`, input: { x: 1 } }]);
+  const said = go([{ input: { x: 2 }, actions: [{ name: 'bad', args: null, seq: 11 }, { name: 'good', args: null, seq: 12 }] }]);
+  expect(said).toMatchObject([{ seq: 12, action: { name: 'good', set: { x: 8 } } }, { drawn: [0.125] }, { seq: 11, failed: 'Error: oops' }]);
+});
+
+test('a model that fails gives those that follow it what it last gave, and an edited buffer is heard', () => {
+  const go = answers(), link = (path: string) => [{ field: 'y', node: '#a', path: [path] }];
+  go([{ source: `defineModel(({ x }, ui) => { const all = ui.buffer(Float32Array.of(1)); return { outputs: { v: x, all }, ${bar}, actions: { more() { all.edit((v) => { v[0]++; }); } } }; })`, input: { x: 1 }, data: true },
+    { node: '#b', source: 'defineModel(({ y }) => ({ outputs: { of: () => y() } }))', links: link('v'), data: true },
+    { node: '#c', source: 'defineModel(({ y }) => ({ outputs: { of: () => y() } }))', links: [{ field: 'y', node: '#b', path: ['of'] }], data: true },
+    { node: '#d', source: 'defineModel(({ y }) => ({ outputs: { of: () => y()[0] } }))', links: link('all'), data: true }]);
+  const outs = (said: any[]) => Object.fromEntries(said.map((s) => [s.node, s.failed ? 'failed' : s.outputs?.of ?? s.outputs?.v]));
+  expect(outs(go([{ input: { x: 0 } }]))).toEqual({ '#a': 'failed', '#b': 1, '#c': 1 });
+  expect(outs(go([{ input: { x: 3 } }]))).toEqual({ '#a': 3, '#b': 3, '#c': 3 });
+  expect(outs(go([{ actions: [{ name: 'more', args: null, seq: 20 }] }]))['#d']).toBe(2);
+});
+
+test('state that starts from an input starts again when that changed while the model rested', () => {
+  const go = answers(), source = 'defineModel(({ x }, ui) => { const v = ui.state(() => x()), n = ui.buffer(new Float32Array(1)); return { outputs: { v, n: () => n()[0] }, actions: { more() { v.update((x) => x + 10); n.edit((n) => { n[0]++; }); } } }; })';
+  const more = { actions: [{ name: 'more', args: null, seq: 9 }] };
+  go([{ source, input: { x: 1 }, data: true }]);
+  go([], ['#a']);
+  expect(go([{ source, input: { x: 2 }, data: true }])).toMatchObject([{ outputs: { v: 2, n: 0 } }]);
+  go([more]);
+  go([], ['#a']);
+  expect(go([{ source, input: { x: 2 }, data: true }])).toMatchObject([{ outputs: { v: 12, n: 1 } }]);
+  go([], ['#a']);
+  expect(go([{ source, input: { x: 3 }, data: true }])).toMatchObject([{ outputs: { v: 3, n: 1 } }]);
+});
+
+test('state keeps what was written of it while nobody reads it', () => {
+  const go = answers();
+  go([{ source: "defineModel(({ x, on }, ui) => { const v = ui.state(() => x()); return { actions: { more() { v.update((x) => x + 10); } }, scene: ui.when(on, () => ui.rect({ key: 'b', x: v, y: 0, width: 5, height: 5 })) }; })", input: { x: 1, on: true } }]);
+  go([{ actions: [{ name: 'more', args: null, seq: 9 }] }]);
+  go([{ input: { on: false } }]);
+  expect(go([{ input: { on: true } }])).toMatchObject([{ drawn: [11] }]);
+});
+
+test('what is not data fails the model that says it, and no other', () => {
+  const go = answers(), good = "defineModel((_, ui) => ({ outputs: { n: 1 } }))";
+  const loop = 'const o = {}; o.o = o; return { outputs: { o: () => o } };';
+  const said = go([{ node: '#x', source: 'defineModel(() => ({ outputs: { n: 10n } }))', data: true }, { source: good, data: true }, { node: '#y', source: `defineModel(() => { ${loop} })`, data: true },
+    { node: '#z', source: "defineModel((_, ui) => ({ scene: [ui.rect({ key: 'r', x: 0, y: 0, width: 1, height: 1, meta: { n: 10n } })] }))" }]);
+  const of = (n: string) => said.find((s) => s.node === n);
+  for (const [n, why] of [['#x', 'output "n": a bigint is not data'], ['#y', 'holds itself'], ['#z', 'meta: a bigint']]) expect(of(n).failed).toContain(why);
+  expect(of('#a')).toMatchObject({ outputs: { n: 1 } });
+});
+
+test('all that a model runs is its own, also what stands beside it and what its clock asks', () => {
+  const go = answers(), seen: [string, number][] = [];
+  let now = 0;
+  pulse.beat = (owner) => { now = owner; };
+  (globalThis as any).heard = (what: string) => { seen.push([what, now]); return true; };
+  go([{ source: "heard('beside'); defineModel((_, ui) => { heard('setup'); ui.tick(() => heard('tick'), { while: () => heard('while') }); return { outputs: { n: () => heard('output') } }; })", owner: 5, data: true }]);
+  go([{ dt: 0.02 }]);
+  delete (globalThis as any).heard;
+  expect(new Set(seen.map((s) => s[0]))).toEqual(new Set(['beside', 'setup', 'tick', 'while', 'output']));
+  expect(seen.every((s) => s[1] === 5)).toBe(true);
+});
+
+test('names with a line break in them are not taken for others', () => {
+  const pack = new Packer(), hex = (rows: object[]) => { pack.start(); pack.value(rows); return Buffer.from(pack.taken()).toString('latin1'); };
+  expect(hex([{ 'a\nb': 1, c: 2 }, { a: 3, 'b\nc': 4 }])).toContain('b\nc');
 });

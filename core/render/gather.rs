@@ -14,6 +14,9 @@ pub struct Gather {
 /// A box of the target, in its pixels: corner and size.
 pub type Part = [u32; 4];
 
+/// As in `gather.wgsl`.
+const BIAS: u32 = 0x7fff;
+
 impl Gather {
     /// The size of the tiles that draw all of a target `n` times larger: its
     /// own, rounded up to whole blocks.
@@ -110,7 +113,9 @@ impl Gather {
         pass.set_bind_group(0, &group, &[]);
         for &([x, y, w, h], at) in parts.iter().filter(|([_, _, w, h], _)| *w > 0 && *h > 0) {
             pass.set_scissor_rect(x, y, w, h);
-            let corner = |v: u32, at: u32| v.wrapping_sub(at / self.n) & 0xffff;
+            // Moved up by half its range, as it may be negative: a picture's
+            // sides are well under that.
+            let corner = |v: u32, at: u32| BIAS + v - at / self.n;
             let corner = corner(x, at[0]) | corner(y, at[1]) << 16;
             pass.draw(0..3, corner..corner + 1);
         }

@@ -15,12 +15,14 @@ About 30 s a page. `still` moves the handle alone: what a frame costs before any
 
 | | Iron | plain | Iron / plain | the least |
 |---|---:|---:|---:|---:|
-| `bars`: 120 bars alone | 22.1 | 26.8 | 0.82 | 13.0 |
-| `flat` | 27.1 | 26.3 to 29.7 | 0.91 to 1.03 | 13.3 |
-| `both` | 36.7 | 35.4 to 47.6 | 0.77 to 1.04 | |
+| `bars`: 120 bars alone | 21.9 | 26.5 | 0.83 | 13.0 |
+| `flat` | 26.2 to 28.3 | 23.5 to 25.6 | 1.1 | 13.3 |
+| `both` | 34.8 | 33.8 | 1.03 | |
 | `solid` | 26.7 | 18.9 to 20.3 | 1.32 to 1.41 | |
 | `group`: 120 still bars in a group that moves | 20.7 | 8.7 | 2.4 | |
 | `still` | 16.2 | 6.6 | 2.5 | 12.7 |
+
+**Its plain page was slower than it need be until 26 December.** The drag selected its texts, which a page would not let happen (`user-select: none`). `flat` and `both` looked level or better for Iron, 26.3 to 29.7 and 35.4 to 47.6 on the plain side, and are not.
 
 **It has a blind spot.** Each page has one box that changes, and the demos have up to eight, which cost the demos up to 60 passes a frame that no page here has. Look at the demos too (`Iron retained 2D` passes in a frame).
 

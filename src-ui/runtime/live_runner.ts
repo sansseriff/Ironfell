@@ -9,7 +9,7 @@ import { Packer } from './pack';
 
 /** How long one function of a model may run before it is stopped. */
 const STUCK_MS = 250;
-/** A first run waits for the worker to load. */
+/** A first run waits for the worker to load, and what is no model's own has as long. */
 const START_MS = 10_000;
 
 export class LiveRunner {
@@ -24,6 +24,8 @@ export class LiveRunner {
   private answers: Uint8Array[] = [];
   private timer: ReturnType<typeof setTimeout> | null = null;
   private seen = { owner: 0, turns: -1 };
+  /** For how many looks nothing has moved. */
+  private still = 0;
 
   constructor(
     private post: (run: LiveRun) => void,
@@ -69,7 +71,8 @@ export class LiveRunner {
       if (!run) return;
       const now = this.running(), was = this.seen;
       this.seen = now ?? { owner: 0, turns: -1 };
-      if (now && (!now.owner || now.owner !== was.owner || now.turns !== was.turns)) return this.watch(STUCK_MS);
+      this.still = now && now.owner === was.owner && now.turns === was.turns ? this.still + 1 : 0;
+      if (now && this.still * STUCK_MS < (now.owner ? STUCK_MS : START_MS)) return this.watch(STUCK_MS);
       this.stuck(now?.owner ?? 0);
       this.replace();
     }, ms);
@@ -100,7 +103,7 @@ export class LiveRunner {
   private blame(owner: number, failed: string) {
     const named = Object.keys(this.owners).filter((n) => this.owners[n] === owner), pack = new Packer();
     pack.start();
-    for (const node of named.length ? named : this.out!.asks.map((a) => a.node)) {
+    for (const node of named.length ? named : (this.out?.asks ?? []).map((a) => a.node)) {
       pack.model({ node, seq: this.told.get(node)?.seq ?? 0, fresh: true, failed });
       this.told.delete(node);
       this.asks.delete(node);

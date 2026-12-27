@@ -2067,7 +2067,7 @@ impl StoreCore {
     /// Whether `seq` was an action called here and not answered yet. What an
     /// action sets is the person's, however many answers have passed it.
     pub fn take_action(&mut self, seq: u64) -> bool {
-        self.queries.take_action(seq)
+        self.queries.take_action(seq).is_some()
     }
 
     pub fn gesture_in_progress(&self) -> bool {
@@ -3801,7 +3801,7 @@ impl StoreCore {
         self.demand.as_ref().is_some_and(|d| self.owner_index.query_owner.get(&n).is_some_and(|u| !d.contains(u)))
     }
 
-    fn visit_queries(&mut self, now: f64) -> (BTreeMap<Leaf, Value>, Vec<query::Request>) {
+    fn visit_queries(&mut self, now: f64) -> ((BTreeMap<Leaf, Value>, Vec<Leaf>), Vec<query::Request>) {
         let mut trace = self.reactive.frame_trace.take();
         let reactive = &self.reactive;
         let doc = Tree::of(&self.docs);
@@ -3815,13 +3815,7 @@ impl StoreCore {
                 query::OUTPUTS.iter().any(|f| reactive.is_read(Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: f } }))
             }
         };
-        let code = |n: NodeId| read(Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: "model" } }).is_some_and(|v| v.as_str().is_some_and(query::is_code));
-        // Whether all that `n` reads of `of` it follows in the worker.
-        let direct = |n: NodeId, of: NodeId| {
-            let input = LeafPath { facet: FacetKind::Query, field: "input" };
-            let Some(e) = doc.leaf(n, input).and_then(|s| s.expr()) else { return false };
-            code(of) && query::links(e).iter().filter(|l| l.node == of).count() == e.reads_of(of, FacetKind::Query)
-        };
+        let direct = |n: NodeId, of: NodeId| Self::follows(doc, reactive, n, of);
         let after = |from: &BTreeSet<NodeId>| reactive.programs_after(from, &direct);
         let result = self.queries.advance(doc, &read, &wanted, &after, now, trace.as_mut());
         self.reactive.frame_trace = trace;
@@ -3841,10 +3835,10 @@ impl StoreCore {
         if self.reactive.need(Tree::of(&self.docs), &inputs) {
             self.settle(SettleMode::Live { clusters: true });
         }
-        let (values, mut due) = self.visit_queries(now);
-        let mut published = !values.is_empty();
+        let ((values, gone), mut due) = self.visit_queries(now);
+        let mut published = !values.is_empty() || !gone.is_empty();
         if published {
-            self.reactive.publish_delta(Tree::of(&self.docs), ProducerId::QUERIES, values, &[]);
+            self.reactive.publish_delta(Tree::of(&self.docs), ProducerId::QUERIES, values, &gone);
         }
         published |= self.write_shapes();
         if published {
@@ -3857,9 +3851,9 @@ impl StoreCore {
             let woken2 = self.take_woken(FacetKind::Query);
             if !woken2.is_empty() || self.queries.waits() {
                 self.queries.touch(woken2);
-                let (v2, d2) = self.visit_queries(now);
-                if !v2.is_empty() {
-                    self.reactive.publish_delta(Tree::of(&self.docs), ProducerId::QUERIES, v2, &[]);
+                let ((v2, gone), d2) = self.visit_queries(now);
+                if !v2.is_empty() || !gone.is_empty() {
+                    self.reactive.publish_delta(Tree::of(&self.docs), ProducerId::QUERIES, v2, &gone);
                     self.settle(SettleMode::Live { clusters: true });
                 }
                 due.extend(d2);
@@ -3884,21 +3878,35 @@ impl StoreCore {
         self.reactive.read(Tree::of(&self.docs), Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: "model" } }).is_some_and(|v| v.as_str().is_some_and(query::is_code))
     }
 
-    /// Whether anything but another live model's input, which follows it in
-    /// the worker, reads live model `n`'s outputs.
+    /// Whether live model `n` follows live model `of` in the worker: all that
+    /// it reads of it is links.
+    fn follows(doc: Tree<'_>, reactive: &graph::Reactive, n: NodeId, of: NodeId) -> bool {
+        let at = |field| LeafPath { facet: FacetKind::Query, field };
+        let code = |n| reactive.read(doc, Leaf { node: n, path: at("model") }).is_some_and(|v| v.as_str().is_some_and(query::is_code));
+        let Some(e) = doc.leaf(n, at("input")).and_then(|s| s.expr()) else { return false };
+        code(n) && code(of) && query::links(e).iter().filter(|l| l.node == of).count() == e.reads_of(of, FacetKind::Query)
+    }
+
+    /// Whether anything reads live model `n`'s outputs here, and not in the worker.
     fn reads_data(&self, n: NodeId) -> bool {
         self.reactive.readers_of_field(Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: "value" } }, "data")
-            .any(|c| !matches!(c, graph::CellId::Leaf(l) if l.path.facet == FacetKind::Query && l.path.field == "input" && self.is_code_model(l.node)))
+            .any(|c| !matches!(c, graph::CellId::Leaf(l) if l.path.facet == FacetKind::Query && l.path.field == "input" && Self::follows(Tree::of(&self.docs), &self.reactive, l.node, n)))
     }
 
     /// Take the live models' requests out of `requests`: what each is told.
     pub fn live_asks(&mut self, requests: &mut Vec<query::Request>, now: f64) -> Vec<query::Told> {
-        let asks = requests.extract_if(.., |r| query::is_code(&r.model)).collect::<Vec<_>>().into_iter().filter_map(|r| {
+        let mut due: std::collections::VecDeque<_> = requests.extract_if(.., |r| query::is_code(&r.model)).collect();
+        let mut asks = Vec::with_capacity(due.len());
+        while let Some(r) = due.pop_front() {
             // Its own, whatever sent it: with others it would be set up anew.
-            let links = self.model_links(r.node).into_iter().filter(|l| self.is_code_model(l.node)).collect();
+            let links: Vec<_> = self.model_links(r.node).into_iter().filter(|l| self.is_code_model(l.node)).collect();
             let data = self.reads_data(r.node);
-            self.queries.tell(r, links, data, now)
-        }).collect();
+            let told = self.queries.tell(r, links.clone(), data, now);
+            // One it follows there is to be there, though nothing changed for it while both were at rest.
+            let once = told.as_ref().is_some_and(|t| t.data == query::Data::Once);
+            due.extend(links.iter().filter_map(|l| self.queries.wake(l.node, once)));
+            asks.extend(told);
+        }
         self.queries.stir(now);
         asks
     }
@@ -3925,19 +3933,51 @@ impl StoreCore {
         let mut taken = false;
         for mut a in query::live::read(bytes)? {
             let Ok(node) = a.node.parse::<NodeId>() else { continue };
-            let writes = a.action.take().filter(|_| self.queries.take_action(a.seq));
+            let had = if a.action.is_some() || a.failed.is_some() { self.queries.take_action(a.seq) } else { None };
+            let refused = a.failed.clone().filter(|_| had.is_some());
+            let writes = a.action.take().zip(had);
+            let sent = self.queries.data(node);
             taken |= self.queries.answer(node, a);
+            if let Some(why) = refused {
+                self.queries.refuse(node, why);
+            }
             let value = Leaf { node, path: LeafPath { facet: FacetKind::Query, field: "value" } };
-            for c in self.reactive.readers_of_field(value, "data").collect::<Vec<_>>() {
+            // One that rests reads the outputs it was last shown with.
+            let readers = if self.queries.data(node) == sent { Vec::new() } else { self.reactive.readers_of_field(value, "data").collect() };
+            for c in readers {
                 if let graph::CellId::Leaf(l) = c && l.path.facet == FacetKind::Query && l.path.field == "input" && self.is_code_model(l.node) {
                     self.queries.outdate(l.node);
                 }
             }
-            if let Some((label, set)) = writes && let Err(why) = self.apply_action_writes(node, &set, &label, Actor::Human, 0) {
-                self.fail_query(node, why);
+            if let Some(((label, set), had)) = writes && let Err(why) = self.write_answered(node, &set, &label, &had) {
+                self.queries.refuse(node, why);
+                self.queries.again(node);
             }
         }
         Ok(taken)
+    }
+
+    /// Write what an action set, called when `model`'s input was `had`. An
+    /// input it sets that is another by now was changed after it was called,
+    /// and that stands.
+    fn write_answered(&mut self, model: NodeId, set: &serde_json::Value, label: &str, had: &Value) -> Result<(), String> {
+        let Some(fields) = set.as_object().filter(|f| !f.is_empty()) else { return Ok(()) };
+        let input = Leaf { node: model, path: LeafPath { facet: FacetKind::Query, field: "input" } };
+        let now = |s: &mut Self| {
+            if s.reactive.need(Tree::of(&s.docs), &[input].into()) {
+                s.settle(SettleMode::Live { clusters: true });
+            }
+            s.reactive.read(Tree::of(&s.docs), input)
+        };
+        let before = now(self);
+        if let Some(k) = fields.keys().find(|k| before.as_ref().and_then(|v| v.field(k)) != had.field(k)) {
+            return Err(format!("{label}: {k} was changed after this was called, so it is left as it is"));
+        }
+        self.apply_action_writes(model, set, label, Actor::Human, 0)?;
+        if let Some(input) = now(self) {
+            self.queries.wrote(model, fields.keys(), &input);
+        }
+        Ok(())
     }
 
     /// The host's answer to a request. False when a newer request has

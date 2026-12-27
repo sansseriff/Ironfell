@@ -700,3 +700,197 @@ fn an_answer_from_before_a_new_program_is_dropped() {
     w.answer(Packet::new(b, new, true, &[Made(0, RECT, "i".into(), 7., 2.)], Some((0, 0, &[0])), None));
     assert_eq!(w.drawn(), [(7., 2.)]);
 }
+
+/// A program can be set up, and one thing it draws fail at first.
+#[test]
+fn a_program_that_fails_at_first_says_why_and_draws_once_it_can() {
+    let mut w = World::new(PAGE);
+    let b = w.names["$b"];
+    let seq = w.frame().0.iter().find(|x| x.node == b).unwrap().seq;
+    w.answer(Packet::failed(b, seq, false, "x is too small"));
+    w.frame();
+    assert_eq!([w.get("$b", "query.status"), w.get("$b", "query.error")], [Value::Enum("error".into()), Value::Str("x is too small".into())]);
+    // It holds the program still, and its first picture is all of it.
+    w.set("$q", 6.);
+    let ask = w.frame().0.into_iter().find(|x| x.node == b).unwrap();
+    assert!(ask.source.is_none());
+    w.answer(Packet::new(b, ask.seq, true, &[Made(0, RECT, "i".into(), 2., 3.)], Some((0, 0, &[0])), None));
+    assert_eq!((w.drawn(), w.get("$b", "query.error")), (vec![(2., 3.)], Value::Str(String::new())));
+    // Also when nobody asked: what it follows moved.
+    let mut w = World::new(PAGE);
+    let seq = w.frame().0.iter().find(|x| x.node == b).unwrap().seq;
+    w.answer(Packet::failed(b, seq, false, "nothing to read"));
+    w.answer(Packet::new(b, 0, true, &[Made(0, RECT, "i".into(), 4., 5.)], Some((0, 0, &[0])), None));
+    assert_eq!(w.drawn(), [(4., 5.)]);
+}
+
+/// An action's part of an answer: what it set.
+fn acted(node: NodeId, seq: u64, set: &str) -> Vec<u8> {
+    let mut p = Packet(vec![1]);
+    p.text(&node.to_string());
+    p.0.extend((seq as u32).to_le_bytes());
+    p.0.push(4);
+    p.text("setPitch");
+    p.text(set);
+    p.0
+}
+
+#[test]
+fn what_an_action_sets_does_not_undo_a_later_edit() {
+    let mut w = answered();
+    let a = w.names["$a"];
+    let call = |w: &mut World| {
+        w.store.call_action(a, "setPitch", Default::default(), false).unwrap();
+        let mut due = w.store.take_action_requests();
+        w.store.live_asks(&mut due, w.now)[0].seq
+    };
+    // Two in a row: the second counts on the first, and both are written.
+    let (one, two) = (call(&mut w), call(&mut w));
+    for (seq, set) in [(one, r#"{"pitch":2}"#), (two, r#"{"pitch":3}"#)] {
+        for x in w.answer_and_ask(acted(a, seq, set)) {
+            w.answer(Packet::new(x.node, x.seq, false, &[], None, None));
+        }
+    }
+    assert_eq!(w.get("$p", "let.value"), Value::Number(3.));
+    let late = call(&mut w);
+    w.set("$p", 13.);
+    w.frame();
+    w.store.take_live(&acted(a, late, r#"{"pitch":7}"#)).unwrap();
+    let mut due = w.store.ask_queries(w.now).0;
+    let told = w.store.live_asks(&mut due, w.now);
+    assert_eq!(w.get("$p", "let.value"), Value::Number(13.));
+    assert!(w.get("$a", "query.error").as_str().unwrap().contains("pitch was changed"));
+    // Its program has 7, and is told all again.
+    let told = told.iter().find(|t| t.node == a).unwrap();
+    assert!(told.source.is_some() && told.input.field("pitch") == Some(&Value::Number(13.)));
+    w.answer(Packet::new(a, told.seq, true, &[], Some((0, 0, &[])), None));
+    assert!(w.get("$a", "query.error").as_str().unwrap().contains("pitch was changed"), "it is said until something else happens");
+    w.set("$p", 14.);
+    w.frame();
+    assert_eq!(w.get("$a", "query.error"), Value::Str(String::new()));
+    // One that threw set nothing: its picture is good, and it is said too.
+    let bad = call(&mut w);
+    w.answer([Packet::new(a, bad, false, &[Made(9, RECT, "k".into(), 0., 0.)], Some((0, 0, &[9])), None), Packet::failed(a, bad, false, "oops")].concat());
+    assert_eq!(w.get("$a", "query.error"), Value::Str("oops".into()));
+    assert!(w.store.pending_queries().is_empty() || w.get("$a", "query.status") != Value::Enum("pending".into()));
+}
+
+/// Its input reads another's output through a formula, which the worker does not run.
+#[test]
+fn a_formula_between_two_programs_stays_live() {
+    let mut w = World::new(&PAGE.replace("of: get($a, 'data', 0)", "of: 2 * get(get($a, 'data', record(y: 0)), 'y', 0)"));
+    let (a, b) = (w.names["$a"], w.names["$b"]);
+    for y in [5., 6., 7.] {
+        let mut told = None;
+        let mut asks = w.frame().0;
+        while !asks.is_empty() {
+            let mut all = Vec::new();
+            for x in asks {
+                // Only what is asked for is sent.
+                let data = (x.node == a && x.data != Data::Never).then_some([("y", y)]);
+                all.extend(Packet::new(x.node, x.seq, x.source.is_some(), &[], None, data.as_ref().map(|d| &d[..])));
+                if x.node == b {
+                    told = x.input.field("of").cloned().or(told);
+                }
+            }
+            asks = w.answer_and_ask(all);
+        }
+        assert_eq!(told, Some(Value::Number(2. * y)));
+        w.set("$p", y + 1.);
+    }
+}
+
+/// Both rested with nothing left to say, and only the second one's input
+/// changes: the first is set up again too, since the second reads it there.
+#[test]
+fn a_program_wakes_with_those_it_follows() {
+    let mut w = World::new(&PAGE.replace("pitch: $p, gap: $q", "pitch: $p"));
+    let (a, b) = (w.names["$a"], w.names["$b"]);
+    for _ in 0..16 {
+        let mut asks = w.frame().0;
+        while !asks.is_empty() {
+            let part = |x: &Told| Packet::new(x.node, x.seq, x.source.is_some(), &[], None, (x.data != Data::Never).then_some(&[("x", 1.)][..]));
+            asks = w.answer_and_ask(asks.iter().flat_map(part).collect());
+        }
+    }
+    w.store.set_observe_all(false);
+    w.store.observe(Interest::Nodes(vec![w.names["$other"]]));
+    let mut rest = w.frame().1;
+    rest.sort();
+    assert_eq!(rest, [a, b]);
+    w.set("$q", 11.);
+    w.store.observe(Interest::Nodes(vec![w.names["$c"]]));
+    let mut asks: Vec<_> = w.frame().0.iter().map(|x| (x.node, x.source.is_some())).collect();
+    asks.sort();
+    assert_eq!(asks, [(a, true), (b, true)]);
+}
+
+/// `bytes`, one model's part with nothing after its flags, and its size.
+fn sized(node: NodeId, mut bytes: Vec<u8>, w: f64, h: f64) -> Vec<u8> {
+    bytes[1 + 8 + node.to_string().len() + 4] |= 64;
+    bytes.extend(w.to_le_bytes());
+    bytes.extend(h.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn a_size_a_program_no_longer_says_is_gone() {
+    let mut w = answered();
+    let a = w.names["$a"];
+    let size = |w: &World| [w.store.resolved(a, "query.size".parse().unwrap()), w.get("$a", "query.value").field("size").cloned()].map(|v| v.and_then(|v| Some([v.field("w")?.as_f64()?, v.field("h")?.as_f64()?])));
+    let none = size(&w);
+    let ask = |w: &mut World, p: f64| {
+        w.set("$p", p);
+        w.frame().0[0].seq
+    };
+    let seq = ask(&mut w, 2.);
+    w.answer(sized(a, Packet::new(a, seq, false, &[], None, None), 100., 40.));
+    assert_eq!(size(&w), [Some([100., 40.]); 2]);
+    // What says nothing of it leaves it.
+    let seq = ask(&mut w, 3.);
+    w.answer(Packet::new(a, seq, false, &[], None, None));
+    assert_eq!(size(&w), [Some([100., 40.]); 2]);
+    let seq = ask(&mut w, 4.);
+    w.answer(sized(a, Packet::new(a, seq, false, &[], None, None), 0., 0.));
+    assert_eq!(size(&w), none);
+    // Another program in its place starts without one.
+    let seq = ask(&mut w, 5.);
+    w.answer(sized(a, Packet::new(a, seq, false, &[], None, None), 100., 40.));
+    w.edit(&format!(r#"<set id="{a}" source="new"/>"#));
+    let seq = w.frame().0[0].seq;
+    w.answer(Packet::new(a, seq, true, &[], None, None));
+    assert_eq!(size(&w), none);
+}
+
+#[test]
+fn a_packet_that_cannot_be_is_refused() {
+    let mut w = answered();
+    let b = w.names["$b"];
+    w.set("$q", 6.);
+    let seq = w.frame().0.iter().find(|a| a.node == b).unwrap().seq;
+    w.answer(Packet::new(b, seq, false, &[Gone(0), Said(0, [Some(1.), None])], Some((0, 1, &[])), None));
+    assert!(w.get("$b", "query.error").as_str().unwrap().contains("had gone"));
+    // A list in a list, deeper than the program's side lets through.
+    let mut p = Packet(vec![1]);
+    p.text(&b.to_string());
+    p.0.extend(0u32.to_le_bytes());
+    p.0.push(32);
+    for _ in 0..200_000 {
+        p.0.push(5);
+        p.0.extend(1u32.to_le_bytes());
+    }
+    assert!(w.store.take_live(&p.0).is_err());
+}
+
+/// A `get` in a `get` has another default at each: the path ends elsewhere.
+#[test]
+fn a_formula_hears_that_a_record_ends_elsewhere() {
+    let mut w = World::new(r#"<edit><composition id="$page" name="page" dims="2d"/><let id="$a" name="a" value="0"/><rect in="$page" id="$r" w="{= get(get(get($a.let.value,'x',record()),'y',record(z:7)), 'z', 9)}" h="5"/></edit>"#);
+    let host = w.store.register_producer("host");
+    let one = |k: &'static str, v: Value| Value::record("record", [(k, v)]);
+    let says = [(one("u", Value::Number(1.)), 7.), (one("y", one("other", Value::Number(2.))), 9.), (one("y", one("z", Value::Number(5.))), 5.), (one("u", Value::Number(3.)), 7.)];
+    for (x, want) in says {
+        w.store.publish(host, [(Leaf { node: w.names["$a"], path: "let.value".parse().unwrap() }, one("x", x))].into());
+        assert_eq!(w.get("$r", "size.w"), Value::Number(want));
+    }
+}

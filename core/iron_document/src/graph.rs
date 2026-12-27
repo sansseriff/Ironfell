@@ -738,6 +738,19 @@ struct Formula {
     inputs: Vec<In>,
 }
 
+/// Whether two values hold the same at `path`, or both end before it at the
+/// same field: a `get` within a `get` has something else to say at each.
+fn same_at(mut a: &Value, mut b: &Value, path: &[&'static str]) -> bool {
+    for k in path {
+        match (a.field(k), b.field(k)) {
+            (Some(x), Some(y)) => (a, b) = (x, y),
+            (None, None) => return true,
+            _ => return false,
+        }
+    }
+    a == b
+}
+
 #[derive(Clone, Debug)]
 struct RuleCell {
     key: NativeKey,
@@ -1432,7 +1445,7 @@ impl Reactive {
         let Some(Some(fields)) = f.fields.get(slot as usize) else { return false };
         match (was, &self.leaf(l).value) {
             (Value::Record { shape: a, .. }, Some(now @ Value::Record { shape: b, .. })) if std::sync::Arc::ptr_eq(a, b) || a == b => {
-                fields.iter().all(|p| p.iter().try_fold(was, |v, k| v.field(k)) == p.iter().try_fold(now, |v, k| v.field(k)))
+                fields.iter().all(|p| same_at(was, now, p))
             }
             _ => false,
         }
@@ -1757,13 +1770,20 @@ impl Reactive {
         let (leaf, f) = (x.leaf, x.formula.as_ref().expect("a formula"));
         let reads: std::cell::RefCell<Vec<Leaf>> = Default::default();
         let missing: std::cell::RefCell<Vec<NodeId>> = Default::default();
+        let next = std::cell::Cell::new(0);
         // The first failed input this binding read, if any.
         let upstream: std::cell::Cell<Option<Leaf>> = std::cell::Cell::new(None);
         let read = |l: Leaf| {
             if f.tracks || tracing {
                 reads.borrow_mut().push(l);
             }
-            let near = if f.inputs.len() <= 4 { f.inputs.iter().map(|i| i.cell).find(|i| self.leaf(*i).leaf == l) } else { None };
+            // It reads its inputs in their order, so the next is at hand.
+            let near = f.inputs[next.get().min(f.inputs.len())..].iter().chain(&f.inputs).take(f.inputs.len().min(4)).position(|i| self.leaf(i.cell).leaf == l);
+            let near = near.map(|k| {
+                let slot = (next.get().min(f.inputs.len()) + k) % f.inputs.len();
+                next.set(slot + 1);
+                f.inputs[slot].cell
+            });
             let at = near.or_else(|| self.find(l));
             let v = match at {
                 Some(i) => {

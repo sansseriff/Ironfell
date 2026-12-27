@@ -776,7 +776,7 @@ Tests: `core/iron_document/tests/live_model.rs` (chains of 1 to 8, both diamonds
 - **A see-through shape no longer keeps its neighbours from being written over.** One with only a fill, or a fill and a line, is written over itself.
 - **A fault older than this:** a see-through shape stayed behind when a large group round it began to move. Its finished picture was kept as the page's, not the group's. `Kept::placed` now asks where the layer opens today. The same test found it, and now compares exactly for all but a moved group, where the edge of a letter may cross one of a pixel's four samples.
 
-Warmed up, in million instructions a frame, Iron and the plain page: bars 22.6 and 27.0, flat 27.6 and 26.3, both 36.9 and 47.6, solid 26.7 and 18.9. Three of the four are inside the goal, and the 3D page is not.
+Warmed up, in million instructions a frame, Iron and the plain page: bars 22.6 and 27.0, flat 27.6 and 26.3, both 36.9 and 47.6, solid 26.7 and 18.9. Three of the four are inside the goal, and the 3D page is not. (Corrected the same day: the plain page's texts were being selected by the drag. Without that flat is 1.1 and both 1.03 times the plain page.)
 
 **What stands out now:** a 3D page costs 1.4 times the plain one. A frame has four passes where the least has one, and most of what the graphics process does is Apple's driver, by the pass. A number is some 280 vertices of 32 bytes, 220 KB a frame for twelve. Memory is asked for and given back for a tenth of the engine's time.
 
@@ -807,6 +807,31 @@ Warmed up, in million instructions a frame, Iron and the plain page: bars 22.6 a
 | `group` | 20.7 | 8.7 | 4.5 and 2.1 |
 
 A real group would take about 4 of the 4.5. It needs an item that has another parent than the list it is in, which some ten places take for granted: the reference expansion, contexts, paths for agents, tables, selection. An estimate is 250 to 350 lines where this step has 100, and none of the 43 demo programs uses a group. **By the rule of this plan that is a stop:** ask first.
+
+### What the council found in the code (26 December, first round)
+
+Two reviewers read the finished change and tried to break it: Opus 5.6 gave 6 of 10 and Astra 6.3 gave 4. What they reproduced is fixed, each with a test that fails without it.
+
+| Where | What was wrong |
+|---|---|
+| **Drawing** | What an edit asked of each item was kept in two lists by its number, and only one followed when others left. It is one list now (`Redrawn`) |
+| | A large group that began to move in the edit that changed its first shape wrote past the end of a buffer |
+| | Shapes in the middle of a group that went far were taken for off the page: what each stretch covers was worked out where the edit was, and not after it (`Cover::first`) |
+| | A copy exactly on another shared its place in the buffer, which is written over since `OG-12` |
+| | Three changed boxes side by side could give a place before the picture's corner that the draw could not say |
+| **Programs** | One that failed at first said nothing and never drew: the store waited for a first whole picture, and the worker thought it had sent it |
+| | An action that threw took the rest of that frame's changes with it, and the actions after it |
+| | What an action set was written over a later edit. It is refused now, and says so, and the program is told the document's inputs again |
+| | One that rested woke without those it follows |
+| | A formula between two programs had the first one's outputs once and no more |
+| | One that fails gives those that follow it what it last gave, as the store does |
+| | An edited `ui.buffer` did not reach another program. `ui.state(() => x())` came back as it was after a rest although `x` had changed |
+| | What is no data (a bigint, a record in itself) failed every program asked with it |
+| | A loop beside `defineModel` or in a clock's `while` was no program's, so nothing stopped it |
+| **Values** | A `get` in a `get` was not run again when the record ended at another field, though each has its own default |
+| | A text placed by its line in a box a layout makes taller was placed for the box it had |
+
+The two small gaps of `OG-10` and `OG-12` are closed with them: a formula reads its inputs in their order, whatever their number, and what is kept of each drawing is looked through only once half of it is new.
 
 ### What is left, and whose it is (26 December)
 
@@ -848,7 +873,7 @@ A plan that is replaced must say what became of each.
 | The runner copies all a program was told, and sends the table of owners, on each run | council, `live_runner.ts` | `OG-11d` |
 | The bounds of every solid are looked through when one moves | council, `scene3d.rs` `whole`, `lighting` | open, with 3D's passes |
 | One of 256 neighbours changes and all are placed again; seen also for plain nodes, not only for programs | `benchmarks/scan`, page `nodes` | fixed in `OG-12`: only the one is written |
-| Every frame looks at every kept drawing to see whether its owner lives | `benchmarks/scan`, `mesh.rs` `collect` | `OG-12` |
+| Every frame looks at every kept drawing to see whether its owner lives | `benchmarks/scan`, `mesh.rs` `collect` | fixed: only once half of them are new |
 | Every 3D solid is recorded again each frame, for the picture and for its shadow | `benchmarks/scan`, `forward.rs` | left: a plain three.js page does it too |
 
 **A search for more of the same** ([`benchmarks/scan`](../../benchmarks/scan/README.md), 25 December). One thing changes on a page of many, at two sizes, and every line that ran is counted: a line that runs more on the larger page is a scan, suspected or not. Native, the engine's thread, without the card or the browser:

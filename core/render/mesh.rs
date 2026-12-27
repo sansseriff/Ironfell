@@ -372,6 +372,8 @@ pub(super) struct Geometry {
     /// Runs tessellated so far, to tell new geometry from kept.
     pub tessellated: u64,
     lists: HashMap<usize, Entry>,
+    /// How many of them came since those not drawn any more were let go.
+    came: usize,
     tess: FillTessellator,
     letters: Letters,
     ramps: Ramps,
@@ -782,12 +784,14 @@ struct Cover {
     layers: bool,
     /// Something in it changes pixels it does not cover.
     all: bool,
-    /// The frame its end is in, which the next segment may go on in.
+    /// The frames its start and its end are in. The next segment goes on in
+    /// the last.
+    first: u32,
     last: u32,
 }
 impl Cover {
     fn of(ops: &[Op], mut frame: u32) -> Self {
-        let mut out = Self::default();
+        let mut out = Self { first: frame, ..Self::default() };
         let mut depth = 0;
         for op in ops {
             match op {
@@ -918,8 +922,10 @@ impl Locations {
         let head = self.head.get_mut(&source_key(source))?;
         let (location, room, next) = self.entries[*head];
         source.room = room;
-        if let Some(next) = next {
-            *head = next;
+        // Each place is one occurrence's: what is written there is its own.
+        match next {
+            Some(next) => *head = next,
+            None => drop(self.head.remove(&source_key(source))),
         }
         Some(location)
     }
@@ -1086,8 +1092,13 @@ impl Scene {
     }
     /// Where the page's moving groups are now. Call `place` to show it.
     pub fn carry(&mut self, groups: impl Iterator<Item = Affine>) {
+        let had = self.groups.len();
         self.groups.clear();
         self.groups.extend(groups);
+        // `retain` makes room for more.
+        if self.groups.len() > had {
+            self.pan = None;
+        }
         for m in &self.groups[self.details.len().min(self.groups.len())..] {
             self.details.push(stretch(*m));
         }
@@ -1295,8 +1306,19 @@ impl Scene {
         segment.cover = Cover::of(&ops, frame);
         segment.places = None;
         segment.edits = Some(vec![]);
+        // Those after it that go on in the frame it ends in may be in another now.
+        let (mut at, mut frame) = (first + ops.len(), segment.cover.last);
         self.ops.splice(range, ops);
         self.batches.splice(batch..batch, batches);
+        for s in &mut self.segments[index + 1..] {
+            if s.cover.first == frame {
+                break;
+            }
+            s.cover = Cover::of(&self.ops[at..at + s.ops], frame);
+            s.places = None;
+            at += s.ops;
+            frame = s.cover.last;
+        }
         bytes
     }
     /// Where the items of segment `index` that have one run of triangles have
@@ -1565,8 +1587,10 @@ impl Geometry {
         widths
     }
 
+    /// Let go of what is not drawn any more, called once after encoding all
+    /// views, before their common submission. What is kept of the items is
+    /// looked through once half of it is new, so each that comes pays for two.
     pub fn collect(&mut self) {
-        // Called once after encoding all views, before their common submission.
         self.points.retain(|_, streams| {
             streams.retain_mut(|s| {
                 s.used = false;
@@ -1574,8 +1598,11 @@ impl Geometry {
             });
             !streams.is_empty()
         });
-        self.lists.retain(|_, e| e.owner.strong_count() > 0);
-        self.ramps.retain(|_, v| v.strong_count() > 0);
+        if self.came * 2 > self.lists.len() || self.lists.is_empty() {
+            self.came = 0;
+            self.lists.retain(|_, e| e.owner.strong_count() > 0);
+            self.ramps.retain(|_, v| v.strong_count() > 0);
+        }
     }
     /// All an item draws, when that is triangles of plain colours (`plain`).
     pub fn plain(&mut self, scene: &Scene, frame: u32, list: &Recorded, base: Affine) -> Option<Arc<Triangles>> {
@@ -1712,10 +1739,9 @@ impl Geometry {
         }
         let key = Arc::as_ptr(list) as usize;
         let scale = (stretch(base) * scene.detail()).max(1.).log2().ceil().exp2();
-        let entry = self.lists.entry(key).or_insert_with(|| Entry {
-            owner: Arc::downgrade(list),
-            scale,
-            runs: Default::default(),
+        let entry = self.lists.entry(key).or_insert_with(|| {
+            self.came += 1;
+            Entry { owner: Arc::downgrade(list), scale, runs: Default::default() }
         });
         if scale > entry.scale {
             entry.scale = scale;

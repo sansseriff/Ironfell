@@ -24,6 +24,8 @@ use std::{
 const WAIT: Duration = Duration::from_millis(8);
 /// A function still running at two looks this far apart never ends.
 const LOOK_S: f64 = 0.25;
+/// And how long what is no model's own.
+const NOBODY_S: f64 = 10.;
 
 /// For the tests: how many ticks had their answer in time, and how many went on without.
 pub static IN_TIME: AtomicU32 = AtomicU32::new(0);
@@ -162,6 +164,8 @@ thread_local! {
 struct Watch {
     beats: [AtomicI32; 2],
     seen: [Cell<i32>; 2],
+    /// For how many looks nothing has moved.
+    still: Cell<u32>,
     stopped: Cell<bool>,
     group: Ref,
 }
@@ -176,7 +180,7 @@ struct Js {
 impl Js {
     fn new(script: &str) -> Self {
         let group = unsafe { JSContextGroupCreate() };
-        let watch = Box::new(Watch { beats: Default::default(), seen: Default::default(), stopped: Cell::new(false), group });
+        let watch = Box::new(Watch { beats: Default::default(), seen: Default::default(), still: Cell::new(0), stopped: Cell::new(false), group });
         let mut js = Js { script: script.into(), watch, runner: null(), models: null() };
         js.runner = js.context("asRunner");
         js.renew();
@@ -239,6 +243,7 @@ impl Js {
         for (seen, beat) in self.watch.seen.iter().zip(&self.watch.beats) {
             seen.set(beat.load(Relaxed));
         }
+        self.watch.still.set(0);
         unsafe {
             watch(&self.watch);
             let key = text(name);
@@ -270,12 +275,14 @@ impl Drop for Js {
 unsafe fn watch(w: &Watch) {
     unsafe { JSContextGroupSetExecutionTimeLimit(w.group, LOOK_S, look, w as *const _ as *mut c_void) };
 }
-/// Whether to stop what runs: the same function of the same model as last time.
+/// Whether to stop what runs: the same function of the same model as last
+/// time, or for `NOBODY_S` what is no model's own.
 extern "C" fn look(_: Ref, w: *mut c_void) -> bool {
     let w = unsafe { &*(w as *const Watch) };
     let now = [0, 1].map(|i| w.beats[i].load(Relaxed));
     let was = [0, 1].map(|i| w.seen[i].replace(now[i]));
-    let stop = now[0] != 0 && now == was;
+    w.still.set(if now == was { w.still.get() + 1 } else { 0 });
+    let stop = w.still.get() as f64 * LOOK_S >= if now[0] != 0 { LOOK_S } else { NOBODY_S };
     w.stopped.set(stop);
     if !stop {
         unsafe { watch(w) };
@@ -286,10 +293,12 @@ extern "C" fn answer(cx: Ref, _: Ref, _: Ref, n: usize, args: *const Ref, _: *mu
     unsafe {
         if n > 0 {
             let bytes = *args;
-            let at = JSObjectGetTypedArrayBytesPtr(cx, bytes, null_mut()) as *const u8;
             let len = JSObjectGetTypedArrayByteLength(cx, bytes, null_mut());
+            let offset = JSObjectGetTypedArrayByteOffset(cx, bytes, null_mut());
+            // Last: the pointer is good only until the next call into JavaScriptCore.
+            let at = JSObjectGetTypedArrayBytesPtr(cx, bytes, null_mut()) as *const u8;
             if !at.is_null() && len > 0 {
-                let from = at.add(JSObjectGetTypedArrayByteOffset(cx, bytes, null_mut()));
+                let from = at.add(offset);
                 ANSWERS.with_borrow_mut(|a| a.push(std::slice::from_raw_parts(from, len).to_vec()));
             }
         }

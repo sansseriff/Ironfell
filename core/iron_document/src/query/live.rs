@@ -124,6 +124,7 @@ impl Picture {
                     went.insert(*n);
                     continue;
                 }
+                _ if went.contains(n) => return Err(format!("shape {n} had gone")),
                 Told::Made(k, id, _) => {
                     made.insert(*n, ());
                     if *k >= drawn::kinds().len() {
@@ -202,7 +203,11 @@ impl Picture {
             (Some(old), Some(new)) => over(&old, new),
             (old, new) => new.or(old).unwrap_or_else(|| Value::record("record", [] as [(&str, Value); 0])),
         }));
-        let size = a.size.map(|[w, h]| Value::record("record", [("w", Value::Number(w)), ("h", Value::Number(h))])).or_else(|| field("size"));
+        let size = match a.size {
+            Some([0., 0.]) => None,
+            Some([w, h]) => Some(Value::record("record", [("w", Value::Number(w)), ("h", Value::Number(h))])),
+            None => field("size").filter(|_| !a.fresh),
+        };
         out.extend(size.map(|s| ("size", s)));
         self.value = Some(Value::record("record", out));
         Ok(())
@@ -276,7 +281,7 @@ pub fn unhex(text: &str) -> Vec<u8> {
 
 /// Every model's part of a packet.
 pub fn read(bytes: &[u8]) -> Result<Vec<Answer>, String> {
-    let mut r = Reader { rest: bytes, texts: Vec::new(), shapes: Vec::new() };
+    let mut r = Reader { rest: bytes, texts: Vec::new(), shapes: Vec::new(), deep: 0 };
     let mut out = Vec::new();
     while !r.rest.is_empty() {
         out.push(r.model().ok_or("a live model's answer is cut short or malformed")?);
@@ -289,7 +294,11 @@ struct Reader<'a> {
     texts: Vec<&'a str>,
     /// A record's shape, and which of the fields as sent goes in each place.
     shapes: Vec<(Arc<RecordShape>, Box<[u16]>, usize)>,
+    /// How many values the one being read is in.
+    deep: u32,
 }
+/// More than `data` in `model/live.ts` lets through.
+const DEEPEST: u32 = 80;
 
 impl<'a> Reader<'a> {
     fn take(&mut self, n: usize) -> Option<&'a [u8]> {
@@ -330,6 +339,12 @@ impl<'a> Reader<'a> {
         Some(Value::series(raw.chunks_exact(N).map(|b| of(b.try_into().expect("N"))).collect::<Arc<[f64]>>(), Dim::NONE))
     }
     fn value(&mut self) -> Option<Value> {
+        self.deep += 1;
+        let v = (self.deep <= DEEPEST).then(|| self.value_in()).flatten();
+        self.deep -= 1;
+        v
+    }
+    fn value_in(&mut self) -> Option<Value> {
         Some(match self.u8()? {
             // As `query::from_plain` has it.
             0 => Value::Number(f64::NAN),

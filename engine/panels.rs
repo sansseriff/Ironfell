@@ -234,15 +234,36 @@ impl Parts {
 /// A 3D view a page shows: its composition and camera, the item it is of, how
 /// large it is seen, and which of the page's items that is.
 type Embed = (NodeId, Option<NodeId>, NodeId, [u32; 2], usize);
+/// What an edit asks of an item's drawing, the least first.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Redraw {
+    /// Its triangles go elsewhere, as they are.
+    Place,
+    /// It drew plain triangles and draws others, under the same clips.
+    Write,
+    /// Anything may be different: its commands are played again.
+    Play,
+}
+#[derive(Default)]
+struct Redrawn(BTreeMap<usize, Redraw>);
+impl Redrawn {
+    /// Do at least this for item `i`.
+    fn add(&mut self, i: usize, how: Redraw) {
+        let at = self.0.entry(i).or_insert(how);
+        *at = how.max(*at);
+    }
+    /// Number the items as after `splice`. Those it replaced are dropped.
+    fn follow(&mut self, splice: &Splice) {
+        self.0 = std::mem::take(&mut self.0).into_iter().filter_map(|(i, how)| Some((splice.follow(i)?, how))).collect();
+    }
+}
 struct Page {
     missing: HashSet<String>,
     rasters: HashMap<NodeId, Raster>,
     dirty: bool,
-    /// The items an edit redrew, when the rest of the page kept its drawing.
-    patched: Option<Vec<usize>>,
-    /// Those of them that draw plain triangles and did before, under the same
-    /// clips, and whether they are the same ones, elsewhere.
-    plain: HashMap<usize, bool>,
+    /// The items an edit redrew and how, when the rest of the page kept its
+    /// drawing. All that is known of an edited item by its number is here.
+    patched: Option<Redrawn>,
     /// The edits this frame that gave a stretch of items another length or
     /// other layers, in the order they were made.
     splices: Vec<Splice>,
@@ -655,7 +676,7 @@ impl Page {
         &mut self,
         doc: &Store,
         mut parts: Parts,
-        patched: &mut Vec<usize>,
+        patched: &mut Redrawn,
         gpu: &mut Painter,
     ) -> Result<(), ()> {
         let under = |path: &[NodeId], set: &HashSet<Vec<NodeId>>, least: usize| {
@@ -777,9 +798,9 @@ impl Page {
             self.renumbered |= carry_motions(&mut self.motions, &splice, &path[..path.len() - 1], next);
             // A shape that stayed may be here because it was edited just now.
             if !aligned {
-                *patched = patched.iter().filter_map(|&i| splice.follow(i)).collect();
+                patched.follow(&splice);
             }
-            patched.extend(touched.into_iter().map(|k| old.start + k));
+            touched.into_iter().for_each(|k| patched.add(old.start + k, Redraw::Play));
             if !aligned || !splice.open.is_empty() {
                 self.splices.push(splice);
             }
@@ -853,7 +874,6 @@ impl Page {
             dirty: true,
             damage: Damage::all(),
             patched: None,
-            plain: HashMap::default(),
             splices: Vec::new(),
             renumbered: false,
             motions: Vec::new(),
@@ -904,7 +924,6 @@ impl Page {
     ) -> Result<(), (NodeId, &'static str)> {
         self.damage = Damage::default();
         self.patched = None;
-        self.plain.clear();
         self.dirty = delta.intersects(&self.seen.nodes);
         if !self.dirty {
             return Ok(());
@@ -980,7 +999,7 @@ impl Page {
                 }
             }
         }
-        let mut marks = Vec::new();
+        let mut marks = Redrawn::default();
         for (id, range) in large {
             if self.motions.iter().any(|m| m.is(id, &range)) {
                 continue;
@@ -988,13 +1007,13 @@ impl Page {
             let items = self.items[range.clone()].iter().map(|(item, _)| item);
             if let Some(m) = motion::Motion::begin(doc, id, range.clone(), items) {
                 // The list changes frame where the group starts and ends.
-                marks.extend([range.start, range.end].into_iter().filter(|&i| i < self.items.len()));
+                [range.start, range.end].into_iter().filter(|&i| i < self.items.len()).for_each(|i| marks.add(i, Redraw::Play));
                 self.motions.push(m);
             } else {
                 moved.extend(range);
             }
         }
-        let mut carried = !marks.is_empty();
+        let mut carried = !marks.0.is_empty();
         for m in &mut self.motions {
             // One that was deleted ends with its items.
             if !m.path.iter().all(|n| doc.tree().is_live(*n)) {
@@ -1018,10 +1037,7 @@ impl Page {
             if self.motions.is_empty() && !moved.contains(&i) && read.get(&item.id).is_some_and(|c| item.go(doc, list, c)) {
                 self.damage.add(was);
                 self.damage.add(item.covers());
-                if mesh::plain(list.cmds()).is_some() {
-                    self.plain.insert(i, true);
-                }
-                marks.push(i);
+                marks.add(i, if mesh::plain(list.cmds()).is_some() { Redraw::Place } else { Redraw::Play });
                 gpu.work.leaf_patches += 1;
                 continue;
             }
@@ -1034,9 +1050,7 @@ impl Page {
             };
             edits.push((i, item));
         }
-        self.dirty = carried || !marks.is_empty() || !edits.is_empty() || roots.any();
-        // What drew nothing and draws nothing is not drawn again.
-        marks.extend(edits.iter().filter(|(i, new)| !(new.hidden && self.items[*i].0.hidden)).map(|(i, _)| *i));
+        self.dirty = carried || !marks.0.is_empty() || !edits.is_empty() || roots.any();
         gpu.work.leaf_patches += edits.len() as u64;
         for (i, mut item) in edits {
             let moved = self.moved(i);
@@ -1048,8 +1062,11 @@ impl Page {
                 self.damage.add(moved.transform_rect_bbox(r));
             }
             let cmds = item.take_commands();
-            if !item.hidden && !old.hidden && item.same_clips(old) && mesh::plain(&cmds).is_some_and(|new| mesh::plain(self.items[i].1.cmds()).is_some_and(|old| new.0 == old.0)) {
-                self.plain.insert(i, self.items[i].1.cmds() == cmds);
+            // What drew nothing and draws nothing is not drawn again.
+            if !(item.hidden && old.hidden) {
+                let was = self.items[i].1.cmds();
+                let plain = !item.hidden && !old.hidden && item.same_clips(old) && mesh::plain(&cmds).is_some_and(|new| mesh::plain(was).is_some_and(|old| new.0 == old.0));
+                marks.add(i, if !plain { Redraw::Play } else if was == cmds { Redraw::Place } else { Redraw::Write });
             }
             if let Some(prior) = roots.pixels.get_mut(&item.id) {
                 self.picture(doc, item.id, &cmds, prior.take(), gpu);
@@ -1679,7 +1696,7 @@ impl Panels {
             // nothing else is touched.
             let patch = kept_list
                 .and_then(|p| {
-                    let items = p.patched.as_deref()?;
+                    let items = &p.patched.as_ref()?.0;
                     // The picture of a 3D view has its place among the others.
                     if !p.splices.is_empty() && (panel.loading || !panel.embeds.is_empty()) {
                         return None;
@@ -1688,7 +1705,7 @@ impl Panels {
                     for s in &p.splices {
                         parts.extend(panel.scene.splice(&s.old, s.len, &s.open)?);
                     }
-                    let rest: Vec<_> = items.iter().copied().filter(|&i| parts.is_empty() || !parts.contains(&panel.scene.segment_at(i))).collect();
+                    let rest: Vec<_> = items.iter().map(|(&i, &how)| (i, how)).filter(|&(i, _)| parts.is_empty() || !parts.contains(&panel.scene.segment_at(i))).collect();
                     let left = gpu.overwrite(&mut panel.scene, p, &rest);
                     // And it is as large as it is seen.
                     if !panel.embeds.is_empty() && !left.is_empty() && !(same && left.iter().all(|&i| !p.items[i].0.embed)) {
@@ -2853,18 +2870,18 @@ impl Painter<'_> {
         next
     }
 
-    /// Write over the triangles of those of `items` that have as many as
-    /// before. The others are returned.
-    fn overwrite(&mut self, scene: &mut mesh::Scene, page: &Page, items: &[usize]) -> Vec<usize> {
-        let Some(anchor) = scene.anchor() else { return items.to_vec() };
-        let mut items = items.to_vec();
-        items.sort_unstable();
-        items.dedup();
-        let new = items.into_iter().map(|i| {
+    /// Write over the triangles of those of `items`, in their order, that have
+    /// room for theirs. The others are returned.
+    fn overwrite(&mut self, scene: &mut mesh::Scene, page: &Page, items: &[(usize, Redraw)]) -> Vec<usize> {
+        let Some(anchor) = scene.anchor() else { return items.iter().map(|i| i.0).collect() };
+        let new = items.iter().map(|&(i, how)| {
             let (item, list) = &page.items[i];
             let m = anchor * item.world;
-            let new = page.plain.get(&i).map(|same| (m, (!same).then(|| self.geometry.plain(scene, page.frame(i), list, m)).flatten()));
-            (i, new.filter(|(_, t)| t.is_some() || page.plain[&i]))
+            (i, match how {
+                Redraw::Place => Some((m, None)),
+                Redraw::Write => self.geometry.plain(scene, page.frame(i), list, m).map(|t| (m, Some(t))),
+                Redraw::Play => None,
+            })
         });
         let new = new.collect::<Vec<_>>();
         self.work.overwritten += new.len() as u64;

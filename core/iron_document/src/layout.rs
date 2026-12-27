@@ -583,6 +583,17 @@ pub(crate) fn lay_out(store: &dyn Reads, root: NodeId) -> (BTreeMap<Leaf, Value>
             let f = |v: &[(f32, f32)]| v.iter().map(|&(a, b)| (a as f64, b as f64)).collect();
             grids.insert(t, crate::table::Grid { columns: f(&tracks.columns), rows: f(&tracks.rows), cells: areas.clone() });
         }
+        // How a text is sized in a box this wide. The layout chose its width
+        // (a column, a fill, a narrower stack): it wraps there, as auto height.
+        let given = |e: &Entry, w: f64| {
+            let authored = sizing(store, e.id);
+            let chosen = match authored {
+                Sizing::AutoWidth => (w - text_layout(store, e.id, None).width).abs() > 0.01,
+                Sizing::AutoHeight => true,
+                Sizing::Fixed => e.fill[0],
+            };
+            if e.fill[1] { Sizing::Fixed } else if chosen { Sizing::AutoHeight } else { authored }
+        };
         for (i, e) in b.entries.iter().enumerate() {
             let Some(p) = result.placed.get(&e.id.raw()) else { continue };
             let (x, y, w, h) = (p.x as f64, p.y as f64, p.w as f64, p.h as f64);
@@ -595,7 +606,7 @@ pub(crate) fn lay_out(store: &dyn Reads, root: NodeId) -> (BTreeMap<Leaf, Value>
                     (Kind::Ellipse, [fw, fh]) if fw || fh => [if fw { -w / 2.0 } else { e.offset[0] }, if fh { -h / 2.0 } else { e.offset[1] }],
                     // A text goes by its point, wherever that is in its new box.
                     (Kind::Text | Kind::Cell, _) => {
-                        let at = text::placed_at(store, e.id, w, h);
+                        let at = text::placed_at(store, e.id, if e.kind == Kind::Cell { Sizing::Fixed } else { given(e, w) }, w, h);
                         [-at.x, -at.y]
                     }
                     _ => e.offset,
@@ -646,22 +657,15 @@ pub(crate) fn lay_out(store: &dyn Reads, root: NodeId) -> (BTreeMap<Leaf, Value>
                     }
                 }
                 Kind::Text => {
-                    // The layout chose this text's width (a column, a fill,
-                    // a narrower stack): it wraps there, as auto height.
-                    let authored = sizing(store, e.id);
-                    let chosen = match authored {
-                        Sizing::AutoWidth => (w - text_layout(store, e.id, None).width).abs() > 0.01,
-                        Sizing::AutoHeight => (w - num(store, e.id, "size.w", 100.0)).abs() > 0.01,
-                        Sizing::Fixed => e.fill[0] || e.fill[1],
-                    };
+                    let (authored, new) = (sizing(store, e.id), given(e, w));
+                    if new != authored {
+                        let name = if new == Sizing::Fixed { "fixed" } else { "auto_height" };
+                        mine.insert(Leaf { node: e.id, path: path("text.sizing") }, Value::Enum(name.into()));
+                    }
                     if e.fill[1] {
-                        mine.insert(Leaf { node: e.id, path: path("text.sizing") }, Value::Enum("fixed".into()));
-                        mine.insert(Leaf { node: e.id, path: path("size.w") }, Value::Number(w));
                         mine.insert(Leaf { node: e.id, path: path("size.h") }, Value::Number(h));
-                    } else if chosen {
-                        if authored != Sizing::AutoHeight {
-                            mine.insert(Leaf { node: e.id, path: path("text.sizing") }, Value::Enum("auto_height".into()));
-                        }
+                    }
+                    if e.fill[1] || new == Sizing::AutoHeight && (new != authored || (w - num(store, e.id, "size.w", 100.0)).abs() > 0.01) {
                         mine.insert(Leaf { node: e.id, path: path("size.w") }, Value::Number(w));
                     }
                 }
@@ -720,7 +724,7 @@ pub(crate) fn constrained_of(store: &dyn Reads, uses: &[NodeId]) -> BTreeMap<Lea
                     let y = constant(copy, "transform2d.y").unwrap_or(0.0);
                     match (constant(copy, "size.w"), constant(copy, "size.h")) {
                         (Some(sw), Some(sh)) if ty == "text" && word(store, copy, "text.sizing") == "fixed" => {
-                            let at = text::placed_at(store, copy, sw, sh);
+                            let at = text::placed_at(store, copy, Sizing::Fixed, sw, sh);
                             (x - at.x, y - at.y, sw, sh, true)
                         }
                         (Some(sw), Some(sh)) if ty != "text" => (x, y, sw, sh, true),
@@ -756,7 +760,7 @@ pub(crate) fn constrained_of(store: &dyn Reads, uses: &[NodeId]) -> BTreeMap<Lea
                 put("radius.rx", nw / 2.0);
                 put("radius.ry", nh / 2.0);
             } else {
-                let at = if sized && ty == "text" { text::placed_at(store, copy, nw, nh) } else { kurbo::Vec2::ZERO };
+                let at = if sized && ty == "text" { text::placed_at(store, copy, Sizing::Fixed, nw, nh) } else { kurbo::Vec2::ZERO };
                 put("transform2d.x", nx + at.x);
                 put("transform2d.y", ny + at.y);
                 if sized {

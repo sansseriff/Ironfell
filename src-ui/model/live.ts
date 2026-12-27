@@ -29,9 +29,11 @@ export function write() {
   if (phase !== 'act') throw new Error('state is written in an action or a ui.tick, not while the picture is worked out');
   if (!open) { open = true; startBatch(); }
 }
-/** Work out all that follows from what was written. */
-export function settle() {
+/** Work out all that follows from what was written, if anything was. */
+export function settle(): boolean {
+  const any = open;
   if (open) { open = false; endBatch(); }
+  return any;
 }
 
 /** Whose function runs now, told to `beat`: what a host watches to say which model never ends. */
@@ -47,7 +49,7 @@ class Failed { constructor(readonly why: unknown) {} }
 /** Arrays changed in place (`ui.buffer`): the same array may hold other numbers. */
 const buffers = new WeakSet<object>();
 class Changed { constructor(readonly value: unknown) {} }
-const isBuffer = (v: unknown): v is object => typeof v === 'object' && v !== null && buffers.has(v);
+export const isBuffer = (v: unknown): v is object => typeof v === 'object' && v !== null && buffers.has(v);
 
 function derive<T>(f: () => T): () => T {
   let busy = false;
@@ -120,6 +122,31 @@ export function same(a: unknown, b: unknown): boolean {
   }
   const p = a as Record<string, unknown>, q = b as Record<string, unknown>, keys = Object.keys(p);
   return keys.length === Object.keys(q).length && keys.every((k) => k in q && same(p[k], q[k]));
+}
+
+/** How deep lists and records may go in each other: `query/live.rs` reads no deeper. */
+const DEEPEST = 64;
+/**
+ * A copy of what a model says as data, which does not change behind the
+ * reader's back. It throws at what is not data, here where the model is
+ * known, so all that is packed can be.
+ */
+export function data(v: unknown, deep = 0): unknown {
+  switch (typeof v) {
+    case 'number': case 'string': case 'boolean': case 'undefined': return v;
+    case 'object': break;
+    default: throw new Error(`a ${typeof v} is not data: use numbers, text, booleans, arrays and plain objects`);
+  }
+  if (v === null) return v;
+  if (deep === DEEPEST) throw new Error(`it goes deeper than ${DEEPEST} lists and records in each other, or holds itself`);
+  if (Array.isArray(v)) return v.map((x) => (typeof x === 'number' ? x : data(x, deep + 1)));
+  if (ArrayBuffer.isView(v)) {
+    if (v instanceof DataView || v instanceof BigInt64Array || v instanceof BigUint64Array) throw new Error(`a ${v.constructor.name} is not data: use a Float32Array, or another array of numbers`);
+    return (v as Float32Array).slice();
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, x] of Object.entries(v)) if (x !== undefined) out[k] = data(x, deep + 1);
+  return out;
 }
 
 // What a scene is made of, beside items: lists matched by key, and an item built whole.
@@ -216,9 +243,11 @@ type Slot = { it?: Drawn; kids?: Slot[]; stop(): void };
 /** What an entry inherits: its list's key, and the group it is in. */
 type Frame = { key?: string; group?: () => Within; moves?: boolean };
 
+/** State that was written, and what it had begun as: it starts again when that is another. Without, it is as it was whatever it began as. */
+export type Kept = { began?: unknown; value: unknown };
 export type Options = {
   /** Another's (`states()`), to go on from. */
-  states?: unknown[];
+  states?: (Kept | null)[];
   /** Inputs that are another model's outputs: what reads them follows that model itself. */
   links?: Record<string, () => unknown>;
   /** What `pulse` calls it. */
@@ -238,7 +267,7 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
   let made: Drawn[] = [], gone: number[] = [], said: Drawn[] = [], moved = true, stood: number[] = [], last = 0, outDirty = new Set<string>();
   const outputs: Record<string, unknown> = {};
   let placing = false;
-  const held: { get(): unknown; put(v: unknown): void }[] = [], ticks: { f: (dt: number) => void; on?: () => unknown }[] = [];
+  const held: { get(): unknown; put(v: unknown): void; kept(): Kept | null }[] = [], ticks: { f: (dt: number) => void; on?: () => unknown }[] = [];
 
   // Inputs: `authored` is what the document holds, which a stroke's preview covers while it lasts.
   let { _ui, ...first } = start as { _ui?: { tokens?: unknown; size?: number[] } } & Record<string, unknown>;
@@ -268,7 +297,11 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
   function keep<T>(init: Live<T>, name: string) {
     if (phase !== 'setup' || placing) throw new Error(`${name} belongs at the top of the model, not inside a list or a function. Keep what each item needs in one record, by key`);
     const fixed = { value: init as T };
-    const from = isFn(init) ? derive(() => ({ value: ready((init as () => T)()) })) : (ready(fixed.value), () => fixed);
+    // What it began as is the same one for as long as it is equal: it is
+    // worked out again also when nobody has read it for a while.
+    let began: { value: T } | undefined;
+    const begin = () => { const value = (init as () => T)(); return began && same(began.value, value) ? began : (began = { value: ready(value) }); };
+    const from = isFn(init) ? derive(begin) : (ready(fixed.value), () => fixed);
     const over = signal<{ of: object; value: T } | null>(null);
     function ready(v: T) {
       if (name === 'ui.buffer') {
@@ -280,9 +313,11 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
     }
     const get = () => { const s = from(), o = over(); return o && o.of === s ? o.value : s.value; };
     const put = (v: T) => over({ of: during('act', from), value: ready(v) });
-    if (states) put(structuredClone(states[held.length]) as T);
-    held.push({ get, put: put as (v: unknown) => void });
-    return { get, put };
+    const kept = () => { const s = from(), o = over(); return o && o.of === s ? { began: s.value, value: o.value } : null; };
+    const was = states?.[held.length];
+    if (was) try { if (!('began' in was) || same(peek(from).value, was.began)) put(was.value as T); } catch { /* it cannot begin yet, and says why when it is read */ }
+    held.push({ get, put: put as (v: unknown) => void, kept });
+    return { get, put, kept };
   }
 
   const ui = {
@@ -295,7 +330,13 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
     },
     buffer<T extends object>(init: Live<T>): Buffer<T> {
       const s = keep(init, 'ui.buffer');
-      return shown<T, { edit(f: (v: T) => void): void }>(s.get, 'this ui.buffer', { edit(f: (v: T) => void) { write(); const v = during('act', s.get); f(v); s.put(v); } });
+      return shown<T, { edit(f: (v: T) => void): void }>(s.get, 'this ui.buffer', { edit(f: (v: T) => void) {
+        write();
+        // What it began as stays as it was.
+        const v = during('act', () => (s.kept() ? s.get() : structuredClone(s.get())));
+        f(v);
+        s.put(v);
+      } });
     },
     tick(f: (dt: number) => void, o: { while?: () => unknown } = {}) {
       if (phase !== 'setup') throw new Error('ui.tick belongs at the top of the model');
@@ -335,7 +376,7 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
     const about: About = { id: it.id, key: it.about.key, kind: it.about.kind, inert: false };
     const name = p.get('name'), meta = p.get('meta'), drag = dragOf(about.kind, p.get('drag'), p, names);
     if (name) about.name = name;
-    if (meta !== undefined) about.meta = meta;
+    if (meta !== undefined) about.meta = saying('meta', () => data(meta));
     if (drag) about.drag = drag; else about.inert = !!p.get('inert');
     if (same(it.about, about)) return;
     it.about = about;
@@ -463,17 +504,26 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
     if (on === sending.length > 0) return;
     if (!on) { sending.forEach((s) => s()); sending = []; return; }
     sending = Object.entries(outs).map(([k, f]) => follow(`output "${k}"`, f, (v) => {
-      // A copy: what is sent does not change behind the reader's back.
-      if (!(k in outputs) || !same(outputs[k], v)) { outputs[k] = structuredClone(v); outDirty.add(k); }
+      const own = data(v);
+      if (!(k in outputs) || !same(outputs[k], own)) { outputs[k] = own; outDirty.add(k); }
     }));
   }
   send(wanted);
   const stops: (() => void)[] = [];
   const size: { value?: unknown } = {};
-  if (def.size) stops.push(follow('size', def.size, (v) => { size.value = v; }));
+  if (def.size) stops.push(watch('size', () => { size.value = now(def.size); }));
   // Whether it wants time follows its signals too (`running`).
   if (ticks.some((t) => t.on)) stops.push(watch('ui.tick while', () => { for (const t of ticks) try { t.on?.(); } catch { /* it wants none */ } }));
 
+  /** What is wrong when two items go by one name. */
+  function clash(all: Drawn[]): string | undefined {
+    const by = new Map<string, Drawn>();
+    for (const it of all) {
+      const other = by.get(it.id);
+      if (other) return other.about.key === it.about.key ? `two items share the key "${it.about.key}": a key is unique in the whole scene. In a ui.each, make each item's from the key it hands you: key + '-label'` : `the keys "${other.about.key}" and "${it.about.key}" name one item (${it.id}); use letters, digits, _ and - in keys`;
+      by.set(it.id, it);
+    }
+  }
   const items = (s: Slot, out: Drawn[] = []): Drawn[] => { if (s.it) out.push(s.it); s.kids?.forEach((k) => items(k, out)); return out; };
   return {
     outputs, actions, size, inputs: names,
@@ -495,8 +545,8 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
         if (!(k in preview)) show(k, v);
       }
     },
-    /** Whether a function failed, and the last picture stands. */
-    failed: () => failing.size > 0,
+    /** Whether anything is wrong, and the last picture stands. */
+    failed: () => failing.size > 0 || (moved && clash(items(root)) !== undefined),
     /** Run an action: what it sets, which the document takes when the stroke has ended. */
     act(name: string, args: Args = {}): Record<string, unknown> | undefined {
       const f = Object.hasOwn(actions, name) ? actions[name] : undefined;
@@ -516,21 +566,15 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
       return args.phase === 'move' ? undefined : set;
     },
     /** Whether the model wants time, and give it some. */
-    running: () => ticks.some((t) => !t.on || !!during('act', t.on)),
-    tick(dt: number) { for (const t of ticks) if (!t.on || during('act', t.on)) owned(me, () => during('act', () => t.f(Math.min(dt, 0.1)))); },
+    running: () => owned(me, () => ticks.some((t) => !t.on || !!during('act', t.on))),
+    tick(dt: number) { owned(me, () => during('act', () => { for (const t of ticks) if (!t.on || t.on()) t.f(Math.min(dt, 0.1)); })); },
     /** Work out what follows. While anything fails nothing is given, and the next success brings all of it. */
     flush(): { errors: string[] } | (Change & { errors: null }) {
       settle();
       if (failing.size) return { errors: [...failing.values()] };
       const all = moved ? items(root) : null;
-      if (all) {
-        const by = new Map<string, Drawn>();
-        for (const it of all) {
-          const other = by.get(it.id);
-          if (other) return { errors: [other.about.key === it.about.key ? `two items share the key "${it.about.key}": a key is unique in the whole scene. In a ui.each, make each item's from the key it hands you: key + '-label'` : `the keys "${other.about.key}" and "${it.about.key}" name one item (${it.id}); use letters, digits, _ and - in keys`] };
-          by.set(it.id, it);
-        }
-      }
+      const two = all && clash(all);
+      if (two) return { errors: [two] };
       let order: Moved | null = null;
       if (all) {
         const now = all.map((it) => it.n), least = Math.min(stood.length, now.length);
@@ -547,7 +591,8 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
       return { errors: null, ...out };
     },
     order: () => items(root).map((it) => it.id),
-    states: () => held.map((s) => structuredClone(during('act', s.get))),
+    /** Its state: what was written of it, or with `all` everything as it is. */
+    states: (all = false): (Kept | null)[] => held.map((s) => { const k = all ? { value: during('act', s.get) } : during('act', s.kept); return k && structuredClone(k); }),
     now: () => ({ ...authored, ...preview, _ui }),
     stop() { root.stop(); send(false); stops.forEach((s) => s()); },
   };
@@ -559,9 +604,10 @@ const sizeOf = (s: number[] = []) => ({ width: s[0] > 0 ? s[0] : 0, height: s[1]
 function peek<T>(read: () => T): T { return during('act', read); }
 
 /** A model's setup from its source: `defineModel((inputs, ui) => ({ … }))`. */
-export function compile(text: string): Setup {
+export function compile(text: string, who = 0): Setup {
   let made: unknown;
-  new Function('defineModel', `"use strict"; ${text.replace(/^\s*export\s+(default\s+)?/gm, '')}\n`)((m: unknown) => (made = m));
+  // What stands beside `defineModel` runs here, and is the model's too.
+  owned(who, () => new Function('defineModel', `"use strict"; ${text.replace(/^\s*export\s+(default\s+)?/gm, '')}\n`)((m: unknown) => (made = m)));
   if (!isFn(made)) throw new Error('a model is defineModel((inputs, ui) => { …; return { outputs, actions, scene } })');
   return made as unknown as Setup;
 }

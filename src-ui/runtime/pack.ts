@@ -10,7 +10,7 @@
  *               ITEMS   u32, item*
  *               ORDER   at: u32, gone: u32, u32, number: u32 *   (those from `at` on went, and these are there)
  *               OUTPUTS value (a record, the fields that changed)
- *               SIZE    f64, f64
+ *               SIZE    f64, f64   (what it was, if it is not said; nothing by nothing: it has none now)
  *               RUNS    nothing: its clock runs, and it is to be given time
  *     item    = number: u32, 0 (gone) | 1 (made), kind: u8, id: text, said | 2, said
  *     said    = the leaves said, a bit for each: u32, and a value for each: the
@@ -45,7 +45,7 @@ export class Packer {
   private view = new DataView(this.bytes.buffer);
   private at = 0;
   private texts = new Map<string, number>();
-  private shapes = new Map<string, number>();
+  private shapes = new Map<string, { n: number; keys: string[] }>();
 
   start() { this.at = 0; this.texts.clear(); this.shapes.clear(); }
   /** What was written since `start`: a view, good until the next. */
@@ -74,9 +74,11 @@ export class Packer {
   }
 
   private shape(keys: string[]) {
-    const name = keys.join('\n'), known = this.shapes.get(name);
-    if (known !== undefined) return this.int(known);
-    this.shapes.set(name, this.shapes.size + 1);
+    let name = keys.join('\n'), known = this.shapes.get(name);
+    // A name may hold a line break: other names then join to the same.
+    if (known && !(known.keys.length === keys.length && known.keys.every((k, i) => k === keys[i]))) known = this.shapes.get((name = JSON.stringify(keys)));
+    if (known) return this.int(known.n);
+    this.shapes.set(name, { n: this.shapes.size + 1, keys });
     this.int(0);
     this.int(keys.length);
     for (const k of keys) this.text(k);

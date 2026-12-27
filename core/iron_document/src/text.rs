@@ -108,8 +108,14 @@ pub fn measure_with(store: &dyn crate::reads::Reads, id: NodeId, text: &str, run
     let read = |leaf: crate::LeafPath| store.resolved(id, leaf);
     let num = |leaf: crate::LeafPath, d: f64| read(leaf).and_then(|v| v.as_f64()).filter(|v| v.is_finite()).unwrap_or(d);
     let sizing = Sizing::parse(read(leaf!("text.sizing")).and_then(|v| v.as_str().map(str::to_owned)).as_deref().unwrap_or("auto_width"));
+    laid(store, id, text, runs, sizing, (num(leaf!("size.w"), 100.0), num(leaf!("size.h"), 100.0)))
+}
+
+/// Those words in a box of this kind and size, whatever the text's own is.
+fn laid(store: &dyn crate::reads::Reads, id: NodeId, text: &str, runs: &[StyleRun], sizing: Sizing, (w, h): (f64, f64)) -> Measured {
+    let read = |leaf: crate::LeafPath| store.resolved(id, leaf);
     let style = style(store, id);
-    let (w, h) = (num(leaf!("size.w"), 100.0).max(1.0), num(leaf!("size.h"), 100.0).max(1.0));
+    let (w, h) = (w.max(1.0), h.max(1.0));
     // A table's cell: its box is the whole cell, its words inset by the
     // table's padding (layout-and-tables.md §3).
     let [px, py] = cell_pad(store, id);
@@ -178,10 +184,12 @@ pub fn place_by(store: &StoreCore, id: NodeId, anchor: Option<&str>, baseline: O
     ops
 }
 
-/// That point in a box a layout or a constraint is about to give the text.
-pub(crate) fn placed_at(store: &dyn crate::reads::Reads, id: NodeId, w: f64, h: f64) -> kurbo::Vec2 {
+/// That point in a box a layout or a constraint is about to give the text,
+/// which is then sized so.
+pub(crate) fn placed_at(store: &dyn crate::reads::Reads, id: NodeId, sizing: Sizing, w: f64, h: f64) -> kurbo::Vec2 {
     point(store, id, w, h, || {
-        let m = measure(store, id);
+        let text = content(store, id);
+        let m = laid(store, id, &text, &runs_of(store, id, &text), sizing, (w, h));
         (m.offset.y - m.frame.y0 + m.layout.first_line().0, m.layout.first_line().1)
     })
 }

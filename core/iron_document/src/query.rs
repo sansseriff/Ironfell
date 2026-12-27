@@ -159,8 +159,8 @@ pub(crate) struct Live {
     look: bool,
     /// When it was last given time, while its clock runs.
     ticked: Option<f64>,
-    /// The ask that set it up, until that is answered: what comes before is
-    /// from an earlier setup, and is dropped.
+    /// The ask that set it up, until its first picture comes: until then it
+    /// can only fail, and what comes from before is an earlier setup's.
     setting: Option<u64>,
     /// It was held back while what it follows ran, so it is to run.
     owed: bool,
@@ -192,6 +192,9 @@ pub(crate) struct State {
     /// What `value` answers.
     answers: Option<Ask>,
     error: Option<String>,
+    /// Why its last action came to nothing, until another is called or an
+    /// input changes: its picture is good all the same.
+    refused: Option<String>,
     /// The frame (`advance` call) the input last changed in, and whether its
     /// answer is still to be published (bitter-lesson BL-11's latency count).
     changed_frame: u64,
@@ -238,8 +241,9 @@ pub struct Queries {
     /// Where the shapes of live models stand (`drawn.rs`).
     pub(crate) places: crate::drawn::Places,
     seq: u64,
-    /// The actions called and not answered yet, by sequence number.
-    acting: std::collections::BTreeSet<u64>,
+    /// The actions called and not answered yet, by sequence number: whose, and
+    /// its input as the action has it.
+    acting: BTreeMap<u64, (NodeId, Value)>,
     /// The queries to visit at the next advance: an input changed, an
     /// answer arrived, or the document's structure changed (DS-2: a query
     /// at rest is not visited each frame).
@@ -288,6 +292,9 @@ pub struct Queries {
     pub(crate) unsettled: Option<NodeId>,
 }
 
+/// What the queries show now, and the leaves they no longer say.
+type Published = (BTreeMap<Leaf, Value>, Vec<Leaf>);
+
 /// How often in a frame programs that read each other go round.
 const LOOPS: u32 = 8;
 
@@ -311,7 +318,7 @@ impl Queries {
     /// What changed to publish at `now` (seconds on the host's clock), and
     /// the requests that became due. A request in flight has no work
     /// until an input changes or its host responds.
-    pub(crate) fn advance(&mut self, doc: Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, wanted: &dyn Fn(NodeId, bool) -> bool, after: &dyn Fn(&std::collections::BTreeSet<NodeId>) -> std::collections::BTreeSet<NodeId>, now: f64, mut trace: Option<&mut crate::graph::frame_trace::FrameTrace>) -> (BTreeMap<Leaf, Value>, Vec<Request>) {
+    pub(crate) fn advance(&mut self, doc: Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, wanted: &dyn Fn(NodeId, bool) -> bool, after: &dyn Fn(&std::collections::BTreeSet<NodeId>) -> std::collections::BTreeSet<NodeId>, now: f64, mut trace: Option<&mut crate::graph::frame_trace::FrameTrace>) -> (Published, Vec<Request>) {
         if self.last_now != Some(now) {
             self.last_now = Some(now);
             self.frame += 1;
@@ -320,7 +327,7 @@ impl Queries {
             }
         }
         let visit = std::mem::take(&mut self.dirty);
-        let mut out = BTreeMap::new();
+        let (mut out, mut gone) = (BTreeMap::new(), Vec::new());
         let mut due = Vec::new();
         let mut looks = Vec::with_capacity(visit.len());
         for n in visit {
@@ -347,6 +354,7 @@ impl Queries {
                     st.changed_at = now;
                     st.changed_frame = self.frame;
                     st.lag_open = is_code(&model);
+                    st.refused = None;
                 }
             }
             if explicit && let Some(live) = &mut st.live {
@@ -391,7 +399,8 @@ impl Queries {
             } else {
                 self.waiting.remove(&n);
             }
-            let status = match (&st.pending, &st.error, &st.value) {
+            let error = st.error.as_ref().or(st.refused.as_ref());
+            let status = match (&st.pending, error, &st.value) {
                 _ if looked => "pending",
                 (Some(_), _, _) => "pending",
                 (None, Some(_), _) => "error",
@@ -404,7 +413,7 @@ impl Queries {
                     out.insert(l, v);
                 }
             };
-            put(leaf(n, "error"), Value::Str(st.error.clone().unwrap_or_default()));
+            put(leaf(n, "error"), Value::Str(error.cloned().unwrap_or_default()));
             if code && st.pending.is_some() && st.asked_frame == self.frame && !explicit {
                 // Its answer is waited for: say it is late only once it is,
                 // or to whoever asked, who hears when that changes.
@@ -413,14 +422,19 @@ impl Queries {
                 put(leaf(n, "status"), Value::Enum(status.into()));
                 put(leaf(n, "stale"), Value::Bool(st.value.is_some() && st.answers != st.seen));
             }
+            let mut unsized_ = false;
             // Before the first answer, the placeholder: readers always
             // have a value of the answer's shape.
             if let Some(v) = st.value.clone().or_else(|| read(leaf(n, "initial"))) {
                 // Its size apart: a layout reads that, and not the rest.
-                if let Some(size) = v.field("size") {
-                    put(leaf(n, "size"), size.clone());
+                match v.field("size") {
+                    Some(size) => put(leaf(n, "size"), size.clone()),
+                    None => unsized_ = true,
                 }
                 put(leaf(n, "value"), v);
+            }
+            if unsized_ && self.shown.remove(&leaf(n, "size")).is_some() {
+                gone.push(leaf(n, "size"));
             }
             if st.published_seq != st.answered_seq && let Some(t) = trace.as_deref_mut() {
                 let outcome = if st.error.is_some() { "error" } else if out.contains_key(&leaf(n, "value")) || st.live.as_ref().is_some_and(|l| l.picture.has_said()) { "changed" } else { "equal" };
@@ -435,7 +449,7 @@ impl Queries {
                 self.lags.push_back((n, self.frame - st.changed_frame));
             }
         }
-        (out, due)
+        ((out, gone), due)
     }
 
     /// Of the programs that would be asked, keep back those that read, through
@@ -503,9 +517,10 @@ impl Queries {
         st.asked = st.seen.clone();
         self.dirty.insert(n); // publish the new pending status once
         self.waiting.insert(n);
+        st.refused = None;
         // A stroke's move sets nothing.
         if !action.preview {
-            self.acting.insert(self.seq);
+            self.acting.insert(self.seq, (n, input.clone()));
         }
         Some(Request { node: n, seq: self.seq, model, source, input, action: Some(action) })
     }
@@ -664,11 +679,15 @@ impl Queries {
     pub(crate) fn answer(&mut self, node: NodeId, mut a: live::Answer) -> bool {
         let Some(st) = self.states.get_mut(&node) else { return false };
         let Some(live) = st.live.as_mut().filter(|l| l.told.is_some()) else { return false };
-        // From before it was set up as it is now.
-        if live.setting.is_some_and(|s| !a.fresh || a.seq < s) {
-            return false;
+        if let Some(s) = live.setting {
+            // Nobody asked for one that is 0: what it follows moved.
+            if a.seq != 0 && a.seq < s || !a.fresh && a.failed.is_none() {
+                return false;
+            }
         }
-        live.setting = None;
+        if a.fresh {
+            live.setting = None;
+        }
         if a.runs {
             self.running.insert(node);
         } else {
@@ -715,6 +734,11 @@ impl Queries {
         true
     }
 
+    /// Live model `n`'s outputs, as it last sent them.
+    pub(crate) fn data(&self, n: NodeId) -> Option<Value> {
+        self.states.get(&n)?.live.as_ref()?.picture.value()?.field("data").cloned()
+    }
+
     /// What live model `n` follows changed. The worker saw to it if it holds
     /// `n`; else `n` is asked when it is next wanted.
     pub(crate) fn outdate(&mut self, n: NodeId) {
@@ -724,8 +748,58 @@ impl Queries {
         }
     }
 
-    pub fn take_action(&mut self, seq: u64) -> bool {
-        self.acting.remove(&seq)
+    /// The input action `seq` had, once: it is answered now.
+    pub(crate) fn take_action(&mut self, seq: u64) -> Option<Value> {
+        self.acting.remove(&seq).map(|a| a.1)
+    }
+
+    /// An action of `n` wrote `fields`, which are what they are in `input`
+    /// now: those called after it count on that.
+    pub(crate) fn wrote<'a>(&mut self, n: NodeId, fields: impl Iterator<Item = &'a String>, input: &Value) {
+        let wrote: Vec<_> = fields.collect();
+        for (_, had) in self.acting.values_mut().filter(|a| a.0 == n) {
+            let Value::Record { shape, vals } = had else { continue };
+            let new = shape.keys().iter().zip(vals.iter()).map(|(k, v)| (*k, if wrote.iter().any(|w| w == k) { input.field(k).unwrap_or(v) } else { v }.clone()));
+            *had = Value::record("record", new.collect::<Vec<_>>());
+        }
+    }
+
+    /// Say why an action of `n` came to nothing.
+    pub(crate) fn refuse(&mut self, n: NodeId, why: String) {
+        if let Some(st) = self.states.get_mut(&n) {
+            st.refused = Some(why);
+            self.dirty.insert(n);
+        }
+    }
+
+    /// Set live model `n` up anew, from the document's inputs and its own
+    /// state: what an action set there was refused here.
+    pub(crate) fn again(&mut self, n: NodeId) {
+        self.let_go(n);
+        if let Some(st) = self.states.get_mut(&n) {
+            st.pending = None;
+            st.asked = None;
+            self.dirty.insert(n);
+        }
+    }
+
+    /// Ask live model `n` whatever it was asked last, if the worker holds
+    /// nothing of it and it is not asked already: one that is asked follows it.
+    /// `look`: for its outputs too, as that one is.
+    pub(crate) fn wake(&mut self, n: NodeId, look: bool) -> Option<Request> {
+        if self.held.contains(&n) {
+            return None;
+        }
+        let st = self.states.get_mut(&n).filter(|s| s.pending.is_none())?;
+        let (model, source, input) = st.seen.clone().filter(|s| is_code(&s.0))?;
+        self.seq += 1;
+        st.pending = Some(self.seq);
+        st.asked_frame = self.frame;
+        st.asked = st.seen.clone();
+        st.live.get_or_insert_default().look |= look;
+        self.dirty.insert(n);
+        self.waiting.insert(n);
+        Some(Request { node: n, seq: self.seq, model, source, input, action: None })
     }
 
     /// A replacement host has no outstanding jobs. Reissue unanswered

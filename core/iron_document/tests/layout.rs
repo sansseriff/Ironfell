@@ -207,6 +207,24 @@ fn a_text_placed_by_a_point_fills_the_same_box() {
     }
 }
 
+/// A text a layout makes taller is placed by where its line then stands.
+#[test]
+fn a_text_placed_by_its_line_fills_the_box_it_is_given() {
+    iron_text::engine().register(std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../public/fonts/Inter.ttf")).unwrap());
+    for valign in ["top", "middle", "bottom"] {
+        for point in ["top", "middle", "bottom", "alphabetic", "capitals"] {
+            let mut store = Store::new();
+            let xml = format!(r#"<edit><composition id="$c" name="C" dims="2d"/><group in="$c" x="0" y="0" layout.mode="stack_y" layout.sizing_w="fixed" layout.sizing_h="fixed" size.w="160" size.h="120">
+                <text id="$r" content="A" font.valign="{valign}" layout_item.h="fill" text.baseline="{point}"/></group></edit>"#);
+            let plan = iron_document::edit::plan(&store, &xml, None).unwrap_or_else(|f| panic!("{}", f.message()));
+            let id = plan.aliases["$r"];
+            store.apply(tx("text", plan.ops)).unwrap();
+            let r = store.extent(id).unwrap();
+            assert!(r.y0.abs() < 1e-6 && (r.y1 - 120.0).abs() < 1e-6, "{valign} {point}: {r:?}");
+        }
+    }
+}
+
 #[test]
 fn add_auto_layout_keeps_the_arrangement_it_was_given() {
     let mut store = Store::new();

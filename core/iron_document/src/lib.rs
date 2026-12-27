@@ -4606,8 +4606,10 @@ impl StoreCore {
             .chain(views.map(|v| v.moved.as_slice()).unwrap_or_default().iter().filter(|m| m.1 != m.2).map(|m| m.0))
             .filter(|&id| doc.is_live(id))
             .collect();
-        if !moved.is_empty() {
-            let mut sub: Vec<NodeId> = Vec::new();
+        // One that comes back may have readers from before. Each has its op.
+        let made = ops.iter().filter_map(|op| if let Op::Create { id, .. } = op { Some(*id) } else { None });
+        let mut sub: Vec<NodeId> = made.filter(|&id| doc.is_live(id)).collect();
+        if !moved.is_empty() || !sub.is_empty() {
             for id in moved {
                 sub.push(id);
                 sub.extend(doc.descendants(id));

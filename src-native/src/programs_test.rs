@@ -402,7 +402,7 @@ fn check(w: &mut World, expect: &mut [Expect]) -> Result<(), String> {
             continue;
         }
         let u = w.u(k).map_err(|why| format!("{name}: {why:?} is wrong with what it reads"))?;
-        if !error.is_empty() && !(e.noted && ["bad", "changed", "three", "ran longer"].iter().any(|w| error.contains(w))) { return Err(format!("{name}: nothing is wrong with it")); }
+        if !error.is_empty() && !(e.noted && (["bad", "changed", "three", "ran longer"].iter().any(|w| error.contains(w)) || ["put: ", "write: ", "both: "].iter().any(|w| error.starts_with(w)))) { return Err(format!("{name}: nothing is wrong with it")); }
         let Some([sa, su, ss, sv, sn, sb]) = said else { return Err(format!("{name}: it should show something")) };
         if sa != a || su != u || sv != 10. * sa + su + ss { return Err(format!("{name}: it should have a {a}, u {u}")); }
         // Seen, it has had all its time, and knows its box.
@@ -489,7 +489,9 @@ fn programs_and_the_document_agree_whatever_happens() {
 fn what_was_found_stays_found() {
     use self::{From, Kind};
     let m = Rc::new(models());
-    let found: [&[Step]; 5] = [
+    let found: [&[Step]; 6] = [
+        // One on a hidden page that came back was not known to be read from the page that is shown.
+        &[From(0, From::Direct(1)), From(1, From::Direct(0)), Delete(0), Show(1), From(0, From::Param(1))],
         // What a program had yet to do after its action was done in the next one's turn, who was to blame when it hung.
         &[Write(2, 1.), Param(2, 9.), Show(1), Write(1, 4.)],
         // Deleted for good, and never made again: who read it was sent to what the worker had put away.

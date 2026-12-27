@@ -1,5 +1,5 @@
-//! What a program imports (plans/specs/library-code.md): `import { row } from
-//! 'structures'`. A name is a program in the document's library, or a component
+//! What a program imports (plans/specs/library-code.md): `import { snell } from
+//! 'optics'`. A name is a program in the document's library, or a component
 //! there, whose own program it is, or one of Iron's (`std:motion`). What a program
 //! runs is its source with those it imports beside it, so another text of any of
 //! them is another program, and nothing else needs to know. `link.ts` reads them.

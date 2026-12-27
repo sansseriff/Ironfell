@@ -6,7 +6,7 @@
  */
 export const LIVE_MODELS = String.raw`// ---- CODE MODELS ------------------------------------------------------------
 // source is plain JavaScript (no TypeScript, no DOM, timers or network) that calls defineModel once. It is an ES module, and may begin with
-//   import { steps, trace } from 'std:motion';   import { row, note } from 'std:structures';   // code Iron brings (iron.library.list())
+//   import { join, steps, trace } from 'std:motion';   // code Iron brings: iron.library.describe('std:motion') for anything that goes in steps
 //   import { snell } from 'optics';                 // what a tx.createModule('optics', source) exports, or a component of that name
 // Write once what two programs need, as a module. An edit of it reaches all that import it. No npm, no URLs. Then:
 //   defineModel((inputs, ui) => {        // the setup: runs ONCE, when the model is made

@@ -17,19 +17,19 @@ use std::{cell::{Cell, RefCell}, rc::Rc, time::Duration};
 const PROGRAMS: usize = 4;
 const PARAMS: usize = 3;
 
-/// A program that is wrong at `a` 3, in one place or another, and never ends at 9.
+/// A program that is wrong at `a` 3, in one place or another, and never ends at 9. With a clock, it counts to three.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Kind { wrong: usize, begins: usize }
+struct Kind { wrong: usize, begins: usize, clock: bool }
 const WRONG: [&str; 4] = ["nowhere", "its picture", "an output", "its beginning"];
 const BEGINS: [&str; 3] = ["0", "() => a()", "() => u()"];
 impl Kind {
-    fn all() -> impl Iterator<Item = Kind> { (0..4).flat_map(|wrong| (0..3).map(move |begins| Kind { wrong, begins })) }
+    fn all() -> impl Iterator<Item = Kind> { (0..24).map(|i| Kind { wrong: i % 4, begins: i / 4 % 3, clock: i >= 12 }) }
     fn source(self) -> String {
         let at = |n: usize| if self.wrong == n { "if (a() === 3) throw new Error('three'); " } else { "" };
         let begins = if self.wrong == 3 { format!("() => {{ {}return {}; }}", at(3), ["0", "a()", "u()"][self.begins]) } else { BEGINS[self.begins].into() };
-        format!("defineModel(({{ a, u }}, ui) => {{ const s = ui.state({begins}), v = () => 10 * a() + u() + s(); return {{ outputs: {{ v: () => {{ {}return v(); }}, w: () => a() % 2 ? undefined : s() }},
+        format!("defineModel(({{ a, u }}, ui) => {{ const s = ui.state({begins}), n = ui.state({}), v = () => 10 * a() + u() + s(); ui.tick(() => n.set(n() + 1), {{ while: () => n() < 3 }}); return {{ outputs: {{ v: () => {{ {}return v(); }}, w: () => a() % 2 ? undefined : s() }},
           actions: {{ put: ({{ to }}) => {{ s.set(to); }}, write: ({{ to }}) => ({{ set: {{ a: to }} }}), bad: () => {{ s.set(-1); throw new Error('bad'); }} }},
-          scene: [ui.text({{ key: 't', x: 0, y: 0, content: () => {{ {}while (a() === 9) ; return [a(), u(), s(), v()].join(' '); }} }})] }}; }})", at(2), at(1))
+          scene: [ui.text({{ key: 't', x: 0, y: 0, content: () => {{ {}while (a() === 9) ; return [a(), u(), s(), v(), n(), ui.size().width].join(' '); }} }})] }}; }})", if self.clock { 0 } else { 3 }, at(2), at(1))
     }
 }
 /// Where a program's `u` comes from.
@@ -48,14 +48,14 @@ impl From {
     fn program(self) -> Option<usize> { match self { From::Param(_) => None, From::Direct(j) | From::Missing(j) | From::Formula(j) => Some(j) } }
 }
 #[derive(Clone, Debug, PartialEq)]
-enum Step { Param(usize, f64), Kind(usize, Kind), From(usize, From), Show(usize), Put(usize, f64), Write(usize, f64), Bad(usize), Undo, Redo, Tick(usize), Late(bool), Reader(usize, bool), Settle }
+enum Step { Param(usize, f64), Kind(usize, Kind), From(usize, From), Show(usize), Put(usize, f64), Write(usize, f64), Bad(usize), Undo, Redo, Tick(usize), Late(bool), Reader(usize, bool), Lose, Delete(usize), Settle }
 use Step::*;
 
-/// What a program's picture says: a, u, s and v.
-type Said = [f64; 4];
+/// What a program's picture says: a, u, s, v, how far its clock is, and how wide its box.
+type Said = [f64; 6];
 
 struct World {
-    e: Editor, m: Rc<Models>, late: Rc<Cell<bool>>, asks: Rc<Cell<usize>>, params: Vec<NodeId>, programs: Vec<NodeId>, scenes: Vec<NodeId>, readers: Vec<NodeId>,
+    e: Editor, m: Rc<Models>, late: Rc<Cell<bool>>, asks: Rc<Cell<usize>>, params: Vec<NodeId>, programs: Vec<NodeId>, scenes: Vec<NodeId>, readers: Vec<NodeId>, boxes: Vec<NodeId>,
     shown: usize, kinds: Vec<(String, Kind)>, froms: Vec<(String, From)>,
 }
 impl World {
@@ -77,18 +77,22 @@ impl World {
                 if holds.get() { vec![] } else { std::mem::take(&mut *kept) }
             },
         );
-        let first = Kind { wrong: 0, begins: 0 };
+        let first = Kind { wrong: 0, begins: 0, clock: false };
         let mut xml = String::from(r#"<composition id="$c0" name="A" dims="2d"/><composition id="$c1" name="B" dims="2d"/>"#);
         for p in 0..PARAMS { xml += &format!(r#"<let id="$x{p}" name="x{p}" value="{p}"/>"#); }
+        // On each page a text that shows the first program's `v`, and beside it what is left: every program's box.
+        for page in 0..2 {
+            xml += &format!(r##"<group in="$c{page}" id="$row{page}" name="row{page}" layout.mode="stack_x" layout.sizing_w="fixed" size.w="700"><rect id="$b{page}" name="b{page}" w="100" h="10" layout_item.w="fill"/><text name="v" content="{{= fmt(get(get($m{page}, 'data', record()), 'v', 0))}}"/></group>"##);
+        }
         for k in 0..PROGRAMS {
             let page = k % 2;
-            xml += &format!(r##"<code_model in="$c{page}" id="$m{k}" name="m{k}" model="code:js" debounce="0" source="{}" input="{{= record(a: $x{}, u: $x0)}}"/>
+            xml += &format!(r##"<code_model in="$c{page}" id="$m{k}" name="m{k}" model="code:js" debounce="0" source="{}" input="{{= record(a: $x{}, u: $x0, _ui: record(size: list($b{page}.size.w, 10)))}}"/>
               <group in="$c{page}" id="$s{k}" name="s{k}" repeat.each="{{= get($m{k}, 'scene', list())}}"><text name="t" x="0" y="0" content=""/></group><let id="$r{k}" name="r{k}" value="0"/>"##, first.source(), k % PARAMS);
         }
-        let mut w = World { e, m, late, asks, params: vec![], programs: vec![], scenes: vec![], readers: vec![], shown: 0, kinds: vec![], froms: vec![] };
+        let mut w = World { e, m, late, asks, params: vec![], programs: vec![], scenes: vec![], readers: vec![], boxes: vec![], shown: 0, kinds: vec![], froms: vec![] };
         let plan = edit::plan(w.e.document(), &format!("<edit>{xml}</edit>"), None).unwrap_or_else(|f| panic!("{}", f.message()));
         let ids = |c: &str, n: usize| (0..n).map(|i| plan.aliases[&format!("${c}{i}")]).collect::<Vec<_>>();
-        (w.params, w.programs, w.scenes, w.readers) = (ids("x", PARAMS), ids("m", PROGRAMS), ids("s", PROGRAMS), ids("r", PROGRAMS));
+        (w.params, w.programs, w.scenes, w.readers, w.boxes) = (ids("x", PARAMS), ids("m", PROGRAMS), ids("s", PROGRAMS), ids("r", PROGRAMS), ids("b", 2));
         w.e.document().apply(TransactionInput { label: "t".into(), actor: Actor::Human, ts: 0, idempotency_key: None, ops: plan.ops, exact: plan.exact }).unwrap();
         w.kinds = Kind::all().map(|k| (k.source(), k)).collect();
         let saved = w.e.document().save();
@@ -124,26 +128,38 @@ impl World {
     fn said(&mut self, k: usize) -> Option<Said> {
         let tree = self.e.document().tree();
         let text = tree.children(self.scenes[k]).iter().filter(|n| n.is_expanded()).flat_map(|n| tree.children(*n).to_vec()).next()?;
-        let all: Vec<f64> = self.get(text, "text.content").as_str()?.split(' ').map(|n| n.parse().unwrap()).collect();
+        let all: Vec<f64> = self.get(text, "text.content").as_str()?.split(' ').filter_map(|n| n.parse().ok()).collect();
         all.try_into().ok()
+    }
+    /// No program stays deleted: what was done since is undone with it.
+    fn all_there(&mut self) {
+        while !self.programs.iter().all(|&id| self.e.document().tree().is_live(id)) { self.e.document().undo(0).unwrap().unwrap(); }
     }
     fn step(&mut self, s: &Step) {
         match *s {
             Param(p, v) => { let id = self.params[p]; self.edit(format!(r#"<set id="{id}" value="{v}"/>"#)) }
             Kind(k, kind) => { let id = self.programs[k]; self.edit(format!(r#"<set id="{id}" source="{}"/>"#, kind.source())) }
             From(k, from) => {
-                let (id, a, u) = (self.programs[k], self.params[k % PARAMS], from.text(&self.programs, &self.params));
-                self.edit(format!(r#"<set id="{id}" input="{{= record(a: {a}.let.value, u: {u})}}"/>"#));
+                let (id, a, u, b) = (self.programs[k], self.params[k % PARAMS], from.text(&self.programs, &self.params), self.boxes[k % 2]);
+                self.edit(format!(r#"<set id="{id}" input="{{= record(a: {a}.let.value, u: {u}, _ui: record(size: list({b}.size.w, 10)))}}"/>"#));
                 self.remember(k, from);
             }
             Show(page) => self.show(page),
             Put(k, to) | Write(k, to) => { let _ = self.e.document().call_action(self.programs[k], if matches!(s, Put(..)) { "put" } else { "write" }, serde_json::json!({"to": to}), false); }
             Bad(k) => { let _ = self.e.document().call_action(self.programs[k], "bad", serde_json::json!({}), false); }
-            Undo => { let _ = self.e.document().undo(0); }
-            Redo => { let _ = self.e.document().redo(0); }
+            Undo => { let _ = self.e.document().undo(0); self.all_there(); }
+            Redo => { let _ = self.e.document().redo(0); self.all_there(); }
             Tick(n) => (0..n).for_each(|_| self.tick()),
             Late(on) => self.late.set(on),
             Reader(k, on) => { let id = self.readers[k]; let v = if on { format!("{{= {}}}", From::Direct(k).text(&self.programs, &self.params)) } else { "0".into() }; self.edit(format!(r#"<set id="{id}" value="{v}"/>"#)) }
+            Lose => self.m.lose(),
+            // Gone for a frame or none, and back.
+            Delete(k) => {
+                let id = self.programs[k];
+                self.edit(format!(r#"<delete id="{id}"/>"#));
+                if self.shown == 0 { self.tick(); }
+                self.all_there();
+            }
             Settle => {}
         }
     }
@@ -202,19 +218,28 @@ impl World {
     /// Those whose inputs may be others when these params, or these programs, are.
     fn reached(&mut self, params: &[usize], from: &[usize]) -> Vec<usize> {
         let mut all = from.to_vec();
-        for k in 0..PROGRAMS {
+        // As often as there may be programs between.
+        for k in (0..PROGRAMS).cycle().take(PROGRAMS * PROGRAMS) {
             let by = self.from(k);
             let own = params.contains(&(k % PARAMS)) || matches!(by, From::Param(p) if params.contains(&p));
             if !all.contains(&k) && (own || by.program().is_some_and(|j| all.contains(&j))) { all.push(k); }
         }
         all
     }
+    /// Whether `k` reads itself, or one that does.
+    fn circles(&mut self, k: usize) -> bool {
+        let mut at = k;
+        (0..=PROGRAMS).all(|_| self.from(at).program().inspect(|j| at = *j).is_some())
+    }
+    /// Whether it was thought to have taken the worker down: that it went was no program's doing.
+    fn blamed(&mut self, k: usize) -> bool { self.get(self.programs[k], "query.error").as_str().unwrap_or_default().contains("it went") }
     /// Whether something is wrong with a program that `k` reads, however far.
     fn stuck(&mut self, k: usize) -> bool {
-        self.from(k).program().is_some_and(|j| { let a = self.param(j % PARAMS); a == 9. || a == 3. && self.kind(j).wrong != 0 || self.said(j).is_none() || self.stuck(j) })
+        if self.circles(k) { return true; }
+        self.from(k).program().is_some_and(|j| { let a = self.param(j % PARAMS); a == 9. || a == 3. && self.kind(j).wrong != 0 || self.said(j).is_none() || self.blamed(j) || self.stuck(j) })
     }
     /// Whether an action of `k` must do something: not when it cannot begin, never ends, or may have no input.
-    fn able(&mut self, k: usize) -> bool { let a = self.param(k % PARAMS); a != 9. && !(a == 3. && self.kind(k).wrong == 3) && !self.stuck(k) }
+    fn able(&mut self, k: usize) -> bool { let a = self.param(k % PARAMS); a != 9. && !(a == 3. && self.kind(k).wrong == 3) && !self.stuck(k) && !self.blamed(k) }
 }
 
 fn run(m: &Rc<Models>, steps: &[Step]) -> Result<(), String> {
@@ -227,6 +252,8 @@ fn run(m: &Rc<Models>, steps: &[Step]) -> Result<(), String> {
     // Whether an action that writes may still be on its way; and all that were called, with the state there was.
     let mut writing = false;
     let mut called: Vec<(usize, f64)> = vec![];
+    // Whether something went, for a moment, that they may have needed.
+    let mut shaken = false;
     let loud = std::env::var("SAY").is_ok();
     for (i, s) in steps.iter().enumerate() {
         if loud { println!("{i} {s:?}"); }
@@ -260,6 +287,10 @@ fn run(m: &Rc<Models>, steps: &[Step]) -> Result<(), String> {
                 if able { expect[k].after = false; }
             }
             Bad(k) => expect[k].noted = true,
+            Lose => { shaken = true; moved(&mut w, &mut expect, &[], &(0..PROGRAMS).collect::<Vec<_>>()); }
+            Delete(k) => {
+                if writing { for p in 0..PARAMS { let v = w.param(p); params[p].push(v); } moved(&mut w, &mut expect, &[0, 1, 2], &[]); }
+                shaken = true; let is = expect[k].is; expect[k].set.push(is); moved(&mut w, &mut expect, &[], &[k]); }
             self::Kind(k, _) | self::From(k, _) => {
                 // What was called of the one before may not be done.
                 if writing { let p = k % PARAMS; params[p].push(was[p]); }
@@ -269,7 +300,7 @@ fn run(m: &Rc<Models>, steps: &[Step]) -> Result<(), String> {
         }
         // An action that is not done yet finds an input that fails now.
         for &(k, is) in &called {
-            if !w.able(k) {
+            if shaken || !w.able(k) {
                 (expect[k].after, expect[k].moved) = (true, true);
                 expect[k].set.push(is);
                 if writing { params[k % PARAMS].push(was[k % PARAMS]); }
@@ -282,6 +313,7 @@ fn run(m: &Rc<Models>, steps: &[Step]) -> Result<(), String> {
         w.settle().map_err(&at)?;
         writing = false;
         called.clear();
+        shaken = false;
         for p in 0..PARAMS {
             let v = w.param(p);
             if !params[p].contains(&v) { return Err(at(format!("x{p} is {v}, and should be {:?}", params[p]))); }
@@ -306,10 +338,18 @@ fn check(w: &mut World, expect: &mut [Expect]) -> Result<(), String> {
         // One that is wrong says why, and shows what it last did.
         let stands = || match (said, e.said) {
             (Some(s), _) if s[3] != 10. * s[0] + s[1] + s[2] => Err(format!("{name}: its picture is of two times")),
-            (now, was) if !e.shifted && now != was => Err(format!("{name}: it showed {was:?}, and nothing it reads has changed")),
+            (now, was) if !e.shifted && now.map(|s| s[..4].to_vec()) != was.map(|s| s[..4].to_vec()) => Err(format!("{name}: it showed {was:?}, and nothing it reads has changed")),
             (None, Some(was)) => Err(format!("{name}: it showed {was:?}, and that is gone")),
             _ => Ok(()),
         };
+        if w.circles(k) {
+            // It may have had a turn on what the others last gave.
+            let e = &mut expect[k];
+            e.set.push(e.is);
+            (e.moved, e.after, e.shifted, e.noted) = (true, true, true, true);
+            continue;
+        }
+        if error.contains("it went") { stands()?; continue; }
         // One that is stuck was perhaps never asked for what is read of it now, or lost it.
         if w.stuck(k) && ["has not come yet", "has not answered yet", "went with the worker", "three"].iter().any(|w| error.starts_with("u: ") && error.contains(w)) { stands()?; continue; }
         if a == 9. {
@@ -325,8 +365,13 @@ fn check(w: &mut World, expect: &mut [Expect]) -> Result<(), String> {
         }
         let u = w.u(k).map_err(|why| format!("{name}: {why:?} is wrong with what it reads"))?;
         if !error.is_empty() && !(e.noted && ["bad", "changed", "three", "ran longer"].iter().any(|w| error.contains(w))) { return Err(format!("{name}: nothing is wrong with it")); }
-        let Some([sa, su, ss, sv]) = said else { return Err(format!("{name}: it should show something")) };
+        let Some([sa, su, ss, sv, sn, sb]) = said else { return Err(format!("{name}: it should show something")) };
         if sa != a || su != u || sv != 10. * sa + su + ss { return Err(format!("{name}: it should have a {a}, u {u}")); }
+        // Seen, it has had all its time, and knows its box.
+        if k % 2 == w.shown {
+            let b = w.get(w.boxes[w.shown], "size.w").as_f64().unwrap();
+            if sn != 3. || sb != b { return Err(format!("{name}: it should have counted to 3, in a box {b} wide")); }
+        }
         // Its state is what it was last set to, unless it had a reason to begin again since.
         let began = w.begins(k).expect("it has its inputs");
         let fits = if ss == e.is { !e.after || began == e.began || e.set.contains(&ss) } else { ss == began && e.after || e.moved && e.after && e.set.contains(&ss) };
@@ -348,9 +393,11 @@ fn steps(seed: u64, n: usize) -> Vec<Step> {
     let mut out = Vec::new();
     while out.len() < n {
         let k = dice(PROGRAMS);
-        out.push(match dice(30) {
+        out.push(match dice(32) {
             0..=6 => Param(dice(PARAMS), if dice(150) == 0 { 9. } else { dice(6) as f64 }),
-            7..=8 => Kind(k, self::Kind { wrong: dice(4), begins: dice(3) }),
+            7..=8 => Kind(k, self::Kind { wrong: dice(4), begins: dice(3), clock: dice(3) == 0 }),
+            // Now and then one that reads itself, through another or none.
+            9..=11 if dice(8) == 0 => From(k, self::From::Direct(dice(PROGRAMS))),
             9..=11 => From(k, match (dice(4), k) { (0, _) | (_, 0) => self::From::Param(dice(PARAMS)), (1, _) => self::From::Direct(dice(k)), (2, _) => self::From::Missing(dice(k)), _ => self::From::Formula(dice(k)) }),
             12..=13 => Show(dice(2)),
             14..=15 => Put(k, 100. + dice(9) as f64),
@@ -361,6 +408,7 @@ fn steps(seed: u64, n: usize) -> Vec<Step> {
             21..=23 => Tick(1 + dice(2)),
             24 => Late(dice(2) == 0),
             25 => Reader(k, dice(2) == 0),
+            26 => if dice(3) == 0 { Lose } else { Delete(k) },
             _ => Settle,
         });
     }
@@ -391,4 +439,20 @@ fn programs_and_the_document_agree_whatever_happens() {
     }
     println!("{wrong} of {} went wrong", to - from + 1);
     assert_eq!(wrong, 0);
+}
+
+/// What the steps above once found, each cut down to what it needs.
+#[test]
+fn what_was_found_stays_found() {
+    use self::{From, Kind};
+    let m = Rc::new(models());
+    let found: [&[Step]; 3] = [
+        // Deleted for good and back: its new shapes were taken for the old ones.
+        &[Delete(2), Param(2, 4.)],
+        // Asked for something it does not have, then not, then again: it was not told.
+        &[From(2, From::Missing(1)), Settle, Write(1, 4.), Delete(2)],
+        // One worker was lost before a batch went, and that batch had the blame: so for each after it, for ever.
+        &[Param(1, 9.), Settle, Write(2, 3.), Settle, Undo, Param(2, 5.), Tick(2), Delete(3), Kind(3, Kind { wrong: 2, begins: 2, clock: true }), Lose, Param(2, 2.), From(2, From::Missing(1)), Reader(0, true), Settle],
+    ];
+    for steps in found { run(&m, steps).unwrap_or_else(|why| panic!("{why}\n{steps:?}")); }
 }

@@ -147,6 +147,13 @@ pub struct Picture {
 }
 
 impl Picture {
+    /// None yet, and its shapes will have numbers from `next` on.
+    pub(crate) fn beginning(next: u32) -> Picture {
+        Picture { next, ..Default::default() }
+    }
+    pub(crate) fn next(&self) -> u32 {
+        self.next
+    }
     pub fn value(&self) -> Option<&Value> {
         self.value.as_ref()
     }

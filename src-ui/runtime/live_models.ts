@@ -83,11 +83,15 @@ export class LiveModels {
     try {
       if (t.source !== undefined) h = this.make(t);
       else if (!h) throw new Error('it was never set up');
-      else {
+      if (t.wants) {
+        h.wants = t.wants;
+        // What is not wanted any more is told whole when it is again.
+        for (const k of h.said.keys()) if (!(k in t.wants) && !(k && '*' in t.wants)) { h.said.delete(k); this.given.get(t.node)?.delete(k); }
+      }
+      if (t.source === undefined) {
         if (t.undo) h.model.undo();
         h.model.set(this.fields(t, h.kinds));
       }
-      if (t.wants) h.wants = t.wants;
       if (t.dt === undefined) h.stands = false;
       else try { h.model.tick(t.dt); } catch (e) { h.stands = true; throw e; }
       for (const { name, args } of t.actions ?? []) {
@@ -118,7 +122,6 @@ export class LiveModels {
     const wants = new Map(Object.entries(each ? { ...Object.fromEntries(Object.keys(outs).map((k) => [k, each])), ...named } : named));
     let given = this.given.get(node);
     if (h.owed || !given) this.given.set(node, (given = new Map()));
-    for (const k of h.said.keys()) if (!wants.has(k)) { h.said.delete(k); given.delete(k); }
     for (const [k, want] of wants) {
       const was = h.said.get(k), send = want === 2;
       try {

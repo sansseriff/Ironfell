@@ -755,7 +755,9 @@ struct Formula {
 pub(crate) struct Input {
     /// `ui` is in two parts, so that a resize does not send the theme.
     pub(crate) fields: Vec<Field>,
-    /// They are others than there were.
+    /// The cells of its outputs.
+    outs: Vec<u32>,
+    /// The fields are others than there were.
     other: bool,
     /// When it last looked at them, by `clock`.
     seen: u32,
@@ -794,7 +796,7 @@ impl Input {
             let (value, batch) = was.map_or((None, 0), |f| (f.value, f.batch));
             Field { name, link: crate::query::link(e).filter(|_| !name.is_empty()), expr: e.clone(), compiled: Default::default(), slots, value, error: None, batch, told: None, kept: false }
         }).collect();
-        Input { other: !fields.iter().map(|f| f.name).eq(had), fields, seen: 0 }
+        Input { other: !fields.iter().map(|f| f.name).eq(had), fields, outs: Vec::new(), seen: 0 }
     }
     /// All of it as one record.
     fn whole(&self) -> Option<Value> {
@@ -1250,30 +1252,25 @@ impl Reactive {
         (c.height, c.stage)
     }
 
+    fn input_at(&self, c: u32) -> Option<&Input> {
+        self.leaf_of(c)?.formula.as_ref()?.program.as_deref()
+    }
+    fn input_mut(&mut self, c: u32) -> &mut Input {
+        self.leaf_mut(c).formula.as_mut().and_then(|f| f.program.as_mut()).expect("a program's")
+    }
+
+    /// The leaves that `c` computes: its own, and what else it says.
+    fn computes(&self, c: u32) -> impl Iterator<Item = &LeafCell> {
+        let outs: &[u32] = match &self.cells[c as usize].body {
+            Body::Rule(r) => &r.outs,
+            _ => self.input_at(c).map_or(&[], |p| &p.outs),
+        };
+        self.leaf_of(c).into_iter().chain(outs.iter().filter(move |o| self.runner(**o) == c).map(|o| self.leaf(*o)))
+    }
     /// The cells that read what `c` computes, one entry for each reading: of
     /// those that stand above it, or with `loose` of all.
     fn downstream(&self, c: u32, loose: bool, out: &mut Vec<u32>) {
-        let mut take = |l: &LeafCell| out.extend(l.readers.iter().filter(|o| loose || !o.loose).map(|o| o.cell).filter(|r| *r != c));
-        match &self.cells[c as usize].body {
-            Body::Leaf(l) => {
-                take(l);
-                if l.formula.as_ref().is_some_and(|f| f.program.is_some()) {
-                    for field in crate::query::OUTPUTS {
-                        if let Some(o) = self.find(output(l.leaf.node, field)) && self.leaf(o).program == c {
-                            take(self.leaf(o));
-                        }
-                    }
-                }
-            }
-            Body::Rule(r) => {
-                for &o in &r.outs {
-                    if self.runner(o) == c {
-                        take(self.leaf(o));
-                    }
-                }
-            }
-            Body::Free => {}
-        }
+        out.extend(self.computes(c).flat_map(|l| &l.readers).filter(|o| (loose || !o.loose) && o.cell != c).map(|o| o.cell));
     }
 
     /// Put `c` where its inputs have it, up or down, and then what reads it,
@@ -1361,14 +1358,7 @@ impl Reactive {
             if c == to {
                 break;
             }
-            let outs: Vec<Out> = match &self.cells[c as usize].body {
-                Body::Leaf(l) => {
-                    let outputs = l.formula.as_ref().filter(|f| f.program.is_some()).into_iter().flat_map(|_| crate::query::OUTPUTS).filter_map(|f| self.find(output(l.leaf.node, f)));
-                    l.readers.iter().copied().chain(outputs.flat_map(|o| self.leaf(o).readers.iter().copied())).filter(|o| !o.loose).collect()
-                }
-                Body::Rule(r) => r.outs.iter().filter(|o| self.runner(**o) == c).flat_map(|o| self.leaf(*o).readers.iter().copied()).collect(),
-                Body::Free => Vec::new(),
-            };
+            let outs: Vec<Out> = self.computes(c).flat_map(|l| l.readers.iter().copied()).filter(|o| !o.loose).collect();
             for o in outs {
                 if o.cell != from && o.cell != c && !came.contains_key(&o.cell) {
                     came.insert(o.cell, (c, o.slot));
@@ -1832,7 +1822,7 @@ impl Reactive {
             return;
         }
         self.remember(doc, c);
-        if self.leaf(c).formula.as_ref().is_some_and(|f| f.program.is_some()) {
+        if self.input_at(c).is_some() {
             return self.run_input(doc, c);
         }
         self.evaluations += 1;
@@ -1973,7 +1963,7 @@ impl Reactive {
 
     /// Work out `field`, the `k`th of program input `c`.
     fn field(&self, doc: Tree<'_>, c: u32, k: usize) -> (Result<Value, String>, Vec<NodeId>) {
-        let field = &self.leaf(c).formula.as_ref().and_then(|f| f.program.as_ref()).expect("a program's").fields[k];
+        let field = &self.input_at(c).expect("a program's").fields[k];
         if let Some((node, output)) = field.link && let Some(&nth) = self.given.get(&(node, output)) {
             return (Ok(Value::Away(std::sync::Arc::new(crate::value::Away::There { node, output, nth }))), Vec::new());
         }
@@ -2004,7 +1994,7 @@ impl Reactive {
             self.missing.extend(missing);
             let batch = self.batch;
             let mut capped = false;
-            let field = &mut self.leaf_mut(c).formula.as_mut().and_then(|f| f.program.as_mut()).expect("a program's").fields[k];
+            let field = &mut self.input_mut(c).fields[k];
             field.kept = false;
             match value {
                 Ok(v) if field.value.as_ref() == Some(&v) && field.error.is_none() => {}
@@ -2029,8 +2019,7 @@ impl Reactive {
         self.clock += 1;
         let clock = self.clock;
         self.cells[c as usize].ran = clock;
-        let x = self.leaf_mut(c);
-        let input = x.formula.as_mut().and_then(|f| f.program.as_mut()).expect("a program's");
+        let input = self.input_mut(c);
         (input.seen, input.other) = (clock, false);
         self.unblock(c);
         if tracing {
@@ -2039,8 +2028,7 @@ impl Reactive {
         if !changed && !self.is(c, FAILED) {
             return;
         }
-        let x = self.leaf(c);
-        let input = x.formula.as_ref().and_then(|f| f.program.as_ref()).expect("a program's");
+        let input = self.input_at(c).expect("a program's");
         let why = input.fields.iter().find_map(|f| f.error.clone());
         let whole = input.whole();
         let again = match why {
@@ -2072,7 +2060,7 @@ impl Reactive {
         for (c, of) in std::mem::take(&mut self.capped) {
             if of == now {
                 self.capped.push((c, of));
-            } else if self.leaf_of(c).is_some_and(|x| x.formula.as_ref().is_some_and(|f| f.program.is_some())) {
+            } else if self.input_at(c).is_some() {
                 self.poke(c);
             }
         }
@@ -2607,11 +2595,12 @@ impl Reactive {
         self.edge_changed.insert(CellId::Leaf(leaf));
         self.cells[c as usize].ran = 0;
         if code {
-            for field in crate::query::OUTPUTS {
-                let o = self.cell(output(leaf.node, field));
+            let outs = crate::query::OUTPUTS.map(|f| self.cell(output(leaf.node, f)));
+            for o in outs {
                 self.leaf_mut(o).program = c;
                 if level { self.rewired(o); }
             }
+            self.input_mut(c).outs = outs.into();
         }
         if level {
             (self.cells[c as usize].height, self.cells[c as usize].stage) = (0, 0);
@@ -2654,14 +2643,10 @@ impl Reactive {
             self.asleep -= 1;
             self.flag(c, ASLEEP | CHANGED | MAYBE, false);
         }
-        if leaf == output(leaf.node, "input") {
-            for field in crate::query::OUTPUTS {
-                if let Some(o) = self.find(output(leaf.node, field)) && self.leaf(o).program == c {
-                    self.leaf_mut(o).program = NONE;
-                    self.rewired(o);
-                    self.release(o);
-                }
-            }
+        for o in self.input_at(c).map_or(Vec::new(), |p| p.outs.clone()) {
+            self.leaf_mut(o).program = NONE;
+            self.rewired(o);
+            self.release(o);
         }
         let x = self.leaf_mut(c);
         let old = x.formula.take().expect("checked");
@@ -3326,24 +3311,19 @@ impl Reactive {
     /// bindings, engine computations and other code models' answers, needed
     /// or resting (the SDK's `settled`, after a commit's writes). Each cell is visited once.
     pub(crate) fn code_models_reading(&self, from: impl IntoIterator<Item = Leaf>) -> BTreeSet<NodeId> {
-        let input = |l: &Leaf| l.path.facet == FacetKind::Query && l.path.field == "input";
-        let mut seen: BTreeSet<Leaf> = from.into_iter().collect();
-        let mut stack: Vec<Leaf> = seen.iter().copied().collect();
-        let mut models = BTreeSet::new();
-        while let Some(l) = stack.pop() {
-            let mut next: Vec<Leaf> = Vec::new();
-            for o in self.find(l).into_iter().flat_map(|l| &self.leaf(l).readers) {
-                match &self.cells[o.cell as usize].body {
-                    Body::Leaf(x) => next.push(x.leaf),
-                    Body::Rule(r) => next.extend(r.outs.iter().map(|o| self.leaf(*o).leaf)),
-                    Body::Free => {}
-                }
+        let (mut models, mut stack, mut seen) = (BTreeSet::new(), Vec::new(), crate::tables::HashSet::<u32>::default());
+        for l in from {
+            // One whose input is no formula has no cell, and its answer feeds others all the same.
+            let own = l == output(l.node, "input");
+            models.extend(own.then_some(l.node));
+            let leaves = crate::query::OUTPUTS.into_iter().filter(|_| own).map(|f| output(l.node, f)).chain([l]);
+            stack.extend(leaves.filter_map(|l| self.find(l)).flat_map(|l| &self.leaf(l).readers).map(|o| o.cell));
+        }
+        while let Some(c) = stack.pop() {
+            if seen.insert(c) {
+                models.extend(self.input_at(c).map(|_| self.leaf(c).leaf.node));
+                self.downstream(c, true, &mut stack);
             }
-            if input(&l) && models.insert(l.node) {
-                // Its answer feeds the models reading it (`BL-4`).
-                next.extend(crate::query::OUTPUTS.map(|field| Leaf { node: l.node, path: crate::facet::LeafPath { facet: FacetKind::Query, field } }));
-            }
-            stack.extend(next.into_iter().filter(|d| seen.insert(*d)));
         }
         models
     }
@@ -3353,9 +3333,7 @@ impl Reactive {
         let mut stack: Vec<u32> = roots.iter().filter_map(|n| self.find(output(*n, "input"))).collect();
         let mut seen: crate::tables::HashSet<u32> = stack.iter().copied().collect();
         while let Some(c) = stack.pop() {
-            if let Some(x) = self.leaf_of(c).filter(|x| x.formula.as_ref().is_some_and(|f| f.program.is_some())) {
-                roots.insert(x.leaf.node);
-            }
+            roots.extend(self.input_at(c).map(|_| self.leaf(c).leaf.node));
             stack.extend(self.inputs(c).iter().map(|i| self.runner(i.cell)).filter(|r| *r != NONE && seen.insert(*r)));
         }
         roots
@@ -4348,7 +4326,7 @@ impl Reactive {
             if self.is(c, ASLEEP) || self.behind_above(c) {
                 continue;
             }
-            if let Some(input) = self.leaf_of(c).and_then(|x| x.formula.as_ref()).and_then(|f| f.program.as_ref()) {
+            if let Some(input) = self.input_at(c) {
                 for (k, f) in input.fields.iter().enumerate().filter(|(_, f)| !f.kept) {
                     let (now, _) = self.field(doc, c, k);
                     let same = match &now {

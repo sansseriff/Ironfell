@@ -133,10 +133,6 @@ pub(crate) struct Program {
     refused: Option<String>,
     /// The size it reported last changed for this event, so often.
     sized: ((u64, u64), u8),
-    /// The frame its input last changed in, and whether its answer is still
-    /// to come (bitter-lesson BL-11's latency count).
-    changed_frame: u64,
-    lag_open: bool,
 }
 
 /// An action as it was called: when, and of which program.
@@ -167,6 +163,9 @@ pub(crate) struct Programs {
     /// Deleted, perhaps for a moment: their scope goes when all is done.
     leaving: BTreeMap<NodeId, Program>,
     gone: Vec<NodeId>,
+    /// The shapes of those that went had numbers below this. One that comes
+    /// back begins here, so that none of its shapes is taken for an old one.
+    numbered: u32,
     work: BTreeSet<NodeId>,
     ticking: BTreeSet<NodeId>,
     /// To be looked at: a leaf of theirs is another, or they are new.
@@ -199,7 +198,6 @@ pub(crate) struct Programs {
     /// Some have work that waits for their input to rest.
     debounced: bool,
     shown: BTreeMap<Leaf, Value>,
-    lags: VecDeque<(NodeId, u64)>,
 }
 
 fn leaf(node: NodeId, field: &'static str) -> Leaf {
@@ -216,9 +214,6 @@ impl Programs {
     pub(crate) fn answered(&self, n: NodeId) -> Option<u64> {
         self.all.get(&n).map(|p| p.answered)
     }
-    pub(crate) fn take_lags(&mut self) -> Vec<(NodeId, u64)> {
-        self.lags.drain(..).collect()
-    }
     /// Whether a look is due though nothing will come in.
     pub(crate) fn tick_due(&self) -> bool {
         !self.touched.is_empty() || !self.say.is_empty() || self.debounced || self.out.is_none() && !self.acts.is_empty()
@@ -231,6 +226,12 @@ impl Programs {
             p.since = Some(since.and(p.since));
             self.work.insert(n);
         }
+    }
+    /// Those that were deleted do not come back: they that are.
+    fn leave(&mut self) -> impl Iterator<Item = NodeId> + use<> {
+        let went = std::mem::take(&mut self.leaving);
+        self.numbered = went.values().map(|p| p.picture.next()).fold(self.numbered, u32::max);
+        went.into_keys()
     }
     /// Program `n` was deleted: the leaves it said.
     pub(crate) fn forget(&mut self, n: NodeId) -> Vec<Leaf> {
@@ -327,7 +328,8 @@ impl StoreCore {
                 continue;
             }
             if !self.programs.all.contains_key(&n) {
-                let p = self.programs.leaving.remove(&n).unwrap_or_default();
+                let begins = self.programs.numbered;
+                let p = self.programs.leaving.remove(&n).unwrap_or_else(|| Program { picture: live::Picture::beginning(begins), ..Default::default() });
                 if p.runs {
                     self.programs.ticking.insert(n);
                 }
@@ -358,15 +360,11 @@ impl StoreCore {
             }
         }
         for (n, (oldest, newest)) in std::mem::take(&mut self.reactive.due) {
-            let frame = self.programs.frame;
             let Some(p) = self.programs.all.get_mut(&n) else { continue };
             if matches!(p.stopped, Some(Stopped::Unmade)) || matches!(p.stopped, Some(Stopped::Blamed(at)) if newest > at) {
                 p.stopped = None;
             }
             (p.changed_at, p.changed, p.refused) = (now, p.changed.max(newest), None);
-            if !p.lag_open {
-                (p.changed_frame, p.lag_open) = (frame, true);
-            }
             self.programs.say.insert(n);
             self.programs.give_work(n, Since { oldest, newest });
         }
@@ -445,7 +443,8 @@ impl StoreCore {
         if ready.is_empty() {
             // Nothing follows from anything any more: who is still away has gone.
             self.programs.above = None;
-            self.programs.gone.extend(std::mem::take(&mut self.programs.leaving).into_keys());
+            let went = self.programs.leave();
+            self.programs.gone.extend(went);
             if self.programs.gone.is_empty() {
                 return None;
             }
@@ -726,13 +725,6 @@ impl StoreCore {
         if p.wants.contains_key("*") && self.programs.looks.remove(&node) {
             p.seen = run;
         }
-        if p.lag_open && p.since.is_none() {
-            p.lag_open = false;
-            if self.programs.lags.len() == 256 {
-                self.programs.lags.pop_front();
-            }
-            self.programs.lags.push_back((node, self.programs.frame - p.changed_frame));
-        }
         if p.picture.has_said() {
             self.programs.places.said(node);
         }
@@ -756,7 +748,7 @@ impl StoreCore {
         self.reactive.follow(lost.oldest, lost.newest, self.programs.frame);
         let to_blame = out.as_ref().and_then(|o| {
             let named = o.turns.iter().find(|t| owner != 0 && t.1 == owner).map(|t| t.0);
-            named.or_else(|| self.programs.all.iter().find(|(_, p)| owner != 0 && p.made.is_some() && p.owner == owner).map(|(n, _)| *n)).or(if o.turns.len() == 1 && owner == 0 { Some(o.turns[0].0) } else { None })
+            named.or_else(|| self.programs.all.iter().find(|(_, p)| owner != 0 && p.made.is_some() && p.owner == owner).map(|(n, _)| *n)).or(if let [(n, _)] = o.turns[..] { Some(n) } else { None })
         });
         if let Some(o) = &out && to_blame.is_none() {
             self.programs.alone.extend(o.turns.iter().map(|t| t.0));
@@ -789,7 +781,7 @@ impl StoreCore {
             self.programs.say.insert(n);
             self.programs.give_work(n, lost);
         }
-        self.programs.leaving.clear();
+        drop(self.programs.leave());
         self.programs.ticking.clear();
         self.reactive.given.clear();
         self.put_leaves(say, &[]);

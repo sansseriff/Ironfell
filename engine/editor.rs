@@ -815,6 +815,20 @@ impl Editor {
             self.host.emit(json!({"ty":"cursor","cursor":self.cursor}));
         }
     }
+    /// Take in what programs answered, which the host may wait for a little.
+    /// Whether anything came.
+    fn take_answers(&mut self) -> bool {
+        let start = now_ms();
+        let answers = self.host.live();
+        self.work.model_collect_ms += now_ms() - start;
+        for bytes in &answers {
+            match self.doc.take_in(bytes) {
+                Ok(taken) => self.changed |= taken,
+                Err(why) => self.work.note(|| why),
+            }
+        }
+        !answers.is_empty()
+    }
     pub fn tick(&mut self) {
         if self.crop.as_ref().is_some_and(|(panel, c)| {
             !self.selection.contains(&c.id())
@@ -876,22 +890,15 @@ impl Editor {
         // One batch of programs is out at a time, and what it answers may be
         // work for others. Go round until none has any, or the host has
         // waited as long as a frame allows and brings nothing.
+        // What came before the next batch goes is not about that one.
+        self.take_answers();
         loop {
             if let Some(batch) = self.doc.hand_out(now) {
                 self.work.asks += batch.turns.len() as u64;
                 self.host.emit(batch.to_json());
             }
-            let collect = now_ms();
-            let answers = self.host.live();
-            self.work.model_collect_ms += now_ms() - collect;
-            if answers.is_empty() {
+            if !self.take_answers() {
                 break;
-            }
-            for bytes in answers {
-                match self.doc.take_in(&bytes) {
-                    Ok(taken) => self.changed |= taken,
-                    Err(why) => self.work.note(|| why),
-                }
             }
         }
         // What asks a Model of something a program or a drag moved.

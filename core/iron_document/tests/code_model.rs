@@ -278,29 +278,6 @@ fn a_code_model_in_a_definition_runs_per_instance() {
     assert_eq!(drawn("two"), vec![Value::Number(20.0)]);
 }
 
-/// The latency count (bitter-lesson BL-11): frames from a code model's input
-/// change to its answer. One that comes in its frame is none late.
-#[test]
-fn a_code_model_s_latency_is_counted_in_frames() {
-    let mut store = Store::new();
-    edit(&mut store, SCENE).unwrap();
-    let (m, p) = (named(&store, "solver"), named(&store, "pitch"));
-    let nothing = |_: &crate::told::Told| serde_json::json!({ "data": {}, "scene": [] });
-    let due = told(&mut store, 0.0);
-    answer(&mut store, &due, nothing);
-    assert_eq!(store.take_query_lags(), vec![(m, 0)]);
-    // A drag lands after the frame's `advance`: it is asked in that frame all the same.
-    store.advance(0.033);
-    assert!(told(&mut store, 0.033).is_empty());
-    edit(&mut store, &format!(r#"<edit><set id="{p}" value="2"/></edit>"#)).unwrap();
-    let due = told(&mut store, 0.033);
-    assert_eq!(due.len(), 1);
-    assert!(store.take_query_lags().is_empty(), "nothing answered yet");
-    store.advance(0.05);
-    answer(&mut store, &due, nothing);
-    assert_eq!(store.take_query_lags(), vec![(m, 1)]);
-}
-
 /// Typed paths (bitter-lesson `BL-6`): numbers bound to `path.d` are its
 /// points, x and y interleaved, a NaN (JSON's null) breaking the line.
 #[test]

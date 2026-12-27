@@ -78,7 +78,7 @@ impl<T, E> Outcome for Option<Result<T, E>> {
 macro_rules! never_fails {
     ($($t:ty),* $(,)?) => { $(impl Outcome for $t {})* };
 }
-never_fails!((), Option<handle::Entry>, bool, usize, DragHandle, SolveReport, ProducerId, GestureId, Changes, Vec<NodeId>, Vec<(NodeId, String)>, Vec<machine::Running>, Vec<query::Request>, Option<programs::Batch>, Vec<(NodeId, u64)>, crate::Advanced, crate::ObserverId);
+never_fails!((), Option<handle::Entry>, bool, usize, DragHandle, SolveReport, ProducerId, GestureId, Changes, Vec<NodeId>, Vec<(NodeId, String)>, Vec<machine::Running>, Vec<query::Request>, Option<programs::Batch>, crate::Advanced, crate::ObserverId);
 
 fn atomicity_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -473,10 +473,6 @@ impl Store {
 
     pub fn apply_action_writes(&mut self, model: NodeId, writes: &serde_json::Value, label: &str, actor: Actor, ts: u64) -> Result<Option<Applied>, String> {
         self.call("apply_action_writes", |s| s.apply_action_writes(model, writes, label, actor, ts))
-    }
-
-    pub fn take_query_lags(&mut self) -> Vec<(NodeId, u64)> {
-        self.call("take_query_lags", |s| s.take_query_lags())
     }
 
     pub fn advance_steps(&mut self, now: f64) -> Vec<NodeId> {

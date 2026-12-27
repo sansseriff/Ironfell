@@ -93,6 +93,12 @@ impl Models {
         desk.busy = false;
         self.shared.asked.notify_one();
     }
+    /// For the tests: the worker goes, at whatever it is.
+    #[cfg(test)]
+    pub fn lose(&self) {
+        self.reset();
+        self.shared.desk().answers.push(iron_document::query::live::lost(0, "it went"));
+    }
     /// Answers came after the tick that asked had stopped waiting.
     pub fn answered(&self) -> bool {
         !self.shared.desk().answers.is_empty()

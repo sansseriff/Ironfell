@@ -3815,12 +3815,6 @@ impl StoreCore {
         all
     }
 
-    /// Frames from each code model's input change to its answer's
-    /// publication, recorded since the last call (bitter-lesson BL-11).
-    pub fn take_query_lags(&mut self) -> Vec<(NodeId, u64)> {
-        self.programs.take_lags()
-    }
-
     /// Step the traces and accumulators to `now` (seconds, the host's
     /// clock) and publish them (step.rs). Returns the nodes still
     /// changing, so the host keeps their compositions drawing. Those on a

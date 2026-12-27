@@ -16,7 +16,7 @@ Research, 27 December 2026, at `4d620096` (`origin/t3/light-pages`). Nothing in 
 
 ## 1. What the three scenes are made of
 
-Every token, sorted by hand ([marked copies](/tmp/council59/scaling/measure)). I count tokens because these files put up to 400 characters on a line. "≈ lines" is the same share of the file's lines.
+Every token, sorted by hand ([marked copies](walkthroughs/measure)). I count tokens because these files put up to 400 characters on a line. "≈ lines" is the same share of the file's lines.
 
 | | quicksort (70 lines) | mergesort (48) | paths (39) | Grows with |
 |---|---:|---:|---:|---|
@@ -102,7 +102,7 @@ The helper is Python Tutor's record, Keynote's matching and a drawing function.
 
 **Against what?** The recorded state on one side, the drawn shapes by key on the other. **When?** At every step and part way between, before the person sees it.
 
-These ran ([checks.ts](/tmp/council59/scaling/measure/checks.ts)); `look` is the proposed call, `x(i)` the author's own layout:
+These ran ([checks.ts](walkthroughs/measure/checks.ts)); `look` is the proposed call, `x(i)` the author's own layout:
 
 ```js
 for (let k = 0; k <= last; k++) {

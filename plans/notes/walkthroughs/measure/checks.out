@@ -1,0 +1,25 @@
+today
+    algorithm  holds
+    picture    holds
+    viewer     5 wrong, first: step 16: boxes, i move at once
+proposed
+    algorithm  holds
+    picture    holds
+    viewer     5 wrong, first: step 16: boxes, i move at once
+one run of all three takes 13 ms; viewer: [ "step 30: 6 and 5 change places while the words are \"3 is left of i.\"" ] 4 at once
+FAULT the comparison is >=
+    algorithm  283 wrong, first: step 3: 7 at 0 is on the wrong side of i = 1 (pivot 1)
+    picture    holds
+    viewer     4 wrong, first: step 23: boxes, i move at once
+FAULT i is not moved on
+    algorithm  97 wrong, first: step 17: 6 at 2 is on the wrong side of i = 2 (pivot 7)
+    picture    holds
+    viewer     3 wrong, first: step 18: boxes, i move at once
+FAULT the boxes keep the places of the start
+    algorithm  holds
+    picture    256 wrong, first: step 10: 1 is in cell 0 and is drawn at 9.00
+    viewer     34 wrong, first: step 10: range, boxes move at once
+FAULT a call is not taken off
+    algorithm  holds
+    picture    holds
+    viewer     5 wrong, first: step 16: boxes, i move at once

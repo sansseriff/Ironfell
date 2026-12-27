@@ -58,6 +58,10 @@ fn pixels(editor: &mut Editor) -> Vec<u8> {
     editor
         .dispatch("select", &[json!("[]"), json!("replace")])
         .unwrap();
+    settled_pixels(editor)
+}
+
+fn settled_pixels(editor: &mut Editor) -> Vec<u8> {
     // Sharpening is scheduled by elapsed time, even in a headless host.
     let start = std::time::Instant::now();
     while start.elapsed().as_secs() < 20 {
@@ -96,6 +100,51 @@ fn pixels(editor: &mut Editor) -> Vec<u8> {
     back.slice(..).map_async(MapMode::Read, |r| r.unwrap());
     gpu.d.poll(PollType::wait_indefinitely()).unwrap();
     back.slice(..).get_mapped_range().unwrap().to_vec()
+}
+
+#[test]
+fn metal_keeps_the_selection_until_its_outline_changes() {
+    let k = Kept::page(r##"<rect id="$a" x="20" y="20" w="40" h="30" color="#3366aa"/>
+                           <rect id="$b" x="80" y="20" w="150" h="100" color="#998833"/>"##);
+    let a = k.names["$a"];
+    let select = |e: &mut Editor| {
+        e.dispatch("select", &[json!(json!([{"node": a.to_string()}]).to_string()), json!("replace")]).unwrap();
+    };
+    let painted = |e: &mut Editor| {
+        let stats: serde_json::Value = serde_json::from_str(&e.dispatch("frame_stats", &[]).unwrap()).unwrap();
+        stats["work"]["overlay_pixels"].as_u64().unwrap()
+    };
+    for scale in [1, 2] {
+        let mut e = open(&k.d, &k.q, scale, &k.editor.doc.save());
+        select(&mut e);
+        settled_pixels(&mut e);
+        let mut previous = painted(&mut e);
+        assert!(previous > 0);
+        for (id, change, redraw) in [
+            (k.names["$b"], r##"color="#33aa66""##, false),
+            (a, r##"color="#cc2244""##, false),
+            (a, r#"x="20.25""#, true),
+            // Reuse the same size of scratch while the panel still shows
+            // the previous corner, then move the outline into a new one.
+            (a, r##"color="#227733""##, false),
+            (a, r#"x="22.125""#, true),
+        ] {
+            let xml = format!(r#"<edit><set id="{id}" {change}/></edit>"#);
+            let (tx, _) = iron_document::edit::transaction(&e.doc, &xml, "test", Actor::Human).unwrap();
+            e.doc.apply(tx).unwrap();
+            let kept = settled_pixels(&mut e);
+            let mut fresh = open(&k.d, &k.q, scale, &e.doc.save());
+            select(&mut fresh);
+            assert!(kept == settled_pixels(&mut fresh), "{scale}x: {xml}");
+            if redraw {
+                let panel = &e.gpu.as_ref().unwrap().panels["main"];
+                assert!(panel.chrome.as_ref().unwrap().at.is_some(), "no shared corner at {scale}x");
+            }
+            let next = painted(&mut e);
+            assert_eq!(next > previous, redraw, "{scale}x: {xml}");
+            previous = next;
+        }
+    }
 }
 
 #[test]
@@ -367,6 +416,78 @@ impl Kept {
 }
 fn boxes(count: usize, across: usize, step: usize, side: usize) -> String {
     (0..count).map(|i| format!(r##"<rect id="$n{i}" x="{}" y="{}" w="{side}" h="{side}" color="#3366aa"/>"##, i % across * step, i / across * step)).collect()
+}
+
+#[test]
+fn metal_uploads_only_the_shapes_that_moved() {
+    let k = Kept::page(&boxes(6, 6, 30, 12));
+    let bytes = |e: &mut Editor| {
+        let stats: serde_json::Value = serde_json::from_str(&e.dispatch("frame_stats", &[]).unwrap()).unwrap();
+        stats["work"]["batch_bytes"].as_u64().unwrap()
+    };
+    for scale in [1, 2] {
+        let mut e = open(&k.d, &k.q, scale, &k.editor.doc.save());
+        pixels(&mut e);
+        let mut unit = 0;
+        // One edit, then two adjacent edits, then two separated by a gap.
+        for (y, items) in [(10, &[1][..]), (20, &[1, 2]), (30, &[1, 4])] {
+            let before = bytes(&mut e);
+            let edits: String = items.iter().map(|i| format!(
+                r#"<set id="{}" y="{y}"/>"#, k.names[&format!("$n{i}")],
+            )).collect();
+            let (tx, _) = iron_document::edit::transaction(&e.doc, &format!("<edit>{edits}</edit>"), "test", Actor::Human).unwrap();
+            e.doc.apply(tx).unwrap();
+            let kept = pixels(&mut e);
+            let sent = bytes(&mut e) - before;
+            if items.len() == 1 {
+                assert!(sent > 0);
+                unit = sent;
+            }
+            assert_eq!(sent, unit * items.len() as u64, "{scale}x {items:?}");
+            assert!(kept == pixels(&mut open(&k.d, &k.q, scale, &e.doc.save())));
+        }
+    }
+}
+
+#[test]
+fn metal_fills_and_outlines_fade_together_on_a_sheet() {
+    let shape = |i: usize, x: f64, y: f64| format!(
+        r##"<ellipse id="$e{i}" x="{x}" y="{y}" rx="{}" ry="{}" color="#f59e0b" stroke.color="#92400e" stroke.width="3" opacity="0.4"/>"##,
+        8 + i % 9, 7 + i % 8,
+    );
+    // Compare each attachment to an isolated render at the same position.
+    // The other circles overlap and extend offscreen.
+    let separate = std::array::from_fn::<_, 4, _>(|i| shape(i, 30.125 + i as f64 / 7., 20.25 + 40. * i as f64));
+    let mut all = separate.concat();
+    for i in 4..60 {
+        all.push_str(&shape(i, 83.5 + (i * 47 % 180) as f64, (i * 31 % 160) as f64));
+    }
+    let k = Kept::page(&all);
+    for scale in [1, 2] {
+        let open_page = |s: &str| open(&k.d, &k.q, scale, s);
+        let mut e = open_page(&k.editor.doc.save());
+        let shared = pixels(&mut e);
+        for (i, shape) in separate.iter().enumerate() {
+            let alone = Kept::page(shape);
+            let rows = 40 * scale as usize;
+            let crop = |bytes: &[u8]| bytes.chunks_exact(256 * scale as usize * 4)
+                .skip(rows * i).take(rows)
+                .flat_map(|row| row[..60 * scale as usize * 4].iter().copied()).collect::<Vec<_>>();
+            assert!(crop(&shared) == crop(&pixels(&mut open_page(&alone.editor.doc.save()))), "attachment {i} at {scale}×");
+        }
+        for count in [60, 1, 9] {
+            let edits: String = (0..count).map(|i| format!(
+                r#"<set id="{}" x="{}" opacity="{}"/>"#,
+                k.names[&format!("$e{i}")], 2.25 + ((i * 73 + count) % 250) as f64, 0.15 + i as f64 / 100.,
+            )).collect();
+            let (tx, _) = iron_document::edit::transaction(&e.doc, &format!("<edit>{edits}</edit>"), "test", Actor::Human).unwrap();
+            e.doc.apply(tx).unwrap();
+            let kept = pixels(&mut e);
+            let fresh = pixels(&mut open_page(&e.doc.save()));
+            let off = kept.iter().zip(&fresh).filter(|(a, b)| a != b).count();
+            assert_eq!(off, 0, "{scale}x after changing {count} fades");
+        }
+    }
 }
 
 /// A group large enough to be carried whole starts to move in the edit that

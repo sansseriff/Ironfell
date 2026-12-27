@@ -49,12 +49,21 @@ fn soft_light(src: vec4f, dst: vec4f) -> vec4f {
  let overlap=src.a*dst.a;
  return vec4f(src.rgb*(1.-dst.a)+dst.rgb*(1.-src.a)+overlap*mix_rgb,src.a+dst.a-overlap);
 }
-@fragment fn fs(v:V)->@location(0) vec4f {
+@fragment fn fs(v:V)->@location(0) vec4f { return fs_color(v); }
+fn fs_color(v:V)->vec4f {
  let k=v.paint.x;
  if k==0. {return v.rgba;}
  if k==1. {return sample_at(v.uv);}
- if k==5. {return sample_at(v.uv)*v.paint.y;}
  let p=v.params;
+ if k==5. {
+   // Fades sharing a sheet read their own already resolved pixels, even
+   // where the next cell touches this one.
+   if p.z>0. {
+     let pixel=clamp(floor(v.uv*p.zw),vec2f(0),p.zw-1.);
+     return textureLoad(img,vec2i(p.xy+pixel),0)*v.paint.y;
+   }
+   return sample_at(v.uv)*v.paint.y;
+ }
  if k>=9. {
    let src=sample_at(v.uv);
    let dst=textureSampleLevel(backdrop,smp,v.uv,0.);
@@ -95,4 +104,20 @@ fn soft_light(src: vec4f, dst: vec4f) -> vec4f {
  if v.paint.y==2. {t=1.-abs(2.*fract(t*0.5)-1.);}
  let width=f32(textureDimensions(img).x);
  return sample_at(vec2f((clamp(t,0.,1.)*(width-1.)+0.5)/width,0.5));
+}
+
+struct Fades {
+ @location(0) a:vec4f, @location(1) b:vec4f,
+ @location(2) c:vec4f, @location(3) d:vec4f,
+}
+@fragment fn fs_fades(v:V)->Fades {
+ var out:Fades;
+ let color=fs_color(v);
+ switch u32(v.paint.y) {
+  case 0u: {out.a=color;}
+  case 1u: {out.b=color;}
+  case 2u: {out.c=color;}
+  default: {out.d=color;}
+ }
+ return out;
 }

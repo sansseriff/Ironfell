@@ -41,7 +41,7 @@ function atlas() {
 
 /** Draws the numbers. `show` uploads those between two places and draws the page. */
 async function screen(canvas: HTMLCanvasElement | OffscreenCanvas, v: View, F: Float32Array<ArrayBuffer>, letters: OffscreenCanvas) {
-  const d = await (await navigator.gpu.requestAdapter())!.requestDevice(), format = navigator.gpu.getPreferredCanvasFormat(), g = canvas.getContext('webgpu') as GPUCanvasContext; g.configure({ device: d, format, alphaMode: 'opaque' });
+  const d = await (await navigator.gpu.requestAdapter())!.requestDevice(), format = navigator.gpu.getPreferredCanvasFormat(), g = canvas.getContext('webgpu') as GPUCanvasContext; g.configure({ device: d, format, alphaMode: 'premultiplied' });
   const code = `struct S { p: vec4f, q: vec4f, c: vec4f } struct V { @builtin(position) at: vec4f, @location(0) u: vec2f, @location(1) @interpolate(flat) i: u32 }
 @group(0) @binding(0) var<storage, read> s: array<S>; @group(0) @binding(1) var<uniform> view: vec4f; @group(0) @binding(2) var t: texture_2d<f32>; @group(0) @binding(3) var m: sampler;
 @vertex fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> V { let k = vec2f(f32(v & 1u), f32(v >> 1u)); let a = s[i]; var lo = a.p.xy; var hi = a.p.xy + a.p.zw;

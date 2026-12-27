@@ -24,6 +24,13 @@ impl StoreCore {
         batch.tell(&self.reactive.given)
     }
 }
+/// `v` by itself, whole: the inputs of a feed.
+pub fn tell_value(v: &Value) -> Vec<u8> {
+    let given = Given::default();
+    let mut w = Writer { out: Vec::new(), texts: Map::new(), shapes: Map::new(), given: &given };
+    w.value(v);
+    w.out
+}
 impl Batch {
     pub fn tell(&self, given: &Given) -> Vec<u8> {
         let mut w = Writer { out: Vec::new(), texts: Map::new(), shapes: Map::new(), given };

@@ -50,11 +50,11 @@ export class BrowserRuntime {
   private sampled: typeof this.pointer = null;
   private trigger = 0;
   private feeds = new Feeds(() => { if (!this.disposed) this.scheduleFrame(); }, (node, seq, why) => this.answered(node, seq, false, why));
-  private models = new ModelLoader((node, seq, ok, payload) => this.answered(node, seq, ok, payload), this.feeds);
+  private models = new ModelLoader((node, seq, ok, payload) => this.answered(node, seq, ok, payload));
   private code = new CodeModels(() => { if (!this.disposed) this.scheduleFrame(); });
 
   constructor(private readonly mode: BrowserMode) {
-    installWasmEvents(globalThis, this.emit, requests => this.fonts.request(requests), () => this.models, () => this.code, () => this.tickStart + KERNEL_WAIT_MS, () => {
+    installWasmEvents(globalThis, this.emit, requests => this.fonts.request(requests), () => this.models, () => this.code, this.feeds, () => this.tickStart + KERNEL_WAIT_MS, () => {
         const pointer = this.sampled;
         return new Float64Array([performance.timeOrigin, this.tickStart, this.trigger,
           pointer ? this.motionSeq : 0, pointer?.sent ?? 0, pointer?.arrived ?? 0]);
@@ -140,6 +140,7 @@ export class BrowserRuntime {
     if (this.disposed) return;
     this.disposed = true;
     this.models.dispose();
+    this.feeds.reset();
     this.code.reset();
     this.releaseApp();
     this.onmessage = null;

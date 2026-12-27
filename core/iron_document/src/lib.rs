@@ -3750,7 +3750,10 @@ impl StoreCore {
         let mut trace = self.reactive.frame_trace.take();
         let reactive = &self.reactive;
         let doc = Tree::of(&self.docs);
-        let wanted = |n: NodeId| query::OUTPUTS.iter().any(|f| reactive.is_read(Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: f } }));
+        // What a definition holds is a blueprint and asks nothing. A feed runs for who sees it: on a hidden page it is not begun.
+        let feed = |n: NodeId| reactive.read(doc, Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: "model" } }).is_some_and(|m| m.as_str() == Some(query::FEED));
+        let runs = |n: NodeId| self.owner_index.query_owner.get(&n).is_some_and(|u| self.demand.as_ref().is_none_or(|d| d.contains(u)) || !feed(n));
+        let wanted = |n: NodeId| runs(n) && query::OUTPUTS.iter().any(|f| reactive.is_read(Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: f } }));
         let ((values, gone), due) = self.queries.advance(doc, &|l| reactive.read(doc, l), &wanted, now, trace.as_mut());
         if let Some(t) = &mut trace {
             due.iter().for_each(|r| t.model(doc, r.node, "query", r.seq, "request"));
@@ -3807,10 +3810,11 @@ impl StoreCore {
     /// The next frame of feed `node`, with the inputs of request `seq`: its
     /// outputs as `pack.ts` writes a value, or nothing, for it rests until they
     /// change. False when it was not taken, since nobody sees it now: the host
-    /// keeps it, and the feed rests too. Shown at the next `advance_queries`.
+    /// keeps it, and the feed rests too. The first with new inputs is taken all
+    /// the same, for the asking is over then. Shown at the next `advance_queries`.
     pub fn take_frame(&mut self, node: NodeId, seq: u64, bytes: &[u8]) -> bool {
         let path = LeafPath { facet: FacetKind::Query, field: "value" };
-        if self.tree().is_live(node) && (self.model_asleep(node) || !self.reactive.is_read(Leaf { node, path })) {
+        if self.tree().is_live(node) && !self.queries.owed(node) && (self.model_asleep(node) || !self.reactive.is_read(Leaf { node, path })) {
             return false;
         }
         let frame = if bytes.is_empty() { Ok(None) } else { query::live::read_value(bytes).map(|data| Some(Value::record("record", [("data", data)]))) };
@@ -3818,7 +3822,7 @@ impl StoreCore {
         true
     }
 
-    /// The feeds that were deleted since this was last asked: the host ends them.
+    /// Those that are feeds no more since this was last asked: the host ends them.
     pub fn ended_feeds(&mut self) -> Vec<NodeId> {
         self.queries.take_ended()
     }

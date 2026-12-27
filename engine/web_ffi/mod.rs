@@ -13,6 +13,10 @@ extern "C" {
     #[wasm_bindgen(js_namespace=rustBridge)]
     fn take_live() -> Vec<js_sys::Uint8Array>;
     #[wasm_bindgen(js_namespace=rustBridge)]
+    fn tell_feed(node: &str, seq: f64, source: &str, inputs: Vec<u8>);
+    #[wasm_bindgen(js_namespace=rustBridge)]
+    fn end_feed(node: &str);
+    #[wasm_bindgen(js_namespace=rustBridge)]
     fn trace_input() -> Vec<f64>;
 }
 
@@ -39,6 +43,15 @@ impl Host {
     /// little if they are at work.
     pub fn live(&self) -> Vec<Vec<u8>> {
         take_live().iter().map(|a| a.to_vec()).collect()
+    }
+    /// The number of what a feed is asked, its source and its inputs, or that
+    /// it is one no more. False where none can run.
+    pub fn feed(&self, node: &str, ask: Option<(u64, &str, Vec<u8>)>) -> bool {
+        match ask {
+            Some((seq, source, inputs)) => tell_feed(node, seq as f64, source, inputs),
+            None => end_feed(node),
+        }
+        true
     }
     pub fn trace_input(&self, _start: f64) -> Vec<f64> {
         trace_input()

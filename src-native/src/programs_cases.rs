@@ -23,6 +23,7 @@ impl Case {
                 asked.ask(batch);
             },
             move || answering.take(),
+            |_, _| false,
         );
         let plan = edit::plan(e.document(), &format!(r#"<edit><composition id="$c" name="A" dims="2d"/>{xml}</edit>"#), None).unwrap_or_else(|f| panic!("{}", f.message()));
         let ids = plan.aliases.iter().map(|(k, v)| (k.trim_start_matches('$').to_owned(), *v)).collect();

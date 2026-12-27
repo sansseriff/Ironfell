@@ -112,7 +112,11 @@ In the page I would transfer rather than share. The producer loses access when i
 - **It never waits and is never waited for.** Each has a sandboxed worker of its own. It works out the next frame once the engine has taken the last, so it cannot run ahead, and one that nobody sees stops by itself. The engine takes at most one frame of each at the start of a tick, before all else.
 - **Two buffers and not three:** the frame is copied once in the worker, then handed over. So the author may go on using their own arrays.
 - **A frame carries the number of the inputs it used.** One of older inputs is shown and marked `stale`, so a drag never stops the picture. One of another source is dropped (that is the epoch).
-- **If it throws,** the last frame stays, `stale`, with why in `error`; it goes on when an input changes. A loop without end holds up only itself, and another source ends it. Deleting the feed ends its worker, and undoing that starts it from the beginning.
+- **If it throws,** the last frame stays, `stale`, with why in `error`; it goes on when an input changes, and is set up again if that is what failed. A loop without end holds up only itself, and is stopped after a minute; it begins again when an input changes. Deleting the feed ends its worker, and undoing that starts it from the beginning.
+- **Inputs go to it as bytes,** written as a program's are (`tell_value`), so a typed array in one stays what it is.
+- **It runs for who sees it.** On a hidden page it is not begun, and one that is hidden later stops. What a definition holds is a blueprint and never runs; each part that is placed has its own.
+- **A point that is nowhere** (NaN, or not finite) is a gap. The others are drawn.
+- **In a shared document** everyone runs their own: the inputs are shared, the frames are not, and two people do not see the same particles.
 - **Measured** in Chrome on an Apple M5, 60 frames a second: with 100,000 particles the engine's thread is busy for 1.4 ms a frame, a program that reads all of them included; with 1,000,000 for 7.9 ms.
 
 Not there: the description of the outputs (1.) with units and shapes, which wants typed outputs; a recording that repeats; feeds in the native app, which says so in `error`; wasm, processes and the network as producers. Each of those is another way to fill the same `take_frame`.

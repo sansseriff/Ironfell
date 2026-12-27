@@ -293,7 +293,7 @@ enum Gesture {
 }
 /// Tell the code models what changed, which are no longer shown, and which
 /// are not to run yet.
-fn queries(host: &Host, requests: Vec<query::Request>, gone: Vec<NodeId>, work: &mut Work) {
+fn queries(host: &Host, doc: &mut Store, requests: Vec<query::Request>, work: &mut Work) {
     work.asks += requests.len() as u64;
     if work.trace.is_some() {
         for r in requests.iter().take(8) {
@@ -307,11 +307,20 @@ fn queries(host: &Host, requests: Vec<query::Request>, gone: Vec<NodeId>, work: 
             });
         }
     }
-    if requests.is_empty() && gone.is_empty() {
+    for n in doc.ended_feeds() {
+        host.feed(&n.to_string(), None);
+    }
+    let (feeds, requests): (Vec<_>, Vec<_>) = requests.into_iter().partition(|r| *r.model == *query::FEED);
+    for r in feeds {
+        if !host.feed(&r.node.to_string(), Some((r.seq, &r.source, tell_value(&r.input)))) {
+            doc.resolve_query(r.node, r.seq, Err("a feed runs in the web app only, so far".into()));
+        }
+    }
+    if requests.is_empty() {
         return;
     }
-    let jobs: Vec<_> = requests.into_iter().map(|r| json!({"node": r.node, "seq": r.seq, "model": &*r.model, "source": &*r.source, "input": query::to_plain(&r.input)})).collect();
-    host.emit(json!({"ty":"queries","requests":jobs,"gone":gone,"reset":false}));
+    let jobs: Vec<_> = requests.into_iter().map(|r| json!({"node": r.node, "seq": r.seq, "model": &*r.model, "input": query::to_plain(&r.input)})).collect();
+    host.emit(json!({"ty":"queries","requests":jobs,"reset":false}));
 }
 impl View {
     /// Move by whole device pixels, carrying the rest to the next move, so
@@ -886,7 +895,7 @@ impl Editor {
         let now = (now_ms() - self.start + self.ahead) / 1000.;
         let out = self.doc.advance(now);
         self.continuous = out.wake.continuous;
-        queries(&self.host, out.queries, self.doc.ended_feeds(), &mut self.work);
+        queries(&self.host, &mut self.doc, out.queries, &mut self.work);
         // One batch of programs is out at a time, and what it answers may be
         // work for others. Go round until none has any, or the host has
         // waited as long as a frame allows and brings nothing.
@@ -902,7 +911,8 @@ impl Editor {
             }
         }
         // What asks a Model of something a program or a drag moved.
-        queries(&self.host, self.doc.advance_queries(now), Vec::new(), &mut self.work);
+        let due = self.doc.advance_queries(now);
+        queries(&self.host, &mut self.doc, due, &mut self.work);
         let version = self.doc.authored().version().0;
         let session = self.doc.session_version();
         let authored = version != self.version;
@@ -1465,7 +1475,7 @@ impl Editor {
                             self.views.clear();
                         }
                         self.gesture = None;
-                        self.host.emit(json!({"ty":"queries","requests":[],"gone":[],"reset":true}));
+                        self.host.emit(json!({"ty":"queries","requests":[],"reset":true}));
                     }
                 }
                 return Ok(reply);

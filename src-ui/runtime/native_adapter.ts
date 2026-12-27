@@ -236,7 +236,7 @@ export class NativeAdapter {
     // The engine's surface below the webview has drawn this session's views:
     // only now does the page turn transparent over it (app.css).
     if (data.ty === 'surfaceShown') { markSurface(true); return; }
-    if (data.ty === 'queries') { this.models.request(data.requests, data.gone, data.reset); return; }
+    if (data.ty === 'queries') { this.models.request(data.requests, data.reset); return; }
     const pending = this.publicRequests.get(data.requestId);
     if (pending) { clearTimeout(pending.timer); this.publicRequests.delete(data.requestId); }
     const query = this.queries.get(data.requestId);

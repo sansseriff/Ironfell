@@ -358,7 +358,7 @@ pub fn read(bytes: &[u8]) -> Result<Packet, String> {
 }
 
 /// One value by itself: what a feed gives (`feed_worker.ts`).
-pub(crate) fn read_value(bytes: &[u8]) -> Result<Value, String> {
+pub fn read_value(bytes: &[u8]) -> Result<Value, String> {
     let mut r = Reader { rest: bytes, texts: Vec::new(), shapes: Vec::new(), deep: 0, place: None };
     r.value().filter(|_| r.rest.is_empty()).ok_or_else(|| "the frame is cut short or malformed".into())
 }

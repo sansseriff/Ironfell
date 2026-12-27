@@ -278,6 +278,8 @@ struct PointStream {
     owner: Weak<Recorded>,
     source: Option<Arc<Series>>,
     used: bool,
+    /// How many points it has.
+    count: usize,
     buffer: Option<Buffer>,
     marker: Option<(kurbo::Stroke, f64, Arc<Mesh>)>,
 }
@@ -318,11 +320,12 @@ impl PointStream {
         }
         let Some(next) = s.dots() else { return false };
         let next: &[[f32; 2]] = bytemuck::cast_slice(&next);
+        self.count = next.len();
         let bytes = next.len() as u64 * 8;
         if self.buffer.as_ref().is_none_or(|b| b.size() < bytes) {
             self.buffer = Some(d.create_buffer(&BufferDescriptor {
                 label: Some("Iron point positions"),
-                size: bytes.next_power_of_two(),
+                size: bytes.next_power_of_two().max(8),
                 usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }));
@@ -1648,7 +1651,7 @@ impl Geometry {
                 style,
                 brush: Brush::Solid(color),
             } = &list.cmds()[start]
-            && s.dots().is_some()
+            && s.is_cloud()
             && !s.is_empty()
             && style.dash_pattern.is_empty()
         {
@@ -1689,8 +1692,7 @@ impl Geometry {
                     );
                     stream.marker = upload((d, q, &self.pool), &t).map(|mesh| (style.clone(), scale, mesh));
                 }
-                if let Some((_, _, mesh)) = &stream.marker {
-                    let count = s.len();
+                if let (count @ 1.., Some((_, _, mesh))) = (stream.count, &stream.marker) {
                     let buffer = stream.buffer.as_ref().unwrap().clone();
                     scene.ops.push(Op::Draw(Draw {
                         mesh: Some(mesh.clone()),

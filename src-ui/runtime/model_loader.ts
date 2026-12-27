@@ -12,7 +12,6 @@
  * but a program (`feeds.ts`). Runs where the engine runs (the worker), so
  * Model data never crosses the UI thread.
  */
-import { FEED, type Feeds } from './feeds';
 import type { EngineEvent } from './protocol.generated';
 export type QueryRequest = Extract<EngineEvent, { ty: 'queries' }>['requests'][number];
 
@@ -23,21 +22,14 @@ export class ModelLoader {
   private flights = new Map<string, AbortController>();
   private disposed = false;
 
-  /** `feeds`: what runs them, where they run. */
-  constructor(private answer: (node: string, seq: number, ok: boolean, payload: unknown) => void, private feeds?: Feeds) {}
+  constructor(private answer: (node: string, seq: number, ok: boolean, payload: unknown) => void) {}
 
   /** `reset`: the document was replaced (`EngineEvent` `queries`); what is
-   *  in flight belongs to the old one and is dropped before `requests` go.
-   *  `gone`: feeds that were deleted. */
-  request(requests: QueryRequest[], gone: string[] = [], reset = false) {
+   *  in flight belongs to the old one and is dropped before `requests` go. */
+  request(requests: QueryRequest[], reset = false) {
     if (this.disposed) return;
     if (reset) this.reset();
-    this.feeds?.end(gone);
-    for (const r of requests) {
-      if (r.model !== FEED) { this.feeds?.end([r.node]); void this.run(r); }
-      else if (this.feeds) this.feeds.request(r);
-      else this.answer(r.node, r.seq, false, 'a feed runs in the web app only, so far');
-    }
+    for (const r of requests) void this.run(r);
   }
 
   /** Abort everything in flight (the engine is going away). */
@@ -49,7 +41,6 @@ export class ModelLoader {
   private reset() {
     for (const c of this.flights.values()) c.abort();
     this.flights.clear();
-    this.feeds?.reset();
   }
 
   private async run(r: QueryRequest) {

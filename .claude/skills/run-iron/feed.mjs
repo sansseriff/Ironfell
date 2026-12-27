@@ -84,6 +84,39 @@ await edit(`<delete id="${ids.dots}"/><delete id="${ids.model}"/><delete id="${i
 say(count() < had || had === 0, `deleted, its worker is ended: ${had} and then ${count()}`);
 await p.evaluate(() => __iron.undo()); await sleep(600); const re = await now();
 say(re.status === 'ready' && re.made > 5 && re.made < m2.made, `undeleted, it begins again: frame ${re.made}`);
+// What is in an input stays the kind it is; a point that is nowhere takes no other with it; one whose setup failed is set up again.
+await edit(`<delete id="${ids.dots}"/><delete id="${ids.model}"/><delete id="${ids.feed}"/>`);
+const more = await run(`const page = '${ids.page}', tx = await iron.tx(), k = tx.createParam(page, 'k', 1);
+  const m = tx.createCodeModel(page, { name: 'grid', inputs: { k }, source: 'defineModel(({ k }) => ({ outputs: { start: () => Float32Array.of(k(), 5, 6) } }))' });
+  const f = tx.createFeed(page, { name: 'bad', inputs: { k, start: m.out('start') }, source: \`defineFeed(({ k, start }) => {
+    if (k() === 0) throw new Error('not yet');
+    return () => ({ kind: start().constructor.name, first: start()[0], xy: Float32Array.from({ length: 2000 }, (_, i) => (i < 2 || i === 500 ? NaN : (i * 37) % 600)) }); })\` });
+  const d = tx.createPoints(page, { name: 'gappy', xy: f.out('xy'), diameter: 6, color: '#e8590c' });
+  tx.createNode(page, 'text', { name: 'kind', x: 0, y: 680, content: f.out('kind') });
+  const r = await tx.commit('more'); if (!r.ok) throw Error(JSON.stringify(r.errors));
+  return { k: k.id, f: f.id, d: d.id };`);
+await sleep(700);
+const out = (id, name) => leaf(id, 'query.value.data.' + name), before = await p.evaluate(() => __iron.command({ op: 'frame_stats' }));
+await edit(`<set id="${more.d}" stroke.width="7"/>`); await sleep(400);
+const box = await leaf(more.d, 'path.d'), after = await p.evaluate(() => __iron.command({ op: 'frame_stats' }));
+say(await out(more.f, 'kind') === 'Float32Array' && +(await out(more.f, 'first')) === 1, `a typed array comes to it as one: ${await out(more.f, 'kind')}`);
+const inst = (after.work.point_instances - before.work.point_instances) / (after.work.point_draws - before.work.point_draws);
+say(inst === 998 && (await leaf(more.f, 'query.error')) === '', `two points of 1000 are nowhere, and ${inst} are drawn: ${box}`);
+await edit(`<set id="${more.f}" query.source="${'defineFeed(({ k }) => { if (k() === 0) throw new Error("not yet"); return () => ({ first: k() }); })'.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/>/g, '&gt;')}"/><set id="${more.k}" value="0"/>`); await sleep(400);
+const no = await leaf(more.f, 'query.error');
+await edit(`<set id="${more.k}" value="3"/>`); await sleep(400);
+say(no === 'not yet' && +(await out(more.f, 'first')) === 3 && (await leaf(more.f, 'query.status')) === 'ready', `one whose setup failed ("${no}") is set up when an input changes`);
+
+// In a part placed three times each has its own, and takes it along.
+const part = await p.evaluate(async (page) => {
+  const src = 'defineFeed(({ g }) =&gt; { let n = 0; return () =&gt; ({ n: ++n, g: g() }); })';
+  const r = await __iron.edit(`<edit><library name="library"><definition id="$def" name="ticker"><port_spec id="$g" name="g" kind="value" dir="in" signal="1"/><query id="$f" name="f" model="feed:js" debounce="0" source="${src}" input="{= record(g: $g.port.signal)}" initial="{= record(data: record())}"/><template notation="free"><text name="n" content="{= get(get($f, 'data', record()), 'g', 0) + ' ' + (get(get($f, 'data', record()), 'n', 0) > 2 ? 'runs' : 'stands')}"/></template></definition></library>${[1, 2, 3].map((g) => `<place id="$u${g}" def="$def" in="${page}" name="t${g}" x="0" y="${680 + 20 * g}" g="${g}"/>`).join('')}</edit>`);
+  if (!r.ok) throw Error(JSON.stringify(r));
+  return r.aliases ?? r.ids ?? r;
+}, ids.page);
+await sleep(800);
+const three = count(), says = async (id) => leaf(id, 'query.value.data.n');
+say(three === 4 && !(await says(part.$f)), `in a part placed three times each has its own, and its definition none: ${three} feeds`);
 await b.close();
 console.log(problems.length ? `FAIL ${problems.join('; ')}` : 'PASS a feed');
 process.exit(problems.length ? 1 : 0);

@@ -799,6 +799,36 @@ fn a_feed_s_frames_are_taken_as_they_come() {
     assert_eq!(store.history().past().len(), history + 1, "a frame is never a transaction");
 }
 
+/// A query in a definition is a blueprint: its instances ask, and it does not.
+/// A feed is asked where it is seen, and an input changed meanwhile goes then.
+#[test]
+fn a_definition_asks_nothing_and_a_hidden_feed_neither() {
+    for model in ["feed:js", "http://sim"] {
+        let mut store = Store::new();
+        let xml = format!(r##"<edit><composition id="$c" name="c" dims="2d"/><let id="$g" name="g" value="1"/><composition id="$other" name="other" dims="2d"/>
+            <query in="$c" id="$f" name="f" model="{model}" source="s" debounce="0" input="{{= record(g: $g)}}" initial="{{= 0}}"/>
+            <text in="$c" id="$t" name="t" content="{{= fmt($f)}}"/>
+            <library name="library"><definition id="$d" name="d"><query id="$q" name="q" model="{model}" source="s" debounce="0" input="{{= 5}}" initial="{{= 0}}"/>
+              <template notation="free"><text name="n" content="{{= fmt($q)}}"/></template></definition></library>
+            <place in="$c" id="$u" def="$d" name="u" x="0" y="0"/></edit>"##);
+        let plan = edit::plan(&store, &xml, None).unwrap_or_else(|f| panic!("{}", f.message()));
+        store.apply(tx("draw", plan.ops)).unwrap();
+        let n: BTreeMap<_, _> = plan.aliases.iter().map(|(k, v)| (k.trim_start_matches('$'), *v)).collect();
+        let feed = model == "feed:js";
+        store.set_observe_all(false);
+        let see = |s: &mut Store, page: NodeId| s.observe(Interest::Region { composition: page, rect: [0.0, 0.0, 100.0, 100.0], zoom: 1.0 });
+        let asked = |s: &mut Store, now: f64| s.advance(now).queries.into_iter().map(|r| r.node).collect::<Vec<_>>();
+        see(&mut store, n["other"]);
+        let first = asked(&mut store, 0.);
+        assert!(!first.contains(&n["q"]) && first.contains(&n["f"]) != feed, "{model}: {first:?}");
+        store.apply(tx("g", vec![Op::Set { id: n["g"], path: path("let.value"), slot: Slot::Const(Value::Number(2.)) }])).unwrap();
+        see(&mut store, n["c"]);
+        let then = asked(&mut store, 1.);
+        assert!(!then.contains(&n["q"]) && then.contains(&n["f"]), "{model}: {then:?}");
+        assert!(first.iter().chain(&then).any(|q| q.is_expanded()), "{model}: its instance asks");
+    }
+}
+
 /// A query's constant input set by a transaction asks again: the edit
 /// wakes the query as a value a cell wrote would (council review of DS-2).
 #[test]

@@ -19,7 +19,8 @@
 //! A **feed** (`shared-memory.md` §4) is a query whose Model goes on answering:
 //! the program in `query.source`, which the host runs beside the engine. It is
 //! asked once for each change of its inputs and gives any number of frames
-//! (`Store::take_frame`), also while it is behind them.
+//! (`Store::take_frame`), also while it is behind them. It is told its inputs
+//! as a program is, so what is in them stays the kind it is.
 //!
 //! A program (a `code_model`) has the same leaves and is no query: it is a cell of
 //! the graph (`programs.rs`).
@@ -143,7 +144,7 @@ pub struct Queries {
     shown: BTreeMap<Leaf, Value>,
     /// Whether a feed's frame was published at the last advance.
     pub(crate) streams: bool,
-    /// The feeds deleted since the host was told.
+    /// Those that are feeds no more since the host was told.
     ended: Vec<NodeId>,
 }
 
@@ -177,6 +178,7 @@ impl Queries {
             if asks && rested {
                 let (model, source, input) = st.seen.clone().expect("it asks");
                 self.seq += 1;
+                if st.since.is_some() && *model != *FEED { self.ended.push(n); }
                 let same = st.asked.as_ref().is_some_and(|a| a.0 == model && a.1 == source);
                 st.since = st.since.filter(|_| same).or((*model == *FEED).then_some(self.seq));
                 (st.pending, st.newest) = (Some(self.seq), self.seq);
@@ -241,6 +243,11 @@ impl Queries {
         }
     }
 
+    /// Whether an answer to what it was last asked is still to come.
+    pub(crate) fn owed(&self, n: NodeId) -> bool {
+        self.states.get(&n).is_some_and(|s| s.pending.is_some())
+    }
+
     pub(crate) fn busy(&self, n: NodeId) -> bool {
         self.dirty.contains(&n) || self.waiting.contains(&n)
     }
@@ -271,7 +278,7 @@ impl Queries {
         OUTPUTS.map(|f| leaf(n, f)).into_iter().filter(|l| self.shown.remove(l).is_some()).collect()
     }
 
-    /// The feeds that were deleted since this was last asked.
+    /// Those that are feeds no more since this was last asked.
     pub(crate) fn take_ended(&mut self) -> Vec<NodeId> {
         std::mem::take(&mut self.ended)
     }

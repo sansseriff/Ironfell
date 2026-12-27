@@ -1006,7 +1006,7 @@ impl Page {
             }
             // Groups in it that move already go on by themselves.
             let mut first = range.start;
-            while let Some(m) = self.motions.iter().find(|m| m.range.contains(&first) && range.start <= m.range.start && m.range.end <= range.end) {
+            while let Some(m) = self.motions.iter().find(|m| m.path.contains(&id) && m.range.contains(&first) && range.start <= m.range.start && m.range.end <= range.end) {
                 first = m.range.end;
             }
             if first >= range.end {

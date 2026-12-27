@@ -383,10 +383,12 @@ fn metal_a_group_starts_to_move_as_a_shape_of_it_changes() {
 /// outer group's own beside the inner one.
 #[test]
 fn metal_a_group_goes_in_a_group_that_goes() {
-    for own in ["", r##"<rect id="$own" x="0" y="100" w="9" h="9" color="#aa2200"/>"##] {
+    // One first, the other first, both at once; the outer one has all its shapes from the inner one, or one more.
+    let firsts = [[r#"<set id="$i" x="16"/>"#, r#"<set id="$g" x="32"/>"#], [r#"<set id="$g" x="32"/>"#, r#"<set id="$i" x="16"/>"#], [r#"<set id="$g" x="32"/><set id="$i" x="16"/>"#, r#"<set id="$g" x="31"/>"#]];
+    for (own, first) in ["", r##"<rect id="$own" x="0" y="100" w="9" h="9" color="#aa2200"/>"##].into_iter().flat_map(|own| firsts.map(|f| (own, f))) {
         let mut kept = Kept::page(&format!(r#"<group id="$g" x="0" y="0"><group id="$i" x="3" y="3">{}</group>{own}</group>"#, boxes(70, 16, 9, 6)));
-        for (step, xml) in [r#"<set id="$i" x="16"/>"#, r#"<set id="$g" x="32"/>"#, r#"<set id="$i" x="48"/><set id="$n0" x="3"/>"#, r#"<set id="$g" y="16"/><set id="$i" x="0"/>"#, r#"<set id="$n69" x="9"/>"#].iter().enumerate() {
-            assert_eq!(kept.edit(xml, 64), 0, "step {step}, beside it: {own}");
+        for xml in first.into_iter().chain([r#"<set id="$i" x="48"/><set id="$n0" x="3"/>"#, r#"<set id="$g" y="16"/><set id="$i" x="0"/>"#, r#"<set id="$n69" x="9"/>"#]) {
+            assert_eq!(kept.edit(xml, 64), 0, "{xml} after {first:?}, beside it: {own}");
         }
     }
 }

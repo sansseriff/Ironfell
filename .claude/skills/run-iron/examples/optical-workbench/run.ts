@@ -42,7 +42,7 @@ async function connect(): Promise<Evaluator> {
   }
   const { PageHost } = await import("../../code-bench/page-host");
   const h = await PageHost.launch({ url, size: "1600x1000@1" });
-  // The document must be open before building, or the build is lost (kernel-latency.ts).
+  // The document must be open before building, or the build is lost.
   await h.page.waitForSelector(".loading", { state: "detached", timeout: 120_000 });
   await h.page.waitForFunction(() => (globalThis as any).__documentOpened !== undefined, undefined, { timeout: 120_000 });
   await Bun.sleep(500);

@@ -23,6 +23,22 @@ class Utf8 {
     }
     return { read: s.length, written: at };
   }
+  /** What `encodeInto` wrote, or Rust: nothing in it is malformed. */
+  decode(from: Uint8Array) {
+    let out = '', units: number[] = [];
+    for (let i = 0; i < from.length;) {
+      const c = from[i++];
+      if (c < 0x80) units.push(c);
+      else if (c < 0xe0) units.push((c & 31) << 6 | from[i++] & 63);
+      else if (c < 0xf0) units.push((c & 15) << 12 | (from[i++] & 63) << 6 | from[i++] & 63);
+      else {
+        const all = ((c & 7) << 18 | (from[i++] & 63) << 12 | (from[i++] & 63) << 6 | from[i++] & 63) - 0x10000;
+        units.push(0xd800 | all >> 10, 0xdc00 | all & 0x3ff);
+      }
+      if (units.length > 4000) { out += String.fromCharCode(...units); units = []; }
+    }
+    return out + String.fromCharCode(...units);
+  }
   encode(s: string) {
     const out = new Uint8Array(s.length * 3);
     return out.slice(0, this.encodeInto(s, out).written);
@@ -60,5 +76,5 @@ class Canvas {
 }
 
 const began = Date.now();
-const absent = { TextEncoder: Utf8, structuredClone: (v: unknown) => copy(v), OffscreenCanvas: Canvas, performance: { now: () => Date.now() - began } };
+const absent = { TextEncoder: Utf8, TextDecoder: Utf8, structuredClone: (v: unknown) => copy(v), OffscreenCanvas: Canvas, performance: { now: () => Date.now() - began } };
 for (const [name, value] of Object.entries(absent)) if (!(name in globalThis)) (globalThis as any)[name] = value;

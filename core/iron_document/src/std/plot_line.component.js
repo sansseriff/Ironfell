@@ -13,7 +13,7 @@ export default definition("plot_line", [
   input("opacity", 1, { id: "$opacity", datatype: "number", show: "auto", group: "Look" }),
   node("template", { id: "$T", notation: "free", "size.w": 300, "size.h": 200 }, [
     ...plotFrame(true),
-    node("let", { id: "$ys", name: "ordinates", value: bind("get($cols, $dataKey, 0)") }),
+    node("let", { id: "$ys", name: "ordinates", value: bind("series(get($cols, $dataKey, series()))") }),
     node("let", { id: "$direct", name: "linear stroke", value: bind("!$smooth && $strokeDasharray == '' && get($f, 'x_scale', '') == 'linear' && get($f, 'y_scale', '') == 'linear' && kind($xs) == 'series' && kind($ys) == 'series'") }),
     kernel("$k", "kernel:plot_layer", { name: "kernel", initial: bind("record(data: record(d: ''))"), input: bind("$direct ? record(kind: 'empty') : record(kind: 'line', frame: $view, ys: $ys, xs: $xs, smooth: $smooth, w: $T.size.w, h: $T.size.h)") }),
     node("path", { name: "line", x: 0, y: 0, d: bind("$direct ? record(series: record(xs: $xs, ys: $ys, x0: get($f, 'vx0', 0), x1: get($f, 'vx1', 1), y0: get($f, 'vy0', 0), y1: get($f, 'vy1', 1), w: $T.size.w, h: $T.size.h)) : get(get($k, 'data', record()), 'd', '')"), "fill.opacity": 0, "stroke.color": bind("kind($stroke) == 'color' ? $stroke : @series-1"), "stroke.width": bind("$strokeWidth"), "stroke.dash": bind("$strokeDasharray"), "appearance.opacity": bind("$opacity"), "affords.style": "select: inert" }),

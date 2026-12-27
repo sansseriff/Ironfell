@@ -422,26 +422,23 @@ fn open_plot_children_draw_area_band_lines_axis_grid_and_legend() {
 /// kernel answer (`std/plot.preview.json`), which must be the kernel's
 /// answer for the preview's inputs. `IRON_WRITE_PREVIEW=1` rewrites it.
 fn preview_answer(key: &str) -> (StoreCore, serde_json::Value) {
-    use std::io::Write;
-    let (mut store, u, mut due) = standard::preview_store(key).expect("the plot places");
-    let inside = store.tree().descendants(u);
+    let (mut store, _, mut batch) = standard::preview_store(key).expect("the plot places");
     let mut answer = serde_json::json!({});
-    for round in 1..=2 {
-        let mine: Vec<_> = due.iter().filter(|r| inside.contains(&r.node)).collect();
-        let jobs: Vec<_> = mine.iter().map(|r| serde_json::json!({ "source": &*r.source, "input": query::to_plain(&r.input) })).collect();
-        let runner = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/run-kernels.ts");
-        let mut child = std::process::Command::new("bun").arg(runner).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().expect("bun runs the kernel");
-        child.stdin.take().unwrap().write_all(&serde_json::to_vec(&jobs).unwrap()).unwrap();
-        let out: Vec<serde_json::Value> = serde_json::from_slice(&child.wait_with_output().unwrap().stdout).unwrap();
-        for (r, result) in mine.into_iter().zip(out) {
-            assert_eq!(result["ok"], true, "{result}");
-            let kind = r.input.field("kind").unwrap().as_str().unwrap();
-            answer[kind] = result["payload"].clone();
-            for told in store.live_asks(&mut vec![r.clone()], round as f64) {
-                store.take_live(&query::live::addressed(told.node, told.seq, &query::live::unhex(answer[kind].as_str().unwrap()))).unwrap();
+    let mut worker = crate::kernels::Worker::new();
+    while let Some(all) = batch {
+        // One at a time: what each says first is kept, by its kind.
+        let mut turns = vec![];
+        for t in all.turns {
+            let kind = t.fields.iter().find(|f| f.0 == "kind").and_then(|f| f.1.as_str()).filter(|_| t.source.is_some()).map(str::to_owned);
+            let said = worker.run(&programs::Batch { run: 0, gone: vec![], turns: vec![t] }.tell(&Default::default()));
+            match query::live::read(&query::live::unhex(&said)) {
+                Ok(query::live::Packet::Answered { turns: mut one, .. }) => turns.append(&mut one),
+                other => panic!("{other:?}"),
             }
+            if let Some(kind) = kind { answer[kind] = said.into(); }
         }
-        due = store.advance_queries(round as f64);
+        store.take_turns(all.run, turns).unwrap();
+        batch = store.hand_out(0.);
     }
     let kept: serde_json::Value = serde_json::from_str(standard::kernel_preview(key).unwrap()).unwrap();
     if std::env::var_os("IRON_WRITE_PREVIEW").is_some() {
@@ -580,7 +577,7 @@ fn a_person_drags_the_kernel_s_legend_and_labels_through_the_overrides() {
     let (lx, ly) = (legend.field("x").and_then(Value::as_f64).unwrap(), legend.field("y").and_then(Value::as_f64).unwrap());
     let before = store.history().past().len();
     store.commit_gesture("move legend", Actor::Human, 0).unwrap().unwrap();
-    assert!(store.advance_queries(1e6).is_empty());
+    assert!(store.hand_out(1e6).is_none());
     settle(&mut store);
     assert_eq!(store.history().past().len(), before + 1, "one undo step");
     // The kernel draws it there: the label 24 px right of the legend's corner.
@@ -593,7 +590,7 @@ fn a_person_drags_the_kernel_s_legend_and_labels_through_the_overrides() {
     store.begin_gesture(&[ml]);
     store.preview_target(ml, path("transform2d.x"), Value::Number(mx + 12.0)).unwrap();
     store.commit_gesture("move label", Actor::Human, 0).unwrap().unwrap();
-    assert!(store.advance_queries(1e6).is_empty());
+    assert!(store.hand_out(1e6).is_none());
     settle(&mut store);
     let rec = store.resolved(ov, path("let.value")).unwrap();
     assert_eq!(rec.field("m0").and_then(|m| m.field("dx")), Some(&Value::Number(20.0)));
@@ -601,7 +598,7 @@ fn a_person_drags_the_kernel_s_legend_and_labels_through_the_overrides() {
     assert!((at(&store, copies(&store, u, "mark label")[0], "transform2d.x") - (mx + 12.0)).abs() < 0.2);
     // Restyled through the record: the first series twice as wide.
     store.apply(tx("width", vec![Op::Set { id: ov, path: path("let.value"), slot: Slot::Const(Value::record("record", vec![("s0", Value::record("record", vec![("width", Value::Number(4.0))]))])) }])).unwrap();
-    assert!(store.advance_queries(1e6).is_empty());
+    assert!(store.hand_out(1e6).is_none());
     assert_eq!(at(&store, series_1(&store, u), "stroke.width"), 4.0);
     // Undo takes back each step.
     store.undo(0).unwrap().unwrap();
@@ -709,6 +706,11 @@ fn retained_line_keeps_gaps_and_isolated_samples() {
     assert_eq!(g.contours().len(), 3);
 }
 
+/// What a kernel of the plot's draws.
+fn kind_of(store: &Store, n: NodeId) -> String {
+    store.resolved(n, path("query.input")).unwrap().field("kind").unwrap().as_str().unwrap().to_owned()
+}
+
 #[test]
 fn fixed_domain_style_requests_paths_and_grid_visibility_is_local() {
     for (field, value, kind) in [
@@ -718,9 +720,8 @@ fn fixed_domain_style_requests_paths_and_grid_visibility_is_local() {
         let (mut store, _) = desk();
         let (e, u) = place(&mut store, r#"y_min="-1" y_max="1""#);
         store.apply(tx(field, vec![Op::Set { id: e, path: path(field), slot: Slot::Const(value) }])).unwrap();
-        let due = store.advance_queries(1e6);
         let inside = store.tree().descendants(u);
-        let jobs: Vec<_> = due.iter().filter(|r| inside.contains(&r.node)).map(|r| r.input.field("kind").unwrap().as_str().unwrap()).collect();
+        let jobs: Vec<_> = crate::told::told(&mut store, 1e6).iter().filter(|r| inside.contains(&r.node)).map(|r| kind_of(&store, r.node)).collect();
         if kind.is_empty() {
             assert!(jobs.is_empty(), "{jobs:?}");
             assert_eq!(anchors(&store, part(&store, u, "grid")), 0);
@@ -766,12 +767,10 @@ fn open_layers_transfer_only_the_columns_they_draw() {
         let data = Value::record("record", vec![("t", Value::series(vec![0.,1.,2.], Dim::NONE)),
             ("a", column("a")), ("b", column("b")), ("unused", column("unused"))]);
         store.apply(tx("column", vec![Op::Set { id: entity, path: path("args.data"), slot: Slot::Const(data) }])).unwrap();
-        let jobs = store.advance_queries(1e6);
-        let mut kinds = vec![];
-        for job in &jobs {
-            assert!(job.input.field("frame").unwrap().field("data").is_none());
-            kinds.push(job.input.field("kind").unwrap().as_str().unwrap());
-        }
+        let mut kinds: Vec<_> = crate::told::told(&mut store, 1e6).iter().map(|job| {
+            assert!(store.resolved(job.node, path("query.input")).unwrap().field("frame").unwrap().field("data").is_none());
+            kind_of(&store, job.node)
+        }).collect();
         kinds.sort();
         assert_eq!(kinds, expected, "{key}");
     }
@@ -802,5 +801,5 @@ fn fixed_plot_repaints_curves_swatches_and_moves_references_without_jobs() {
     }
     let chip = copies(&store, u, "legend swatch")[0];
     assert_eq!(store.resolved(chip, path("fill.color")), Some(green));
-    assert!(store.advance_queries(1e6).is_empty());
+    assert!(store.hand_out(1e6).is_none());
 }

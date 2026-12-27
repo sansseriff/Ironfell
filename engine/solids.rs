@@ -50,7 +50,7 @@ impl Copies {
         let mut key = [0; 5];
         for (slot, name) in key.iter_mut().zip(["positions","indices","normals","colors","uvs"]) {
             if let Some(value) = data.field(name) {
-                let (column, _) = value.as_series()?;
+                let column = value.numbers()?;
                 *slot = std::sync::Arc::as_ptr(column).cast::<f64>() as usize;
             }
         }
@@ -139,7 +139,7 @@ impl Model {
         };
         let shape = if let Some(clip) = data.as_ref().and_then(|v| v.field("clip")) {
             let error = || format!("{id}: clip.plane needs four finite values and a nonzero normal");
-            let (coefficients, _) = clip.field("plane").and_then(Value::as_series).ok_or_else(error)?;
+            let coefficients = clip.field("plane").and_then(Value::numbers).ok_or_else(error)?;
             let [x,y,z,w] = coefficients.as_ref() else { return Err(error()) };
             let plane = Vec4::new(*x as f32, *y as f32, *z as f32, *w as f32);
             if !plane.is_finite() || plane.truncate() == Vec3::ZERO { return Err(error()); }
@@ -194,7 +194,7 @@ pub fn sheet(width: f64, height: f64) -> Geometry {
 }
 
 fn line(points: Option<&Value>) -> Option<Geometry> {
-    let points = points?.as_series()?.0;
+    let points = points?.numbers()?;
     if points.len() < 6 {
         return None;
     }
@@ -213,10 +213,7 @@ pub fn indexed(value: &Value, before: Option<(&Value, &Geometry)>) -> Result<Geo
     }
     let field = |name: &str| match value.field(name) {
         None => Ok(None),
-        Some(v) => match v.as_series() {
-            Some((s, _)) => Ok(Some(s)),
-            None => Err(format!("geometry.{name} must be a numeric series")),
-        },
+        Some(v) => v.numbers().map(Some).ok_or_else(|| format!("geometry.{name} must be a numeric series")),
     };
     let need = |name: &str| field(name)?.ok_or_else(|| format!("geometry.{name} must be a numeric series"));
     let same = |names: &[&str]| before.filter(|(was, _)| names.iter().all(|n| was.field(n) == value.field(n))).map(|(_, made)| made);

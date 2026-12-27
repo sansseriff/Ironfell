@@ -608,6 +608,9 @@ const NONE: u32 = u32::MAX;
 struct In {
     cell: u32,
     at: u32,
+    /// What a program is told of its own box: it carries need and says when
+    /// it is another, but makes no height, and so no loop.
+    loose: bool,
 }
 
 /// The other end: who reads, and which of its inputs this is.
@@ -615,6 +618,7 @@ struct In {
 struct Out {
     cell: u32,
     slot: u32,
+    loose: bool,
 }
 
 /// Which of a cell's lists a link is in: what it reads as any reader does,
@@ -676,6 +680,8 @@ struct Cell {
     flags: u32,
     /// More than the height of every cell it reads.
     height: u32,
+    /// The most programs that stand one behind another beneath it.
+    stage: u32,
     /// When it last ran, by `clock`.
     ran: u32,
     /// How often it ran in pass `pass`.
@@ -708,6 +714,9 @@ struct LeafCell {
     stored: Option<Option<Value>>,
     /// The rule that may write it.
     owner: u32,
+    /// The input of the program whose output it is: what computes it, though
+    /// the program itself runs elsewhere (`programs.rs`).
+    program: u32,
     readers: Vec<Out>,
     beneath: Vec<Out>,
     /// How many formulas name it, though a loop may keep them from the lists.
@@ -736,6 +745,103 @@ struct Formula {
     /// For each of those, what it reads inside a record, if it reads no more.
     fields: Vec<Option<crate::expr::Paths>>,
     inputs: Vec<In>,
+    /// For the input of a program (`code:js`): its fields, each worked out by
+    /// itself.
+    program: Option<Box<Input>>,
+}
+
+/// What a program reads (plans/specs/crossing.md §2).
+#[derive(Clone, Debug)]
+pub(crate) struct Input {
+    /// `ui` is in two parts, so that a resize does not send the theme.
+    pub(crate) fields: Vec<Field>,
+    /// The cells of its outputs.
+    outs: Vec<u32>,
+    /// The fields are others than there were.
+    other: bool,
+    /// When it last looked at them, by `clock`.
+    seen: u32,
+}
+#[derive(Clone, Debug)]
+pub(crate) struct Field {
+    pub(crate) name: &'static str,
+    expr: Expr,
+    compiled: crate::vm::EvalCache,
+    /// Which of the formula's inputs it reads.
+    slots: Vec<u32>,
+    /// The output of another program it is, no more and no less.
+    link: Option<(NodeId, &'static str)>,
+    pub(crate) value: Option<Value>,
+    pub(crate) error: Option<String>,
+    /// The first batch that is to have this value.
+    pub(crate) batch: u64,
+    /// The program's own box: what it is another for, and what it was last
+    /// told for, and how often.
+    of: (u64, u64),
+    told: ((u64, u64), u8),
+    /// It is another than was said (`Reactive::capped`).
+    kept: bool,
+}
+/// How often in what follows from one event a program is told its box: once
+/// for each program in a chain above it that moves it, and one whose box
+/// follows from its own answers, and never rests, ends here.
+const BOXES: u8 = 8;
+
+impl Input {
+    /// The input `expr` is, whose formula reads `reads`: a field that was in
+    /// `old` is still what it was, until it is worked out again.
+    fn new(expr: &Expr, reads: &[Leaf], ctx: &BTreeMap<String, Leaf>, mut old: Vec<Field>) -> Input {
+        let had: Vec<_> = old.iter().map(|f| f.name).collect();
+        let fields: Vec<_> = fields_of_input(expr).into_iter().map(|(name, e)| {
+            let mut leaves = e.deps();
+            leaves.extend(e.tokens().into_iter().filter_map(|t| ctx.get(&t).copied()));
+            let slots = (0..reads.len() as u32).filter(|i| leaves.contains(&reads[*i as usize])).collect();
+            let was = old.iter().position(|f| f.name == name).map(|i| old.swap_remove(i));
+            let (value, batch) = was.map_or((None, 0), |f| (f.value, f.batch));
+            Field { name, link: crate::query::link(e).filter(|_| !name.is_empty()), expr: e.clone(), compiled: Default::default(), slots, value, error: None, batch, of: (0, 0), told: ((0, 0), 0), kept: false }
+        }).collect();
+        Input { other: !fields.iter().map(|f| f.name).eq(had), fields, outs: Vec::new(), seen: 0 }
+    }
+    /// All of it as one record.
+    fn whole(&self) -> Option<Value> {
+        if let [Field { name: "", value, .. }] = &self.fields[..] {
+            return value.clone();
+        }
+        let ui: Vec<_> = self.fields.iter().filter_map(|f| Some((f.name.strip_prefix("_ui.")?, f.value.clone()?))).collect();
+        let own = self.fields.iter().filter(|f| !f.name.starts_with("_ui.")).filter_map(|f| Some((f.name, f.value.clone()?)));
+        let ui = (!ui.is_empty()).then(|| ("_ui", Value::record("record", ui)));
+        Some(Value::record("record", own.chain(ui)))
+    }
+}
+/// Why a part of `v` cannot be told to a program. All of it may be what
+/// another program has where it runs (`there`).
+fn away(v: &Value, there: bool) -> Option<String> {
+    match v {
+        Value::Away(a) if there && matches!(**a, crate::value::Away::There { .. }) => None,
+        Value::Away(a) => Some(a.to_string()),
+        Value::Record { vals, .. } => vals.iter().find_map(|v| away(v, false)),
+        Value::List(vals) => vals.iter().find_map(|v| away(v, false)),
+        _ => None,
+    }
+}
+/// A leaf of a query, or of a program.
+fn output(node: NodeId, field: &'static str) -> Leaf {
+    Leaf { node, path: crate::facet::LeafPath { facet: FacetKind::Query, field } }
+}
+
+/// The fields of a program's input: of `_ui` its own.
+fn fields_of_input(input: &Expr) -> Vec<(&'static str, &Expr)> {
+    let Expr::Call(f, args) = input else { return vec![("", input)] };
+    if f != "record" || args.len() % 2 != 0 || !args.chunks(2).all(|p| matches!(&p[0], Expr::Lit(Value::Str(_)))) {
+        return vec![("", input)];
+    }
+    args.chunks(2).flat_map(|p| {
+        let Expr::Lit(Value::Str(name)) = &p[0] else { unreachable!("checked") };
+        match &p[1] {
+            ui @ Expr::Call(f, _) if name == "_ui" && f == "record" => fields_of_input(ui).into_iter().map(|(k, e)| (crate::sym::intern(&format!("_ui.{k}")), e)).collect(),
+            e => vec![(crate::sym::intern(name), e)],
+        }
+    }).collect()
 }
 
 /// Whether two values hold the same at `path`, or both end before it at the
@@ -772,7 +878,7 @@ struct RuleCell {
 
 impl Cell {
     fn new(body: Body) -> Cell {
-        Cell { flags: 0, height: 0, ran: 0, pass: 0, runs: 0, walk: 0, body }
+        Cell { flags: 0, height: 0, stage: 0, ran: 0, pass: 0, runs: 0, walk: 0, body }
     }
     fn is(&self, flag: u32) -> bool {
         self.flags & flag != 0
@@ -887,6 +993,21 @@ pub struct Reactive {
     components_rev: u64,
     /// Glides, while the host runs transitions (`None`: it does not).
     pub(crate) glide: Option<Glide>,
+    /// What programs have given, by output: the how-manieth value it is.
+    pub(crate) given: HashMap<(NodeId, &'static str), u64>,
+    /// The next batch for the programs, and the event what is worked out now
+    /// follows from; none of a clock's step has a number (`u64::MAX`). With
+    /// the frame, so that what a clock moves is told in each.
+    pub(crate) batch: u64,
+    pub(crate) event: u64,
+    pub(crate) latest: u64,
+    pub(crate) frame: u64,
+    /// The programs whose input is another, or fails for another reason, with
+    /// the oldest and the newest event that made it so.
+    pub(crate) due: BTreeMap<NodeId, (u64, u64)>,
+    /// Programs that were not told their box, having been told it often
+    /// enough for the event it last followed from.
+    capped: Vec<(u32, (u64, u64))>,
 }
 
 /// What the document stores for a leaf nothing binds, drives or previews.
@@ -925,6 +1046,7 @@ impl Reactive {
             waiting: Vec::new(),
             stored: None,
             owner: NONE,
+            program: NONE,
             readers: Vec::new(),
             beneath: Vec::new(),
             named: 0,
@@ -1021,6 +1143,7 @@ impl Reactive {
         let c = &self.cells[l as usize];
         match &c.body {
             Body::Leaf(x) if x.formula.is_some() => l,
+            Body::Leaf(x) if x.program != NONE => x.program,
             Body::Leaf(x) if c.is(CLAIMED) => x.owner,
             _ => NONE,
         }
@@ -1054,16 +1177,16 @@ impl Reactive {
     /// Have `c` read `l`. The heights are the caller's to put right.
     fn link(&mut self, c: u32, l: u32, lane: Lane) {
         let slot = self.lane(c, lane).len() as u32;
-        self.lane(c, lane).push(In { cell: l, at: NONE });
+        self.lane(c, lane).push(In { cell: l, at: NONE, loose: false });
         self.attach(c, slot, lane);
     }
 
     /// Put input `slot` of `c` in its leaf's list.
     fn attach(&mut self, c: u32, slot: u32, lane: Lane) {
-        let l = self.lane(c, lane)[slot as usize].cell;
+        let In { cell: l, loose, .. } = self.lane(c, lane)[slot as usize];
         let readers = self.readers(l, lane);
         let at = readers.len() as u32;
-        readers.push(Out { cell: c, slot });
+        readers.push(Out { cell: c, slot, loose });
         self.lane(c, lane)[slot as usize].at = at;
         if lane == Lane::Above {
             self.note_link(l, c);
@@ -1072,7 +1195,7 @@ impl Reactive {
 
     /// Take input `slot` of `c` out of its leaf's list, keeping its place.
     fn detach(&mut self, c: u32, slot: u32, lane: Lane) -> u32 {
-        let In { cell: l, at } = self.lane(c, lane)[slot as usize];
+        let In { cell: l, at, .. } = self.lane(c, lane)[slot as usize];
         if at != NONE {
             self.lane(c, lane)[slot as usize].at = NONE;
             let readers = self.readers(l, lane);
@@ -1112,7 +1235,7 @@ impl Reactive {
     fn release(&mut self, l: u32) {
         let c = &self.cells[l as usize];
         let Body::Leaf(x) = &c.body else { return };
-        if x.formula.is_some() || x.by.is_some() || !x.waiting.is_empty() || x.owner != NONE || x.named > 0 || !x.readers.is_empty() || !x.beneath.is_empty() || c.is(PREVIEWED | FAILED) {
+        if x.formula.is_some() || x.by.is_some() || !x.waiting.is_empty() || x.owner != NONE || x.program != NONE || x.named > 0 || !x.readers.is_empty() || !x.beneath.is_empty() || c.is(PREVIEWED | FAILED) {
             return;
         }
         let leaf = x.leaf;
@@ -1126,31 +1249,49 @@ impl Reactive {
         self.free.push(l);
     }
 
-    /// One more than the highest cell `c` reads.
-    fn wants(&self, c: u32) -> u32 {
-        self.inputs(c).iter().filter(|i| i.at != NONE).map(|i| self.runner(i.cell)).filter(|r| *r != NONE && *r != c).map(|r| self.height(r) + 1).max().unwrap_or(0)
+    /// One more than the highest cell `c` reads, and its stage: one more than
+    /// that of a program whose output it reads, or as high as another's.
+    fn wants(&self, c: u32) -> (u32, u32) {
+        let mut out = (0, 0);
+        for i in self.inputs(c).iter().filter(|i| i.at != NONE && !i.loose) {
+            let r = self.runner(i.cell);
+            if r != NONE && r != c {
+                let behind = matches!(&self.cells[i.cell as usize].body, Body::Leaf(x) if x.program == r);
+                out = (out.0.max(self.height(r) + 1), out.1.max(self.cells[r as usize].stage + behind as u32));
+            }
+        }
+        out
+    }
+    fn stands(&self, c: u32) -> (u32, u32) {
+        let c = &self.cells[c as usize];
+        (c.height, c.stage)
     }
 
-    /// The cells that read what `c` computes, one entry for each reading.
-    fn downstream(&self, c: u32, out: &mut Vec<u32>) {
-        let mut take = |l: &LeafCell| out.extend(l.readers.iter().map(|o| o.cell).filter(|r| *r != c));
-        match &self.cells[c as usize].body {
-            Body::Leaf(l) => take(l),
-            Body::Rule(r) => {
-                for &o in &r.outs {
-                    if self.runner(o) == c {
-                        take(self.leaf(o));
-                    }
-                }
-            }
-            Body::Free => {}
-        }
+    fn input_at(&self, c: u32) -> Option<&Input> {
+        self.leaf_of(c)?.formula.as_ref()?.program.as_deref()
+    }
+    fn input_mut(&mut self, c: u32) -> &mut Input {
+        self.leaf_mut(c).formula.as_mut().and_then(|f| f.program.as_mut()).expect("a program's")
+    }
+
+    /// The leaves that `c` computes: its own, and what else it says.
+    fn computes(&self, c: u32) -> impl Iterator<Item = &LeafCell> {
+        let outs: &[u32] = match &self.cells[c as usize].body {
+            Body::Rule(r) => &r.outs,
+            _ => self.input_at(c).map_or(&[], |p| &p.outs),
+        };
+        self.leaf_of(c).into_iter().chain(outs.iter().filter(move |o| self.runner(**o) == c).map(|o| self.leaf(*o)))
+    }
+    /// The cells that read what `c` computes, one entry for each reading: of
+    /// those that stand above it, or with `loose` of all.
+    fn downstream(&self, c: u32, loose: bool, out: &mut Vec<u32>) {
+        out.extend(self.computes(c).flat_map(|l| &l.readers).filter(|o| (loose || !o.loose) && o.cell != c).map(|o| o.cell));
     }
 
     /// Put `c` where its inputs have it, up or down, and then what reads it,
     /// lowest first.
     fn relevel(&mut self, c: u32) {
-        if self.wants(c) == self.height(c) {
+        if self.wants(c) == self.stands(c) {
             return;
         }
         let mut lo = self.height(c) as usize;
@@ -1163,17 +1304,17 @@ impl Reactive {
             };
             self.fixing -= 1;
             let want = self.wants(x);
-            if self.height(x) == want {
+            if self.stands(x) == want {
                 continue;
             }
-            self.cells[x as usize].height = want;
+            (self.cells[x as usize].height, self.cells[x as usize].stage) = want;
             if self.is(x, QUEUED) {
                 self.bucket(x);
             }
             down.clear();
-            self.downstream(x, &mut down);
+            self.downstream(x, false, &mut down);
             for &r in &down {
-                let at = self.height(r).max(want + 1) as usize;
+                let at = self.height(r).max(want.0 + 1) as usize;
                 self.fix_at(at, r);
                 lo = lo.min(at);
             }
@@ -1204,7 +1345,7 @@ impl Reactive {
                 continue;
             }
             x.walk = walk;
-            self.downstream(c, &mut stack);
+            self.downstream(c, false, &mut stack);
         }
         false
     }
@@ -1232,11 +1373,7 @@ impl Reactive {
             if c == to {
                 break;
             }
-            let outs: Vec<Out> = match &self.cells[c as usize].body {
-                Body::Leaf(l) => l.readers.clone(),
-                Body::Rule(r) => r.outs.iter().filter(|o| self.runner(**o) == c).flat_map(|o| self.leaf(*o).readers.iter().copied()).collect(),
-                Body::Free => Vec::new(),
-            };
+            let outs: Vec<Out> = self.computes(c).flat_map(|l| l.readers.iter().copied()).filter(|o| !o.loose).collect();
             for o in outs {
                 if o.cell != from && o.cell != c && !came.contains_key(&o.cell) {
                     came.insert(o.cell, (c, o.slot));
@@ -1264,8 +1401,8 @@ impl Reactive {
     /// Have `c` read its fixed input `slot`, cutting links found by running
     /// if they would make it a loop. False if it is a loop regardless.
     fn attach_fixed(&mut self, c: u32, slot: u32) -> bool {
-        let l = self.inputs(c)[slot as usize].cell;
-        while self.closes(c, l) {
+        let In { cell: l, loose, .. } = self.inputs(c)[slot as usize];
+        while !loose && self.closes(c, l) {
             let r = self.runner(l);
             let Some(cut) = (if r == c { None } else { self.cut(c, r) }) else { return false };
             self.relevel(cut);
@@ -1286,7 +1423,7 @@ impl Reactive {
         let readers = x.readers.clone();
         let r = self.runner(l);
         let mut moved: Vec<u32> = readers.iter().map(|o| o.cell).collect();
-        for o in readers {
+        for o in readers.into_iter().filter(|o| !o.loose) {
             while r != NONE && o.cell != r && self.height(r) >= self.height(o.cell) && self.reaches(o.cell, r) {
                 // The way may be this very link's: it is looked for each time.
                 let Some(slot) = self.inputs(o.cell).iter().position(|i| i.cell == l && i.at != NONE) else { break };
@@ -1310,7 +1447,7 @@ impl Reactive {
     fn level_all(&mut self) {
         let mut left: HashMap<u32, u32> = HashMap::default();
         let mut ready: Vec<u32> = Vec::new();
-        let ups = |g: &Self, c: u32| g.inputs(c).iter().filter(|i| i.at != NONE).map(|i| g.runner(i.cell)).filter(|r| *r != NONE && *r != c).count() as u32;
+        let ups = |g: &Self, c: u32| g.inputs(c).iter().filter(|i| i.at != NONE && !i.loose).map(|i| g.runner(i.cell)).filter(|r| *r != NONE && *r != c).count() as u32;
         let all: Vec<u32> = self.runners().collect();
         for &c in &all {
             match ups(self, c) {
@@ -1323,9 +1460,9 @@ impl Reactive {
         let mut down = Vec::new();
         loop {
             while let Some(c) = ready.pop() {
-                self.cells[c as usize].height = self.wants(c);
+                (self.cells[c as usize].height, self.cells[c as usize].stage) = self.wants(c);
                 down.clear();
-                self.downstream(c, &mut down);
+                self.downstream(c, false, &mut down);
                 for r in &down {
                     if let Some(n) = left.get_mut(r) {
                         *n -= 1;
@@ -1341,7 +1478,7 @@ impl Reactive {
             let mut on: Vec<(bool, CellId, u32)> = left.keys().map(|c| (matches!(self.cells[*c as usize].body, Body::Leaf(_)), self.name(*c), *c)).collect();
             on.sort_unstable();
             let Some(&(_, _, c)) = on.first() else { break };
-            let slot = self.inputs(c).iter().position(|i| i.at != NONE && left.contains_key(&self.runner(i.cell))).expect("something holds it") as u32;
+            let slot = self.inputs(c).iter().position(|i| i.at != NONE && !i.loose && left.contains_key(&self.runner(i.cell))).expect("something holds it") as u32;
             let fixed = matches!(&self.cells[c as usize].body, Body::Leaf(l) if (slot as usize) < l.formula.as_ref().map_or(0, |f| f.fixed));
             if fixed {
                 self.detach(c, slot, Lane::Above);
@@ -1406,11 +1543,11 @@ impl Reactive {
     /// a drag goes on.
     fn spread(&mut self, c: u32) {
         let mut stack = Vec::new();
-        self.downstream(c, &mut stack);
+        self.downstream(c, true, &mut stack);
         while let Some(r) = stack.pop() {
             if self.is(r, ASLEEP) && !self.is(r, CHANGED | MAYBE) {
                 self.flag(r, MAYBE, true);
-                self.downstream(r, &mut stack);
+                self.downstream(r, true, &mut stack);
             }
         }
     }
@@ -1430,7 +1567,7 @@ impl Reactive {
         let n = self.leaf(l).readers.len();
         crate::work::visit_map(crate::work::GRAPH_READERS, n);
         for i in 0..n {
-            let Out { cell: r, slot } = self.leaf(l).readers[i];
+            let Out { cell: r, slot, .. } = self.leaf(l).readers[i];
             if r != but && !was.is_some_and(|was| self.same_to(l, was, r, slot)) {
                 self.poke(r);
             }
@@ -1700,6 +1837,9 @@ impl Reactive {
             return;
         }
         self.remember(doc, c);
+        if self.input_at(c).is_some() {
+            return self.run_input(doc, c);
+        }
         self.evaluations += 1;
         let tracing = self.tracing();
         let (result, reads, missing) = self.evaluate(doc, c, tracing);
@@ -1768,6 +1908,26 @@ impl Reactive {
     fn evaluate(&self, doc: Tree<'_>, c: u32, tracing: bool) -> (Result<Value, String>, Vec<Leaf>, Vec<NodeId>) {
         let x = self.leaf(c);
         let (leaf, f) = (x.leaf, x.formula.as_ref().expect("a formula"));
+        self.evaluate_as(doc, c, tracing, (&f.expr, &f.compiled), &|v, read| {
+            let v = as_leaf_kind(leaf.path, v, x.value.as_ref())?;
+            if leaf.path.is_structural() {
+                return Err(crate::expr::EvalError::Type(format!("{} decides structure and is read as its set value; a formula here is not used yet", leaf.path)));
+            }
+            match f.declared.as_deref() {
+                // A boundary leaf with a declared type checks what it
+                // computes or receives (types-and-units.md §3.3, §3.5).
+                Some((ty, owner)) => ty
+                    .check(&v, &|name| crate::facet::LeafPath::new(crate::facet::FacetKind::Args, name).ok().and_then(|path| read(Leaf { node: *owner, path })))
+                    .map_err(|e| crate::expr::EvalError::Type(format!("{}: {e}", boundary_name(doc, leaf)))),
+                None => Ok(v),
+            }
+        })
+    }
+
+    /// Work out `what` for `c`, whose formula it is or is in.
+    #[allow(clippy::type_complexity)]
+    fn evaluate_as(&self, doc: Tree<'_>, c: u32, tracing: bool, what: (&Expr, &crate::vm::EvalCache), then: &dyn Fn(Value, &dyn Fn(Leaf) -> Option<Value>) -> Result<Value, crate::expr::EvalError>) -> (Result<Value, String>, Vec<Leaf>, Vec<NodeId>) {
+        let f = self.leaf(c).formula.as_ref().expect("a formula");
         let reads: std::cell::RefCell<Vec<Leaf>> = Default::default();
         let missing: std::cell::RefCell<Vec<NodeId>> = Default::default();
         let next = std::cell::Cell::new(0);
@@ -1802,25 +1962,7 @@ impl Reactive {
             }
             v
         };
-        let out = f
-            .compiled
-            .eval(&f.expr, &read, Some(&f.ctx))
-            .and_then(|v| as_leaf_kind(leaf.path, v, x.value.as_ref()))
-            .and_then(|v| {
-                if leaf.path.is_structural() {
-                    Err(crate::expr::EvalError::Type(format!("{} decides structure and is read as its set value; a formula here is not used yet", leaf.path)))
-                } else {
-                    Ok(v)
-                }
-            })
-            .and_then(|v| match f.declared.as_deref() {
-                // A boundary leaf with a declared type checks what it
-                // computes or receives (types-and-units.md §3.3, §3.5).
-                Some((ty, owner)) => ty
-                    .check(&v, &|name| crate::facet::LeafPath::new(crate::facet::FacetKind::Args, name).ok().and_then(|path| read(Leaf { node: *owner, path })))
-                    .map_err(|e| crate::expr::EvalError::Type(format!("{}: {e}", boundary_name(doc, leaf)))),
-                None => Ok(v),
-            });
+        let out = what.1.eval(what.0, &read, Some(&f.ctx)).and_then(|v| then(v, &read));
         let out = match (out, upstream.get()) {
             (Err(_), Some(failed)) => {
                 // Name the input at the root of the failure.
@@ -1832,6 +1974,177 @@ impl Reactive {
             (Ok(v), _) => Ok(v),
         };
         (out, reads.into_inner(), missing.into_inner())
+    }
+
+    /// Work out `field`, the `k`th of program input `c`.
+    fn field(&self, doc: Tree<'_>, c: u32, k: usize) -> (Result<Value, String>, Vec<NodeId>) {
+        let field = &self.input_at(c).expect("a program's").fields[k];
+        // One that was deleted is read as any deleted node, though the worker may have it still.
+        if let Some((node, output)) = field.link && let Some(&nth) = self.given.get(&(node, output)) && doc.is_live(node) {
+            return (Ok(Value::Away(std::sync::Arc::new(crate::value::Away::There { node, output, nth }))), Vec::new());
+        }
+        let (v, _, missing) = self.evaluate_as(doc, c, false, (&field.expr, &field.compiled), &|v, _| Ok(v));
+        // Nothing of it may be away: it would be nothing at all where it is told.
+        let v = v.and_then(|v| {
+            let away = match &v {
+                Value::Record { vals, .. } if field.name.is_empty() => vals.iter().find_map(|v| away(v, true)),
+                v => away(v, true),
+            };
+            away.map_or(Ok(v), Err)
+        });
+        (v.map_err(|why| if field.name.is_empty() { why } else { format!("{}: {why}", field.name) }), missing)
+    }
+
+    /// Work out those fields of program input `c` that may be others now, and
+    /// note that the program has work if one is.
+    fn run_input(&mut self, doc: Tree<'_>, c: u32) {
+        let f = self.leaf(c).formula.as_ref().expect("a formula");
+        let input = f.program.as_ref().expect("a program's");
+        let (seen, n, tracks) = (input.seen, input.fields.len(), f.tracks);
+        let tracing = self.tracing();
+        let (mut changed, now) = (input.other, (self.event, if self.event == u64::MAX { self.frame } else { 0 }));
+        if tracing {
+            let reads: Vec<Leaf> = self.inputs(c).iter().map(|i| self.leaf(i.cell).leaf).collect();
+            self.trace_run(doc, c, &reads);
+        }
+        for k in 0..n {
+            let f = self.leaf(c).formula.as_ref().expect("a formula");
+            let field = &f.program.as_ref().expect("a program's").fields[k];
+            if seen != 0 && !tracks && !field.kept && !field.slots.iter().any(|s| self.leaf(f.inputs[*s as usize].cell).moved > seen) {
+                continue;
+            }
+            self.evaluations += 1;
+            let (value, missing) = self.field(doc, c, k);
+            self.missing.extend(missing);
+            let batch = self.batch;
+            let mut capped = false;
+            let field = &mut self.input_mut(c).fields[k];
+            field.kept = false;
+            match value {
+                Ok(v) if field.value.as_ref() == Some(&v) && field.error.is_none() => {}
+                Ok(v) => {
+                    if field.name == "_ui.size" && field.value.is_some() {
+                        capped = field.told.0 == now && field.told.1 >= BOXES;
+                        (field.of, field.kept) = (now, capped);
+                    }
+                    if !capped {
+                        (field.value, field.error, field.batch, changed) = (Some(v), None, batch, true);
+                    }
+                }
+                Err(why) if field.error.as_ref() == Some(&why) => {}
+                Err(why) => (field.error, changed) = (Some(why), true),
+            }
+            if capped {
+                self.capped.push((c, now));
+            }
+        }
+        self.clock += 1;
+        let clock = self.clock;
+        self.cells[c as usize].ran = clock;
+        let input = self.input_mut(c);
+        (input.seen, input.other) = (clock, false);
+        self.unblock(c);
+        if tracing {
+            self.trace_result(if changed { "changed" } else { "equal" }, false);
+        }
+        if !changed && !self.is(c, FAILED) {
+            return;
+        }
+        let input = self.input_at(c).expect("a program's");
+        let why = input.fields.iter().find_map(|f| f.error.clone());
+        let whole = input.whole();
+        let again = match why {
+            Some(why) => self.set_error(c, why),
+            None => self.clear_error(c),
+        };
+        if !changed && !again {
+            return;
+        }
+        let leaf = self.leaf(c).leaf;
+        let was = std::mem::replace(&mut self.leaf_mut(c).value, whole);
+        self.note(leaf, c);
+        self.note_due(leaf.node);
+        self.touch_from(c, NONE, was.as_ref());
+    }
+
+    fn note_due(&mut self, program: NodeId) {
+        let (oldest, newest) = (self.event, self.latest);
+        let e = self.due.entry(program).or_insert((oldest, newest));
+        *e = (e.0.min(oldest), e.1.max(newest));
+    }
+
+    /// What is worked out from here on follows from these events, the oldest
+    /// and the newest, in this frame.
+    pub(crate) fn follow(&mut self, event: u64, latest: u64, frame: u64) {
+        (self.event, self.latest, self.frame) = (event, latest, frame);
+        let now = (event, if event == u64::MAX { frame } else { 0 });
+        // What was enough for the last one is not for this.
+        for (c, of) in std::mem::take(&mut self.capped) {
+            if of == now {
+                self.capped.push((c, of));
+            } else if self.input_at(c).is_some() {
+                self.poke(c);
+            }
+        }
+    }
+    fn leaf_of(&self, c: u32) -> Option<&LeafCell> {
+        match &self.cells.get(c as usize)?.body {
+            Body::Leaf(x) => Some(x),
+            _ => None,
+        }
+    }
+
+    /// What program `n` reads, if a formula says it.
+    pub(crate) fn input_of(&self, n: NodeId) -> Option<&Input> {
+        self.formula(output(n, "input"))?.program.as_deref()
+    }
+    /// Program `n`, which had batch `handed`, is told its box if that is another.
+    pub(crate) fn tell_box(&mut self, n: NodeId, handed: u64) {
+        let Some(c) = self.find(output(n, "input")).filter(|c| self.input_at(*c).is_some()) else { return };
+        for f in self.input_mut(c).fields.iter_mut().filter(|f| f.name == "_ui.size" && f.batch > handed) {
+            f.told = (f.of, if f.told.0 == f.of { f.told.1 + 1 } else { 1 });
+        }
+    }
+    /// After how many others program `n` stands.
+    pub(crate) fn stage(&self, n: NodeId) -> u32 {
+        self.find(output(n, "input")).map_or(0, |c| self.cells[c as usize].stage)
+    }
+    /// All that read `leaf` look at it again.
+    pub(crate) fn look_again(&mut self, leaf: Leaf) {
+        if let Some(l) = self.find(leaf) {
+            self.touch(l, NONE);
+        }
+    }
+
+    /// What is read of program `n`'s outputs, by name (`*`: each): 2 where it
+    /// is needed here, 1 where only programs read it, which have it where they
+    /// run.
+    pub(crate) fn wanted_of(&self, n: NodeId) -> BTreeMap<&'static str, u8> {
+        let value = output(n, "value");
+        let Some(l) = self.find(value) else { return BTreeMap::new() };
+        let mut all: Vec<(&'static str, u8)> = Vec::new();
+        let read = |paths: Option<&crate::expr::Paths>, all: &mut Vec<_>| match paths {
+            Some(paths) => all.extend(paths.iter().filter(|p| p[0] == "data").map(|p| (p.get(1).copied().unwrap_or("*"), 2))),
+            None => all.push(("*", 2)),
+        };
+        for o in &self.leaf(l).readers {
+            let Some(f) = self.leaf_of(o.cell).and_then(|x| x.formula.as_ref()) else { read(None, &mut all); continue };
+            match &f.program {
+                Some(input) => for field in input.fields.iter().filter(|x| x.slots.contains(&o.slot) || f.tracks) {
+                    match field.link {
+                        Some((of, name)) if of == n => all.push((name, 1)),
+                        _ => read(field.expr.fields_of([value].into_iter()).remove(0).as_ref(), &mut all),
+                    }
+                },
+                None => read(if f.tracks { None } else { f.fields.get(o.slot as usize).and_then(|p| p.as_ref()) }, &mut all),
+            }
+        }
+        let mut out = BTreeMap::new();
+        for (name, how) in all {
+            let h = out.entry(name).or_insert(how);
+            *h = (*h).max(how);
+        }
+        out
     }
 
     /// Keep what `c`'s formula gave. Its readers run again when its value
@@ -1854,7 +2167,14 @@ impl Reactive {
                     recovered
                 }
             }
-            Err(e) => self.set_error(c, e),
+            Err(e) => {
+                if let Some(input) = self.leaf_mut(c).formula.as_mut().and_then(|f| f.program.as_mut()) {
+                    // All of it is looked at again once it can be.
+                    input.seen = 0;
+                    self.note_due(leaf.node);
+                }
+                self.set_error(c, e)
+            }
         };
         if changed {
             self.touch_from(c, NONE, was.as_ref());
@@ -2264,13 +2584,10 @@ impl Reactive {
 
     /// Make or replace the formula on `leaf`. It waits to run.
     fn set_formula(&mut self, doc: Tree<'_>, leaf: Leaf, expr: std::sync::Arc<Expr>, tokens: &BTreeMap<String, Leaf>, level: bool) -> u32 {
-        // Which programs a program follows is in the formula, not its value.
-        if leaf.path.facet == FacetKind::Query && leaf.path.field == "input" {
-            self.wake(leaf);
-        }
         let c = self.cell(leaf);
         // Its last good value stays while the new one is worked out.
         let last = if self.leaf(c).formula.is_some() { self.leaf_mut(c).value.take() } else { None };
+        let had = self.leaf_mut(c).formula.as_mut().and_then(|f| f.program.take()).map_or(Vec::new(), |p| p.fields);
         self.drop_formula(c);
         for n in expr.tokens() {
             self.token_readers_by.entry(n).or_default().insert(leaf);
@@ -2280,7 +2597,14 @@ impl Reactive {
         deps.extend(ctx.values().copied());
         self.index_cell_keys(leaf, rec_keys);
         let fields = expr.fields_of(deps.iter().copied());
-        let inputs: Vec<In> = deps.into_iter().map(|l| In { cell: self.cell(l), at: NONE }).collect();
+        let code = leaf == output(leaf.node, "input") && crate::query::is_code(doc, leaf.node);
+        let reads: Vec<Leaf> = deps.into_iter().collect();
+        let program = code.then(|| Box::new(Input::new(&expr, &reads, &ctx, had)));
+        let boxes = |i: usize| program.as_ref().is_some_and(|p| {
+            let mut by = p.fields.iter().filter(|f| f.slots.contains(&(i as u32))).peekable();
+            by.peek().is_some() && by.all(|f| f.name == "_ui.size")
+        });
+        let inputs: Vec<In> = reads.iter().enumerate().map(|(i, l)| In { cell: self.cell(*l), at: NONE, loose: boxes(i) }).collect();
         for i in &inputs {
             self.leaf_mut(i.cell).named += 1;
         }
@@ -2294,13 +2618,21 @@ impl Reactive {
         }
         x.value = last;
         let fixed = inputs.len();
-        x.formula = Some(Box::new(Formula { expr, compiled: crate::vm::EvalCache::new(), ctx, tracks, declared, fixed, fields, inputs }));
+        x.formula = Some(Box::new(Formula { expr, compiled: crate::vm::EvalCache::new(), ctx, tracks, declared, fixed, fields, inputs, program }));
         self.prime_key(crate::structure::Key::Wiring(leaf));
         self.conflict(c);
         self.edge_changed.insert(CellId::Leaf(leaf));
         self.cells[c as usize].ran = 0;
+        if code {
+            let outs = crate::query::OUTPUTS.map(|f| self.cell(output(leaf.node, f)));
+            for o in outs {
+                self.leaf_mut(o).program = c;
+                if level { self.rewired(o); }
+            }
+            self.input_mut(c).outs = outs.into();
+        }
         if level {
-            self.cells[c as usize].height = 0;
+            (self.cells[c as usize].height, self.cells[c as usize].stage) = (0, 0);
             self.rewired(c);
             for slot in 0..fixed as u32 {
                 self.attach_fixed(c, slot);
@@ -2339,6 +2671,11 @@ impl Reactive {
         if self.is(c, ASLEEP) {
             self.asleep -= 1;
             self.flag(c, ASLEEP | CHANGED | MAYBE, false);
+        }
+        for o in self.input_at(c).map_or(Vec::new(), |p| p.outs.clone()) {
+            self.leaf_mut(o).program = NONE;
+            self.rewired(o);
+            self.release(o);
         }
         let x = self.leaf_mut(c);
         let old = x.formula.take().expect("checked");
@@ -2993,21 +3330,6 @@ impl Reactive {
         self.cell_read_leaves(CellId::Leaf(leaf))
     }
 
-    /// The cells that read `leaf`: bindings and engine computations
-    /// (`inspect`, `EN-14`).
-    /// What reads `leaf`, but for formulas that read only other fields of it
-    /// than `field`.
-    pub(crate) fn readers_of_field<'a>(&'a self, leaf: Leaf, field: &'a str) -> impl Iterator<Item = CellId> + 'a {
-        self.cells_reading_field(leaf, field).map(|c| self.name(c))
-    }
-    fn cells_reading_field<'a>(&'a self, leaf: Leaf, field: &'a str) -> impl Iterator<Item = u32> + 'a {
-        self.find(leaf).into_iter().flat_map(|l| &self.leaf(l).readers).filter(move |o| {
-            let Body::Leaf(x) = &self.cells[o.cell as usize].body else { return true };
-            let of = x.formula.as_ref().filter(|f| !f.tracks).and_then(|f| f.fields.get(o.slot as usize)?.as_ref());
-            of.is_none_or(|of| of.iter().any(|p| p[0] == field))
-        }).map(|o| o.cell)
-    }
-
     pub(crate) fn readers_of_leaf(&self, leaf: Leaf) -> Vec<CellId> {
         let mut out: Vec<CellId> = self.find(leaf).into_iter().flat_map(|l| &self.leaf(l).readers).map(|o| self.name(o.cell)).collect();
         out.sort_unstable();
@@ -3018,74 +3340,32 @@ impl Reactive {
     /// bindings, engine computations and other code models' answers, needed
     /// or resting (the SDK's `settled`, after a commit's writes). Each cell is visited once.
     pub(crate) fn code_models_reading(&self, from: impl IntoIterator<Item = Leaf>) -> BTreeSet<NodeId> {
-        let input = |l: &Leaf| l.path.facet == FacetKind::Query && l.path.field == "input";
-        let mut seen: BTreeSet<Leaf> = from.into_iter().collect();
-        let mut stack: Vec<Leaf> = seen.iter().copied().collect();
-        let mut models = BTreeSet::new();
-        while let Some(l) = stack.pop() {
-            let mut next: Vec<Leaf> = Vec::new();
-            for o in self.find(l).into_iter().flat_map(|l| &self.leaf(l).readers) {
-                match &self.cells[o.cell as usize].body {
-                    Body::Leaf(x) => next.push(x.leaf),
-                    Body::Rule(r) => next.extend(r.outs.iter().map(|o| self.leaf(*o).leaf)),
-                    Body::Free => {}
-                }
+        let (mut models, mut stack, mut seen) = (BTreeSet::new(), Vec::new(), crate::tables::HashSet::<u32>::default());
+        for l in from {
+            // One whose input is no formula has no cell, and its answer feeds others all the same.
+            let own = l == output(l.node, "input");
+            models.extend(own.then_some(l.node));
+            let leaves = crate::query::OUTPUTS.into_iter().filter(|_| own).map(|f| output(l.node, f)).chain([l]);
+            stack.extend(leaves.filter_map(|l| self.find(l)).flat_map(|l| &self.leaf(l).readers).map(|o| o.cell));
+        }
+        while let Some(c) = stack.pop() {
+            if seen.insert(c) {
+                models.extend(self.input_at(c).map(|_| self.leaf(c).leaf.node));
+                self.downstream(c, true, &mut stack);
             }
-            if input(&l) && models.insert(l.node) {
-                // Its answer feeds the models reading it (`BL-4`).
-                next.extend(crate::query::OUTPUTS.map(|field| Leaf { node: l.node, path: crate::facet::LeafPath { facet: FacetKind::Query, field } }));
-            }
-            stack.extend(next.into_iter().filter(|d| seen.insert(*d)));
         }
         models
     }
 
-    /// The programs that read what `from` answer, directly or through others,
-    /// with something of Rust's on the way: a formula, layout's rules. Those
-    /// that only follow another in the worker are run there in order, and are
-    /// not among them. `direct` says whether an input that reads a program's
-    /// answer itself has nothing of it but such links.
-    pub(crate) fn programs_after(&self, from: &BTreeSet<NodeId>, direct: &dyn Fn(NodeId, NodeId) -> bool) -> BTreeSet<NodeId> {
-        let value = |node| Leaf { node, path: crate::facet::LeafPath { facet: FacetKind::Query, field: "value" } };
-        let input = |c: u32| match &self.cells[c as usize].body {
-            Body::Leaf(x) if x.leaf.path.facet == FacetKind::Query && x.leaf.path.field == "input" => Some(x.leaf.node),
-            _ => None,
-        };
-        let mut out = BTreeSet::new();
-        let mut cells = crate::tables::HashSet::<u32>::default();
-        let mut linked: BTreeSet<NodeId> = from.clone();
-        let mut models: Vec<NodeId> = from.iter().copied().collect();
-        while let Some(m) = models.pop() {
-            let mut stack = vec![];
-            for c in self.cells_reading_field(value(m), "data") {
-                match input(c) {
-                    Some(d) if direct(d, m) => {
-                        // It is after what `m` is after.
-                        if out.contains(&m) && out.insert(d) || linked.insert(d) {
-                            models.push(d);
-                        }
-                    }
-                    _ => stack.push(c),
-                }
-            }
-            while let Some(c) = stack.pop() {
-                if !cells.insert(c) {
-                    continue;
-                }
-                if let Some(d) = input(c) {
-                    if out.insert(d) {
-                        models.push(d);
-                    }
-                    continue;
-                }
-                match &self.cells[c as usize].body {
-                    Body::Leaf(x) => stack.extend(x.readers.iter().map(|o| o.cell)),
-                    Body::Rule(r) => stack.extend(r.outs.iter().flat_map(|o| self.leaf(*o).readers.iter().map(|o| o.cell))),
-                    Body::Free => {}
-                }
-            }
+    /// `roots`, and the programs that any of them reads something through.
+    pub(crate) fn programs_beneath(&self, mut roots: BTreeSet<NodeId>) -> BTreeSet<NodeId> {
+        let mut stack: Vec<u32> = roots.iter().filter_map(|n| self.find(output(*n, "input"))).collect();
+        let mut seen: crate::tables::HashSet<u32> = stack.iter().copied().collect();
+        while let Some(c) = stack.pop() {
+            roots.extend(self.input_at(c).map(|_| self.leaf(c).leaf.node));
+            stack.extend(self.inputs(c).iter().map(|i| self.runner(i.cell)).filter(|r| *r != NONE && seen.insert(*r)));
         }
-        out
+        roots
     }
 
     /// The producers asking for `leaf` that do not drive it.
@@ -4065,11 +4345,27 @@ impl Reactive {
                     out.push(format!("{name:?} and {} disagree", self.leaf(i.cell).leaf));
                 }
                 let r = self.runner(i.cell);
-                if r != NONE && r != c && self.height(r) >= self.height(c) {
+                if r != NONE && r != c && !i.loose && self.height(r) >= self.height(c) {
                     out.push(format!("{name:?} at {} reads {:?} at {}", self.height(c), self.name(r), self.height(r)));
                 }
             }
+            if !self.is(c, BLOCKED) && self.stands(c).1 != self.wants(c).1 {
+                out.push(format!("{name:?} is at stage {} and should be at {}", self.stands(c).1, self.wants(c).1));
+            }
             if self.is(c, ASLEEP) || self.behind_above(c) {
+                continue;
+            }
+            if let Some(input) = self.input_at(c) {
+                for (k, f) in input.fields.iter().enumerate().filter(|(_, f)| !f.kept) {
+                    let (now, _) = self.field(doc, c, k);
+                    let same = match &now {
+                        Ok(v) => f.error.is_none() && f.value.as_ref() == Some(v),
+                        Err(why) => f.error.as_ref() == Some(why),
+                    };
+                    if !same && !self.is(c, BLOCKED) {
+                        out.push(format!("{name:?}: {} is {:?} {:?} and should be {now:?}", f.name, f.value, f.error));
+                    }
+                }
                 continue;
             }
             let reads: Vec<u32> = if let CellId::Leaf(leaf) = name {
@@ -4150,6 +4446,8 @@ fn resolve_cell_structure(
 /// (`path.d`) becomes geometry (plans/specs/plot.md §2), and a quoted word
 /// on a text leaf is text.
 pub(crate) fn as_leaf_kind(path: crate::facet::LeafPath, v: Value, last: Option<&Value>) -> Result<Value, crate::expr::EvalError> {
+    // What draws a typed array draws its numbers.
+    let v = if path.kind() == crate::value::ValueKind::Any { v } else { crate::array::listed(v) };
     match v {
         Value::Record { .. } if path.kind() == crate::value::ValueKind::Geometry && v.field("series").is_some() => {
             let previous = match last {

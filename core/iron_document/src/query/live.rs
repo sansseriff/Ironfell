@@ -1,13 +1,13 @@
-//! What a live model answers (plans/specs/one-graph.md §3.3): the shapes,
-//! leaves and outputs that changed, as the bytes `src-ui/runtime/pack.ts`
-//! writes (its head says how), and the picture they are applied to. Unlike
-//! an answer to a query, one of these is never dropped: the next builds on
-//! it.
+//! What programs answer (plans/specs/crossing.md §6): the shapes, leaves and
+//! outputs that changed, as the bytes `src-ui/runtime/pack.ts` writes (its
+//! head says how), and the picture they are applied to. None is ever dropped:
+//! the next builds on it.
 
 use crate::drawn;
 use crate::id::NodeId;
 use crate::units::Dim;
-use crate::value::{RecordShape, Value};
+use crate::array::{Array, KINDS, Place};
+use crate::value::{Away, RecordShape, Value};
 use crate::tables::HashMap;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -20,38 +20,93 @@ const ORDER: u8 = 16;
 const OUTPUTS: u8 = 32;
 const SIZE: u8 = 64;
 const RUNS: u8 = 128;
+/// Beside how many actions are done.
+const STEP: u32 = 1 << 31;
 
-/// One model's part of an answer.
-#[derive(Debug, Default)]
+/// What the worker says.
+#[derive(Debug)]
+pub enum Packet {
+    /// To batch `run`.
+    Answered { run: u64, turns: Vec<Answer> },
+    /// It is gone with all it had. The function of program `owner` ran, if
+    /// that is known (else 0).
+    Lost { owner: u32, why: String },
+}
+
+/// What is said of an output.
+#[derive(Clone, Debug)]
+pub enum Output {
+    Value(Value),
+    /// It has another value, which stays where the program runs.
+    There,
+    Gone,
+    Failed(String),
+}
+
+/// One program's part of an answer.
+#[derive(Clone, Debug)]
 pub struct Answer {
-    pub node: String,
-    /// The ask it answers; 0 when none did, its upstream having changed.
-    pub seq: u64,
-    /// It has everything: what was held is forgotten.
+    pub node: NodeId,
+    /// How many of its actions are done, and why the last that failed did.
+    pub acted: u32,
+    pub refused: Option<String>,
+    /// That was no action but its clock's step.
+    pub step: bool,
+    /// It has everything: what was held is forgotten. If it failed: it could
+    /// not be made.
     pub fresh: bool,
     pub failed: Option<String>,
-    /// The action it ran and what that set.
+    /// The last of the actions that are done, and what it sets.
     pub action: Option<(String, serde_json::Value)>,
     items: Vec<(u32, Told)>,
     order: Option<Moved>,
-    outputs: Option<Value>,
-    /// Outputs there are no more.
-    gone: Vec<&'static str>,
-    size: Option<[f64; 2]>,
+    /// Those that are said.
+    pub outputs: Vec<(&'static str, Output)>,
+    /// If it is another: what it is, nothing by nothing for none.
+    pub size: Option<[f64; 2]>,
     /// It has a clock that runs: it is to be given time.
     pub runs: bool,
 }
 
+impl Answer {
+    /// That nothing is another.
+    pub fn of(node: NodeId) -> Answer {
+        Answer { node, acted: 0, refused: None, step: false, fresh: false, failed: None, action: None, items: Vec::new(), order: None, outputs: Vec::new(), size: None, runs: false }
+    }
+    pub(crate) fn says_nothing(&self) -> bool {
+        self.items.is_empty() && self.order.is_none() && self.outputs.is_empty() && self.size.is_none()
+    }
+    /// A first picture given whole, as `{data, scene, size}`: what a test
+    /// answers with. Its shapes, of the `kind` they name, are what is said
+    /// about them, and no leaf of them.
+    pub fn whole(node: NodeId, says: &serde_json::Value) -> Answer {
+        let list = says["scene"].as_array().map_or(&[][..], |s| s);
+        let shape = |(n, s): (usize, &serde_json::Value)| {
+            let id = s["id"].as_str().map_or_else(|| n.to_string(), str::to_owned);
+            let kind = drawn::kinds().iter().position(|k| Some(k.name) == s["kind"].as_str()).unwrap_or(0);
+            (n as u32, Told::Made(kind, id, Said { leaves: Vec::new(), about: Some(super::from_plain(s)) }))
+        };
+        Answer {
+            fresh: true,
+            items: list.iter().enumerate().map(shape).collect(),
+            order: Some(Moved { at: 0, gone: 0, came: (0..list.len() as u32).collect() }),
+            outputs: says["data"].as_object().into_iter().flatten().map(|(k, v)| (crate::sym::intern(k), Output::Value(super::from_plain(v)))).collect(),
+            size: says["size"]["w"].as_f64().zip(says["size"]["h"].as_f64()).map(|(w, h)| [w, h]),
+            ..Answer::of(node)
+        }
+    }
+}
+
 /// Where the shapes stand otherwise: `gone` of them from the place `at` on
 /// went, and these are there now.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Moved {
     at: usize,
     gone: usize,
     came: Vec<u32>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 enum Told {
     Gone,
     /// Its kind, its id, and what is said of it.
@@ -61,7 +116,7 @@ enum Told {
 
 /// Leaves of a shape by their number in its kind, and what each is: `None`
 /// is that the program no longer says.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Said {
     leaves: Vec<(u8, Option<Value>)>,
     about: Option<Value>,
@@ -100,6 +155,13 @@ pub struct Picture {
 }
 
 impl Picture {
+    /// None yet, and its shapes will have numbers from `next` on.
+    pub(crate) fn beginning(next: u32) -> Picture {
+        Picture { next, ..Default::default() }
+    }
+    pub(crate) fn next(&self) -> u32 {
+        self.next
+    }
     pub fn value(&self) -> Option<&Value> {
         self.value.as_ref()
     }
@@ -118,17 +180,20 @@ impl Picture {
     }
 
     /// Whether the numbers in an answer are ones that are here.
-    fn fits(&self, a: &Answer) -> Result<(), String> {
+    pub(crate) fn fits(&self, a: &Answer) -> Result<(), String> {
         let (mut made, mut went) = (HashMap::default(), crate::tables::HashSet::default());
         for (n, t) in &a.items {
             let kind = match t {
                 Told::Gone => {
+                    made.remove(n);
                     went.insert(*n);
                     continue;
                 }
                 _ if went.contains(n) => return Err(format!("shape {n} had gone")),
                 Told::Made(k, id, _) => {
-                    made.insert(*n, ());
+                    if made.insert(*n, ()).is_some() || !a.fresh && self.items.contains_key(&(self.base + n)) {
+                        return Err(format!("shape {n} was there"));
+                    }
                     if *k >= drawn::kinds().len() {
                         return Err(format!("{id} is of no kind there is"));
                     }
@@ -141,21 +206,53 @@ impl Picture {
                 return Err(format!("shape {n} has no such leaf"));
             }
         }
-        let len = if a.fresh { 0 } else { self.order.len() };
-        if a.order.as_ref().is_some_and(|o| o.at.saturating_add(o.gone) > len) {
-            return Err("the shapes do not stand as was said".into());
+        // Every shape that is there stands somewhere, once, and no other does.
+        let (at, gone, came) = a.order.as_ref().map_or((0, 0, &[][..]), |o| (o.at, o.gone, &o.came));
+        let old: &[u32] = if a.fresh { &[] } else { &self.order };
+        let left: crate::tables::HashSet<u32> = at.checked_add(gone).and_then(|end| old.get(at..end)).ok_or("the shapes do not stand as was said")?.iter().map(|n| n - self.base).collect();
+        let mut new = crate::tables::HashSet::default();
+        if let Some(n) = came.iter().find(|n| !new.insert(**n) || !made.contains_key(*n) && !left.contains(*n)) {
+            return Err(format!("shape {n} was never sent, or stands twice"));
         }
-        if let Some(n) = a.order.iter().flat_map(|o| &o.came).find(|n| !made.contains_key(n) && (a.fresh || went.contains(*n) || !self.items.contains_key(&(self.base + **n)))) {
-            return Err(format!("shape {n} was never sent"));
+        if made.keys().any(|n| !new.contains(n)) || went.iter().any(|n| new.contains(n)) || left.iter().filter(|n| !new.contains(*n)).count() != went.len() || went.iter().any(|n| !left.contains(n)) {
+            return Err("a shape went and stands, or came and does not".into());
         }
         Ok(())
     }
 
-    /// Apply an answer that did not fail, all of it or none. A shape, and an
-    /// output, that did not change stays the same object, so what compares
-    /// them sees it at once.
-    pub fn apply(&mut self, a: &mut Answer, node: NodeId) -> Result<(), String> {
-        self.fits(a)?;
+    /// Its outputs, by name.
+    pub fn data(&self) -> impl Iterator<Item = (&'static str, &Value)> {
+        let data = match self.value.as_ref().and_then(|v| v.field("data")) {
+            Some(Value::Record { shape, vals }) => Some((shape.keys(), vals)),
+            _ => None,
+        };
+        data.into_iter().flat_map(|(keys, vals)| keys.iter().copied().zip(vals.iter()))
+    }
+
+    /// The worker is gone, and what was only there. The value now, if that is
+    /// another.
+    pub(crate) fn lose(&mut self, node: NodeId) -> Option<Value> {
+        let there = |v: &Value| matches!(v, Value::Away(a) if matches!(**a, Away::There { .. }));
+        let lost: Vec<_> = self.data().filter(|(_, v)| there(v)).map(|(k, _)| (k, Away::Failed(format!("output {k:?} of {node} went with the worker")))).collect();
+        self.fail(lost).then(|| self.value.clone()).flatten()
+    }
+
+    /// These outputs cannot be had till they are said again. Whether there are any.
+    pub(crate) fn fail(&mut self, which: Vec<(&'static str, Away)>) -> bool {
+        let Some(Value::Record { shape, vals }) = self.value.as_ref().filter(|_| !which.is_empty()) else { return false };
+        let mut data: BTreeMap<_, _> = self.data().map(|(k, v)| (k, v.clone())).collect();
+        data.extend(which.into_iter().map(|(k, why)| (k, Value::Away(Arc::new(why)))));
+        let mut now: BTreeMap<_, _> = shape.keys().iter().copied().zip(vals.iter().cloned()).collect();
+        now.insert("data", Value::record("record", data));
+        self.value = Some(Value::record("record", now));
+        true
+    }
+
+    /// Apply an answer that `fits` and did not fail, with its outputs as they
+    /// are now. A shape, and an output, that did not change stays the
+    /// same object, so what compares them sees it at once.
+    pub fn apply(&mut self, a: &mut Answer, data: Value) {
+        let node = a.node;
         if a.fresh {
             *self = Picture { value: self.value.take(), base: self.next, next: self.next, ..Default::default() };
         }
@@ -198,25 +295,14 @@ impl Picture {
             self.order.splice(at..at + gone, came);
         }
         let old = self.value.take();
-        let field = |k: &str| old.as_ref().and_then(|v| v.field(k)).cloned();
-        let mut out: Vec<(&str, Value)> = vec![("scene", scene)];
-        let data = field("data").filter(|_| !a.fresh);
-        out.push(("data", match (data, a.outputs.take()) {
-            (Some(old), Some(new)) => over(&old, new),
-            (old, new) => new.or(old).unwrap_or_else(|| Value::record("record", [] as [(&str, Value); 0])),
-        }));
-        if !a.gone.is_empty() && let Value::Record { shape, vals } = &out[1].1 {
-            let left: Vec<_> = shape.keys().iter().zip(vals.iter()).filter(|(k, _)| !a.gone.contains(k)).map(|(k, v)| (*k, v.clone())).collect();
-            out[1].1 = Value::record("record", left);
-        }
+        let mut out: Vec<(&str, Value)> = vec![("scene", scene), ("data", data)];
         let size = match a.size {
             Some([0., 0.]) => None,
             Some([w, h]) => Some(Value::record("record", [("w", Value::Number(w)), ("h", Value::Number(h))])),
-            None => field("size").filter(|_| !a.fresh),
+            None => old.as_ref().filter(|_| !a.fresh).and_then(|v| v.field("size")).cloned(),
         };
         out.extend(size.map(|s| ("size", s)));
         self.value = Some(Value::record("record", out));
-        Ok(())
     }
 
     /// Hold what is said of shape `n`, as its leaves have it.
@@ -239,44 +325,25 @@ impl Picture {
     }
 }
 
-/// `old` with the fields of `new`, some of which it may not have.
-fn over(old: &Value, new: Value) -> Value {
-    let (Value::Record { shape, vals }, Value::Record { shape: of, vals: news }) = (old, &new) else { return new };
-    // The names stay when it only has new values.
-    if let Some(at) = of.keys().iter().map(|k| shape.index(k)).collect::<Option<Vec<_>>>() {
-        let mut vals = vals.clone();
-        for (i, v) in at.into_iter().zip(news.iter()) {
-            let now = kept(&vals[i], v.clone());
-            Arc::make_mut(&mut vals)[i] = now;
-        }
-        return Value::Record { shape: shape.clone(), vals };
-    }
-    let all = shape.keys().iter().zip(vals.iter()).filter(|(k, _)| of.index(k).is_none()).map(|(k, v)| (*k, v.clone()));
-    Value::record("record", all.chain(of.keys().iter().zip(news.iter()).map(|(k, v)| (*k, old.field(k).map_or_else(|| v.clone(), |o| kept(o, v.clone()))))))
+/// What programs once answered, `kept` by the `kind` each was told it is, as
+/// answers to `batch`: what a baked preview or a test answers with. Those told
+/// more later say nothing new.
+pub fn kept(batch: &crate::programs::Batch, kept: &serde_json::Value) -> Vec<Answer> {
+    batch.turns.iter().map(|t| {
+        let kind = t.fields.iter().find(|f| f.0 == "kind").and_then(|f| f.1.as_str());
+        let bytes = kind.filter(|_| t.source.is_some()).and_then(|k| kept.get(k)?.as_str()).map(unhex);
+        let first = bytes.and_then(|b| match read(&b) { Ok(Packet::Answered { mut turns, .. }) => turns.pop(), _ => None });
+        Answer { node: t.node, ..first.unwrap_or(Answer::of(t.node)) }
+    }).collect()
 }
 
-/// `new`, or as much of `old` as is equal to it.
-fn kept(old: &Value, new: Value) -> Value {
-    match (old, new) {
-        (Value::Record { shape: a, vals: was }, Value::Record { shape: b, vals }) if a == &b => {
-            let vals: Vec<Value> = was.iter().zip(vals.iter()).map(|(o, n)| kept(o, n.clone())).collect();
-            Value::Record { shape: a.clone(), vals: vals.into() }
-        }
-        (old, new) if *old == new => old.clone(),
-        (_, new) => new,
+/// What a host answers with when its worker is gone, and all it had.
+pub fn lost(owner: u32, why: &str) -> Vec<u8> {
+    let mut out = vec![1];
+    for n in [0, owner, 0, why.len() as u32] {
+        out.extend(n.to_le_bytes());
     }
-}
-
-/// A packet of one model's whole answer, kept without saying whose it is, as
-/// the answer to `seq` of `node`: what a baked preview or a test answers with.
-pub fn addressed(node: NodeId, seq: u64, kept: &[u8]) -> Vec<u8> {
-    // 1, an empty text (a new one, of no length), and the number of the ask.
-    let of = node.to_string();
-    let mut out = vec![1, 0, 0, 0, 0];
-    out.extend((of.len() as u32).to_le_bytes());
-    out.extend(of.bytes());
-    out.extend((seq as u32).to_le_bytes());
-    out.extend(&kept[13..]);
+    out.extend(why.bytes());
     out
 }
 
@@ -285,14 +352,9 @@ pub fn unhex(text: &str) -> Vec<u8> {
     (0..text.len() / 2).filter_map(|i| u8::from_str_radix(text.get(2 * i..2 * i + 2)?, 16).ok()).collect()
 }
 
-/// Every model's part of a packet.
-pub fn read(bytes: &[u8]) -> Result<Vec<Answer>, String> {
-    let mut r = Reader { rest: bytes, texts: Vec::new(), shapes: Vec::new(), deep: 0 };
-    let mut out = Vec::new();
-    while !r.rest.is_empty() {
-        out.push(r.model().ok_or("a live model's answer is cut short or malformed")?);
-    }
-    Ok(out)
+pub fn read(bytes: &[u8]) -> Result<Packet, String> {
+    let mut r = Reader { rest: bytes, texts: Vec::new(), shapes: Vec::new(), deep: 0, place: None };
+    r.packet().filter(|_| r.rest.is_empty()).ok_or_else(|| "what the worker answered is cut short or malformed".into())
 }
 
 struct Reader<'a> {
@@ -302,6 +364,9 @@ struct Reader<'a> {
     shapes: Vec<(Arc<RecordShape>, Box<[u16]>, usize)>,
     /// How many values the one being read is in.
     deep: u32,
+    /// The output being read, and its next typed array. Any other value is one
+    /// that is drawn, which has lists.
+    place: Option<Place>,
 }
 /// More than `data` in `model/live.ts` lets through.
 const DEEPEST: u32 = 80;
@@ -339,10 +404,20 @@ impl<'a> Reader<'a> {
         }
         Some(out)
     }
-    fn numbers<const N: usize>(&mut self, of: impl Fn([u8; N]) -> f64) -> Option<Value> {
+    fn list(&mut self) -> Option<Value> {
         let n = self.int()?;
-        let raw = self.take(n.checked_mul(N)?)?;
-        Some(Value::series(raw.chunks_exact(N).map(|b| of(b.try_into().expect("N"))).collect::<Arc<[f64]>>(), Dim::NONE))
+        let raw = self.take(n.checked_mul(8)?)?;
+        Some(Value::series(raw.as_chunks().0.iter().map(|b| f64::from_le_bytes(*b)).collect::<Arc<[f64]>>(), Dim::NONE))
+    }
+    fn array(&mut self) -> Option<Value> {
+        let (kind, n) = (self.u8()?, self.int()?);
+        let raw = self.take(n.checked_mul(KINDS.get(kind as usize)?.1)?)?;
+        let a = Value::Array(Arc::new(Array::new(kind, raw, self.place)?));
+        match &mut self.place {
+            Some(p) => p.at += 1,
+            None => return Some(crate::array::listed(a)),
+        }
+        Some(a)
     }
     fn value(&mut self) -> Option<Value> {
         self.deep += 1;
@@ -370,9 +445,8 @@ impl<'a> Reader<'a> {
                 let vals = if order.iter().enumerate().all(|(a, b)| a == *b as usize) { sent } else { order.iter().map(|&k| sent[k as usize].clone()).collect() };
                 Value::Record { shape: shape.clone(), vals: vals.into() }
             }
-            7 => self.numbers::<8>(f64::from_le_bytes)?,
-            8 => self.numbers::<4>(|b| f32::from_le_bytes(b) as f64)?,
-            9 => self.numbers::<4>(|b| u32::from_le_bytes(b) as f64)?,
+            7 => self.list()?,
+            8 => self.array()?,
             _ => return None,
         })
     }
@@ -382,47 +456,53 @@ impl<'a> Reader<'a> {
         if known > 0 {
             return (known <= self.shapes.len()).then(|| known - 1);
         }
-        let n = self.int()?;
+        // Places of fields are 16 bits.
+        let n = self.int().filter(|n| *n <= u16::MAX as usize)?;
         let keys = self.many(n, Self::text)?;
         let (shape, order) = RecordShape::from_names("record", &keys);
         self.shapes.push((shape, order, n));
         Some(self.shapes.len() - 1)
     }
-    /// The outputs that changed, and those that are gone.
-    fn outputs(&mut self) -> Option<(Value, Vec<&'static str>)> {
+    /// Whether the next byte is `tag`, which is then behind it.
+    fn is(&mut self, tag: u8) -> Option<bool> {
+        let is = *self.rest.first()? == tag;
+        self.rest = &self.rest[is as usize..];
+        Some(is)
+    }
+    fn outputs(&mut self, node: NodeId, nth: u64) -> Option<Vec<(&'static str, Output)>> {
         if self.u8()? != 6 {
             return None;
         }
         let i = self.shape()?;
-        let (mut there, mut gone) = (Vec::new(), Vec::new());
         // `order` has, for each name of the shape, its place as sent.
-        let mut names = vec![""; self.shapes[i].2];
-        let (shape, order, _) = &self.shapes[i];
+        let (shape, order, n) = &self.shapes[i];
+        let mut names = vec![""; *n];
         shape.keys().iter().zip(order).for_each(|(k, at)| names[*at as usize] = k);
-        for name in names {
-            if self.rest.first()? == &10 {
-                self.rest = &self.rest[1..];
-                gone.push(name);
+        let all = names.into_iter().map(|name| {
+            self.place = Some(Place { node, output: name, nth, at: 0 });
+            Some((name, if self.is(10)? {
+                Output::Gone
+            } else if self.is(11)? {
+                Output::There
+            } else if self.is(12)? {
+                Output::Failed(self.text()?.to_owned())
             } else {
-                there.push((name, self.value()?));
-            }
-        }
-        Some((Value::record("record", there), gone))
+                Output::Value(self.value()?)
+            }))
+        }).collect();
+        self.place = None;
+        all
     }
     fn said(&mut self) -> Option<Said> {
         let mask = self.int()?;
         let leaves = (0..ABOUT).filter(|l| mask & (1 << l) != 0).map(|l| {
             // Nothing in place of a value: the program no longer says it.
-            if self.rest.first()? == &0 {
-                self.rest = &self.rest[1..];
-                return Some((l, None));
-            }
-            Some((l, Some(self.value()?)))
+            Some((l, if self.is(0)? { None } else { Some(self.value()?) }))
         }).collect::<Option<Vec<_>>>()?;
         Some(Said { leaves, about: if mask & (1 << ABOUT) != 0 { Some(self.value()?) } else { None } })
     }
     fn item(&mut self) -> Option<(u32, Told)> {
-        let n = self.int()? as u32;
+        let n = self.int().filter(|n| *n < 1 << 30)? as u32;
         Some((n, match self.u8()? {
             0 => Told::Gone,
             1 => Told::Made(self.u8()? as usize, self.text()?.to_owned(), self.said()?),
@@ -430,11 +510,24 @@ impl<'a> Reader<'a> {
             _ => return None,
         }))
     }
-    fn model(&mut self) -> Option<Answer> {
+    fn packet(&mut self) -> Option<Packet> {
+        let (kind, run) = (self.u8()?, self.int()? as u64);
+        if kind == 1 {
+            return Some(Packet::Lost { owner: self.int()? as u32, why: self.text()?.to_owned() });
+        }
+        let mut turns = Vec::new();
+        while kind == 0 && !self.rest.is_empty() {
+            turns.push(self.turn(run)?);
+        }
+        (kind == 0).then_some(Packet::Answered { run, turns })
+    }
+    fn turn(&mut self, run: u64) -> Option<Answer> {
         if self.u8()? != 1 {
             return None;
         }
-        let mut a = Answer { node: self.text()?.to_owned(), seq: self.int()? as u64, ..Default::default() };
+        let node = self.text()?.parse().ok()?;
+        let acted = self.int()? as u32;
+        let mut a = Answer { acted: acted & !STEP, step: acted & STEP != 0, refused: Some(self.text()?.to_owned()).filter(|w| !w.is_empty()), ..Answer::of(node) };
         let flags = self.u8()?;
         a.fresh = flags & FRESH != 0;
         if flags & FAILED != 0 {
@@ -452,8 +545,7 @@ impl<'a> Reader<'a> {
             a.order = Some(Moved { at, gone, came: self.many(n, |r| r.int().map(|n| n as u32))? });
         }
         if flags & OUTPUTS != 0 {
-            let (there, gone) = self.outputs()?;
-            (a.outputs, a.gone) = (Some(there), gone);
+            a.outputs = self.outputs(node, run)?;
         }
         a.runs = flags & RUNS != 0;
         if flags & SIZE != 0 {
@@ -467,6 +559,26 @@ impl<'a> Reader<'a> {
 mod tests {
     use super::*;
 
+    fn turns(raw: &[u8]) -> Result<Vec<Answer>, String> {
+        match read(raw)? {
+            Packet::Answered { turns, .. } => Ok(turns),
+            Packet::Lost { why, .. } => Err(why),
+        }
+    }
+    /// The outputs after `a`, as `programs.rs` has them.
+    fn outputs(p: &Picture, a: &mut Answer, node: NodeId) -> Value {
+        let mut all: BTreeMap<&'static str, Value> = p.data().filter(|_| !a.fresh).map(|(k, v)| (k, v.clone())).collect();
+        for (k, o) in a.outputs.drain(..) {
+            match o {
+                Output::Value(v) => drop(all.insert(k, v)),
+                Output::There => drop(all.insert(k, Value::Away(Arc::new(Away::There { node, output: k, nth: 1 })))),
+                Output::Failed(why) => drop(all.insert(k, Value::Away(Arc::new(Away::Failed(why))))),
+                Output::Gone => drop(all.remove(k)),
+            }
+        }
+        Value::record("record", all)
+    }
+
     /// Written by `tests/live-pack.test.ts`, which also says what it holds.
     #[test]
     fn it_reads_what_the_worker_writes_and_applies_it() {
@@ -477,12 +589,14 @@ mod tests {
         for hex in &packets[..packets.len() - 1] {
             let raw = unhex(hex);
             for cut in 0..raw.len() {
-                assert!(read(&raw[..cut]).is_ok() == (cut == 0), "cut at {cut} of {}", raw.len());
+                assert!(read(&raw[..cut]).is_ok() == (cut == 5), "cut at {cut} of {}", raw.len());
             }
-            let mut all = read(&raw).unwrap();
+            let mut all = turns(&raw).unwrap();
             let order = all[0].order.is_some();
             let last = p.value().cloned();
-            p.apply(&mut all[0], node).unwrap();
+            let data = outputs(&p, &mut all[0], node);
+            p.fits(&all[0]).unwrap();
+            p.apply(&mut all[0], data);
             assert_eq!(p.wrong(), None);
             // The list is the same object while no shape comes, goes or moves.
             if let (Some(Value::List(a)), Some(Value::List(b)), false) = (last.as_ref().and_then(|v| v.field("scene")), p.value().unwrap().field("scene"), order) {
@@ -508,5 +622,46 @@ mod tests {
             }
         }
         assert_eq!(shown.len(), want.len());
+    }
+
+    /// Whatever the bytes are, reading them ends in an answer or a refusal,
+    /// and what fits can be applied.
+    #[test]
+    fn damaged_packets_are_refused_and_nothing_else_happens() {
+        let packets: Vec<String> = serde_json::from_str(include_str!("../../../../tests/fixtures/live/packets.json")).unwrap();
+        let good: Vec<Vec<u8>> = packets[..packets.len() - 1].iter().map(|h| unhex(h)).collect();
+        let node = NodeId::from_raw(7);
+        let mut dice = 0x9E37_79B9_7F4A_7C15u64;
+        let mut roll = |n: usize| { dice ^= dice << 13; dice ^= dice >> 7; dice ^= dice << 17; (dice >> 33) as usize % n };
+        let (mut read_well, mut applied) = (0, 0);
+        for _ in 0..20_000 {
+            let mut p = Picture::default();
+            for raw in &good {
+                let mut raw = raw.clone();
+                for _ in 0..[0, 0, 1, 2, 4][roll(5)] {
+                    let (at, n) = (roll(raw.len()), raw.len());
+                    match roll(4) {
+                        0 => raw[at] = roll(256) as u8,
+                        // Numbers are mostly small: one a little off is one of something else.
+                        1 => raw[at] = raw[at].wrapping_add(roll(5) as u8).wrapping_sub(2),
+                        2 => { let to = at + roll((n - at).min(24)); let piece = raw[at..to].to_vec(); raw.splice(at..at, piece); }
+                        _ => { raw.drain(at..(at + roll(24)).min(n)); }
+                    }
+                    if raw.is_empty() { break; }
+                }
+                let Ok(all) = turns(&raw) else { continue };
+                for mut a in all {
+                    read_well += 1;
+                    if p.fits(&a).is_ok() {
+                        let data = outputs(&p, &mut a, node);
+                        p.apply(&mut a, data);
+                        applied += 1;
+                    }
+                    let stand: crate::tables::HashSet<u32> = p.order.iter().copied().collect();
+                    assert!(stand.len() == p.order.len() && stand.len() == p.items.len() && stand.iter().all(|n| p.items.contains_key(n)), "a shape stands that is not there, or twice, or is there and does not stand");
+                }
+            }
+        }
+        assert!(applied > 10_000 && read_well > applied, "{applied} of {read_well}");
     }
 }

@@ -1009,7 +1009,7 @@ impl Page {
             }
             // Groups in it that move already go on by themselves.
             let mut first = range.start;
-            while let Some(m) = self.motions.iter().find(|m| m.range.contains(&first) && range.start <= m.range.start && m.range.end <= range.end) {
+            while let Some(m) = self.motions.iter().find(|m| m.range.contains(&first) && m.path.split_last().is_some_and(|(_, over)| over.contains(&id))) {
                 first = m.range.end;
             }
             if first >= range.end {
@@ -2939,6 +2939,7 @@ impl Painter<'_> {
     ) {
         let anchor = scene.anchor().expect("kept list");
         let changed = !parts.is_empty();
+        scene.regroup(page.motions.len(), |i| page.frame(i));
         for (index, items) in parts {
             let mut fresh = scene.part(items.start);
             self.work.placements += items.len() as u64;

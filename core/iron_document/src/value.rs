@@ -163,6 +163,31 @@ pub enum Value {
     List(Arc<[Value]>),
     /// Content-addressed bytes the document needs but does not hold.
     Asset(AssetRef),
+    /// Many numbers of one kind that a program gave (`array.rs`). Only as a
+    /// resolved value; no file or op holds one.
+    Array(Arc<crate::array::Array>),
+    /// An output of a program that has no value here (plans/specs/crossing.md
+    /// §2). `get` fails on it, and a field of another program takes it as it is.
+    Away(Arc<Away>),
+}
+
+/// Why an output is not here.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Away {
+    /// Its worker has it: whose it is, which, and the how-manieth value of it.
+    There { node: NodeId, output: &'static str, nth: u64 },
+    /// It was asked for since its program last answered.
+    Coming { node: NodeId, output: &'static str },
+    Failed(String),
+}
+impl std::fmt::Display for Away {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Away::Coming { node, output: "*" } => write!(f, "all that {node} gives has not come yet"),
+            Away::There { node, output, .. } | Away::Coming { node, output } => write!(f, "output {output:?} of {node} has not come yet"),
+            Away::Failed(why) => f.write_str(why),
+        }
+    }
 }
 
 /// Floats that are the same data: equal, or both NaN.
@@ -194,6 +219,8 @@ impl PartialEq for Value {
             (Value::Fn(a), Value::Fn(b)) => Arc::ptr_eq(a, b) || a == b,
             (List(a), List(b)) => Arc::ptr_eq(a, b) || a == b,
             (Asset(a), Asset(b)) => a == b,
+            (Value::Array(a), Value::Array(b)) => Arc::ptr_eq(a, b) || a == b,
+            (Value::Away(a), Value::Away(b)) => a == b,
             _ => false,
         }
     }
@@ -216,8 +243,10 @@ pub enum ValueKind {
     Fn,
     List,
     Asset,
+    Array,
     /// Only as a declared field kind: the field accepts any value. Used by
-    /// clip endpoints, whose kind is the target leaf's. No value has it.
+    /// clip endpoints, whose kind is the target leaf's. Of values, only one
+    /// that is `Away` has it.
     Any,
 }
 
@@ -238,6 +267,7 @@ impl ValueKind {
         ValueKind::Fn,
         ValueKind::List,
         ValueKind::Asset,
+        ValueKind::Array,
         ValueKind::Any,
     ];
 
@@ -262,6 +292,7 @@ impl ValueKind {
             ValueKind::Fn => "function",
             ValueKind::List => "list",
             ValueKind::Asset => "asset",
+            ValueKind::Array => "typed_array",
             ValueKind::Any => "any",
         }
     }
@@ -287,8 +318,10 @@ impl Value {
             Value::Geometry(_) => ValueKind::Geometry,
             Value::Series { .. } => ValueKind::Series,
             Value::Fn(_) => ValueKind::Fn,
+            Value::Away(_) => ValueKind::Any,
             Value::List(_) => ValueKind::List,
             Value::Asset(_) => ValueKind::Asset,
+            Value::Array(_) => ValueKind::Array,
         }
     }
 
@@ -301,6 +334,7 @@ impl Value {
         match self {
             Value::List(items) => Some(items.to_vec()),
             Value::Series { data, dim } => Some(data.iter().map(|&x| Value::quantity(x, *dim)).collect()),
+            Value::Array(a) => Some(a.numbers().iter().map(|&x| Value::Number(x)).collect()),
             _ => None,
         }
     }
@@ -310,6 +344,7 @@ impl Value {
         match self {
             Value::List(items) => Some(items.len()),
             Value::Series { data, .. } => Some(data.len()),
+            Value::Array(a) => Some(a.len()),
             _ => None,
         }
     }
@@ -322,6 +357,15 @@ impl Value {
     pub fn as_series(&self) -> Option<(&Arc<[f64]>, Dim)> {
         match self {
             Value::Series { data, dim } => Some((data, *dim)),
+            _ => None,
+        }
+    }
+
+    /// The numbers of a series or a typed array, for who draws them.
+    pub fn numbers(&self) -> Option<&Arc<[f64]>> {
+        match self {
+            Value::Series { data, .. } => Some(data),
+            Value::Array(a) => Some(a.numbers()),
             _ => None,
         }
     }
@@ -644,6 +688,8 @@ impl fmt::Display for Value {
             Value::Geometry(g) => write!(f, "{g}"),
             Value::Series { data, dim } => f.write_str(&series_text(data, *dim)),
             Value::Fn(c) => write!(f, "{c}"),
+            Value::Array(a) => write!(f, "{a}"),
+            Value::Away(a) => write!(f, "{a}"),
             Value::List(items) => {
                 f.write_str("[")?;
                 for (i, v) in items.iter().take(SERIES_SHOWN).enumerate() {
@@ -807,6 +853,16 @@ impl Serialize for Value {
             Value::Fn(c) => {
                 let mut m = s.serialize_map(Some(1))?;
                 m.serialize_entry("fn", &c.to_string())?;
+                m.end()
+            }
+            Value::Array(a) => {
+                let mut m = s.serialize_map(Some(1))?;
+                m.serialize_entry("array", &a.to_string())?;
+                m.end()
+            }
+            Value::Away(a) => {
+                let mut m = s.serialize_map(Some(1))?;
+                m.serialize_entry("away", &a.to_string())?;
                 m.end()
             }
             Value::List(items) => {

@@ -6,6 +6,10 @@ mod drag_trace;
 mod frame_budget;
 mod gpu_timing;
 mod models;
+#[cfg(test)]
+mod programs_cases;
+#[cfg(test)]
+mod programs_test;
 mod native_input;
 mod native_surface;
 mod pacing;
@@ -50,14 +54,11 @@ impl Host {
         let assets = native.app_handle().asset_resolver();
         let script = assets.get("models.js".into()).ok_or("no models.js in this build: bun run native:ui")?;
         let models = Rc::new(models::Models::start(String::from_utf8(script.bytes)?));
-        let (asked, answering) = (models.clone(), models.clone());
+        let (asked, answering, forgetting) = (models.clone(), models.clone(), models.clone());
         let app = pollster::block_on(Editor::on_surface(
             instance, target, size, native.scale_factor()?, move |event| {
-                if event["ty"] == "live" {
-                    return asked.ask(&event);
-                }
                 if event["ty"] == "queries" && event["reset"] == true {
-                    asked.reset();
+                    forgetting.reset();
                 }
                 if event["ty"] == "fonts" {
                     for font in event["fonts"].as_array().into_iter().flatten() {
@@ -71,6 +72,7 @@ impl Host {
                     events.send(event);
                 }
             },
+            move |batch| asked.ask(batch),
             move || answering.take(),
         ))?;
         drag_trace::install();

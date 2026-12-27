@@ -6,7 +6,6 @@
  */
 import { ANSWER_BYTES, canWait, drain, running, waitPast, written } from './answer_buffer';
 import type { FromWorker } from './code_model_worker';
-import type { LiveAsk } from './live_models';
 import { LiveRunner } from './live_runner';
 
 export class CodeModels {
@@ -14,7 +13,7 @@ export class CodeModels {
   private shared: SharedArrayBuffer | null = null;
   private waiting = false;
   private runner = new LiveRunner(
-    (run) => { try { this.spawn().postMessage(run); } catch (e) { this.failed(e instanceof Error ? e.message : String(e)); } },
+    (batch) => { try { this.spawn().postMessage(batch, batch.length > 65_536 ? [batch.buffer] : []); } catch (e) { this.failed(e instanceof Error ? e.message : String(e)); } },
     () => (this.shared ? running(this.shared) : null),
     () => this.replace(),
     () => { if (!this.waiting) this.ready(); },
@@ -50,8 +49,7 @@ export class CodeModels {
     if (this.shared) for (const a of drain(this.shared)) this.runner.answered(a.run, a.bytes);
   }
 
-  /** What is asked, which models are no longer shown, and which are not to run yet. */
-  ask(asks: LiveAsk[], rest: string[], back: string[]) { this.runner.ask(asks, rest, back); }
+  give(batch: Uint8Array) { this.runner.give(batch); }
 
   /** What they answered, in order, waited for until `until` (`performance.now()` ms). */
   answers(until: number): Uint8Array[] {
@@ -72,7 +70,7 @@ export class CodeModels {
   reset() { this.retire(); this.runner.reset(); }
 
   private failed(why: string) { this.runner.crashed(why); this.replace(); }
-  private replace() { this.drain(); this.retire(); this.runner.restart(); }
+  private replace() { this.retire(); }
 
   private retire() {
     const w = this.worker;

@@ -147,7 +147,7 @@ impl Places {
 impl StoreCore {
     /// The items of `group` that show shapes are `now`.
     pub(crate) fn place_shapes(&mut self, group: NodeId, now: &[(NodeId, NodeId, u32)]) {
-        let was = self.queries.places.shown.get(&group);
+        let was = self.programs.places.shown.get(&group);
         if was.is_none() && now.is_empty() {
             return;
         }
@@ -157,7 +157,7 @@ impl StoreCore {
 
     /// `group`'s list of shapes changed in one place.
     pub(crate) fn move_shapes(&mut self, group: NodeId, Edit { at, came }: Edit) {
-        let q = &mut self.queries;
+        let q = &mut self.programs;
         let shown = q.places.shown.entry(group).or_default();
         let went: Vec<NodeId> = shown.splice(at, came.iter().map(|x| x.0)).collect();
         if shown.is_empty() {
@@ -213,7 +213,7 @@ impl StoreCore {
     /// Write what programs said, and all of it into copies that are new.
     /// Whether anything was written.
     pub(crate) fn write_shapes(&mut self) -> bool {
-        let q = &mut self.queries;
+        let q = &mut self.programs;
         if q.places.said.is_empty() && q.places.due.is_empty() && q.places.gone.is_empty() {
             return false;
         }
@@ -262,7 +262,7 @@ impl StoreCore {
             q.places.all[i as usize] = Some(p);
         }
         for of in std::mem::take(&mut q.places.said) {
-            let Some(picture) = q.states.get_mut(&of).and_then(|s| s.live.as_mut()).map(|l| &mut l.picture) else { continue };
+            let Some(picture) = q.all.get_mut(&of).map(|p| &mut p.picture) else { continue };
             for (n, l) in picture.take_said() {
                 let Some(item) = picture.item_mut(n) else { continue };
                 for &i in &item.places {

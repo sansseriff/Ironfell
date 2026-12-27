@@ -34,13 +34,11 @@ fn one_change() {
     let asked = Rc::new(std::cell::Cell::new(0));
     let count = asked.clone();
     let host = Host {
-        emit: Rc::new(move |e| {
-            assert_ne!(e["ty"], "commandFailed", "{e}");
-            if e["ty"] == "live" {
-                writeln!(to.borrow_mut(), "{e}").unwrap();
-                to.borrow_mut().flush().unwrap();
-                count.set(count.get() + 1);
-            }
+        emit: Rc::new(|e| assert_ne!(e["ty"], "commandFailed", "{e}")),
+        ask: Rc::new(move |batch| {
+            writeln!(to.borrow_mut(), "{}", batch.iter().map(|b| format!("{b:02x}")).collect::<String>()).unwrap();
+            to.borrow_mut().flush().unwrap();
+            count.set(count.get() + 1);
         }),
         live: Rc::new(move || {
             (0..asked.take())

@@ -42,6 +42,7 @@ impl<'a> ListView<'a> {
         match v {
             Value::List(items) => Ok(ListView::List(items)),
             Value::Series { data, dim } => Ok(ListView::Series(data, *dim)),
+            Value::Array(a) => err(crate::array::refused(func, a)),
             _ => Err(EvalError::Type(format!("{func} takes a list or a series, got {}", v.kind().name()))),
         }
     }
@@ -365,12 +366,12 @@ pub(crate) fn call_pure(id: FuncId, args: &[Value], work_so_far: u64) -> Option<
         FuncId::Get => match args {
             [r, name] | [r, name, _] => match (r, name.as_str()) {
                 (Value::Record { shape, vals }, Some(name)) => match (shape.index(name), args.get(2)) {
-                    (Some(i), _) => Ok((vals[i].clone(), 0)),
+                    (Some(i), _) => crate::vm::here(&vals[i]).map(|v| (v, 0)),
                     (None, Some(fallback)) => Ok((fallback.clone(), 0)),
                     (None, None) => err(format!("{} has no field {name:?}; fields: {}", shape.kind(), shape.keys().join(", "))),
                 },
                 (Value::Record { .. }, None) => err("get: the field name must be text"),
-                (v, _) => err(format!("get takes a record, got {}", v.kind().name())),
+                (v, _) => crate::vm::here(v).and_then(|v| err(format!("get takes a record, got {}", v.kind().name()))),
             },
             _ => arity(func, 2, args.len()),
         },

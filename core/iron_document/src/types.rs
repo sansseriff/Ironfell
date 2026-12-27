@@ -301,6 +301,8 @@ impl Type {
             }
             Base::Series(dim) => match v.as_series() {
                 Some((_, d)) if dim.is_none_or(|w| w == d) => Ok(v.clone()),
+                // It asks for a list, and what reads it works on all of it.
+                _ if matches!(v, Value::Array(_)) && dim.is_none_or(Dim::is_none) => Ok(crate::array::listed(v.clone())),
                 // An empty list (a script's `[]`) is an empty series.
                 _ if matches!(v, Value::List(l) if l.is_empty()) => Ok(Value::series(Vec::new(), dim.unwrap_or(Dim::NONE))),
                 _ => Err(want()),
@@ -342,7 +344,7 @@ impl Type {
             },
             Base::List(item) => {
                 let items = match v {
-                    Value::List(_) | Value::Series { .. } => v.elements().expect("a list"),
+                    Value::List(_) | Value::Series { .. } | Value::Array(_) => v.elements().expect("a list"),
                     // One value is a list of one.
                     v => vec![v.clone()],
                 };
@@ -422,6 +424,7 @@ impl Type {
             Value::Number(_) => Base::Number,
             Value::Quantity { dim, .. } => Base::Quantity { dim: *dim, unit: Some(units::display_unit(v.as_quantity().map_or(0.0, |q| q.0), *dim).0) },
             Value::Series { dim, .. } => Base::Series(Some(*dim)),
+            Value::Array(_) => Base::Series(Some(Dim::NONE)),
             Value::Enum(s) => Base::Choice(vec![s.clone()]),
             Value::Str(_) => Base::Text,
             Value::Bool(_) => Base::Bool,

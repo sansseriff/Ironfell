@@ -468,6 +468,7 @@ fn step(w: &mut World) {
             w.store.advance_machines(w.now);
             w.store.advance_steps(w.now);
             w.store.advance_queries(w.now);
+            w.store.hand_out(w.now);
             w.store.advance_motion(w.now);
         }
         16 => {

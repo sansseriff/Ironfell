@@ -20,7 +20,7 @@
 //! references are dependencies of the binding that holds it, and
 //! evaluating the lambda closes it over their current values (`Closure`).
 
-use crate::facet::{FacetKind, LeafPath};
+use crate::facet::LeafPath;
 use crate::id::NodeId;
 use crate::value::Value;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -216,13 +216,6 @@ impl Expr {
                 (!makes && !read.is_empty() && read.iter().all(|p| !p.is_empty())).then_some(read)
             })
             .collect()
-    }
-
-    /// How often it reads a leaf of `node` and of `facet`.
-    pub(crate) fn reads_of(&self, node: crate::id::NodeId, facet: FacetKind) -> usize {
-        let mut n = 0;
-        self.walk(&mut |e| n += usize::from(matches!(e, Expr::Ref(l) if l.node == node && l.path.facet == facet)));
-        n
     }
 
     /// The colour tokens (`@name`) this reads.
@@ -623,6 +616,11 @@ pub(crate) fn binary_slow(op: BinOp, a: &Value, b: &Value, vm: &mut crate::vm::V
             }
             return Ok(v);
         }
+    }
+    if !matches!(op, BinOp::Eq | BinOp::Ne)
+        && let (Array(x), _) | (_, Array(x)) = (a, b)
+    {
+        return Err(EvalError::Type(crate::array::refused(op.symbol(), x)));
     }
     if let Some(r) = quantity_op(op, a, b) {
         return r;

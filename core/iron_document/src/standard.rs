@@ -518,9 +518,9 @@ pub fn kernel_preview(key: &str) -> Option<&'static str> {
     }
 }
 
-/// The store a preview is baked in, `key` placed, and the code-model requests
-/// it makes: (store, the placed use, the requests).
-pub fn preview_store(key: &str) -> Option<(crate::StoreCore, NodeId, Vec<crate::query::Request>)> {
+/// The store a preview is baked in, `key` placed, and what its programs
+/// are told: (store, the placed use, the first batch).
+pub fn preview_store(key: &str) -> Option<(crate::StoreCore, NodeId, Option<crate::programs::Batch>)> {
     let mut store = crate::StoreCore::new();
     let ids = store.authored().next_ids(3);
     let mut c = Composition::default();
@@ -537,25 +537,19 @@ pub fn preview_store(key: &str) -> Option<(crate::StoreCore, NodeId, Vec<crate::
     {
         let _ = store.apply(crate::TransactionInput { label: "show preview".into(), actor: crate::Actor::System, ts: 0, idempotency_key: None, ops: vec![Op::Set { id: e, path: "args.show".parse().unwrap(), slot: Slot::Const(Value::Bool(true)) }], exact: false });
     }
-    let due = store.advance_queries(0.0).into_iter().filter(|r| crate::query::is_code(&r.model)).collect();
-    Some((store, u, due))
+    let first = store.hand_out(0.);
+    Some((store, u, first))
 }
 
 fn bake(key: &str) -> Baked {
     let empty = Baked { nodes: Vec::new(), bounds: None };
-    let Some((mut store, u, due)) = preview_store(key) else { return empty };
-    if let Some(answer) = kernel_preview(key).and_then(|a| serde_json::from_str::<serde_json::Value>(a).ok()) {
-        // Layout publishes the projection used by the series request.
-        let mut pending = due;
-        for round in 1..=2 {
-            for r in pending {
-                let Some(kept) = r.input.field("kind").and_then(Value::as_str).and_then(|k| answer.get(k)?.as_str()).map(crate::query::live::unhex) else { continue };
-                for told in store.live_asks(&mut vec![r], round as f64) {
-                    let _ = store.take_live(&crate::query::live::addressed(told.node, told.seq, &kept));
-                }
-            }
-            pending = store.advance_queries(round as f64);
-        }
+    let Some((mut store, u, mut batch)) = preview_store(key) else { return empty };
+    let kept: serde_json::Value = kernel_preview(key).and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();
+    // Layout gives the projection that the series read.
+    for _ in 0..8 {
+        let Some(b) = batch else { break };
+        let _ = store.take_turns(b.run, crate::query::live::kept(&b, &kept));
+        batch = store.hand_out(0.);
     }
     // Accumulators hold a value once stepped: their initial one, for what
     // reads them (the energy meter's reading).

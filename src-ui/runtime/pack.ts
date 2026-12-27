@@ -1,33 +1,46 @@
 /**
- * What live models answer (plans/specs/one-graph.md §3.3), as bytes: for each
- * model only the shapes, leaves and outputs that changed. `query/live.rs`
- * reads it and applies it to what it holds.
+ * What programs answer to a batch (plans/specs/crossing.md §6), as bytes: for
+ * each only the shapes, leaves and outputs that changed. `programs.rs` and
+ * `query/live.rs` read it and apply it to what they hold.
  *
- *     packet  = model*
- *     model   = 1, id: text, seq: u32, flags: u8, then by flag
- *               FAILED  why: text
- *               WRITES  action: text, set: text (JSON)
+ *     packet  = 0, run: u32, turn*  |  1, run: u32, owner: u32 (whose function ran; 0: not known), why: text
+ *     turn    = 1, node: text, acted: u32 (how many of its actions are done, and 2^31 when what failed is its clock's step), refused: text (why that did, or the last of the actions; '' if the last worked), flags: u8, then by flag
+ *               FAILED  why: text   (with FRESH: it could not be made)
+ *               WRITES  action: text, set: text (JSON)   (the last of those done; nothing is drawn yet)
  *               ITEMS   u32, item*
  *               ORDER   at: u32, gone: u32, u32, number: u32 *   (those from `at` on went, and these are there)
- *               OUTPUTS value (a record, the fields that changed; a tag alone, `gone`, for one there is no more)
+ *               OUTPUTS a record: what is said of each, a value or a tag alone: `gone`, there is none; `here`, it has another value, which
+ *                       stays in the worker; `failed`, why: text
  *               SIZE    f64, f64   (what it was, if it is not said; nothing by nothing: it has none now)
  *               RUNS    nothing: its clock runs, and it is to be given time
  *     item    = number: u32, 0 (gone) | 1 (made), kind: u8, id: text, said | 2, said
  *     said    = the leaves said, a bit for each: u32, and a value for each: the
  *               lowest first, `ABOUT` last (`drawn.json` names a kind's leaves)
- *     value   = a tag and what it needs (`T`)
+ *     value   = a tag and what it needs (`T`): `series`, a list of numbers: u32, f64 *; `array`, a typed one: its kind (`ARRAYS`): u8, u32, its bytes
  *     text    = u32, 0 for a new one: u32 length, UTF-8; else 1 + its place among those before
  *     shape   = the same, for a record's field names: u32 count, text *
  */
-import { ABOUT, type Change, type Drawn } from '../model/live';
+import { ABOUT, ARRAYS, type Change, type Drawn, type Typed } from '../model/live';
 
-export const T = { none: 0, no: 1, yes: 2, number: 3, text: 4, list: 5, record: 6, series: 7, f32: 8, u32: 9, gone: 10 } as const;
+export const T = { none: 0, no: 1, yes: 2, number: 3, text: 4, list: 5, record: 6, series: 7, array: 8, gone: 10, here: 11, failed: 12 } as const;
 export const F = { FRESH: 1, FAILED: 2, WRITES: 4, ITEMS: 8, ORDER: 16, OUTPUTS: 32, SIZE: 64, RUNS: 128 } as const;
 
-export type ModelAnswer = {
+const kinds = new Map<unknown, number>(ARRAYS.map((A, i) => [A, i]));
+/** The typed arrays in an output, in the order in which they are sent. */
+export function arraysIn(v: unknown, out: Typed[] = []): Typed[] {
+  if (ArrayBuffer.isView(v)) out.push(v as Typed);
+  else if (typeof v === 'object' && v !== null) for (const x of Array.isArray(v) ? v : Object.values(v)) if (typeof x === 'object') arraysIn(x, out);
+  return out;
+}
+
+/** What is said of an output that is no value to send. */
+export class Said { constructor(readonly tag: 'gone' | 'here' | 'failed', readonly why = '') {} }
+export type TurnAnswer = {
   node: string;
-  /** The ask it answers; 0 for one nobody asked, whose upstream changed. */
-  seq: number;
+  acted?: number;
+  refused?: string;
+  /** That was no action but its clock's step. */
+  step?: boolean;
   /** Everything is here: what was held of it is forgotten. */
   fresh?: boolean;
   failed?: string;
@@ -41,7 +54,6 @@ export type ModelAnswer = {
 const encoder = new TextEncoder();
 /** `query/live.rs` reads no deeper than this and some. */
 const DEEP = 70;
-
 export class Packer {
   private bytes = new Uint8Array(1 << 16);
   private view = new DataView(this.bytes.buffer);
@@ -52,7 +64,9 @@ export class Packer {
   private broken = new Map<string, number>();
   private shaped = 0;
 
-  start() { this.at = 0; this.texts.clear(); this.shapes.clear(); this.broken.clear(); this.shaped = 0; }
+  start(run: number) { this.at = 0; this.texts.clear(); this.shapes.clear(); this.broken.clear(); this.shaped = 0; this.u8(0); this.int(run); }
+  /** The worker is lost, and with it all it had. */
+  lost(run: number, owner: number, why: string) { this.start(run); this.bytes[0] = 1; this.int(owner); this.text(why); return this.taken().slice(); }
   /** What was written since `start`: a view, good until the next. */
   taken(): Uint8Array { return this.bytes.subarray(0, this.at); }
 
@@ -80,7 +94,7 @@ export class Packer {
 
   private shape(keys: string[]) {
     let name = keys.join('\n'), all = this.shapes;
-    if (name.split('\n').length !== Math.max(1, keys.length)) { name = JSON.stringify(keys); all = this.broken; }
+    if (!keys.length || name.split('\n').length !== keys.length) { name = JSON.stringify(keys); all = this.broken; }
     const known = all.get(name);
     if (known !== undefined) return this.int(known);
     all.set(name, ++this.shaped);
@@ -89,16 +103,19 @@ export class Packer {
     for (const k of keys) this.text(k);
   }
 
-  private numbers(tag: number, v: ArrayLike<number>) {
-    this.u8(tag);
+  private array(v: ArrayBufferView & ArrayLike<number>) {
+    const kind = kinds.get(v.constructor);
+    if (kind === undefined) throw new Error('unsupported view in an output');
+    this.u8(T.array);
+    this.u8(kind);
     this.int(v.length);
-    if (ArrayBuffer.isView(v)) {
-      const raw = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
-      this.room(raw.length);
-      this.bytes.set(raw, this.at);
-      this.at += raw.length;
-      return;
-    }
+    this.room(v.byteLength);
+    this.bytes.set(new Uint8Array(v.buffer, v.byteOffset, v.byteLength), this.at);
+    this.at += v.byteLength;
+  }
+  private numbers(v: number[]) {
+    this.u8(T.series);
+    this.int(v.length);
     this.room(v.length * 8);
     for (let i = 0; i < v.length; i++, this.at += 8) this.view.setFloat64(this.at, v[i], true);
   }
@@ -123,19 +140,13 @@ export class Packer {
     if (Array.isArray(v)) {
       let numbers = 0;
       for (const x of v) if (typeof x === 'number') numbers++; else if (x !== null && x !== undefined) { numbers = -1; break; }
-      if (numbers > 0) return this.numbers(T.series, numbers === v.length ? v : v.map((x) => x ?? NaN));
+      if (numbers > 0) return this.numbers(numbers === v.length ? v : v.map((x) => x ?? NaN));
       this.u8(T.list);
       this.int(v.length);
       for (const x of v) this.value(x, deep + 1);
       return;
     }
-    if (v instanceof Float32Array) return this.numbers(T.f32, v);
-    if (v instanceof Uint32Array) return this.numbers(T.u32, v);
-    if (v instanceof Float64Array) return this.numbers(T.series, v);
-    if (ArrayBuffer.isView(v)) {
-      if (v instanceof DataView || v instanceof BigInt64Array || v instanceof BigUint64Array) throw new Error('unsupported view in an output');
-      return this.numbers(T.series, Array.from(v as unknown as ArrayLike<number>));
-    }
+    if (ArrayBuffer.isView(v)) return this.array(v as Typed);
     const of = v as Record<string, unknown>;
     this.fields(of, Object.keys(of).filter((k) => of[k] !== undefined), deep + 1);
   }
@@ -147,7 +158,7 @@ export class Packer {
   }
 
   /** All of an answer, or, when it holds what cannot be sent, nothing of it and why. */
-  model(m: ModelAnswer) {
+  turn(m: TurnAnswer) {
     const at = this.at, texts = this.texts.size, shaped = this.shaped;
     try { this.answer(m); } catch (e) {
       this.at = at;
@@ -157,13 +168,14 @@ export class Packer {
     }
   }
 
-  private answer(m: ModelAnswer) {
+  private answer(m: TurnAnswer) {
     const { made = [], gone = [], said = [], order } = m.change ?? {}, items = made.length + gone.length + said.length;
     const flags = (m.fresh ? F.FRESH : 0) | (m.failed !== undefined ? F.FAILED : 0) | (m.action ? F.WRITES : 0) | (items ? F.ITEMS : 0)
       | (order ? F.ORDER : 0) | (m.outputs ? F.OUTPUTS : 0) | (m.size ? F.SIZE : 0) | (m.runs ? F.RUNS : 0);
     this.u8(1);
     this.text(m.node);
-    this.int(m.seq);
+    this.int((m.acted ?? 0) + (m.step ? 2 ** 31 : 0));
+    this.text(m.refused ?? '');
     this.u8(flags);
     if (m.failed !== undefined) this.text(m.failed);
     if (m.action) { this.text(m.action.name); this.text(m.action.set); }
@@ -184,7 +196,10 @@ export class Packer {
       const keys = Object.keys(m.outputs);
       this.u8(T.record);
       this.shape(keys);
-      for (const k of keys) if (m.outputs[k] === undefined) this.u8(T.gone); else this.value(m.outputs[k]);
+      for (const k of keys) {
+        const v = m.outputs[k];
+        if (v instanceof Said || v === undefined) { const { tag, why } = v ?? new Said('gone'); this.u8(T[tag]); if (tag === 'failed') this.text(why); } else this.value(v);
+      }
     }
     if (m.size) { this.float(m.size.w); this.float(m.size.h); }
   }

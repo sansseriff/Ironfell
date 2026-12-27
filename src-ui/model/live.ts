@@ -45,7 +45,8 @@ function owned<T>(who: number, f: () => T): T {
   try { return f(); } finally { pulse.beat((owner = was)); }
 }
 
-class Failed { constructor(readonly why: unknown) {} }
+/** What failed, in the place of its value: it is thrown where that is read. An input can be one. */
+export class Failed { constructor(readonly why: unknown) {} }
 /** Counts what may write: an action, a step of a clock. A buffer is changed in a copy, made at its first edit in each, so that what was given out, or is to be put back, stays as it was. */
 let turn = 0;
 /** Arrays of a `ui.buffer`: the same one may hold other numbers after a second edit in one turn. */
@@ -116,6 +117,8 @@ function now(v: unknown, callbacks?: Set<string>): unknown {
 export function same(a: unknown, b: unknown): boolean {
   if (a === b || (a !== a && b !== b)) return true;
   if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) return false;
+  // Who reads an array may ask what kind it is.
+  if (a.constructor !== b.constructor && (Array.isArray(a) || ArrayBuffer.isView(a) || Array.isArray(b) || ArrayBuffer.isView(b))) return false;
   if (Array.isArray(a) || ArrayBuffer.isView(a)) {
     const p = a as ArrayLike<unknown>, q = b as ArrayLike<unknown>;
     if (p.length !== q.length) return false;
@@ -126,12 +129,17 @@ export function same(a: unknown, b: unknown): boolean {
   return keys.length === Object.keys(q).length && keys.every((k) => k in q && same(p[k], q[k]));
 }
 
-/** How deep lists and records may go in each other: `query/live.rs` reads no deeper. */
+/** The kinds of typed array that are data, by the number they go by (`array.rs`). */
+export const ARRAYS = [Float32Array, Float64Array, Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array] as const;
+export type Typed = InstanceType<(typeof ARRAYS)[number]>;
+/** How deep lists and records may go in each other, and how many fields a record has: `query/live.rs` reads no more. */
 const DEEPEST = 64;
+export const WIDEST = 0xffff;
 /**
  * A copy of what a model says as data, which does not change behind the
  * reader's back. It throws at what is not data, here where the model is
- * known, so all that is packed can be.
+ * known, so all that is packed can be. A list stays a list and a typed array
+ * the kind it is, whoever reads it (crossing.md §6); a gap among numbers is NaN.
  */
 export function data(v: unknown, deep = 0): unknown {
   switch (typeof v) {
@@ -141,14 +149,29 @@ export function data(v: unknown, deep = 0): unknown {
   }
   if (v === null) return v;
   if (deep === DEEPEST) throw new Error(`it goes deeper than ${DEEPEST} lists and records in each other, or holds itself`);
-  if (Array.isArray(v)) return v.map((x) => (typeof x === 'number' ? x : data(x, deep + 1)));
+  if (Array.isArray(v)) {
+    let numbers = 0, gaps = 0;
+    const out: unknown[] = [];
+    // A place that was never filled is a gap too, which `map` passes over.
+    for (let i = 0; i < v.length; i++) {
+      const x = v[i];
+      if (typeof x === 'number') { numbers++; out.push(x); } else if (x === undefined || x === null) { gaps++; out.push(null); } else out.push(data(x, deep + 1));
+    }
+    return gaps && numbers && numbers + gaps === out.length ? out.map((x) => x ?? NaN) : out;
+  }
   if (ArrayBuffer.isView(v)) {
-    if (v instanceof DataView || v instanceof BigInt64Array || v instanceof BigUint64Array) throw new Error(`a ${v.constructor.name} is not data: use a Float32Array, or another array of numbers`);
+    if (!ARRAYS.some((A) => v.constructor === A)) throw new Error(`a ${v.constructor.name} is not data: use a Float32Array, or another array of numbers`);
     return (v as Float32Array).slice();
   }
-  const out: Record<string, unknown> = {};
-  for (const [k, x] of Object.entries(v)) if (x !== undefined) out[k] = data(x, deep + 1);
+  const out: Record<string, unknown> = {}, all = Object.entries(v);
+  if (all.length > WIDEST) throw new Error(`a record of ${all.length} fields is too wide: use a list`);
+  for (const [k, x] of all) if (x !== undefined) out[k] = data(x, deep + 1);
   return out;
+}
+/** What an action sets is written in the document, which has lists. */
+function written(v: unknown, name: string) {
+  if (ArrayBuffer.isView(v)) throw new Error(`the action sets ${name} to a ${v.constructor.name}, which no document holds: use Array.from(…), or keep it in a ui.buffer`);
+  if (typeof v === 'object' && v !== null) for (const x of Object.values(v)) if (typeof x === 'object') written(x, name);
 }
 
 // What a scene is made of, beside items: lists matched by key, and an item built whole.
@@ -245,41 +268,34 @@ type Slot = { it?: Drawn; kids?: Slot[]; stop(): void };
 /** What an entry inherits: its list's key, and the group it is in. */
 type Frame = { key?: string; group?: () => Within; moves?: boolean };
 
-/** What a model at rest goes on from: its state, null for what is as it began, and the inputs it had. */
-export type Rested = { states: ({ value: unknown } | null)[]; input: Record<string, unknown> };
 export type Options = {
-  /** Another's, to go on from (`rested`): it is given the inputs that one had, and any other afterwards, so that state starts again when what it began from changed meanwhile. */
-  states?: Rested['states'];
-  /** Inputs that are another model's outputs: what reads them follows that model itself. */
-  links?: Record<string, () => unknown>;
+  /** Another's state, to go on from (`states`). */
+  states?: { value: unknown }[];
   /** What `pulse` calls it. */
   owner?: number;
   /** Whether `flush` brings the outputs, which are else worked out only for who reads them (`output`). */
   outputs?: boolean;
-  /** Something it shows, sends or wants may have changed: `flush` says what. */
-  woke?: () => void;
 };
 /** Set a model up. */
 export function wire(setup: Setup, start: Record<string, unknown>, o: Options = {}) {
   return owned(o.owner ?? 0, () => wired(setup, start, o));
 }
-function wired(setup: Setup, start: Record<string, unknown>, { states, links = {}, outputs: wanted = true, woke = () => {} }: Options) {
+function wired(setup: Setup, start: Record<string, unknown>, { states, outputs: wanted = true }: Options) {
   const me = owner;
   const failing = new Map<object, string>();
   let made: Drawn[] = [], gone: number[] = [], said: Drawn[] = [], moved = true, stood: number[] = [], last = 0, outDirty = new Set<string>();
   const outputs: Record<string, unknown> = {};
   let placing = false;
-  const held: { get(): unknown; put(v: unknown): void; kept(): { value: unknown } | null; stop?(): void }[] = [], ticks: { f: (dt: number) => void; on?: () => unknown }[] = [];
+  const held: { get(): unknown; set(): object | null; back(was: object | null): void; stop?(): void }[] = [], ticks: { f: (dt: number) => void; on?: () => unknown }[] = [];
 
   // Inputs: `authored` is what the document holds, which a stroke's preview covers while it lasts.
   let { _ui, ...first } = start as { _ui?: { tokens?: unknown; size?: number[] } } & Record<string, unknown>;
-  for (const k in links) delete first[k];
   const authored: Record<string, unknown> = { ...first };
   let preview: Record<string, unknown> = {};
   const cells = Object.fromEntries(Object.entries(first).map(([k, v]) => [k, signal<unknown>(v)]));
   const show = (k: string, v: unknown) => { if (!same(peek(cells[k]), v)) { write(); cells[k](v); } };
-  const names = [...Object.keys(first), ...Object.keys(links)];
-  const inputs = new Proxy(Object.fromEntries(names.map((k) => [k, shown(links[k] ? derive(links[k]) : cells[k], k, {})])), {
+  const names = Object.keys(first);
+  const inputs = new Proxy(Object.fromEntries(names.map((k) => [k, shown(() => { const v = cells[k](); if (v instanceof Failed) throw v.why; return v; }, k, {})])), {
     get: (t, k: string) => t[k] ?? (typeof k === 'string' ? (() => { throw new Error(`no input is named "${k}" (inputs: ${names.join(', ') || 'none'})`); })() : undefined),
   });
   const tokens = signal<Tokens>(tokensOf(_ui?.tokens)), box = signal(sizeOf(_ui?.size));
@@ -289,7 +305,6 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
   function watch(where: string, f: () => void): () => void {
     const it = {};
     const stop = during('act', () => effect(() => {
-      woke();
       try { owned(me, () => during('draw', f)); failing.delete(it); } catch (e) { failing.set(it, `${where}: ${e instanceof Error ? e.message : String(e)}`); }
     }));
     return () => { failing.delete(it); stop(); };
@@ -314,10 +329,12 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
     }
     const get = () => { const s = from(), o = over(); return o && o.of === s ? o.value : s.value; };
     const put = (v: T) => over({ of: during('act', from), value: ready(v) });
-    const kept = () => { const o = over(); try { return o && o.of === from() ? { value: o.value } : null; } catch { return null; } };
     const was = states?.[held.length];
     if (was) try { put(was.value as T); } catch { /* it cannot begin yet, and says why when it is read */ }
-    held.push({ get, put: put as (v: unknown) => void, kept, stop });
+    // What it was set to, if it has not begun again since. Its beginning may have been worked out anew when that is put back.
+    const set = () => { try { const o = peek(() => over() as { of: object; value: T } | null); return o && o.of === peek(from) ? o : null; } catch { return null; } };
+    const back = (was: object | null) => { if (set() !== was) { write(); if (was) put((was as { value: T }).value); else over(null); } };
+    held.push({ get, set, back, stop });
     return { get, put };
   }
 
@@ -345,6 +362,12 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
       ticks.push({ f, on: o.while });
     },
   };
+
+  /** The state as it was before a step, and that put back: a step that failed, or was refused, did not happen. */
+  const snap = () => held.map((s) => s.set());
+  const back = (was: (object | null)[]) => held.forEach((s, i) => s.back(was[i]));
+  let before: (object | null)[] | null = null;
+  const unveil = () => { for (const k in preview) show(k, authored[k]); preview = {}; };
 
   const def = during('setup', () => setup(inputs, ui));
   if (!def || typeof def !== 'object') throw new Error('the setup returns { outputs, actions, scene }');
@@ -497,22 +520,15 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
   placing = true;
   const root = place(def.scene ?? [], {});
   const outs = Object.fromEntries(Object.entries(def.outputs ?? {}).map(([k, f]) => [k, derive(() => now(f))]));
-  let sending: (() => void)[] = [];
-  function send(on: boolean) {
-    if (on === sending.length > 0) return;
-    if (!on) { sending.forEach((s) => s()); sending = []; return; }
-    sending = Object.entries(outs).map(([k, f]) => watch(`output "${k}"`, () => {
-      const v = data(f());
-      if (same(outputs[k], v)) return;
-      // One that is nothing now is no output.
-      if (v === undefined) delete outputs[k]; else outputs[k] = v;
-      outDirty.add(k);
-    }));
-  }
-  send(wanted);
-  const stops: (() => void)[] = [];
+  const stops = !wanted ? [] : Object.entries(outs).map(([k, f]) => watch(`output "${k}"`, () => {
+    const v = data(f());
+    if (same(outputs[k], v)) return;
+    // One that is nothing now is no output.
+    if (v === undefined) delete outputs[k]; else outputs[k] = v;
+    outDirty.add(k);
+  }));
   const size: { value?: unknown } = {};
-  if (def.size) stops.push(watch('size', () => { size.value = now(def.size); }));
+  if (def.size) stops.push(watch('size', () => { size.value = data(now(def.size)); }));
   // Whether it wants time follows its signals too (`running`).
   if (ticks.some((t) => t.on)) stops.push(watch('ui.tick while', () => { for (const t of ticks) try { t.on?.(); } catch { /* it wants none */ } }));
 
@@ -532,44 +548,50 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
     get records() {
       return new Map(items(root).map((it) => [it.id, { ...it.about, ...Object.fromEntries(LEAVES[it.kind.type].map((l, i) => [l, it.values[i]]).filter(([, v]) => v !== undefined)) } as About & Record<string, unknown>]));
     },
-    /** Bring the outputs with each flush, or no longer. */
-    send,
-    /** An output, or with no name all of them, for a function that follows it. */
-    output: (k?: string): unknown => (k === undefined ? Object.fromEntries(Object.entries(outs).map(([n, f]) => [n, f()])) : outs[k]?.()),
+    /** Its outputs by name, each to be worked out. */
+    outs,
     /** The document's inputs, some or all. */
     set(change: Record<string, unknown>) {
+      // What the last action wrote was taken.
+      before = null;
       const { _ui: own, ...rest } = change as Record<string, unknown> & { _ui?: typeof _ui };
-      if (own) { _ui = own; write(); if (own.tokens) tokens(tokensOf(own.tokens)); if (!same(sizeOf(own.size), peek(box))) box(sizeOf(own.size)); }
+      if (own) { _ui = { ..._ui, ...own }; write(); if (own.tokens) tokens(tokensOf(own.tokens)); if (own.size && !same(sizeOf(own.size), peek(box))) box(sizeOf(own.size)); }
       for (const [k, v] of Object.entries(rest)) {
         if (!(k in cells)) throw new Error(`no input is named "${k}"`);
         authored[k] = v;
         if (!(k in preview)) show(k, v);
       }
     },
-    /** Whether anything is wrong, and the last picture stands. */
-    failed: () => failing.size > 0 || (moved && clash(items(root)) !== undefined),
-    /** Run an action: what it sets, which the document takes when the stroke has ended. */
+    /** Run an action: what it would have the document write. Until that is told, its inputs are as they were; only a stroke's move shows what it sets, here alone. */
     act(name: string, args: Args = {}): Record<string, unknown> | undefined {
       const f = Object.hasOwn(actions, name) ? actions[name] : undefined;
       if (!f) throw new Error(`the model has no action "${name}" (actions: ${Object.keys(actions).join(', ') || 'none'})`);
       // An action sees the inputs as they were before its own preview.
-      for (const k in preview) show(k, authored[k]);
-      preview = {};
-      const before = held.map((s) => during('act', s.get));
+      unveil();
+      const was = snap();
       let set: Record<string, unknown> | undefined;
       try {
         turn++;
         set = data(owned(me, () => during('act', () => f(args) ?? undefined))?.set) as Record<string, unknown> | undefined;
-        for (const k of Object.keys(set ?? {})) if (!(k in cells)) throw new Error(`the action "${name}" sets "${k}", which is no input (inputs: ${names.join(', ')})`);
-      } catch (e) { held.forEach((s, i) => { if (during('act', s.get) !== before[i]) { write(); s.put(before[i]); } }); throw e; }
+        for (const [k, v] of Object.entries(set ?? {})) {
+          if (!(k in cells)) throw new Error(`the action "${name}" sets "${k}", which is no input (inputs: ${names.join(', ')})`);
+          written(v, k);
+        }
+      } catch (e) { back(was); throw e; }
       if (!set || args.phase === 'cancel') return;
-      if (args.phase === 'move') preview = set; else Object.assign(authored, set);
+      if (args.phase !== 'move') { before = was; return set; }
+      preview = set;
       for (const k in set) show(k, set[k]);
-      return args.phase === 'move' ? undefined : set;
     },
+    /** What the last action had written was refused: it did not happen. Nor does a stroke go on whose end was. */
+    undo(written = true) { unveil(); if (written && before) back(before); },
     /** Whether the model wants time, and give it some. */
     running: () => owned(me, () => ticks.some((t) => !t.on || !!during('act', t.on))),
-    tick(dt: number) { turn++; owned(me, () => during('act', () => { for (const t of ticks) if (!t.on || t.on()) t.f(Math.min(dt, 0.1)); })); },
+    tick(dt: number) {
+      const was = snap();
+      turn++;
+      try { owned(me, () => during('act', () => { for (const t of ticks) if (!t.on || t.on()) t.f(Math.min(dt, 0.1)); })); } catch (e) { back(was); throw e; }
+    },
     /** Work out what follows. While anything fails nothing is given, and the next success brings all of it. */
     flush(): { errors: string[] } | (Change & { errors: null }) {
       settle();
@@ -593,10 +615,10 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
       return { errors: null, ...out };
     },
     order: () => items(root).map((it) => it.id),
-    /** What another set up from the same text goes on from: the state that was written, or with `all` everything as it is. */
-    rested: (all = false): Rested => ({ states: held.map((s) => (all ? { value: peek(s.get) } : peek(s.kept))), input: { ...authored, _ui } }),
+    /** What another set up from the same text goes on from. */
+    states: () => held.map((s) => ({ value: peek(s.get) })),
     now: () => ({ ...authored, ...preview, _ui }),
-    stop() { root.stop(); send(false); stops.forEach((s) => s()); held.forEach((s) => s.stop?.()); },
+    stop() { root.stop(); stops.forEach((s) => s()); held.forEach((s) => s.stop?.()); },
   };
 }
 export type Wired = ReturnType<typeof wire>;

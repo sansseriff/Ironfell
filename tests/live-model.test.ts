@@ -5,7 +5,8 @@ import { check, others } from '../src-ui/model/live-check';
 import { LEAVES } from '../src-ui/model/drawn';
 import { LIVE_EXAMPLES } from '../src-ui/model/live-prompt';
 import { ABOUT, compile, same, wire, type Change, type Setup } from '../src-ui/model/live';
-import { LiveModels, type LiveAsk } from '../src-ui/runtime/live_models';
+import { LiveModels, type Turn } from '../src-ui/runtime/live_models';
+import { unpack } from '../src-ui/runtime/unpack';
 import demo from '../src-ui/demo/demo.json';
 
 type Inputs = Record<string, any>;
@@ -163,43 +164,39 @@ test('the examples in the instructions run, move and pass the check', () => {
   expect(turn('end')).toEqual({ tilt: Math.PI / 2 });
 });
 
-test('one kept back does not run on half of what it reads, and runs once it may', () => {
-  let seq = 0;
-  const m = new LiveModels(), run = (asks: LiveAsk[], back: string[] = []) => m.run({ run: ++seq, asks, rest: [], back });
-  run([
-    { node: '#a', seq: ++seq, source: 'defineModel(({ s }) => ({ outputs: { y: () => 3 * s() } }))', input: { s: 1 } },
-    { node: '#b', seq: ++seq, source: 'const seen = []; defineModel(({ a, x }, ui) => ({ scene: [ui.text({ key: "t", x: 0, y: 0, content: () => { seen.push([a().y, x()]); return seen.join(";"); } })] }))', input: { x: 6 }, links: [{ field: 'a', node: '#a', path: [] }] },
-  ]);
-  const text = () => [...(m as any).held.get('#b').model.records.values()][0]['text.content'];
-  expect(text()).toBe('3,6');
-  run([{ node: '#a', seq: ++seq, input: { s: 2 } }], ['#b']);
-  expect(text()).toBe('3,6');
-  run([{ node: '#b', seq: ++seq, input: { x: 12 } }]);
-  expect(text()).toBe('3,6;6,12');
-});
-
 /** The demo's converted models wired as its document wires them, told what a person does there in any order: what stands is what models set up anew would draw. */
 test('any history of a page leaves what a fresh one shows', () => {
   const ids = Object.keys(facets.query).filter((n) => /Setup|defineModel/.test(facets.query[n].source ?? '') && !['#6I', '#6P', '#6W', '#9J'].includes(n));
   const wiring = Object.fromEntries(ids.map((n) => {
     const bind: string = facets.query[n].input.bind.replace(/_ui: .*/, '');
-    return [n, { links: [...bind.matchAll(/(\w+): get\((#\w+)\.query\.value, 'data'/g)].map(([, field, node]) => ({ field, node, path: [] })), lets: [...bind.matchAll(/(\w+): (#\w+)\.let\.value/g)].map(([, field, id]) => [field, id]) }];
+    return [n, { links: [...bind.matchAll(/(\w+): get\((#\w+)\.query\.value, 'data'/g)].map(([, field, node]) => [field, node] as [string, string]), lets: [...bind.matchAll(/(\w+): (#\w+)\.let\.value/g)].map(([, field, id]) => [field, id]) }];
   }));
   const values: Record<string, number> = Object.fromEntries(ids.flatMap((n) => wiring[n].lets.map(([, id]) => [id, facets.let[id].value])));
   const input = (n: string, only?: string[]) => Object.fromEntries(wiring[n].lets.filter(([, id]) => !only || only.includes(id)).map(([field, id]) => [field, values[id]]));
-  let seq = 0;
-  const all = (n: string): LiveAsk => ({ node: n, seq: ++seq, source: read(n), input: { ...input(n), _ui: { tokens, size: [900, 700] } }, links: wiring[n].links });
-  // Upstream first, or last: a model set up before what it reads follows it once it comes.
-  const run = (m: LiveModels, asks: LiveAsk[], rest: string[] = [], back: string[] = []) => m.run({ run: ++seq, asks, rest, back });
-  const drawn = (m: LiveModels) => new Map([...(m as any).held].flatMap(([n, h]: any) => { expect([n, h.failed]).toEqual([n, undefined]); return [...h.model.records].map(([k, r]: any) => [`${n} ${k}`, plain(r)] as [string, any]); }));
-  const page = new LiveModels(), awake = new Set(ids);
-  run(page, ids.map(all).reverse());
+  let run = 0, owner = 0;
+  // Each after those it reads, as the document hands them out.
+  const rank = (n: string): number => 1 + Math.max(-1, ...wiring[n].links.map((l) => rank(l[1])));
+  // What it reads of another is all that gives, as a formula hands it on.
+  const linked = (m: LiveModels, n: string) => Object.fromEntries(wiring[n].links.map(([field, node]) => [field, Object.fromEntries([...(m as any).given.get(node)].flatMap(([k, o]: any) => (o.v === undefined ? [] : [[k, o.v]])))]));
+  const give = (m: LiveModels, turns: Turn[]) => {
+    const due = new Map(turns.map((t) => [t.node, t]));
+    for (let r = 0; r < 8; r++) for (const n of ids.filter((n) => rank(n) === r)) {
+      const t = due.get(n);
+      if (!t) continue;
+      m.run({ run: ++run, gone: [], turns: [{ ...t, fields: { ...t.fields, ...linked(m, n) } }] });
+      for (const d of ids) if (!due.has(d) && wiring[d].links.some((l) => l[1] === n)) due.set(d, { node: d });
+    }
+  };
+  const all = (n: string): Turn => ({ node: n, source: read(n), owner: ++owner, fields: { ...input(n), _ui: { tokens, size: [900, 700] } }, wants: { '*': 2 } });
+  const drawn = (m: LiveModels) => new Map([...(m as any).held].flatMap(([n, h]: any) => { return [...h.model.records].map(([k, r]: any) => [`${n} ${k}`, plain(r)] as [string, any]); }));
+  const page = new LiveModels();
+  give(page, ids.map(all));
   const strokes: [string, string, string][] = [['#5b', 'scrub', 'peak-handle'], ['#5b', 'scrub', 'cap-pill'], ['#3v', 'drag', 'fc-pill'], ['#3v', 'drag', 'q-chip'], ['#7c', 'lens1', 'lens1'], ['#7c', 'rim2', 'rim2']];
   const move = (changed: string[]) => {
-    const asks = ids.filter((n) => awake.has(n) && wiring[n].lets.some(([, id]) => changed.includes(id))).map((n) => ({ node: n, seq: ++seq, input: input(n, changed) }));
+    const turns = ids.filter((n) => wiring[n].lets.some(([, id]) => changed.includes(id))).map((n) => ({ node: n, fields: input(n, changed) }));
     // Now and then what one drag moved comes in two answers.
-    const cut = random() < 0.3 ? Math.floor(random() * asks.length) : asks.length;
-    for (const part of [asks.slice(0, cut), asks.slice(cut)]) if (part.length) run(page, part);
+    const cut = random() < 0.3 ? Math.floor(random() * turns.length) : turns.length;
+    for (const part of [turns.slice(0, cut), turns.slice(cut)]) give(page, part);
   };
   for (let i = 0; i < 40; i++) {
     const r = random();
@@ -208,29 +205,32 @@ test('any history of a page leaves what a fresh one shows', () => {
       // The coax's metal is one of two.
       for (const id of changed) values[id] = id === '#8k' ? Math.floor(random() * 2) : facets.let[id].value * (0.8 + 0.4 * random()) + (facets.let[id].value ? 0 : random() * 4 - 2);
       move(changed);
-    } else if (r < 0.8) {
+    } else {
       const [node, name, key] = pick(strokes), at = [600, 400];
-      if (!awake.has(node)) continue;
       for (const phase of ['move', 'move', random() < 0.3 ? 'cancel' : 'end'] as const) {
         const by = [random() * 60 - 30, random() * 60 - 30];
-        run(page, [{ node, seq: ++seq, input: {}, actions: [{ name, seq, args: { key, phase, start: at, current: [at[0] + by[0], at[1] + by[1]], delta: by, points: [], shift: false } as any }] }]);
-        if (phase !== 'end') continue;
-        const of = (page as any).held.get(node).model.now();
-        const changed = wiring[node].lets.filter(([field, id]) => of[field] !== values[id]);
-        for (const [field, id] of changed) values[id] = of[field];
-        move(changed.map(([, id]) => id));
+        let set: Record<string, number> = {};
+        const pack = (page as any).pack, turn = pack.turn;
+        pack.turn = (a: any) => { if (a.action) set = JSON.parse(a.action.set); turn.call(pack, a); };
+        give(page, [{ node, actions: [{ name, args: { key, phase, start: at, current: [at[0] + by[0], at[1] + by[1]], delta: by, points: [], shift: false } as any }] }]);
+        delete pack.turn;
+        // What an action sets the document writes, and tells whoever reads it.
+        const changed = wiring[node].lets.filter(([field]) => field in set);
+        for (const [field, id] of changed) values[id] = set[field];
+        if (changed.length) move(changed.map(([, id]) => id));
       }
-    } else {
-      // A page is left, and shown again.
-      const n = pick(ids);
-      if (awake.delete(n)) run(page, [], [n]);
-      for (const n of ids) if (!awake.has(n) && random() < 0.6) { awake.add(n); run(page, [all(n)]); }
     }
-    for (const n of ids) if (!awake.has(n) && ids.some((d) => wiring[d].links.some((l) => l.node === n))) { awake.add(n); run(page, [all(n)]); }
     if (i % 4) continue;
     const fresh = new LiveModels();
-    run(fresh, ids.map(all));
+    give(fresh, ids.map(all));
     const now = drawn(page);
-    for (const [k, r] of drawn(fresh)) if (awake.has(k.split(' ')[0]) && !same(now.get(k), r)) throw new Error(`step ${i}: ${k} is ${JSON.stringify(now.get(k))?.slice(0, 200)}, afresh ${JSON.stringify(r).slice(0, 200)}`);
+    for (const [k, r] of drawn(fresh)) if (!same(now.get(k), r)) throw new Error(`step ${i}: ${k} is ${JSON.stringify(now.get(k))?.slice(0, 200)}, afresh ${JSON.stringify(r).slice(0, 200)}`);
   }
+});
+
+test('a text that begins with a byte order mark keeps it on its way to a program', () => {
+  const text = new TextEncoder().encode('\ufeffab'), n = text.length;
+  // run 1, none gone, one turn: node '#1', no undo, nothing there, one field `s`, no actions.
+  const batch = Uint8Array.of(1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 35, 49, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 115, 4, 0, 0, 0, 0, n, 0, 0, 0, ...text, 0, 0, 0, 0);
+  expect(unpack(batch, () => null).turns[0].fields).toEqual({ s: '\ufeffab' });
 });

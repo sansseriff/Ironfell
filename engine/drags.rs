@@ -217,7 +217,7 @@ impl Stroke {
     }
     fn call(&self, doc: &mut Store, phase: &str, points: &[[f64; 2]], mods: u8) {
         let args = args(phase, &self.key, self.points[0], points, mods);
-        if let Err(why) = doc.call_action(self.model, &self.action, args, phase != "end") {
+        if let Err(why) = doc.call_action(self.model, &self.action, args) {
             log::warn!("stroke on {}: {why}", self.model);
         }
     }

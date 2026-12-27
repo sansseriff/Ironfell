@@ -17,6 +17,8 @@
 //! ```
 
 pub mod facet;
+pub mod array;
+pub mod tell;
 pub mod raster;
 pub mod assets;
 pub mod crop;
@@ -86,6 +88,7 @@ pub mod layers;
 pub mod layout;
 pub mod list;
 pub mod step;
+pub mod programs;
 pub mod query;
 pub mod narrative;
 pub mod variation;
@@ -621,6 +624,7 @@ pub struct StoreCore {
     theme_maker: ThemeMaker,
     /// Queries to Models (query.rs): presentation state.
     queries: query::Queries,
+    programs: programs::Programs,
     /// Items entering and leaving, by owner (a repeat or a conditional):
     /// presentation state (reactivity.md §13, phase 7).
     presence: work::Counted<BTreeMap<NodeId, Presence>, { work::STORE_PRESENCE }>,
@@ -706,8 +710,6 @@ pub struct StoreCore {
     /// Events actions emitted for the host (`take_emitted`); the newest
     /// `EMITTED_KEPT`, as no host drains them yet.
     emitted: Vec<(NodeId, String)>,
-    /// Calls to code models' actions not yet sent (`take_action_requests`, `BL-5`).
-    action_requests: Vec<query::Request>,
     /// Repeats that asked for more items than `repeat.max` allows.
     /// Repeats whose inputs read their own items' layout, so that they did
     /// not come to rest (decision D6), as of the last `resolve_physics`.
@@ -841,6 +843,7 @@ impl StoreCore {
             clips_end: BTreeMap::new(),
             theme_maker: self.theme_maker.clone(),
             queries: self.queries.clone(),
+            programs: self.programs.clone(),
             presence: self.presence.clone(),
             presence_moving: self.presence_moving.clone(),
             presence_at: self.presence_at,
@@ -882,7 +885,6 @@ impl StoreCore {
             item_shown: self.item_shown.clone(),
             session_state: self.session_state.clone(),
             emitted: Vec::new(),
-            action_requests: Vec::new(),
             truncated: self.truncated.clone(),
             feedback: self.feedback.clone(),
             pending: Changes::default(),
@@ -953,7 +955,6 @@ impl StoreCore {
         r.take();
         self.owners.commit_tx();
         self.docs.commit();
-        self.queries.bump_epoch();
     }
 
     pub fn new() -> StoreCore {
@@ -1023,6 +1024,7 @@ impl StoreCore {
             clips_end: BTreeMap::new(),
             theme_maker: ThemeMaker::default(),
             queries: query::Queries::default(),
+            programs: programs::Programs::default(),
             presence: Default::default(),
             presence_moving: BTreeSet::new(),
             presence_at: None,
@@ -1060,7 +1062,6 @@ impl StoreCore {
             glide_nodes: BTreeMap::new(),
             session_state: BTreeMap::new(),
             emitted: Vec::new(),
-            action_requests: Vec::new(),
             truncated: Vec::new(),
             feedback: Vec::new(),
             pending: Changes::default(),
@@ -1589,10 +1590,11 @@ impl StoreCore {
     pub fn set_playhead(&mut self, page: NodeId, t: f64) {
         // Taken first, so the op's own sync finds nothing to do and the
         // resample below runs once.
+        self.program_event();
         self.times.insert(page, t);
         self.playhead_epoch += 1;
         if let Ok(c) = self.ensure_clock(page) {
-            let _ = self.apply_session(vec![Op::Set { id: c, path: clock_path("t"), slot: Slot::Const(Value::Number(t)) }]);
+            let _ = self.session_ops(vec![Op::Set { id: c, path: clock_path("t"), slot: Slot::Const(Value::Number(t)) }]);
         }
         self.resample_running(Some(&[page]));
         self.settle(SettleMode::Live { clusters: true });
@@ -1681,7 +1683,7 @@ impl StoreCore {
         let last = doc.children(root).last().and_then(|&n| doc.order_of(n));
         let order = last.map_or_else(OrderKey::first, |o| OrderKey::after(&o));
         ops.push(Op::Create { id, ty: ty("clock"), parent: Some(root), order, facets: vec![clock] });
-        self.apply_session(ops)?;
+        self.session_ops(ops)?;
         Ok(id)
     }
 
@@ -1726,7 +1728,7 @@ impl StoreCore {
                     ops.push(Op::Set { id: c, path: clock_path("t"), slot: Slot::Const(Value::Number(t)) });
                 }
             }
-            let _ = self.apply_session(ops);
+            let _ = self.session_ops(ops);
         }
         true
     }
@@ -1845,6 +1847,7 @@ impl StoreCore {
     /// A leaf another producer holds, or a bound leaf, is refused and listed
     /// in `signal_errors`.
     pub fn publish(&mut self, producer: ProducerId, values: std::collections::BTreeMap<Leaf, Value>) {
+        self.program_event();
         self.reactive.publish(Tree::of(&self.docs), producer, values);
         self.settle(SettleMode::Live { clusters: true });
     }
@@ -1853,6 +1856,7 @@ impl StoreCore {
     /// producer that knows what changed sends, rather than all it drives
     /// (`EN-10`).
     pub fn publish_delta(&mut self, producer: ProducerId, set: std::collections::BTreeMap<Leaf, Value>, unset: &[Leaf]) {
+        self.program_event();
         self.reactive.publish_delta(Tree::of(&self.docs), producer, set, unset);
         self.settle(SettleMode::Live { clusters: true });
     }
@@ -1981,6 +1985,7 @@ impl StoreCore {
         if generation == self.text_generation {
             return false;
         }
+        self.program_event();
         self.text_generation = generation;
         let text = TypeId::lookup("text").expect("registered");
         let path: LeafPath = "text.content".parse().expect("declared leaf");
@@ -2001,9 +2006,10 @@ impl StoreCore {
     pub fn preview(&mut self, id: NodeId, path: LeafPath, value: Value) {
         self.watch(id);
         let leaf = Leaf { node: id, path };
+        self.program_event();
+        self.edited([leaf].into_iter());
         self.drivers.insert(leaf);
         self.reactive.preview(Tree::of(&self.docs), leaf, value);
-        self.queries.bump_epoch();
         self.sync_clock();
         self.settle(SettleMode::Live { clusters: true });
     }
@@ -2011,9 +2017,10 @@ impl StoreCore {
     /// Withdraw one leaf's preview (it reads as the document again).
     pub fn unpreview(&mut self, id: NodeId, path: LeafPath) {
         let leaf = Leaf { node: id, path };
+        self.program_event();
+        self.edited([leaf].into_iter());
         self.drivers.remove(&leaf);
         self.reactive.unpreview(Tree::of(&self.docs), leaf);
-        self.queries.bump_epoch();
         let clocked = self.sync_clock();
         self.settle(SettleMode::Live { clusters: clocked });
     }
@@ -2300,7 +2307,7 @@ impl StoreCore {
         // session ops: never in history (timeline.md §4.1).
         let (session, ops): (Vec<Op>, Vec<Op>) = ops.into_iter().partition(|op| matches!(op, Op::Set { id, .. } | Op::AddFacet { id, .. } if id.is_session()));
         if !session.is_empty() {
-            let _ = self.apply_session(session);
+            let _ = self.session_ops(session);
         }
         if ops.is_empty() {
             self.cancel_gesture();
@@ -2337,6 +2344,10 @@ impl StoreCore {
     /// undo never see it, and it is never saved. All or nothing: an error
     /// rolls back the ops already applied.
     pub fn apply_session(&mut self, ops: Vec<Op>) -> Result<(), ApplyError> {
+        self.program_event();
+        self.session_ops(ops)
+    }
+    fn session_ops(&mut self, ops: Vec<Op>) -> Result<(), ApplyError> {
         let stamp = self.docs.authored.version();
         let mut undo: Vec<Op> = Vec::new();
         // A failure part-way puts the document back exactly, through the
@@ -2491,7 +2502,7 @@ impl StoreCore {
                 // One of a program's shapes came, went or moved: the others stand.
                 if let Some(k) = &memo_key
                     && let Some((was, got)) = self.item_memo.get(&r)
-                    && let Some((got, edit)) = respliced(was, got, k, r, &self.queries.places)
+                    && let Some((got, edit)) = respliced(was, got, k, r, &self.programs.places)
                 {
                     let got = std::sync::Arc::new(got);
                     self.item_memo.insert(r, (memo_key.expect("has one"), got.clone()));
@@ -2791,6 +2802,7 @@ impl StoreCore {
         if !self.is_session_state(leaf) {
             return Err(format!("{leaf} is not session state (a let with keep=\"session\" holding a constant)"));
         }
+        self.program_event();
         // Back at its initial value, it is no longer held.
         if Tree::of(&self.docs).leaf(leaf.node, leaf.path).and_then(|s| s.constant()) == Some(&value) {
             self.session_state.remove(&leaf);
@@ -2952,28 +2964,9 @@ impl StoreCore {
             })
             .collect();
         for (model, name, args) in calls {
-            self.call_action(model, &name, args, false)?;
+            self.call_action(model, &name, args)?;
         }
         Ok(())
-    }
-
-    /// Call code model `model`'s action `name` with `args` (bitter-lesson
-    /// `BL-5`): the request goes out with the next queries
-    /// (`take_action_requests`); the answer brings what the model draws
-    /// after it, and the inputs it set, applied by `apply_action_writes`.
-    /// `preview`: a stroke's move, whose writes are not applied.
-    pub fn call_action(&mut self, model: NodeId, name: &str, args: serde_json::Value, preview: bool) -> Result<(), String> {
-        let binding = self.input_binding(model);
-        self.settle_input(model);
-        let (doc, reactive) = (Tree::of(&self.docs), &self.reactive);
-        let request = self.queries.act(doc, &|l| reactive.read(doc, l), model, query::Action { name: name.to_owned(), args, preview }, binding).ok_or_else(|| format!("{model} is not a code model that has run yet"))?;
-        self.action_requests.push(request);
-        Ok(())
-    }
-
-    /// The action calls made since the last take, to send to the host.
-    pub fn take_action_requests(&mut self) -> Vec<query::Request> {
-        std::mem::take(&mut self.action_requests)
     }
 
     /// What an action set (`{input: value}`), written to the leaves those
@@ -3160,15 +3153,10 @@ impl StoreCore {
         let blueprint = |n: NodeId| doc.root_of(n).and_then(|r| doc.live(r)).is_some_and(|r| r.ty == library);
         out.extend(self.reactive.errors.iter().filter(|(leaf, _)| keep(leaf.node) && !blueprint(leaf.node)).map(|(leaf, message)| expand::Problem { node: leaf.node, kind: "binding", message: format!("{}: {message}", leaf.path) }));
         out.extend(self.machines_unsettled.iter().filter(kept).cloned());
-        out.extend(self.programs_unsettled().filter(|p| keep(p.node)));
         out.extend(self.cluster_problems_where(&keep));
         let pages: BTreeSet<_> = doc.nodes_with(facet::FacetKind::Light).filter_map(|id| composition::composition_of(doc, id)).collect();
         self.light_problems(&mut out, pages, keep);
         out
-    }
-
-    fn programs_unsettled(&self) -> impl Iterator<Item = expand::Problem> {
-        self.queries.unsettled.map(|node| expand::Problem { node, kind: "program", message: "programs that read each other still change after going round".into() }).into_iter()
     }
 
     fn light_problems(&self, out: &mut Vec<expand::Problem>, pages: BTreeSet<NodeId>, keep: impl Fn(NodeId) -> bool) {
@@ -3213,7 +3201,6 @@ impl StoreCore {
             clusters.extend(self.clusters.by_row.get(&id).into_iter().flatten().copied());
         }
         out.extend(self.machines_unsettled.iter().filter(|p| keep(p.node)).cloned());
-        out.extend(self.programs_unsettled().filter(|p| keep(p.node)));
         for &id in &ids {
             for &(node, ref message) in at(&self.clusters.problems, id, |p| p.0) {
                 out.push(Problem { node, kind: "constraint", message: message.clone() });
@@ -3243,7 +3230,6 @@ impl StoreCore {
             self.truncated.len(),
             self.feedback.len(),
             self.machines_unsettled.is_some(),
-            self.queries.unsettled,
             self.clusters.problems.len(),
         )
             .hash(&mut h);
@@ -3741,27 +3727,40 @@ impl StoreCore {
         running
     }
 
-    /// Publish how each query stands at `now` (seconds, the host's clock)
-    /// and answer the requests that became due, for the host to carry out
-    /// and answer with `resolve_query` (query.rs).
     /// The nodes whose watched leaves of `kind` changed (a held trace's
     /// input, a query's): the graph keeps one list, taken by both players.
     fn take_woken(&mut self, kind: FacetKind) -> Vec<NodeId> {
         self.reactive.take_woken(kind)
     }
 
+    /// Publish how each query stands at `now` (seconds, the host's clock)
+    /// and answer the requests that became due, for the host to carry out
+    /// and answer with `resolve_query` (query.rs).
     pub fn advance_queries(&mut self, now: f64) -> Vec<query::Request> {
-        self.queries_step(now).0
-    }
-
-    /// The queries alone, again within a frame (bitter-lesson BL-11): after
-    /// the tools have written a drag, so a code model reading it is asked in
-    /// the drag's own frame, not the next. The requests that became due, and
-    /// whether anything was published.
-    pub fn ask_queries(&mut self, now: f64) -> (Vec<query::Request>, bool) {
-        let out = self.recorded(|s| s.queries_step(now));
-        self.queries.note_late(out.0.len());
-        out
+        // Which queries are live is maintained incrementally by `sync_owners` / `sync_gate`.
+        self.sync_gate(now);
+        let woken = self.take_woken(FacetKind::Query);
+        self.touch_queries(woken);
+        // A request is made from its inputs as they are now: a query in a
+        // resting owner pulls them first (council review of EN-8c).
+        let inputs: BTreeSet<Leaf> = self.queries.to_visit().flat_map(query::Queries::input_leaves).collect();
+        if self.reactive.need(Tree::of(&self.docs), &inputs) {
+            self.settle(SettleMode::Live { clusters: true });
+        }
+        let mut trace = self.reactive.frame_trace.take();
+        let reactive = &self.reactive;
+        let doc = Tree::of(&self.docs);
+        let wanted = |n: NodeId| query::OUTPUTS.iter().any(|f| reactive.is_read(Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: f } }));
+        let ((values, gone), due) = self.queries.advance(doc, &|l| reactive.read(doc, l), &wanted, now, trace.as_mut());
+        if let Some(t) = &mut trace {
+            due.iter().for_each(|r| t.model(doc, r.node, "query", r.seq, "request"));
+        }
+        self.reactive.frame_trace = trace;
+        if !values.is_empty() || !gone.is_empty() {
+            self.reactive.publish_delta(Tree::of(&self.docs), ProducerId::QUERIES, values, &gone);
+            self.settle(SettleMode::Live { clusters: true });
+        }
+        due
     }
 
     /// Bring explicitly requested models up to date even when no view
@@ -3798,197 +3797,6 @@ impl StoreCore {
         self.demand.as_ref().is_some_and(|d| self.owner_index.query_owner.get(&n).is_some_and(|u| !d.contains(u)))
     }
 
-    fn visit_queries(&mut self, now: f64) -> ((BTreeMap<Leaf, Value>, Vec<Leaf>), Vec<query::Request>) {
-        let mut trace = self.reactive.frame_trace.take();
-        let reactive = &self.reactive;
-        let doc = Tree::of(&self.docs);
-        let read = |l: Leaf| reactive.read(doc, l);
-        let wanted = |n: NodeId, code: bool| {
-            if code {
-                // A woken leaf can belong to a library blueprint. It is
-                // never a runtime query, even when observing all pages.
-                self.owner_index.query_owner.get(&n).is_some_and(|u| self.demand.as_ref().is_none_or(|d| d.contains(u)))
-            } else {
-                query::OUTPUTS.iter().any(|f| reactive.is_read(Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: f } }))
-            }
-        };
-        let direct = |n: NodeId, of: NodeId| Self::follows(doc, reactive, n, of);
-        let after = |from: &BTreeSet<NodeId>| reactive.programs_after(from, &direct);
-        let result = self.queries.advance(doc, &read, &wanted, &after, now, trace.as_mut());
-        self.reactive.frame_trace = trace;
-        result
-    }
-
-    fn queries_step(&mut self, now: f64) -> (Vec<query::Request>, bool) {
-        // Which queries are live is maintained incrementally by `sync_owners` / `sync_gate`.
-        self.sync_gate(now);
-        let woken = self.take_woken(FacetKind::Query);
-        self.queries.touch(woken);
-        // A request is made from its inputs as they are now: a query in a
-        // resting owner pulls them first (council review of EN-8c).
-        let inputs: BTreeSet<Leaf> = self.queries.to_visit()
-            .filter(|&q| !self.model_asleep(q) || self.queries.requested(q) || !self.is_live_code_model(q))
-            .flat_map(query::Queries::input_leaves).collect();
-        if self.reactive.need(Tree::of(&self.docs), &inputs) {
-            self.settle(SettleMode::Live { clusters: true });
-        }
-        let ((values, gone), mut due) = self.visit_queries(now);
-        let mut published = !values.is_empty() || !gone.is_empty();
-        if published {
-            self.reactive.publish_delta(Tree::of(&self.docs), ProducerId::QUERIES, values, &gone);
-        }
-        published |= self.write_shapes();
-        if published {
-            self.settle(SettleMode::Live { clusters: true });
-        }
-        if published || self.queries.waits() {
-            // Pass 2 (`BL-17`): a published answer (e.g. a kernel's size
-            // moving Taffy layout) may have changed another query's input, or
-            // be what one was waiting for.
-            let woken2 = self.take_woken(FacetKind::Query);
-            if !woken2.is_empty() || self.queries.waits() {
-                self.queries.touch(woken2);
-                let ((v2, gone), d2) = self.visit_queries(now);
-                if !v2.is_empty() || !gone.is_empty() {
-                    self.reactive.publish_delta(Tree::of(&self.docs), ProducerId::QUERIES, v2, &gone);
-                    self.settle(SettleMode::Live { clusters: true });
-                }
-                due.extend(d2);
-            }
-        }
-        if let Some(trace) = &mut self.reactive.frame_trace {
-            let doc = Tree::of(&self.docs);
-            for r in &due {
-                trace.model(doc, r.node, "query", r.seq, if query::is_code(&r.model) { "code" } else { "request" });
-            }
-        }
-        (due, published)
-    }
-
-    /// The inputs of code model `n` that are another model's data.
-    fn model_links(&self, n: NodeId) -> Vec<query::Link> {
-        let input = LeafPath::new(FacetKind::Query, "input").expect("declared leaf");
-        Tree::of(&self.docs).leaf(n, input).and_then(|s| s.expr()).map(query::links).unwrap_or_default()
-    }
-
-    fn is_code_model(&self, n: NodeId) -> bool {
-        self.reactive.read(Tree::of(&self.docs), Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: "model" } }).is_some_and(|v| v.as_str().is_some_and(query::is_code))
-    }
-
-    /// Whether live model `n` follows live model `of` in the worker: all that
-    /// it reads of it is links.
-    fn follows(doc: Tree<'_>, reactive: &graph::Reactive, n: NodeId, of: NodeId) -> bool {
-        let at = |field| LeafPath { facet: FacetKind::Query, field };
-        let code = |n| reactive.read(doc, Leaf { node: n, path: at("model") }).is_some_and(|v| v.as_str().is_some_and(query::is_code));
-        let Some(e) = doc.leaf(n, at("input")).and_then(|s| s.expr()) else { return false };
-        code(n) && code(of) && query::links(e).iter().filter(|l| l.node == of).count() == e.reads_of(of, FacetKind::Query)
-    }
-
-    /// Whether anything reads live model `n`'s outputs here, and not in the worker.
-    fn reads_data(&self, n: NodeId) -> bool {
-        self.reactive.readers_of_field(Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: "value" } }, "data")
-            .any(|c| !matches!(c, graph::CellId::Leaf(l) if l.path.facet == FacetKind::Query && l.path.field == "input" && Self::follows(Tree::of(&self.docs), &self.reactive, l.node, n)))
-    }
-
-    /// Take the live models' requests out of `requests`: what each is told.
-    pub fn live_asks(&mut self, requests: &mut Vec<query::Request>, now: f64) -> Vec<query::Told> {
-        let mut due: std::collections::VecDeque<_> = requests.extract_if(.., |r| query::is_code(&r.model)).collect();
-        let mut asks = Vec::with_capacity(due.len());
-        while let Some(r) = due.pop_front() {
-            // Its own, whatever sent it: with others it would be set up anew.
-            let links: Vec<_> = self.model_links(r.node).into_iter().filter(|l| self.is_code_model(l.node)).collect();
-            let data = self.reads_data(r.node);
-            let told = self.queries.tell(r, links.clone(), data, now);
-            // One it follows there is to be there, though nothing changed for it while both were at rest.
-            let once = told.as_ref().is_some_and(|t| t.data == query::Data::Once);
-            due.extend(links.iter().filter_map(|l| self.queries.wake(l.node, once)));
-            asks.extend(told);
-        }
-        self.queries.stir(now);
-        asks
-    }
-
-    /// Live models whose outputs are wanted, and those no longer shown: once
-    /// a frame.
-    pub fn live_data(&mut self, now: f64) -> (Vec<query::Told>, Vec<NodeId>) {
-        let mut queries = std::mem::take(&mut self.queries);
-        let asks = queries.tell_data(&|n| self.reads_data(n), now);
-        let rest = queries.take_rest();
-        self.queries = queries;
-        (asks, rest)
-    }
-
-    /// The programs the worker is not to run yet: something each reads through
-    /// Rust is still to come.
-    pub fn programs_back(&self) -> Vec<NodeId> {
-        self.queries.back()
-    }
-
-    /// What the live models answered (`query::live`), shown at the next
-    /// `ask_queries`. What an action set is written as one undo step.
-    pub fn take_live(&mut self, bytes: &[u8]) -> Result<bool, String> {
-        let mut taken = false;
-        for mut a in query::live::read(bytes)? {
-            let Ok(node) = a.node.parse::<NodeId>() else { continue };
-            let had = if a.action.is_some() || a.failed.is_some() { self.queries.take_action(a.seq) } else { None };
-            let refused = a.failed.clone().filter(|_| had.is_some());
-            let writes = a.action.take().zip(had);
-            let sent = self.queries.data(node);
-            taken |= self.queries.answer(node, a);
-            if let Some(why) = refused {
-                self.queries.refuse(node, why);
-            }
-            let value = Leaf { node, path: LeafPath { facet: FacetKind::Query, field: "value" } };
-            // One that rests reads the outputs it was last shown with.
-            let readers = if self.queries.data(node) == sent { Vec::new() } else { self.reactive.readers_of_field(value, "data").collect() };
-            for c in readers {
-                if let graph::CellId::Leaf(l) = c && l.path.facet == FacetKind::Query && l.path.field == "input" && self.is_code_model(l.node) {
-                    self.queries.outdate(l.node);
-                }
-            }
-            if let Some(((label, set), had)) = writes && let Err(why) = self.write_answered(node, &set, &label, &had) {
-                self.queries.refuse(node, why);
-                self.queries.again(node);
-            }
-        }
-        Ok(taken)
-    }
-
-    /// The formula of model `n`'s input: where each of its fields comes from.
-    fn input_binding(&self, n: NodeId) -> Option<Expr> {
-        let input = Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: "input" } };
-        self.reactive.expr_of(input).cloned().or_else(|| Tree::of(&self.docs).leaf(n, input.path)?.expr().cloned())
-    }
-
-    /// Model `n`'s input as it is now, whatever was edited since the last frame.
-    fn settle_input(&mut self, n: NodeId) -> Option<Value> {
-        let input = Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: "input" } };
-        if self.reactive.need(Tree::of(&self.docs), &[input].into()) {
-            self.settle(SettleMode::Live { clusters: true });
-        }
-        self.reactive.read(Tree::of(&self.docs), input)
-    }
-
-    /// Write what an action set, called of `model` as `had` says. An input it
-    /// sets that is another by now, or comes from elsewhere, was changed after
-    /// it was called, and that stands.
-    fn write_answered(&mut self, model: NodeId, set: &serde_json::Value, label: &str, had: &query::Called) -> Result<(), String> {
-        let Some(fields) = set.as_object().filter(|f| !f.is_empty()) else { return Ok(()) };
-        let source = self.reactive.read(Tree::of(&self.docs), Leaf { node: model, path: LeafPath { facet: FacetKind::Query, field: "source" } });
-        if !had.is_of(source.as_ref().and_then(Value::as_str)) {
-            return Err(format!("{label}: the program was changed after this was called"));
-        }
-        let (before, binding) = (self.settle_input(model), self.input_binding(model));
-        if let Some(k) = fields.keys().find(|k| !before.as_ref().is_some_and(|v| had.holds(k, v, binding.as_ref()))) {
-            return Err(format!("{label}: {k} was changed after this was called, so it is left as it is"));
-        }
-        self.apply_action_writes(model, set, label, Actor::Human, 0)?;
-        if let Some(input) = self.settle_input(model) {
-            self.queries.wrote(model, fields.keys(), &input);
-        }
-        Ok(())
-    }
-
     /// The host's answer to a request. False when a newer request has
     /// replaced it: the answer is dropped. Shown at the next
     /// `advance_queries`.
@@ -3998,33 +3806,25 @@ impl StoreCore {
 
     /// The webview running the models has closed, but its document lives on.
     pub fn disconnect_models(&mut self) {
-        self.action_requests.clear();
         self.queries.disconnect();
+        self.disconnect_programs();
     }
 
     /// Does a callback-driven host need another tick before a reply arrives?
     pub fn query_tick_due(&self) -> bool {
-        self.queries.tick_due()
+        self.queries.tick_due() || self.programs.tick_due() || !self.reactive.due.is_empty()
     }
 
     pub fn has_pending_queries(&self) -> bool {
-        self.queries.pending().next().is_some()
+        self.queries.pending().next().is_some() || self.waiting_programs().next().is_some()
     }
 
-    /// The queries with a request unanswered or still to send.
+    /// The queries with a request unanswered or still to send, and the
+    /// programs that are at work or have some that will be done.
     pub fn pending_queries(&self) -> Vec<NodeId> {
-        self.queries.pending().collect()
-    }
-
-    /// Frames from each code model's input change to its answer's
-    /// publication, recorded since the last call (bitter-lesson BL-11).
-    pub fn take_query_lags(&mut self) -> Vec<(NodeId, u64)> {
-        self.queries.take_lags().0
-    }
-
-    /// As `take_query_lags`, with how many requests `ask_queries` made.
-    pub fn take_query_latency(&mut self) -> (Vec<(NodeId, u64)>, u64) {
-        self.queries.take_lags()
+        let mut all: Vec<_> = self.queries.pending().chain(self.waiting_programs()).collect();
+        all.sort_unstable();
+        all
     }
 
     /// Step the traces and accumulators to `now` (seconds, the host's
@@ -4233,7 +4033,7 @@ impl StoreCore {
             (None, None) => (Vec::new(), Vec::new()),
             (Some(_), None) => {
                 let woke = self.reactive.wake_all(doc);
-                self.queries.touch(self.owner_index.query_owner.keys().copied());
+                self.touch_queries(self.owner_index.query_owner.keys().copied().collect::<Vec<_>>());
                 self.demand = None;
                 let all: Vec<NodeId> = self.owner_index.clip_targets.keys().copied().filter(|&c| !self.running_clips.contains(&c)).collect();
                 self.run_clips(all, false);
@@ -4250,7 +4050,7 @@ impl StoreCore {
             Some(d) => rest.iter().flat_map(|&o| self.cells_of_owner(o)).filter(|&c| self.rests(c, d)).collect(),
             None => Vec::new(),
         };
-        self.queries.touch(wake.iter().chain(&rest).filter_map(|u| self.owner_index.queries_by_owner.get(u)).flatten().copied());
+        self.touch_queries(wake.iter().chain(&rest).filter_map(|u| self.owner_index.queries_by_owner.get(u)).flatten().copied().collect::<Vec<_>>());
         let wake_cells: Vec<graph::CellId> = wake.iter().flat_map(|&o| self.cells_of_owner(o)).collect();
         // Clips follow what is shown, not what runs on time: one is sampled
         // at the playhead while a page in demand holds a target of it, an
@@ -4646,8 +4446,8 @@ impl StoreCore {
                 for n in models {
                     if self.is_live_code_model(n) {
                         if let Some(ids) = &mut waiting { ids.insert(n); }
-                        // Awake it asks by itself, but not for outputs nobody follows.
-                        if self.model_asleep(n) || waiting.is_some() && self.queries.unsent(n) { self.queries.request(n, |l| self.reactive.read(doc, l)); }
+                        // Awake it works by itself, but not on outputs nobody follows.
+                        if self.model_asleep(n) || waiting.is_some() { self.look_at_program(n); }
                     }
                 }
                 return round != 0;
@@ -4785,7 +4585,7 @@ impl StoreCore {
         self.unseeded_accs.extend(self.owner_index.acc_owner.keys().copied());
         self.running_clips = self.owner_index.clip_targets.keys().copied().collect();
         self.recompute_animated();
-        self.queries.touch(self.owner_index.query_owner.keys().copied());
+        self.touch_queries(self.owner_index.query_owner.keys().copied().collect::<Vec<_>>());
         self.machines_full = true;
         self.machines_dirty.clear();
         self.active_owners.clear();
@@ -4818,8 +4618,10 @@ impl StoreCore {
             .chain(views.map(|v| v.moved.as_slice()).unwrap_or_default().iter().filter(|m| m.1 != m.2).map(|m| m.0))
             .filter(|&id| doc.is_live(id))
             .collect();
-        if !moved.is_empty() {
-            let mut sub: Vec<NodeId> = Vec::new();
+        // One that comes back may have readers from before. Each has its op.
+        let made = ops.iter().filter_map(|op| if let Op::Create { id, .. } = op { Some(*id) } else { None });
+        let mut sub: Vec<NodeId> = made.filter(|&id| doc.is_live(id)).collect();
+        if !moved.is_empty() || !sub.is_empty() {
             for id in moved {
                 sub.push(id);
                 sub.extend(doc.descendants(id));
@@ -5048,11 +4850,12 @@ impl StoreCore {
         }
         for q in d.queries_added {
             query::Queries::input_leaves(q).into_iter().for_each(|l| self.reactive.watch_leaf(l));
-            self.queries.touch([q]);
+            self.touch_queries([q]);
         }
         for q in d.queries_gone {
             query::Queries::input_leaves(q).into_iter().for_each(|l| self.reactive.unwatch_leaf(l));
             queries_gone.extend(self.queries.forget(q));
+            queries_gone.extend(self.programs.forget(q));
         }
         for (n, o) in d.entities {
             if o.is_some() {
@@ -5164,7 +4967,7 @@ impl StoreCore {
         self.sync_owner_makers();
         let query_deps = self.reactive.take_query_dep_changed();
         if !query_deps.is_empty() {
-            self.queries.touch(query_deps);
+            self.touch_queries(query_deps);
         }
         let cross_changed = self.sync_cross();
         let decide = cross_changed || self.gate_dirty || self.gate_mode_switched || !self.gate_initialized || !self.new_owners.is_empty();
@@ -5303,6 +5106,11 @@ impl StoreCore {
     /// and whether anything changed.
     pub fn advance(&mut self, now: f64) -> Advanced {
         let _hot = work::hot();
+        // What did not answer in the last frame says so.
+        self.programs_frame(now);
+        if self.say_programs(true) {
+            self.settle(SettleMode::Live { clusters: true });
+        }
         self.sync_gate(now);
         self.check_demand();
         let (moving, running, stepping, queries, entering, played) = self.recorded(|s| (s.advance_motion(now), s.advance_machines(now), s.advance_steps(now), s.advance_queries(now), s.advance_presence(now), s.advance_playheads(now)));
@@ -5313,7 +5121,8 @@ impl StoreCore {
             self.settle(SettleMode::Live { clusters: true });
         }
         let waiting = self.pending_queries();
-        let ticking: Vec<_> = self.queries.ticking().collect();
+        self.programs.playing = playing || !moving.is_empty() || !running.is_empty() || !stepping.is_empty() || !entering.is_empty();
+        let ticking: Vec<_> = self.programs.ticking().filter(|n| self.program_ticks(*n)).collect();
         let doc = Tree::of(&self.docs);
         let comp = |n: NodeId| composition::composition_of(doc, n);
         let mut live: BTreeSet<NodeId> = moving.iter().chain(&stepping).chain(&waiting).chain(&entering).chain(&ticking).filter_map(|&n| comp(n)).collect();
@@ -5388,7 +5197,7 @@ impl StoreCore {
             }
             self.set_playhead(page, t);
             if stop {
-                let _ = self.apply_session(vec![Op::Set { id: clock, path: clock_path("playing"), slot: Slot::Const(Value::Bool(false)) }]);
+                let _ = self.session_ops(vec![Op::Set { id: clock, path: clock_path("playing"), slot: Slot::Const(Value::Bool(false)) }]);
             }
             played.push(page);
         }
@@ -5409,6 +5218,7 @@ impl StoreCore {
     /// as its canvas is drawn). Everything using a token redraws.
     pub fn set_theme(&mut self, dark: bool) {
         if self.dark != dark {
+            self.program_event();
             self.dark = dark;
             self.resolve_theme();
             self.settle(SettleMode::Flush);
@@ -5477,6 +5287,7 @@ impl StoreCore {
     /// gap a dragged item would land in opens by ordinary layout.
     pub fn set_layout_preview(&mut self, preview: Option<layout::Preview>) {
         if self.layout_preview != preview {
+            self.program_event();
             self.layout_preview = preview;
             if let Some(g) = self.reactive.glide.as_mut() {
                 g.floating = self.layout_preview.as_ref().and_then(|p| p.floating).map(|(n, _)| n);
@@ -6128,12 +5939,12 @@ impl StoreCore {
         }
         let keys = self.docs.take_touched();
         // A shape's copy that is another now, or has an override more or less.
-        if !self.queries.places.is_empty() {
+        if !self.programs.places.is_empty() {
             for k in &keys {
                 if let structure::Key::Node(n) | structure::Key::Facet(n, _) | structure::Key::FacetSet(n) | structure::Key::Leaf(Leaf { node: n, .. }) = k
                     && let Some((scope, _)) = n.expanded_parts()
                 {
-                    self.queries.places.touch(scope);
+                    self.programs.places.touch(scope);
                 }
             }
         }
@@ -6255,6 +6066,7 @@ impl StoreCore {
         if self.selection() == items {
             return Ok(());
         }
+        self.program_event();
         let mut ops = Vec::new();
         let sel = match self.live_of_type("selection") {
             Some(sel) => sel,
@@ -6272,7 +6084,7 @@ impl StoreCore {
         for ((to, data), id) in items.iter().zip(self.docs.authored.next_session_relation_ids(items.len())) {
             ops.push(Op::Link { rel: Relation { id, from: sel, to: *to, rel: RelKind::Selects, data: data.clone() } });
         }
-        self.apply_session(ops)?;
+        self.session_ops(ops)?;
         // Bindings that read the selection follow it.
         if Tree::of(&self.docs).nodes_with(facet::FacetKind::Selection).next().is_some() {
             self.settle(SettleMode::Live { clusters: true });
@@ -6993,6 +6805,7 @@ impl StoreCore {
                 input.ops = machine::record(Tree::of(&self.docs), &pin, std::mem::take(&mut input.ops)).map_err(|message| vec![ApplyError { op: 0, kind: ErrorKind::BadInstance, message }])?;
             }
         }
+        self.program_event();
         // What `attachment::validate` compares against: the points attached
         // before.
         // Only in the roots the ops touch (§4.4, kind 4).
@@ -7097,6 +6910,8 @@ impl StoreCore {
             return Err(errors);
         }
         docs.authored.set_version(stamp);
+        self.edited_by(&input.ops);
+        self.edited(edited_copy_leaves.iter().copied());
         let rollback = Rollback(true);
         // Derived nodes and relations come back by re-expansion, never by
         // undo: a deleted instance's expanded children are not restored by

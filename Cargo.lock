@@ -1914,6 +1914,7 @@ name = "iron-native"
 version = "0.0.1"
 dependencies = [
  "block2",
+ "iron_document",
  "iron_engine",
  "iron_text",
  "objc2",

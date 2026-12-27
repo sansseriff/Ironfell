@@ -62,7 +62,7 @@ export default definition("plot", [
   // Categories with no xs stand at 0, 1, 2…; a log axis ranges over
   // positive values only.
   node("let", { id: "$has_data", name: "has data", value: bind("kind($data) == 'record'") }),
-  node("let", { id: "$xv", name: "xs", value: bind("$has_data && $xKey != '' ? get($data, $xKey, series()) : ($xk == 'category' && len($xs) == 0 && len(iferror($categories, list())) > 0 ? range(0, len($categories) - 1, len($categories)) : $xs)") }),
+  node("let", { id: "$xv", name: "xs", value: bind("$has_data && $xKey != '' ? series(get($data, $xKey, series())) : ($xk == 'category' && len($xs) == 0 && len(iferror($categories, list())) > 0 ? range(0, len($categories) - 1, len($categories)) : $xs)") }),
   node("let", { id: "$xd", name: "ranged xs", value: bind("$xk == 'log' ? filter($xv, x => x > x * 0) : $xv") }),
   // The range before any panning or zooming: the inputs, or auto.
   node("let", { id: "$bx0", name: "base x lo", value: bind("isnan($x_min) ? ($is_fn ? ($xk == 'log' ? 1 : 0) : (len($xd) == 0 ? 0 : with(v = min($xd), $xk == 'category' ? v - 0.5 : v))) : $x_min") }),
@@ -77,7 +77,7 @@ export default definition("plot", [
   // Fixed linear bounds supply their own unit without reading any samples
   // or marks. Nonlinear axes use the data's unit to define scale space.
   node("let", { id: "$ys_own", name: "primary ys", value: bind("$has_data ? series() : $ys") }),
-  node("let", { id: "$ys_raw", name: "all ys", value: bind("$yk == 'linear' && !isnan($y_min) && !isnan($y_max) ? list($y_min, $y_max) : concat($is_fn ? ($xk == 'linear' ? sample($f, $bx0, $bx1, 200) : map(range($tx0, $tx1, 200), t => $f($xTi(t) * $xone))) : $ys_own, flat_map($columns, c => get($data, c, series())), flat_map($series, s => get(s, 'ys', series())), map($marks, m => get(m, 'y', 0)), map(filter($lines, l => get(l, 'axis', 'y') == 'y'), l => get(l, 'at', 0)))") }),
+  node("let", { id: "$ys_raw", name: "all ys", value: bind("$yk == 'linear' && !isnan($y_min) && !isnan($y_max) ? list($y_min, $y_max) : concat($is_fn ? ($xk == 'linear' ? sample($f, $bx0, $bx1, 200) : map(range($tx0, $tx1, 200), t => $f($xTi(t) * $xone))) : $ys_own, flat_map($columns, c => series(get($data, c, series()))), flat_map($series, s => get(s, 'ys', series())), map($marks, m => get(m, 'y', 0)), map(filter($lines, l => get(l, 'axis', 'y') == 'y'), l => get(l, 'at', 0)))") }),
   node("let", { id: "$ys_all", name: "ranged ys", value: bind("$yk == 'log' ? filter($ys_raw, y => y > y * 0) : $ys_raw") }),
   node("let", { id: "$ylo", name: "least y", value: bind("len($ys_all) == 0 ? ($yk == 'log' ? 1 : 0) : min($ys_all)") }),
   node("let", { id: "$yhi", name: "most y", value: bind("len($ys_all) == 0 ? ($yk == 'log' ? 10 : 1) : max($ys_all)") }),

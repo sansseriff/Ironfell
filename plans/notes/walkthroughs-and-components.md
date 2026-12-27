@@ -20,6 +20,13 @@ code is paid once: `steps.js` 721, `structures.js` 1,086. One author, who had se
 agent will gain less. `library/steps.js` works out only what is another between two states, and takes a third to six
 tenths of the time of `iron-proposed/steps.js`, which makes every shape again each frame.
 
+**What the table does not show.** The SVG column differs in two ways at once: its toolkit, and that it is written
+as events ("now move this") and not as states ("at this step it is here"). The last two columns are not special to
+Iron: the same programs, on Iron's model runtime alone, were drawn as SVG with a dozen lines, at the same number of
+tokens. So the shorter code comes from states, keys and a library, and any page with signals could have it. What Iron
+has beside that is around the code: shapes with names and values at any step, undo, drags, linked views, and a library
+that is saved with the document.
+
 ## Proposed
 
 1. **A definition can give code:** a program uses functions from the document's library by name, saved, forked, undone
@@ -28,6 +35,6 @@ tenths of the time of `iron-proposed/steps.js`, which makes every shape again ea
    A definition then gives any of: pictures, values (with no picture: a clock, a simulation), code.
 2. **The first two:** `steps` and the data structures. The test is three algorithms nobody has seen, written by fresh
    agents with and without them.
-3. **`iron.trial`:** run a program at any step, and get its shapes and values, with no commit. Then a walkthrough
+3. **`iron.trial`** (perhaps first: it is small, and what a plain page does not have)**:** run a program at any step, and get its shapes and values, with no commit. Then a walkthrough
    can be tested as software is.
 4. Then a part with no picture placed through the SDK, and `std:slider` and `std:readout` extended.

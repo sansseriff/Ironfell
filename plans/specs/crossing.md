@@ -225,7 +225,7 @@ The worker's side is a third smaller and decides nothing. The guess left out wha
 
 **Still so:** a list of numbers through a direct link is a typed array in the program that reads it, and one through a formula in Rust is a plain list.
 
-**Checked:** the random test (§7) has losses, deletions, circles, clocks and boxes from a layout in it, and 20,000 seeds of 40 steps are clean. It found some ten faults in the first build of this, all put right. Each was at an event that §8 names, and none asked for another structure. The council's 18 sequences all pass; 8 of them failed before. Speed is the same: on six pages of the pair the page's thread and the programs take 5.5 to 25 million instructions a frame, within 4% of before and to both sides of it.
+**Checked:** the random test (§7) has losses, deletions, circles, clocks, strokes, hangs, motion, links to all of a program and boxes from a layout in it, and 20,000 seeds of 40 steps are clean. It found some ten faults in the first build of this, and two more once it had what the fourth review of the code asked for. All are put right. Each was at an event that §8 names, and none asked for another structure. All of the council's sequences pass by name (`programs_cases.rs`). Speed is the same: on six pages of the pair the page's thread and the programs take 5.5 to 25 million instructions a frame, within 4% of before and to both sides of it.
 
 **Not done of §7:** the checks in between (each frame, not only at rest), the random test in Chrome (it runs in the native app's JavaScript engine), and putting each old fault back to see it found.
 

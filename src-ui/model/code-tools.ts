@@ -610,7 +610,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
   const isOverrides = (v: unknown) => v === '{}' || (v !== null && typeof v === 'object' && !Array.isArray(v));
 
   /** A code model or a feed, whose source is JavaScript of the document. */
-  const runsCode = (n: NodeDto) => ({ code_model: 'code:js', query: FEED } as Record<string, string>)[n.type] === n.leaves?.['query.model']?.resolved;
+  const runsCode = (n: NodeDto) => { const model = ({ code_model: 'code:js', query: FEED } as Record<string, string>)[n.type]; return !!model && n.leaves?.['query.model']?.resolved === model; };
 
   // ---- Sources (AF-48): code models and kernels, read from the document each time ----
 

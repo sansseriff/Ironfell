@@ -3336,21 +3336,23 @@ impl Reactive {
         out
     }
 
-    /// The code models whose input reads `from`, directly or through
-    /// bindings, engine computations and other code models' answers, needed
+    /// The code models and queries whose input reads `from`, directly or through
+    /// bindings, engine computations and other answers, needed
     /// or resting (the SDK's `settled`, after a commit's writes). Each cell is visited once.
     pub(crate) fn code_models_reading(&self, from: impl IntoIterator<Item = Leaf>) -> BTreeSet<NodeId> {
         let (mut models, mut stack, mut seen) = (BTreeSet::new(), Vec::new(), crate::tables::HashSet::<u32>::default());
+        let reads = |l: Leaf, stack: &mut Vec<u32>| stack.extend(self.find(l).into_iter().flat_map(|l| &self.leaf(l).readers).map(|o| o.cell));
+        // Who has this input answers it, and the answer feeds others.
+        let mut asks = |l: Leaf, stack: &mut Vec<u32>| if l == output(l.node, "input") && models.insert(l.node) {
+            crate::query::OUTPUTS.into_iter().for_each(|f| reads(output(l.node, f), stack));
+        };
         for l in from {
-            // One whose input is no formula has no cell, and its answer feeds others all the same.
-            let own = l == output(l.node, "input");
-            models.extend(own.then_some(l.node));
-            let leaves = crate::query::OUTPUTS.into_iter().filter(|_| own).map(|f| output(l.node, f)).chain([l]);
-            stack.extend(leaves.filter_map(|l| self.find(l)).flat_map(|l| &self.leaf(l).readers).map(|o| o.cell));
+            asks(l, &mut stack);
+            reads(l, &mut stack);
         }
         while let Some(c) = stack.pop() {
             if seen.insert(c) {
-                models.extend(self.input_at(c).map(|_| self.leaf(c).leaf.node));
+                if let Some(l) = self.leaf_of(c) { asks(l.leaf, &mut stack); }
                 self.downstream(c, true, &mut stack);
             }
         }
@@ -3363,7 +3365,13 @@ impl Reactive {
         let mut seen: crate::tables::HashSet<u32> = stack.iter().copied().collect();
         while let Some(c) = stack.pop() {
             roots.extend(self.input_at(c).map(|_| self.leaf(c).leaf.node));
-            stack.extend(self.inputs(c).iter().map(|i| self.runner(i.cell)).filter(|r| *r != NONE && seen.insert(*r)));
+            for i in self.inputs(c) {
+                match self.runner(i.cell) {
+                    // One whose input is no formula has no cell.
+                    NONE => roots.extend(self.leaf_of(i.cell).map(|l| l.leaf).filter(|l| l.path.facet == FacetKind::Query && crate::query::OUTPUTS.contains(&l.path.field)).map(|l| l.node)),
+                    r => stack.extend(seen.insert(r).then_some(r)),
+                }
+            }
         }
         roots
     }

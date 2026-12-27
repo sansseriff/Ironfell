@@ -319,10 +319,8 @@ impl Queries {
         let goes_on = st.pending.is_none() && result.is_ok();
         if self.dirty.insert(node) && goes_on { self.going.insert(node); }
         let newest = seq == st.newest;
-        if newest {
-            st.pending = None;
-            st.answered_seq = seq;
-        }
+        st.answered_seq = st.answered_seq.max(seq);
+        if newest { st.pending = None; }
         match result {
             Ok(v) => {
                 st.value = v.or(st.value.take());

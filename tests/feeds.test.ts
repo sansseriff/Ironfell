@@ -28,10 +28,11 @@ afterEach(() => { globalThis.Worker = real; jest.useRealTimers(); });
 
 function engine() {
   const taken: { node: string; seq: number; frame?: any }[] = [], failed: [string, number, string][] = [];
-  const feeds = new Feeds(() => {}, (...f) => failed.push(f));
+  let woken = 0;
+  const feeds = new Feeds(() => { woken++; }, (...f) => failed.push(f));
   const tick = (seen = true) => feeds.give((node, seq, bytes) => { if (seen) taken.push({ node, seq, frame: bytes.length ? unpackValue(bytes) : undefined }); return seen; });
   const run = () => { for (let i = 0; i < 9; i++) for (const w of workers) { w.hear(); w.say(); } };
-  return { feeds, taken, failed, tick, run };
+  return { feeds, taken, failed, tick, run, woken: () => woken };
 }
 
 test('it makes the next frame once the last was taken, and none while nobody sees it', () => {
@@ -43,6 +44,17 @@ test('it makes the next frame once the last was taken, and none while nobody see
   jest.advanceTimersByTime(600_000);
   tick(); run(); tick();
   expect(taken.slice(2).map((t) => t.frame.n)).toEqual([3, 4]);
+});
+
+test('a frame that nobody saw is no obstacle to who asks with another input', () => {
+  const { feeds, taken, tick, run, woken } = engine();
+  feeds.request('#1', 1, counts, told({ x: 1 }));
+  run(); tick(); run(); tick(false);
+  const was = woken();
+  feeds.request('#1', 2, counts, told({ x: 2 }));
+  expect(woken()).toBe(was + 1);
+  tick(); run(); tick();
+  expect(taken.map((t) => [t.seq, t.frame.x])).toEqual([[1, 1], [1, 1], [2, 2]]);
 });
 
 test('an input keeps its kind', () => {

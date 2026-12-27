@@ -46,7 +46,8 @@ export class Feeds {
       return this.ask(node, feed, { source });
     }
     feed.next = { seq, inputs };
-    if (feed.timer === undefined && !feed.came?.length) this.ask(node, feed);
+    // A frame that waits, since nobody saw it, goes first: it is taken now that someone asks.
+    if (feed.came?.length) this.came(); else if (feed.timer === undefined) this.ask(node, feed);
   }
 
   private ask(node: string, feed: Feed, m: ToFeed = {}) {

@@ -1156,8 +1156,11 @@ fn a_feed_begins_with_what_a_program_said_and_not_before() {
     // As the API writes it.
     let program = |source: &str| program("p", "", source).replace("debounce=", r#"initial="{= record(data: record())}" debounce="#);
     let clock = "({}, ui) => { const n = ui.state(42); ui.tick(() => n.set(n() + 1)); return { outputs: { n: () => n() } }; }";
-    for source in ["({}) => ({ outputs: { n: () => 42 } })", clock] {
-        let mut c = Case::made(&(program(source) + feed));
+    let still = "({}) => ({ outputs: { n: () => 42 } })";
+    let constant = program(still).replace(r#"input="{= record()}""#, r#"input="1""#);
+    assert!(constant.contains(r#"input="1""#));
+    for (source, program) in [(still, program(still)), (still, constant), (clock, program(clock))] {
+        let mut c = Case::made(&(program + feed));
         c.ticks(40);
         let fed = c.fed.borrow();
         assert!(fed[0].field("n").unwrap().as_f64().unwrap() >= 42., "{source}: {fed:?}");

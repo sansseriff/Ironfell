@@ -762,6 +762,9 @@ fn a_feed_s_frames_are_taken_as_they_come() {
     assert!(store.take_frame(f, first[0].seq, &frame(7.)));
     store.advance_queries(0.4);
     assert_eq!(text(&store), "pending 7 (old)");
+    // What an edit of its input waits for is it, and any answer to a later request will do, though the next is asked meanwhile.
+    assert_eq!(store.committed_models(store.authored().version()), [f]);
+    assert_eq!(store.query_published(f), Some(first[0].seq));
     // Nothing is an answer too: the last frame stands.
     assert!(store.take_frame(f, second[0].seq, &[]));
     store.advance_queries(0.5);

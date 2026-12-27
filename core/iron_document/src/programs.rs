@@ -668,13 +668,16 @@ impl StoreCore {
             wrote = self.programs.acts.front().is_some_and(|a| a.node == node).then(|| self.programs.acts.pop_front()).flatten();
         }
         if let Some(why) = t.refused.take() {
-            self.refuse(node, t.acted > 0, why);
+            self.refuse(node, !t.step, why);
         }
         if let Some((_, set)) = t.action.take() && let Some(called) = wrote {
             let number = called.number;
             if let Err(why) = self.write_answered(&called, &set) {
                 self.programs.all.get_mut(&node).expect("checked").undo = 2;
                 self.refuse(node, true, why);
+            } else if !t.step {
+                // What came to nothing before it is over.
+                self.programs.all.get_mut(&node).expect("checked").refused = None;
             }
             self.acts_done();
             // The second half: its picture, with what the document made of it.

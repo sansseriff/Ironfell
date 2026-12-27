@@ -4,7 +4,7 @@
  * `query/live.rs` read it and apply it to what they hold.
  *
  *     packet  = 0, run: u32, turn*  |  1, run: u32, owner: u32 (whose function ran; 0: not known), why: text
- *     turn    = 1, node: text, acted: u32 (how many of its actions are done), refused: text (why the last that failed did, or ''), flags: u8, then by flag
+ *     turn    = 1, node: text, acted: u32 (how many of its actions are done, and 2^31 when what failed is its clock's step), refused: text (why that, or the last action that failed, did; or ''), flags: u8, then by flag
  *               FAILED  why: text   (with FRESH: it could not be made)
  *               WRITES  action: text, set: text (JSON)   (the last of those done; nothing is drawn yet)
  *               ITEMS   u32, item*
@@ -39,6 +39,8 @@ export type TurnAnswer = {
   node: string;
   acted?: number;
   refused?: string;
+  /** That was no action but its clock's step. */
+  step?: boolean;
   /** Everything is here: what was held of it is forgotten. */
   fresh?: boolean;
   failed?: string;
@@ -172,7 +174,7 @@ export class Packer {
       | (order ? F.ORDER : 0) | (m.outputs ? F.OUTPUTS : 0) | (m.size ? F.SIZE : 0) | (m.runs ? F.RUNS : 0);
     this.u8(1);
     this.text(m.node);
-    this.int(m.acted ?? 0);
+    this.int((m.acted ?? 0) + (m.step ? 2 ** 31 : 0));
     this.text(m.refused ?? '');
     this.u8(flags);
     if (m.failed !== undefined) this.text(m.failed);

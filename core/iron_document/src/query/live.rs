@@ -20,6 +20,8 @@ const ORDER: u8 = 16;
 const OUTPUTS: u8 = 32;
 const SIZE: u8 = 64;
 const RUNS: u8 = 128;
+/// Beside how many actions are done.
+const STEP: u32 = 1 << 31;
 
 /// What the worker says.
 #[derive(Debug)]
@@ -48,6 +50,8 @@ pub struct Answer {
     /// How many of its actions are done, and why the last that failed did.
     pub acted: u32,
     pub refused: Option<String>,
+    /// That was no action but its clock's step.
+    pub step: bool,
     /// It has everything: what was held is forgotten. If it failed: it could
     /// not be made.
     pub fresh: bool,
@@ -67,7 +71,7 @@ pub struct Answer {
 impl Answer {
     /// That nothing is another.
     pub fn of(node: NodeId) -> Answer {
-        Answer { node, acted: 0, refused: None, fresh: false, failed: None, action: None, items: Vec::new(), order: None, outputs: Vec::new(), size: None, runs: false }
+        Answer { node, acted: 0, refused: None, step: false, fresh: false, failed: None, action: None, items: Vec::new(), order: None, outputs: Vec::new(), size: None, runs: false }
     }
     pub(crate) fn says_nothing(&self) -> bool {
         self.items.is_empty() && self.order.is_none() && self.outputs.is_empty() && self.size.is_none()
@@ -522,7 +526,8 @@ impl<'a> Reader<'a> {
             return None;
         }
         let node = self.text()?.parse().ok()?;
-        let mut a = Answer { acted: self.int()? as u32, refused: Some(self.text()?.to_owned()).filter(|w| !w.is_empty()), ..Answer::of(node) };
+        let acted = self.int()? as u32;
+        let mut a = Answer { acted: acted & !STEP, step: acted & STEP != 0, refused: Some(self.text()?.to_owned()).filter(|w| !w.is_empty()), ..Answer::of(node) };
         let flags = self.u8()?;
         a.fresh = flags & FRESH != 0;
         if flags & FAILED != 0 {

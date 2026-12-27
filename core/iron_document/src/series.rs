@@ -686,8 +686,10 @@ pub(crate) fn broadcast_counted(func: &str, args: &[Value], work_so_far: u64) ->
 /// `series(a, b, …)`: numbers or quantities of one dimension; of one list or
 /// series, what is in it.
 fn make(args: &[Value], work_so_far: u64) -> Result<(Value, usize), EvalError> {
-    if let [Value::List(_) | Value::Series { .. }] = args {
-        return concat(args, work_so_far);
+    match args {
+        [v @ Value::Series { .. }] => return Ok((v.clone(), 0)),
+        [Value::List(_)] => return concat(args, work_so_far),
+        _ => {}
     }
     collect("series", args.iter().map(|v| match v.as_quantity() {
         Some(_) => Ok(v.clone()),

@@ -5,7 +5,7 @@
  * that reads another of it. Here nothing is decided but whether a turn went
  * well.
  */
-import { compile, data, Failed, same, settle, wire, type Setup, type Wired } from '../model/live';
+import { compile, data, Failed, same, settle, WIDEST, wire, type Setup, type Wired } from '../model/live';
 import { inputsOf } from './model_inputs';
 import { arraysIn, Packer, Said, type TurnAnswer } from './pack';
 import { unpack } from './unpack';
@@ -105,11 +105,11 @@ export class LiveModels {
       }
       if (t.dt === undefined) h.stands = false;
       // A step that fails did not happen. All else that is new did.
-      else try { h.model.tick(t.dt); } catch (e) { h.stands = true; a.refused = text(e); }
+      else try { h.model.tick(t.dt); } catch (e) { h.stands = a.step = true; a.refused = text(e); }
       for (const { name, args } of t.actions ?? []) {
         a.acted = (a.acted ?? 0) + 1;
         let set: Record<string, unknown> | undefined;
-        try { set = h.model.act(name, args ?? {}); } catch (e) { a.refused = text(e); continue; }
+        try { set = h.model.act(name, args ?? {}); } catch (e) { a.refused = text(e); a.step = false; continue; }
         // The document writes it first. Its picture comes with what that made of it.
         // Nothing is left to do of this turn: it would be done in another's, who would be to blame for it.
         if (set && Object.keys(set).length) {
@@ -136,6 +136,7 @@ export class LiveModels {
     const out: Record<string, unknown> = {}, { '*': each = 0, ...named } = h.wants, outs = h.model.outs;
     const wants = new Map(Object.entries<number>(named));
     if (each) for (const k of Object.keys(outs)) wants.set(k, Math.max(each, wants.get(k) ?? 0));
+    if (wants.size > WIDEST) throw new Error(`more than ${WIDEST} outputs are read: give a list`);
     // What others read stays as it is until this is packed.
     h.said = new Map(h.said);
     for (const [k, want] of wants) {

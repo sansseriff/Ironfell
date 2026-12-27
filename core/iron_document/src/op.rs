@@ -258,6 +258,8 @@ fn holds_array(op: &Op) -> bool {
         Op::Set { slot: s, .. } => slot(s),
         Op::AddFacet { facet: f, .. } => facet(f),
         Op::Create { facets, .. } => facets.iter().any(facet),
+        Op::Link { rel } => rel.data.values().any(crate::array::holds),
+        Op::Solve { slot: s, .. } => s.as_ref().is_some_and(slot),
         _ => false,
     }
 }

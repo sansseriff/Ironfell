@@ -133,7 +133,8 @@ export function same(a: unknown, b: unknown): boolean {
 export const ARRAYS = [Float32Array, Float64Array, Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array] as const;
 export type Typed = InstanceType<(typeof ARRAYS)[number]>;
 /** How deep lists and records may go in each other, and how many fields a record has: `query/live.rs` reads no more. */
-const DEEPEST = 64, WIDEST = 0xffff;
+const DEEPEST = 64;
+export const WIDEST = 0xffff;
 /**
  * A copy of what a model says as data, which does not change behind the
  * reader's back. It throws at what is not data, here where the model is
@@ -518,7 +519,6 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, outputs: 
 
   placing = true;
   const root = place(def.scene ?? [], {});
-  if (Object.keys(def.outputs ?? {}).length > WIDEST) throw new Error(`more than ${WIDEST} outputs: give a list`);
   const outs = Object.fromEntries(Object.entries(def.outputs ?? {}).map(([k, f]) => [k, derive(() => now(f))]));
   const stops = !wanted ? [] : Object.entries(outs).map(([k, f]) => watch(`output "${k}"`, () => {
     const v = data(f());

@@ -2,8 +2,8 @@
 //! gives, of the kind it gave them (`Float32Array`), beside the lists that
 //! formulas work with. A formula passes one on whole, or asks how long it is,
 //! for one number, the least or the greatest: what works on all of them is a
-//! program. Neither ever becomes the other unless `series(…)` or a program's
-//! `Array.from(…)` says so. None is in a file: an action cannot write one.
+//! program. Neither ever becomes the other unless `series(…)`, a program's
+//! `Array.from(…)` or a port that asks for a list says so. None is in a file: an action cannot write one.
 
 use crate::expr::EvalError;
 use crate::id::NodeId;
@@ -39,10 +39,18 @@ pub(crate) struct Place {
     pub at: u32,
 }
 
-/// The same numbers of the same kind, wherever they are.
+/// The same numbers of the same kind, wherever they are: as `same` in
+/// `live.ts` has it, 0 is -0 and a gap is a gap.
 impl PartialEq for Array {
     fn eq(&self, o: &Array) -> bool {
-        self.kind == o.kind && self.raw == o.raw
+        fn alike<const N: usize>(a: &[u8], b: &[u8], of: impl Fn([u8; N]) -> f64) -> bool {
+            a.as_chunks().0.iter().zip(b.as_chunks().0).all(|(a, b)| a == b || { let (a, b) = (of(*a), of(*b)); a == b || a.is_nan() && b.is_nan() })
+        }
+        self.kind == o.kind && self.raw.len() == o.raw.len() && match self.kind {
+            0 => alike(&self.raw, &o.raw, |b| f32::from_le_bytes(b) as f64),
+            1 => alike(&self.raw, &o.raw, f64::from_le_bytes),
+            _ => self.raw == o.raw,
+        }
     }
 }
 

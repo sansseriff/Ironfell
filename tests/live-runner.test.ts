@@ -67,6 +67,13 @@ test('actions are done until one sets something, which the document writes first
   expect(go(act('more'))).toMatchObject([{ acted: 1, outputs: { n: 2 } }]);
 });
 
+test('it is said whether a step of its clock failed or an action', () => {
+  const go = answers(), oops = (what: string) => ({ acted: 1, refused: 'Error: ' + what, step: what === 'step' });
+  go({ source: `defineModel(({ x }, ui) => { ui.tick(() => { throw new Error('step'); }, { while: () => x() === 1 }); return { ${bar}, actions: { mend: () => ({ set: { x: 2 } }), bad() { throw new Error('click'); } } }; })`, fields: { x: 1 } });
+  expect(go({ dt: 0.1, ...act('mend') })).toMatchObject([{ ...oops('step'), action: { name: 'mend' } }]);
+  expect(go({ dt: 0.1, ...act('bad') })).toMatchObject([oops('click')]);
+});
+
 test('an action whose write was refused did not happen', () => {
   const go = answers();
   go({ source: 'defineModel(({ x }, ui) => { const n = ui.state(0); return { outputs: { n, x }, actions: { more() { n.update((v) => v + 1); return { set: { x: 5 } }; } } }; })', fields: { x: 1 } });

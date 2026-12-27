@@ -1040,25 +1040,84 @@ fn all_drawn(d: &iron_document::Store) -> Vec<String> {
 fn why_a_click_came_to_nothing_is_said_until_something_changes() {
     let mut c = Case::new(&(param("x", 1.) + &program("p", "a: $x", ADDS) + &shows("t", "p", "a")));
     c.call("p", "add");
-    let b = c.e.document().hand_out(20.).unwrap();
     // This comes after the click and before its answer, which writes to the same.
+    let b = c.e.document().hand_out(20.).unwrap();
     c.edit(r#"<set id="$x" value="9"/>"#);
-    let id = b.turns[0].node.to_string();
-    let mut raw = vec![0u8];
-    raw.extend((b.run as u32).to_le_bytes());
-    raw.push(1);
-    let text = |raw: &mut Vec<u8>, t: &str| { raw.extend(0u32.to_le_bytes()); raw.extend((t.len() as u32).to_le_bytes()); raw.extend(t.as_bytes()); };
-    text(&mut raw, &id);
-    raw.extend(1u32.to_le_bytes());
-    text(&mut raw, "");
-    raw.push(4);
-    text(&mut raw, "add");
-    text(&mut raw, "{\"a\":2}");
-    c.e.document().take_in(&raw).unwrap();
+    wrote(&mut c, &b, 1, "");
     c.rest();
     assert_eq!(c.num("x", "let.value"), 9.);
     assert_ne!(c.text("p", "query.error"), "");
     c.edit(r#"<set id="$x" value="10"/>"#);
     c.rest();
     assert_eq!(c.text("p", "query.error"), "");
+}
+
+// What Astra found in the eighth round.
+#[test]
+fn a_series_made_a_series_is_that_one_and_costs_nothing() {
+    let many = "Float64Array.from({ length: 100000 }, (_, i) => i + a())";
+    let mut c = Case::new(&(param("x", 1.) + &program("p", "a: $x", &format!("({{ a }}) => ({{ outputs: {{ v: () => {many} }} }})"))
+        + r#"<let id="$s" name="s" value="{= series(get(get($p, 'data', record()), 'v', 0))}"/><let id="$n" name="n" value="{= sum(map(range(1, 60, 60), i => len(series($s))))}"/>"#
+        + r#"<let id="$m" name="m" value="{= unit_of(series(filter(series(2 mm), x => false)))}"/>"#));
+    c.rest();
+    assert_eq!(c.num("n", "let.value"), 6_000_000.);
+    assert_eq!(c.text("m", "let.value"), "m");
+    assert_eq!(c.e.document().problem_notes().len(), 0, "{:?}", c.e.document().problem_notes());
+}
+/// `acted` as the worker sends it for one action that writes `a: 2`, and why something was refused.
+fn wrote(c: &mut Case, b: &programs::Batch, acted: u32, why: &str) {
+    let mut raw = vec![0u8];
+    raw.extend((b.run as u32).to_le_bytes());
+    raw.push(1);
+    let text = |raw: &mut Vec<u8>, t: &str| { raw.extend(0u32.to_le_bytes()); raw.extend((t.len() as u32).to_le_bytes()); raw.extend(t.as_bytes()); };
+    text(&mut raw, &b.turns[0].node.to_string());
+    raw.extend(acted.to_le_bytes());
+    text(&mut raw, why);
+    raw.push(4);
+    text(&mut raw, "add");
+    text(&mut raw, "{\"a\":2}");
+    c.e.document().take_in(&raw).unwrap();
+}
+#[test]
+fn what_failed_before_a_click_that_works_is_said_no_more() {
+    // Its clock's step failed in the turn in which the click was done (`live-runner.test.ts` has the worker's side).
+    // Or it was a click before it that failed.
+    for step in [true, false] {
+        let mut c = Case::new(&(param("x", 1.) + &program("p", "a: $x", ADDS) + &shows("t", "p", "a")));
+        c.call("p", "add");
+        let b = c.e.document().hand_out(20.).unwrap();
+        wrote(&mut c, &b, 1 | (step as u32) << 31, "bad step");
+        c.rest();
+        assert_eq!((c.num("t", "transform2d.x"), c.text("p", "query.error").is_empty()), (2., true), "{step}");
+    }
+}
+#[test]
+fn a_typed_array_gets_into_a_document_by_no_op() {
+    let mut c = Case::new(&(program("p", "a: 1", "({}) => ({ outputs: { v: () => Float32Array.of(1, 2) } })") + r#"<let id="$l" name="l" value="{= get(get($p, 'data', record()), 'v', 0)}"/>"#));
+    let (v, l, p) = (c.get("l", "let.value"), c.ids["l"], c.ids["p"]);
+    assert!(matches!(v, Value::Array(_)));
+    let d = c.e.document();
+    let rel = Relation { id: "r990001".parse().unwrap(), from: l, to: p, rel: RelKind::References, data: [("v".to_owned(), v.clone())].into() };
+    let leaf = expr::Leaf { node: l, path: "let.value".parse().unwrap() };
+    for op in [Op::Link { rel }, Op::Solve { leaf, slot: Some(Slot::Const(v.clone())) }, Op::Set { id: l, path: leaf.path, slot: Slot::Const(v.clone()) }] {
+        let e = d.apply(TransactionInput { label: "t".into(), actor: Actor::Human, ts: 0, idempotency_key: None, ops: vec![op], exact: true }).unwrap_err();
+        assert!(format!("{e:?}").contains("typed array"), "{e:?}");
+    }
+}
+#[test]
+fn as_many_outputs_as_are_read_fit_an_answer() {
+    let src = "() => ({ outputs: Object.fromEntries(Array.from({ length: 65535 }, (_, i) => ['k' + i, i])) })";
+    let mut c = Case::new(&(program("q", "z: 1", COUNTS) + &shows("t", "q", "n") + &program("p", "z: 1", src)
+        + r#"<let id="$all" name="all" value="{= get(get($p, 'data', record()), 'k7', 0)}"/>"# + &program("b", "u: get(get($p, 'data', record()), 'none', 0), v: get($p, 'data', record())", "({ u, v }) => ({ outputs: { n: () => v().k7 } })") + &shows("s", "b", "n")));
+    // It is said of the one that has too many, and the others go on.
+    assert!(c.text("p", "query.error").contains("65535"), "{:?}", c.text("p", "query.error"));
+    c.call("q", "add");
+    c.rest();
+    assert_eq!(c.num("t", "transform2d.x"), 1.);
+}
+#[test]
+fn a_typed_array_is_the_same_for_both_sides() {
+    let mut c = Case::new(&(program("p", "a: 1", "({}) => ({ outputs: { a: () => Float32Array.of(0, NaN, 2), b: () => Float32Array.of(-0, NaN, 2), c: () => Float32Array.of(0, NaN, 3) } })")
+        + r#"<let id="$d" name="d" value="{= get($p, 'data', record())}"/><let id="$e" name="e" value="{= get($d, 'a', 0) == get($d, 'b', 1) ? 1 : 0}"/><let id="$f" name="f" value="{= get($d, 'a', 0) == get($d, 'c', 1) ? 1 : 0}"/>"#));
+    assert_eq!((c.num("e", "let.value"), c.num("f", "let.value")), (1., 0.));
 }

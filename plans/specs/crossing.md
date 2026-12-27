@@ -107,7 +107,7 @@ back            { run, turns: [{ scope, actions done: n, set | failed: why |
 |---|---|---|
 | For | everyday values | heavy data |
 | A formula | does anything with it | passes it on whole, or reads its `len`, `min`, `max`, `first`, `last` or `at(…)`. Else it fails, and says to do it in a program or to make a list with `series(…)` |
-| An action, a file, undo | yes | no: an action that sets one is refused |
+| An action, a file, undo | yes | no: an action that sets one is refused. State of the session is in no file, so an `on` may keep one there |
 | To another program | copied as raw numbers, if a formula stands between | stays where it is: Rust passes on which it is of what the output holds, though it went through a formula, a record or a component |
 | Into a component | as it is | a port of the type `series` or `list(…)` makes it a list, for its formulas work on all of it (so `std:plot` takes both); a port `any` passes it on whole. `repeat.each` counts its numbers |
 | Drawn | yes | yes |
@@ -244,6 +244,8 @@ The worker's side is a third smaller and decides nothing. The guess left out wha
 **After the sixth round** (27 December): lists and typed arrays (§6), the batch in bytes, and twelve faults, each with a case by name. Some 500 lines more, of which 330 are the two new files, with the reader's side in `unpack.ts` as the third.
 
 **After the seventh round** (27 December): twelve more, nearly all where a typed array met a part of the document that knew only lists: an `on`, unbinding, a typed port, `repeat.each`, the plot. A file refuses it in one place (`op.rs`), and a type that asks for a list makes one in one place (`types.rs`).
+
+**After the eighth round** (27 December), which looked only at those: five more, all small. A failed step of a clock and a failed action are told apart in the packet; a typed array is refused in a relation and a solved pose too; the outputs that are asked for are counted, and not those that are declared; `-0` is `0` in Rust as in JavaScript; `series(…)` of a series is that series. Opus found one more: a click that works takes away why the one before it did not.
 
 **Checked:** the random test (§7) has losses, deletions, circles, clocks, strokes, hangs, motion, links to all of a program and boxes from a layout in it, and 20,000 seeds of 40 steps are clean. It found some ten faults in the first build of this, and four more once it had what the fourth and fifth reviews of the code asked for. All are put right. Each was at an event that §8 names, and none asked for another structure. All of the council's sequences pass by name (`programs_cases.rs`). Speed is the same: on six pages of the pair the page's thread and the programs take 5.5 to 25 million instructions a frame, within 4% of before and to both sides of it.
 

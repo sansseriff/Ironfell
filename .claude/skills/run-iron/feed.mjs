@@ -137,11 +137,14 @@ const later = await run(`const timed = async (tx) => { const t = performance.now
   let tx = await iron.tx(); tx.setParam(hk, 2); const hidden = await timed(tx), at = (await iron.get(hf)).data;
   tx = await iron.tx(); tx.setParam(sk, 9); const fails = await timed(tx);
   tx = await iron.tx(); const c = tx.createCodeModel('${ids.page}', { name: 'ticks', source: 'defineModel(({}, ui) => { const n = ui.state(0); ui.tick(() => n.set(n() + 1)); return { outputs: { n: () => n() } }; })' }), g = tx.createFeed('${ids.page}', { name: 'follows', inputs: { n: c.out('n') }, source: 'defineFeed(({ n }) => () => ({ n: n() }))' }); tx.createNode('${ids.page}', 'text', { name: 'shows', x: 0, y: 760, content: g.out('n') });
-  const clock = await timed(tx), index = await iron.index();
-  return { hidden, at, hf, fails, sf, clock, listed: index.codeModels.map((m) => m.name), others: index.otherNodes.map((n) => n.name) };`);
+  const clock = await timed(tx), index = await iron.index(), shot = await iron.capture('${ids.page}').then(() => 'taken', (e) => String(e));
+  tx = await iron.tx(); const slow = tx.createFeed('${ids.page}', { name: 'fails slowly', inputs: { n: c.out('n') }, source: 'defineFeed(({ n }) => () => { for (const t = performance.now() + 40; performance.now() < t;); throw new Error("slowly " + (n() > 0)); })' }); tx.createNode('${ids.page}', 'text', { name: 'shows too', x: 0, y: 780, content: slow.out('n') });
+  const failing = (await timed(tx)).codeModels.find((m) => m.id === slow.id); await wait(500); const [still] = (await iron.source.list({ name: 'fails slowly' })).sources;
+  return { hidden, at, hf, fails, sf, clock, shot, failing, still, listed: index.codeModels.map((m) => m.name), others: index.otherNodes.map((n) => n.name) };`);
 say(!later.hidden.timedOut && later.at?.k === 2 && later.hidden.ms < 2000, `an edit of a hidden feed's input waits for its answer: ${later.at?.k}, ${later.hidden.ms} ms`);
 say(later.fails.codeModels.find((m) => m.id === later.sf)?.error === 'nine', 'an edit that makes one fail says so');
-say(!later.clock.timedOut && later.clock.ms < 3000, `one whose input never rests is not waited for: ${later.clock.ms} ms`);
+say(!later.clock.timedOut && later.clock.ms < 3000 && later.shot === 'taken', `one whose input never rests is not waited for: ${later.clock.ms} ms, a picture ${later.shot}`);
+say(later.failing?.error === 'slowly true' && later.still?.error === 'slowly true', `nor is its failure kept back: ${later.failing?.error}, ${later.still?.error}`);
 say(later.listed.includes('seen') && later.listed.includes('ticks') && !later.listed.includes('Other') && !later.listed.includes('n') && later.others.includes('n'), `only programs are listed as programs: ${later.listed}`);
 await b.close();
 console.log(problems.length ? `FAIL ${problems.join('; ')}` : 'PASS a feed');

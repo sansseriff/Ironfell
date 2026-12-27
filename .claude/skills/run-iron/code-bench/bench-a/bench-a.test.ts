@@ -8,9 +8,12 @@
 import { describe, expect, test } from "bun:test";
 import type { DocumentCommand } from "../../../../../src-ui/runtime/protocol.generated";
 import { BRIEF } from "./brief";
-import { normaliseScene, ui } from "../../../../../src-ui/model/scene";
+import { drawn } from "../../../../../tests/draw-scene";
+import { ui } from "../../../../../src-ui/model/scene";
+import type { Shape } from "../shapes";
 import { RECORDS_JS, SNAPSHOT_JS, perturbJs, verdicts, type Snapshot } from "./checks";
 import { ORACLE, relay, type Mount } from "./oracle";
+import { drawOf } from "../wired";
 import { AUTHOR_NOTES, AUTHOR_TITLE, BENCH3D_SOURCE, MOUNTS, MOUNT_KERNEL, PRE_HISTORY_JS, SEED_JS, TRACE_SOURCE } from "./seed";
 import { VARIANTS } from "./solutions";
 
@@ -122,32 +125,24 @@ describe("verdicts", () => {
 
 /**
  * Regression for the first dry run (2026-12-12), where both correct embed controls failed
- * `view:synced` with "beam widened: 0 of 14 changed". The bench's rays are `polyline3`
- * items, which the worker's `normaliseScene` moves out of `scene` into `lines`; the snapshot
- * read `scene` only, and the meshes it did see never move with the beam. This runs the
- * seed's real kernels through the app's real normaliser and the snapshot's real walk.
+ * `view:synced` with "beam widened: 0 of 14 changed": the snapshot missed the bench's rays
+ * (`polyline3` items), and the meshes it did see never move with the beam. This draws the
+ * seed's real programs as the app does and reads them with the snapshot's own code.
  */
 describe("evaluated records (the embedded view's rays)", () => {
-  const evaluatedRecords = new Function(`${RECORDS_JS}; return evaluatedRecords;`)() as (values: unknown, models: { id: string; composition: string | null }[]) => { records: Snapshot["records"]; texts: Snapshot["texts"] };
-  const kernel = (src: string) => new Function(`${src}; return run;`)();
-  const trace = kernel(TRACE_SOURCE), bench = kernel(BENCH3D_SOURCE);
+  const evaluatedRecords = new Function(`${RECORDS_JS}; return evaluatedRecords;`)() as (shapes: Shape[]) => { records: Snapshot["records"]; texts: Snapshot["texts"] };
+  const trace = drawOf(TRACE_SOURCE), bench = drawOf(BENCH3D_SOURCE);
   const pose = (m: Mount) => ({ label: m.label, kind: m.kind, f: m.f_mm, z: m.z_mm, dx: m.dx_mm, dy: m.dy_mm, r: m.r_mm });
-  /** bench_3d's `query.value` as the worker publishes it (through JSON). */
-  const answer = (beam: number, dy: number) => {
+  const recs = (beam: number, dy: number) => {
     const by = Object.fromEntries(withMount("L2", { dy_mm: dy }).map((m) => [m.label, pose(m)]));
     const { data } = trace({ ...by, beam_mm: beam, moves: MOVES }, ui);
-    const { scene, lines, rasters } = normaliseScene(bench({ trace: data }, ui).scene, ["trace"]);
-    return JSON.parse(JSON.stringify({ scene, lines, rasters }));
-  };
-  const B3 = [{ id: "#W", composition: "#5" }];
-  const recs = (beam: number, dy: number, only?: "scene") => {
-    const a = answer(beam, dy);
-    return evaluatedRecords({ "#W": only ? { scene: a.scene } : a }, B3).records;
+    const shapes = drawn(bench({ trace: data }, ui).scene).map(({ key, kind, ...leaves }) => ({ composition: "#5", model: "#W", key, kind, about: {}, leaves }));
+    return evaluatedRecords(shapes).records;
   };
   const side = { id: "#E", name: "side", parent: "#1", source: "#5", yaw: Math.PI / 2, pitch: 0.05, camera: null, sig: "e" };
-  const at = (beam: number, dy: number, only?: "scene"): Snapshot => {
+  const at = (beam: number, dy: number): Snapshot => {
     const s = fixL2(snap(), dy);
-    return { ...s, sliders: [{ ...s.sliders[0], value: beam }], records: { ...s.records, ...recs(beam, dy, only) }, embeds: [side] };
+    return { ...s, sliders: [{ ...s.sliders[0], value: beam }], records: { ...s.records, ...recs(beam, dy) }, embeds: [side] };
   };
 
   test("the rays are records, and only they change when the beam widens", () => {
@@ -164,12 +159,6 @@ describe("evaluated records (the embedded view's rays)", () => {
     expect(v["view:synced"]).toMatchObject({ pass: true });
     expect(v["view:synced"].detail).not.toMatch(/beam widened: 0 of/);
     expect(v["view:elevation"].pass).toBe(true);
-  });
-  test("reading `scene` alone (the first draft) hides the beam: the bug this guards", () => {
-    const seed = { ...at(6, 0.4, "scene"), embeds: [] }, final = at(6, 0, "scene");
-    const v = verdicts(seed, final, at(6, 0.4, "scene"), at(9, 0, "scene"), null);
-    expect(v["view:synced"].pass).toBe(false);
-    expect(v["view:synced"].detail).toMatch(/beam widened: 0 of/);
   });
   test("a side-on embed that does not follow the beam stays unsynchronized", () => {
     const seed = { ...at(6, 0.4), embeds: [] }, final = at(6, 0);
@@ -200,7 +189,6 @@ describe("page scripts", () => {
     const snapshot = new AsyncFunction("iron", "window", SNAPSHOT_JS);
     const result = await snapshot(iron, { __iron: { command } });
     expect(calls).toEqual([
-      { op: "leaf_json", nodes: [], leaf: "query.value" },
       { op: "spatial_query", query: { in: "#2", scene3d: true } },
       { op: "spatial_query", query: { in: "#1", report: [1600, 1000] } },
     ] satisfies DocumentCommand[]);
@@ -210,10 +198,10 @@ describe("page scripts", () => {
     expect(missing.layout).toBeNull();
   });
   for (const [name, src] of [["mount kernel", MOUNT_KERNEL], ["trace", TRACE_SOURCE], ["bench 3d", BENCH3D_SOURCE]]) {
-    test(`${name} source parses`, () => { expect(() => new Function(`${src}; return run;`)).not.toThrow(); });
+    test(`${name} source parses`, () => { expect(drawOf(src)).toBeFunction(); });
   }
   test("the document's trace agrees with the harness's", () => {
-    const run = new Function(`${TRACE_SOURCE}; return run;`)();
+    const run = drawOf(TRACE_SOURCE);
     const ui = new Proxy({}, { get: (_, k) => (k === "override" ? () => ({}) : (p: object) => ({ kind: k, ...p })) });
     const pose = (m: Mount) => ({ label: m.label, kind: m.kind, f: m.f_mm, z: m.z_mm, dx: m.dx_mm, dy: m.dy_mm, r: m.r_mm });
     for (const mounts of [seedMounts(), withMount("L2", { dy_mm: 0 }), withMount("L1", { dy_mm: 0.6, dx_mm: -0.2 })]) {

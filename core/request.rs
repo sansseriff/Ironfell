@@ -3,6 +3,13 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct Live {
+    pub all: bool,
+    pub expressions: bool,
+    pub nodes: Vec<String>,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(tag = "ty", rename_all = "camelCase")]
 pub enum Request {
@@ -11,6 +18,9 @@ pub enum Request {
         compositions: bool,
         expressions: Vec<String>,
         nodes: Vec<String>,
+        /// What the panel in use, and an agent's waits, follow while something
+        /// moves. Every other panel holds still until it stops.
+        live: Live,
     },
     Resize {
         dpr: f32,

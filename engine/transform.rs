@@ -398,6 +398,16 @@ impl Part {
         if !resize || (rot - self.rot).abs() > 1e-12 {
             put(doc, id, "transform2d.rot", rot)?;
         }
+        // A text's place is a point of its box, which its new box may have
+        // elsewhere: the corner is what the drag placed.
+        let at = match self.kind {
+            Kind::Text(_) if resize => {
+                let turn = Affine::rotate(rot) * Affine::scale_non_uniform(self.scale.x * by.x.signum(), self.scale.y * by.y.signum());
+                let corner = iron_document::text::measure(doc, id).frame.origin().to_vec2();
+                to * self.rect.origin() - (turn * corner.to_point()).to_vec2()
+            }
+            _ => at,
+        };
         put(doc, id, "transform2d.x", at.x)?;
         put(doc, id, "transform2d.y", at.y)
     }

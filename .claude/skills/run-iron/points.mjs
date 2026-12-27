@@ -16,7 +16,8 @@ try {
   p.on("console", (m) => {
     if (
       m.type() === "error" &&
-      !m.text().includes("net::ERR_CONNECTION_REFUSED")
+      !m.text().includes("net::ERR_CONNECTION_REFUSED") &&
+      !m.location().url.endsWith("/api/me") // accounts: a server's, not Vite's
     )
       errors.push(m.text().slice(0, 300));
   });
@@ -53,19 +54,20 @@ try {
     );
   };
   await open(p);
-  const model = `function run({t},ui) {
-    const xy=new Float32Array(t === 0 ? 0 : 20000);
+  const model = `defineModel(({t:clock},ui) => {
+    const points=()=>{ const t=clock(), xy=new Float32Array(t === 0 ? 0 : 20000);
     for(let i=0;i<xy.length/2;i++) {
       xy[2*i]=80+4*(i%100)+80*Math.min(t,2)+(i===5050 && t===3 ? 2 : 0);
       xy[2*i+1]=90+4*Math.floor(i/100);
     }
-    return {data:{pressure:t},scene:[ui.points({key:'gas',xy,color:'#ff00ff',diameter:3})]};
-  }`;
+    return xy; };
+    return {outputs:{pressure:clock},scene:[ui.points({key:'gas',xy:points,color:'#ff00ff',diameter:3})]};
+  })`;
   const [t, m] = await run(`
     const page = (await iron.index()).compositions.find(c=>c.dims==='2d').id;
     const tx=await iron.tx(), t=tx.createParam(page,'Step',1);
     const m=tx.createCodeModel(page,{name:'Particles',inputs:{t},source:${JSON.stringify(model)}});
-    tx.createCodeModel(page,{name:'Gauge',inputs:{value:m.out('pressure')},source:"function run({value},ui){return {scene:[ui.rect({key:'gauge',x:80+80*value,y:50,width:40,height:25,fill:'#00ff00'})]}}"});
+    tx.createCodeModel(page,{name:'Gauge',inputs:{value:m.out('pressure')},source:"defineModel(({value},ui)=>({scene:[ui.rect({key:'gauge',x:()=>80+80*value(),y:50,width:40,height:25,fill:'#00ff00'})]}))"});
     const r=await tx.commit('Particles');if(!r.ok)throw Error(JSON.stringify(r.errors));
     return [t.id,m.id];
   `);

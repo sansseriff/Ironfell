@@ -2,14 +2,14 @@
 //! before settling so layout and the glyph outlines use the same metrics.
 use crate::display_list::{DisplayListBuilder, DrawCmd, Recorded, Shape};
 use iron_document::{
-    Leaf, NodeId, Store, Value, appearance::ClipFrame, composition, contour, expand, facet::Frame,
+    Leaf, LeafPath, NodeId, Store, Value, appearance::ClipFrame, composition, contour, expand, facet::Frame, reads::Reads,
     geometry, shape, slider, text,
 };
 use kurbo::{Affine, Cap, Ellipse, Join, ParamCurveArclen, Rect, Shape as _, Stroke};
 use peniko::{BlendMode, Color, Compose, Fill, Mix};
 
+use iron_document::tables::{HashMap, HashSet};
 use std::{
-    collections::{HashMap, HashSet},
     rc::Rc,
     sync::Arc,
 };
@@ -62,6 +62,121 @@ pub struct Item {
     /// How far blurs spread it on the page: its own, and those round it.
     spread: [f64; 2],
     boundary: Option<Box<Boundary>>,
+    /// What its node held when it was drawn, for a shape with nothing under it.
+    kept: Kept,
+    /// Its kind, for a shape with nothing under it that clips, masks and blurs
+    /// nothing: while that is so its values are all it is drawn from.
+    alone: Option<iron_document::TypeId>,
+}
+
+/// The properties a shape is drawn from. Each has a number, so that reading
+/// one is not a search for its name.
+const LEAVES: &[&str] = &[
+    "appearance.opacity",
+    "blur.radius",
+    "corners.bl",
+    "corners.br",
+    "corners.tl",
+    "corners.tr",
+    "fill.color",
+    "fill.opacity",
+    "gradient.end",
+    "gradient.kind",
+    "gradient.start",
+    "gradient.x0",
+    "gradient.x1",
+    "gradient.y0",
+    "gradient.y1",
+    "mask.enabled",
+    "raster.values",
+    "shadow.blur",
+    "shadow.color",
+    "shadow.dx",
+    "shadow.dy",
+    "size.h",
+    "size.w",
+    "slider.color",
+    "slider.max",
+    "slider.min",
+    "slider.thumb_color",
+    "slider.track_color",
+    "slider.value",
+    "stroke.cap",
+    "stroke.color",
+    "stroke.dash",
+    "stroke.dash_offset",
+    "stroke.join",
+    "stroke.miter",
+    "stroke.path_length",
+    "stroke.width",
+    "transform2d.rot",
+    "transform2d.sx",
+    "transform2d.sy",
+    "transform2d.x",
+    "transform2d.y",
+    "trim.end",
+    "trim.mode",
+    "trim.offset",
+    "trim.start",
+];
+/// One of `LEAVES`: `leaf!("size.w")`, worked out when this is compiled.
+#[derive(Clone, Copy, PartialEq)]
+struct At(u8);
+const fn at(name: &str) -> At {
+    let mut i = 0;
+    while i < LEAVES.len() {
+        let (a, b) = (LEAVES[i].as_bytes(), name.as_bytes());
+        let mut k = 0;
+        while a.len() == b.len() && k < a.len() && a[k] == b[k] {
+            k += 1;
+        }
+        if a.len() == b.len() && k == a.len() {
+            return At(i as u8);
+        }
+        i += 1;
+    }
+    panic!("not in LEAVES")
+}
+macro_rules! leaf {
+    ($name:literal) => {
+        const { at($name) }
+    };
+}
+impl At {
+    fn path(self) -> LeafPath {
+        static PATHS: std::sync::LazyLock<Vec<LeafPath>> =
+            std::sync::LazyLock::new(|| LEAVES.iter().map(|n| n.parse().expect("declared leaf")).collect());
+        PATHS[self.0 as usize]
+    }
+}
+
+/// The properties of one node that were read, found once and kept until they
+/// change: drawing a shape again reads what changed and nothing else.
+#[derive(Default)]
+struct Kept(std::cell::RefCell<Vec<(LeafPath, Option<At>, Option<Value>)>>);
+impl Kept {
+    fn at(&self, at: At, find: impl FnOnce(LeafPath) -> Option<Value>) -> Option<Value> {
+        if let Some((.., v)) = self.0.borrow().iter().find(|(_, a, _)| *a == Some(at)) {
+            return v.clone();
+        }
+        let path = at.path();
+        let v = self.read(path, || find(path));
+        if let Some(k) = self.0.borrow_mut().iter_mut().find(|(p, ..)| *p == path) {
+            k.1 = Some(at);
+        }
+        v
+    }
+    fn read(&self, path: LeafPath, find: impl FnOnce() -> Option<Value>) -> Option<Value> {
+        if let Some((.., v)) = self.0.borrow().iter().find(|(p, ..)| *p == path) {
+            return v.clone();
+        }
+        let v = find();
+        self.0.borrow_mut().push((path, None, v.clone()));
+        v
+    }
+    fn forget(&mut self, changed: &[LeafPath]) {
+        self.0.get_mut().retain(|(p, ..)| !changed.contains(p));
+    }
 }
 
 // Only records at the edge of an enclosing scope need this information.
@@ -100,8 +215,8 @@ fn is_mask(doc: &Store, id: NodeId) -> bool {
     doc.tree()
         .facet(id, iron_document::FacetKind::Mask)
         .is_some()
-        && (Paint { doc, id })
-            .get("mask.enabled")
+        && Paint::of(doc, id)
+            .get(leaf!("mask.enabled"))
             .and_then(|v| v.as_bool())
             .unwrap_or(true)
 }
@@ -127,7 +242,7 @@ pub fn drawn_children(doc: &Store, parent: NodeId) -> Vec<NodeId> {
     let tree = doc.tree();
     let repeated = expand::is_item_owner(tree, parent);
     let children = tree.children(parent);
-    let rows = children.iter().filter(|id| !repeated || id.item_of(parent).is_some());
+    let rows = children.iter().filter(|id| !repeated || id.is_item_scope());
     rows.copied().collect()
 }
 
@@ -155,8 +270,8 @@ pub fn can_draw(doc: &Store, id: NodeId) -> bool {
 
 /// Whether a node draws the ones under it as one layer.
 fn wraps(doc: &Store, id: NodeId) -> bool {
-    let paint = Paint { doc, id };
-    paint.num("blur.radius", 0.) > 0. || paint.num("appearance.opacity", 1.) < 1.
+    let paint = Paint::of(doc, id);
+    paint.num(leaf!("blur.radius"), 0.) > 0. || paint.num(leaf!("appearance.opacity"), 1.) < 1.
 }
 
 /// Whether a parent has, or had when it was projected, a child that masks the
@@ -224,6 +339,31 @@ impl Item {
         let by = self.spread[0] + self.spread[1];
         self.world.transform_rect_bbox(self.bounds).inflate(by, by)
     }
+    /// Go where its node has gone, when that is all that changed, and draw
+    /// what it did: `list`. False, and nothing is done, when it is not all.
+    pub fn go(&mut self, doc: &Store, list: &Recorded, changed: &[LeafPath]) -> bool {
+        let moves = |p: &LeafPath| p.facet == iron_document::FacetKind::Transform2d;
+        let clips = self.clips();
+        let (Some(base), Some(bounds)) = (self.inherited, list.bounds()) else { return false };
+        if self.alone.is_none() || self.hidden || self.boundary.is_some() || clips.len() != self.scope.clips.len() || !changed.iter().all(moves) {
+            return false;
+        }
+        let mut kept = std::mem::take(&mut self.kept);
+        kept.forget(changed);
+        let paint = Paint { doc, id: self.id, kept: Some(kept) };
+        let world = base * paint.pose();
+        self.kept = paint.kept.unwrap_or_default();
+        if !world.is_finite() || world.determinant() == 0.0 {
+            return false;
+        }
+        let seen = |by: Rect, clip: &Clip| by.intersect((world.inverse() * clip.world).transform_rect_bbox(clip.shape().bounding_box()));
+        let bounds = self.scope.clips.iter().fold(bounds, seen);
+        if bounds.is_zero_area() && !self.scope.clips.is_empty() {
+            return false;
+        }
+        (self.world, self.bounds) = (world, bounds);
+        true
+    }
     /// Whether this is the node at the end of a drawing path, or under it.
     pub fn within(&self, path: &[NodeId]) -> bool {
         let around = self.ancestors();
@@ -239,10 +379,11 @@ impl Item {
         self.world == old.world
             && self.bounds == old.bounds
             && self.hidden == old.hidden
-            && self.clips().len() == old.clips().len()
-            && self.clips().iter().zip(old.clips()).all(|(a, b)| {
-                a.world == b.world && a.recording.cmds() == b.recording.cmds()
-            })
+            && self.same_clips(old)
+    }
+    pub fn same_clips(&self, old: &Self) -> bool {
+        let same = |(a, b): (&Clip, &Clip)| a.world == b.world && (Arc::ptr_eq(&a.recording, &b.recording) || a.recording.cmds() == b.recording.cmds());
+        self.clips().len() == old.clips().len() && self.clips().iter().zip(old.clips()).all(same)
     }
     // When clips are outermost, keep their meshes in ancestor space.
     // Filters or masks can straddle leaves, so leave their order untouched.
@@ -295,7 +436,7 @@ impl Item {
             .live(self.id)
             .is_some_and(|node| node.ty.name() == "slider")
         {
-            let paint = Paint { doc, id: self.id };
+            let paint = Paint::of(doc, self.id);
             let (w, h, t) = paint.slider_geometry();
             return slider::contains(w, h, t, p);
         }
@@ -316,13 +457,14 @@ impl Item {
     // to re-express them in its own local space. A group move invalidates
     // the bases on this occurrence's path, including descendant clips, and
     // gives the page space to measure them again in (`motion.rs`).
-    pub fn refresh(&self, doc: &Store, moved_group: Option<Affine>) -> Option<Self> {
+    /// `changed` are its properties that moved, or None when any may have.
+    pub fn refresh(&mut self, doc: &Store, moved_group: Option<Affine>, changed: Option<&[LeafPath]>) -> Option<Self> {
         let mut base = self.inherited?;
         let mut seen = Seen::default();
         let mut scene = Scene::empty(doc, &mut seen);
         if let Some(page) = moved_group {
             // Inherited filter bases require a new projection.
-            if self.scope.path.iter().any(|&id| (Paint { doc, id }).num("blur.radius", 0.) > 0.) {
+            if self.scope.path.iter().any(|&id| Paint::of(doc, id).num(leaf!("blur.radius"), 0.) > 0.) {
                 return None;
             }
             base = scene.enter(&self.scope.path, page)?;
@@ -330,12 +472,20 @@ impl Item {
             scene.clips = self.scope.clips.clone();
             scene.scope = self.scope.clone();
         }
-        scene.visit(self.id, base, 0);
+        if let Some(changed) = changed {
+            scene.kept = std::mem::take(&mut self.kept);
+            scene.kept.forget(changed);
+        }
+        let values = |c: &[LeafPath]| c.iter().all(|p| !encloses(p.facet) || p.facet == iron_document::FacetKind::Appearance);
+        match self.alone.filter(|_| changed.is_some_and(values)) {
+            Some(ty) => scene.alone(self.id, ty, base),
+            None => scene.visit(self.id, base, 0),
+        }
         let mut item = scene.items.pop()?;
         if item.id != self.id
             || item.inherited.is_none()
             || !scene.items.is_empty()
-            || is_mask(doc, self.id) != self.mask
+            || item.alone.is_none() && is_mask(doc, self.id) != self.mask
         {
             return None;
         }
@@ -343,7 +493,7 @@ impl Item {
             for layer in &boundary.opens {
                 let current = match *layer {
                     Layer::Opacity(id, _) => {
-                        let alpha = (Paint { doc, id }).num("appearance.opacity", 1.);
+                        let alpha = Paint::of(doc, id).num(leaf!("appearance.opacity"), 1.);
                         if !(0. < alpha && alpha < 1.) {
                             return None;
                         }
@@ -370,6 +520,8 @@ struct Scene<'a> {
     items: Vec<Item>,
     scope: Rc<Scope>,
     clips: Vec<Clip>,
+    /// What the leaf visited next held, but for what changed.
+    kept: Kept,
 }
 
 impl<'a> Scene<'a> {
@@ -380,6 +532,7 @@ impl<'a> Scene<'a> {
             items: vec![],
             clips: vec![],
             scope: Default::default(),
+            kept: Default::default(),
         }
     }
 
@@ -522,7 +675,58 @@ impl<'a> Scene<'a> {
             mask: false,
             spread: [0.; 2],
             boundary: None,
+            kept: Default::default(),
+            alone: None,
         });
+    }
+
+    /// Draw a shape on its own, from its values.
+    fn alone(&mut self, id: NodeId, ty: iron_document::TypeId, base: Affine) {
+        let paint = Paint { doc: self.doc, id, kept: Some(std::mem::take(&mut self.kept)) };
+        let world = base * paint.pose();
+        if !world.is_finite() || world.determinant() == 0.0 {
+            return;
+        }
+        let first = self.items.len();
+        let opacity = paint.num(leaf!("appearance.opacity"), 1.0).clamp(0.0, 1.0) as f32;
+        if opacity > 0. {
+            self.shape(&paint, ty.name(), world, Some(base));
+        }
+        if first == self.items.len() {
+            self.dormant(id, base, world);
+        } else if opacity < 1. {
+            self.wrap(first, Layer::Opacity(id, opacity), false);
+        }
+        self.items[first].kept = paint.kept.unwrap_or_default();
+        self.items[first].alone = Some(ty);
+    }
+
+    fn shape(&mut self, paint: &Paint, ty: &str, world: Affine, leaf: Option<Affine>) {
+        let list = Recorded::record(|b| {
+            if let Some(c) = paint.color(leaf!("shadow.color")) {
+                let delta = kurbo::Vec2::new(
+                    paint.num(leaf!("shadow.dx"), 0.),
+                    paint.num(leaf!("shadow.dy"), 4.),
+                );
+                let sigma = paint.num(leaf!("shadow.blur"), 4.).max(0.) * 0.5;
+                let shape = Recorded::record(|b| paint.draw(b, ty));
+                if let Some(bounds) = shape.bounds() {
+                    b.shadowed(
+                        Affine::IDENTITY,
+                        c,
+                        delta,
+                        sigma,
+                        bounds.union(bounds + delta).inflate(3. * sigma, 3. * sigma),
+                        |b| paint.draw(b, ty),
+                    );
+                }
+            } else {
+                paint.draw(b, ty);
+            }
+        });
+        if let Some(bounds) = list.bounds() {
+            self.push(paint.id, world, bounds, list, false, leaf);
+        }
     }
 
     fn visit(&mut self, id: NodeId, base: Affine, depth: usize) {
@@ -531,17 +735,19 @@ impl<'a> Scene<'a> {
         let Some(node) = tree.live(id) else { return };
         let ty = node.ty.name();
         self.seen.nodes.insert(id);
-        let world = base * Affine::new(doc.local_affine(id).0);
+        let shape = matches!(ty, "rect" | "ellipse" | "path" | "text" | "slider" | "table");
+        let leaf = shape && tree.children(id).is_empty();
+        use iron_document::FacetKind::{Blur, GroupClip, Mask};
+        if leaf && ![Blur, GroupClip, Mask].iter().any(|&f| tree.has(id, f)) && expand::reference_template(tree, id).is_none() {
+            return self.alone(id, node.ty, base);
+        }
+        let paint = Paint { doc, id, kept: Some(std::mem::take(&mut self.kept)) };
+        let world = base * paint.pose();
         if !world.is_finite() || world.determinant() == 0.0 {
             return;
         }
         let first = self.items.len();
-        let paint = Paint { doc, id };
-        let opacity = paint.num("appearance.opacity", 1.0).clamp(0.0, 1.0) as f32;
-        let leaf = matches!(
-            ty,
-            "rect" | "ellipse" | "path" | "text" | "slider" | "table"
-        ) && tree.children(id).is_empty();
+        let opacity = paint.num(leaf!("appearance.opacity"), 1.0).clamp(0.0, 1.0) as f32;
         if opacity == 0.0 {
             if leaf && !is_mask(doc, id) {
                 self.dormant(id, base, world);
@@ -549,7 +755,7 @@ impl<'a> Scene<'a> {
             return;
         }
         // Composite the subtree once. Per-leaf alpha double paints overlaps.
-        let blur = paint.num("blur.radius", 0.).max(0.);
+        let blur = paint.num(leaf!("blur.radius"), 0.).max(0.);
         let outer = self.clips.len();
         self.clip(id, world);
         if ty == "embed" {
@@ -578,9 +784,9 @@ impl<'a> Scene<'a> {
                 self.descend(id, source, world, outer, depth + 1);
             }
         } else if ty == "raster" {
-            let w = paint.num("size.w", 100.);
-            let h = paint.num("size.h", 100.);
-            if w > 0. && h > 0. && paint.get("raster.values").is_some() {
+            let w = paint.num(leaf!("size.w"), 100.);
+            let h = paint.num(leaf!("size.h"), 100.);
+            if w > 0. && h > 0. && paint.get(leaf!("raster.values")).is_some() {
                 let list = Recorded::record(|b| {
                     b.texture(
                         Affine::scale_non_uniform(w, h),
@@ -597,35 +803,8 @@ impl<'a> Scene<'a> {
                 self.descend(id, template, world, outer, depth + 1);
             }
         } else {
-            if matches!(
-                ty,
-                "rect" | "ellipse" | "path" | "text" | "slider" | "table"
-            ) {
-                let list = Recorded::record(|b| {
-                    if let Some(c) = paint.color("shadow.color") {
-                        let delta = kurbo::Vec2::new(
-                            paint.num("shadow.dx", 0.),
-                            paint.num("shadow.dy", 4.),
-                        );
-                        let sigma = paint.num("shadow.blur", 4.).max(0.) * 0.5;
-                        let shape = Recorded::record(|b| paint.draw(b, ty));
-                        if let Some(bounds) = shape.bounds() {
-                            b.shadowed(
-                                Affine::IDENTITY,
-                                c,
-                                delta,
-                                sigma,
-                                bounds.union(bounds + delta).inflate(3. * sigma, 3. * sigma),
-                                |b| paint.draw(b, ty),
-                            );
-                        }
-                    } else {
-                        paint.draw(b, ty);
-                    }
-                });
-                if let Some(bounds) = list.bounds() {
-                    self.push(id, world, bounds, list, false, leaf.then_some(base));
-                }
+            if shape {
+                self.shape(&paint, ty, world, leaf.then_some(base));
             }
             self.descend(id, id, world, outer, depth);
         }
@@ -633,6 +812,9 @@ impl<'a> Scene<'a> {
             self.dormant(id, base, world);
         }
         self.clips.truncate(outer);
+        if leaf && let Some(item) = self.items.get_mut(first) {
+            item.kept = paint.kept.unwrap_or_default();
+        }
         // Leaf effects regenerate on refresh. Only enclosing effects must
         // survive independently of the leaf that carries the boundary.
         if first < self.items.len() {
@@ -686,6 +868,8 @@ impl<'a> Scene<'a> {
             mask: false,
             spread: [0.; 2],
             boundary: None,
+            kept: Default::default(),
+            alone: None,
         });
     }
 }
@@ -693,23 +877,57 @@ impl<'a> Scene<'a> {
 struct Paint<'a> {
     doc: &'a Store,
     id: NodeId,
+    kept: Option<Kept>,
 }
 
-impl Paint<'_> {
-    fn get(&self, path: &str) -> Option<Value> {
-        self.doc
-            .resolved(self.id, path.parse().expect("declared leaf"))
+impl Reads for Paint<'_> {
+    fn tree(&self) -> iron_document::Tree<'_> {
+        self.doc.tree()
+    }
+    fn resolved(&self, id: NodeId, path: LeafPath) -> Option<Value> {
+        let find = || self.doc.resolved(id, path);
+        match &self.kept {
+            Some(kept) if id == self.id => kept.read(path, find),
+            _ => find(),
+        }
+    }
+    fn layout_base(&self, id: NodeId, path: LeafPath) -> Option<Value> {
+        self.doc.layout_base(id, path)
+    }
+    fn layout_preview(&self) -> Option<&iron_document::layout::Preview> {
+        self.doc.layout_preview()
+    }
+}
+
+impl<'a> Paint<'a> {
+    fn of(doc: &'a Store, id: NodeId) -> Self {
+        Self { doc, id, kept: None }
+    }
+    fn get(&self, at: At) -> Option<Value> {
+        let find = |path| self.doc.resolved(self.id, path);
+        match &self.kept {
+            Some(kept) => kept.at(at, find),
+            None => find(at.path()),
+        }
+    }
+    /// Where it is in what encloses it.
+    fn pose(&self) -> Affine {
+        let [x, y, rot] = [leaf!("transform2d.x"), leaf!("transform2d.y"), leaf!("transform2d.rot")].map(|k| self.raw(k, 0.));
+        Affine::new(iron_document::geom::Affine2::from_trs(x, y, rot, self.raw(leaf!("transform2d.sx"), 1.), self.raw(leaf!("transform2d.sy"), 1.)).0)
+    }
+    fn raw(&self, at: At, default: f64) -> f64 {
+        self.get(at).and_then(|v| v.as_f64()).unwrap_or(default)
     }
 
-    fn num(&self, path: &str, default: f64) -> f64 {
-        self.get(path)
+    fn num(&self, at: At, default: f64) -> f64 {
+        self.get(at)
             .and_then(|v| v.as_f64())
             .filter(|n| n.is_finite())
             .unwrap_or(default)
     }
 
-    fn word(&self, path: &str) -> String {
-        self.get(path)
+    fn word(&self, at: At) -> String {
+        self.get(at)
             .and_then(|v| v.as_str().map(str::to_owned))
             .unwrap_or_default()
     }
@@ -718,19 +936,19 @@ impl Paint<'_> {
         (rgba[3] > 0.).then(|| Color::new(rgba))
     }
 
-    fn color(&self, path: &str) -> Option<Color> {
-        self.ink(self.get(path)?.as_color()?)
+    fn color(&self, at: At) -> Option<Color> {
+        self.ink(self.get(at)?.as_color()?)
     }
 
     fn brush(&self, bounds: Rect, solid: Option<Color>) -> Option<crate::display_list::Brush> {
-        let Some(mut a) = self.get("gradient.start").and_then(|v| v.as_color()) else {
+        let Some(mut a) = self.get(leaf!("gradient.start")).and_then(|v| v.as_color()) else {
             return solid.map(Into::into);
         };
         let mut b = self
-            .get("gradient.end")
+            .get(leaf!("gradient.end"))
             .and_then(|v| v.as_color())
             .unwrap_or(a);
-        let opacity = self.num("fill.opacity", 1.).clamp(0., 1.) as f32;
+        let opacity = self.num(leaf!("fill.opacity"), 1.).clamp(0., 1.) as f32;
         a[3] *= opacity;
         b[3] *= opacity;
         let point = |x, y| {
@@ -739,9 +957,9 @@ impl Paint<'_> {
                 bounds.y0 + bounds.height() * y,
             )
         };
-        let start = point(self.num("gradient.x0", 0.), self.num("gradient.y0", 0.));
-        let end = point(self.num("gradient.x1", 1.), self.num("gradient.y1", 1.));
-        let g = if self.word("gradient.kind") == "radial" {
+        let start = point(self.num(leaf!("gradient.x0"), 0.), self.num(leaf!("gradient.y0"), 0.));
+        let end = point(self.num(leaf!("gradient.x1"), 1.), self.num(leaf!("gradient.y1"), 1.));
+        let g = if self.word(leaf!("gradient.kind")) == "radial" {
             peniko::Gradient::new_radial(start, start.distance(end).max(0.001) as f32)
         } else if start != end {
             peniko::Gradient::new_linear(start, end)
@@ -756,18 +974,18 @@ impl Paint<'_> {
             return self.slider(b);
         }
         let fill = self
-            .get("fill.color")
+            .get(leaf!("fill.color"))
             .and_then(|v| v.as_color())
             .and_then(|mut c| {
-                c[3] *= self.num("fill.opacity", 1.).clamp(0., 1.) as f32;
+                c[3] *= self.num(leaf!("fill.opacity"), 1.).clamp(0., 1.) as f32;
                 self.ink(c)
             });
         let stroke = self
-            .color("stroke.color")
-            .filter(|_| self.num("stroke.width", 1.) > 0.);
+            .color(leaf!("stroke.color"))
+            .filter(|_| self.num(leaf!("stroke.width"), 1.) > 0.);
         let at = Affine::IDENTITY;
         if ty == "table" {
-            let r = Rect::new(0., 0., self.num("size.w", 0.), self.num("size.h", 0.));
+            let r = Rect::new(0., 0., self.num(leaf!("size.w"), 0.), self.num(leaf!("size.h"), 0.));
             if let Some(brush) = self.brush(r, fill) {
                 b.fill(at, brush, r);
             }
@@ -787,14 +1005,14 @@ impl Paint<'_> {
             return;
         }
         if ty == "text" {
-            if text::content(self.doc, self.id).is_empty() {
+            let m = text::measure(self, self.id);
+            if m.layout.text().is_empty() {
                 return;
             }
-            let m = text::measure(self.doc, self.id);
             let offset = Affine::translate(m.offset);
             // Words given no colour are readable on their page.
             let fill = fill.or_else(|| {
-                self.get("fill.color")
+                self.get(leaf!("fill.color"))
                     .is_none()
                     .then(|| self.ink(text::readable(self.doc, self.id, self.doc.dark())))
                     .flatten()
@@ -807,36 +1025,36 @@ impl Paint<'_> {
                 } = p
                 {
                     let fg = foreground
-                        .or_else(|| self.get("fill.color").and_then(|v| v.as_color()))
+                        .or_else(|| self.get(leaf!("fill.color")).and_then(|v| v.as_color()))
                         .unwrap_or([0., 0., 0., 1.]);
                     color_glyph(b, offset * *transform, &mut ops.iter(), fg);
-                } else if let iron_text::TextPaint::Fill { color, path } = p {
-                    let ink = match color {
+                } else if let iron_text::TextPaint::Fill { color, ink } = p {
+                    let paint = match color {
                         Some(c) => self.ink(*c),
                         None => fill,
                     };
-                    if let Some(c) = ink {
-                        b.fill(offset, c, path.clone());
+                    if let Some(c) = paint {
+                        b.fill(offset, c, ink.clone());
                     }
                     if let Some(c) = stroke {
-                        b.stroke(offset, self.style(&path.clone().into()), c, path.clone());
+                        b.stroke(offset, self.style(&ink.clone().into()), c, ink.clone());
                     }
                 }
             }
             return;
         }
-        if fill.is_none() && stroke.is_none() && self.get("gradient.start").is_none() {
+        if fill.is_none() && stroke.is_none() && self.get(leaf!("gradient.start")).is_none() {
             return;
         }
         let outline: Shape = if ty == "path" {
-            let g = contour::geometry(self.doc, self.id);
+            let g = contour::geometry(self, self.id);
             if let Some(s) = g.series() {
                 Shape::Series(s.clone())
             } else {
                 if !g.fill_outline().elements().is_empty()
                     && let Some(c) = self.brush(g.fill_outline().bounding_box(), fill)
                 {
-                    let rule = match contour::fill_rule(self.doc, self.id) {
+                    let rule = match contour::fill_rule(self, self.id) {
                         contour::FillRule::EvenOdd => Fill::EvenOdd,
                         _ => Fill::NonZero,
                     };
@@ -849,9 +1067,9 @@ impl Paint<'_> {
             }
         } else {
             let shape: Shape = if ty == "rect" {
-                let (w, h) = (self.num("size.w", 100.), self.num("size.h", 100.));
+                let (w, h) = (self.num(leaf!("size.w"), 100.), self.num(leaf!("size.h"), 100.));
                 let rect = Rect::new(0., 0., w, h);
-                let radii = ["corners.tl", "corners.tr", "corners.br", "corners.bl"]
+                let radii = [leaf!("corners.tl"), leaf!("corners.tr"), leaf!("corners.br"), leaf!("corners.bl")]
                     .map(|p| self.num(p, 0.));
                 let [tl, tr, br, bl] = shape::clamp_radii(w, h, radii);
                 if radii == [0.; 4] {
@@ -860,7 +1078,7 @@ impl Paint<'_> {
                     rect.to_rounded_rect((tl, tr, br, bl)).into()
                 }
             } else {
-                let Some(contours) = shape::outline(self.doc, self.id) else {
+                let Some(contours) = shape::outline(self, self.id) else {
                     return;
                 };
                 shape::to_bez(&contours).into()
@@ -872,15 +1090,15 @@ impl Paint<'_> {
         };
         if let Some(c) = stroke {
             let style = self.style(&outline);
-            let start = self.num("trim.start", 0.);
-            let end = self.num("trim.end", 1.);
+            let start = self.num(leaf!("trim.start"), 0.);
+            let end = self.num(leaf!("trim.end"), 1.);
             if start > 0. || end < 1. {
-                let mode = geometry::TrimMode::named(&self.word("trim.mode"));
+                let mode = geometry::TrimMode::named(&self.word(leaf!("trim.mode")));
                 let path = geometry::trim(
                     &outline.to_path(),
                     start,
                     end,
-                    self.num("trim.offset", 0.),
+                    self.num(leaf!("trim.offset"), 0.),
                     mode,
                 );
                 if !path.elements().is_empty() {
@@ -893,30 +1111,30 @@ impl Paint<'_> {
     }
 
     fn style(&self, outline: &Shape) -> Stroke {
-        let join = match self.word("stroke.join").as_str() {
+        let join = match self.word(leaf!("stroke.join")).as_str() {
             "miter" => Join::Miter,
             "bevel" => Join::Bevel,
             _ => Join::Round,
         };
-        let cap = match self.word("stroke.cap").as_str() {
+        let cap = match self.word(leaf!("stroke.cap")).as_str() {
             "butt" => Cap::Butt,
             "square" => Cap::Square,
             _ => Cap::Round,
         };
-        let style = Stroke::new(self.num("stroke.width", 1.))
+        let style = Stroke::new(self.num(leaf!("stroke.width"), 1.))
             .with_join(join)
             .with_caps(cap)
-            .with_miter_limit(self.num("stroke.miter", 4.));
+            .with_miter_limit(self.num(leaf!("stroke.miter"), 4.));
         let mut dash: Vec<f64> = self
-            .word("stroke.dash")
+            .word(leaf!("stroke.dash"))
             .split(|c: char| c == ',' || c.is_whitespace())
             .filter_map(|v| v.parse().ok())
             .collect();
         if dash.iter().all(|d| *d == 0.) || dash.iter().any(|d| *d < 0. || !d.is_finite()) {
             return style;
         }
-        let nominal = self.num("stroke.path_length", 0.);
-        let mut offset = self.num("stroke.dash_offset", 0.);
+        let nominal = self.num(leaf!("stroke.path_length"), 0.);
+        let mut offset = self.num(leaf!("stroke.dash_offset"), 0.);
         if nominal > 0. {
             let len: f64 = outline.to_path().segments().map(|s| s.arclen(1e-3)).sum();
             if len > 0. {
@@ -930,13 +1148,13 @@ impl Paint<'_> {
     }
 
     fn slider_geometry(&self) -> (f64, f64, f64) {
-        let (w, h) = (self.num("size.w", 200.), self.num("size.h", 24.));
-        let (min, max) = (self.num("slider.min", 0.), self.num("slider.max", 1.));
+        let (w, h) = (self.num(leaf!("size.w"), 200.), self.num(leaf!("size.h"), 24.));
+        let (min, max) = (self.num(leaf!("slider.min"), 0.), self.num(leaf!("slider.max"), 1.));
         let value = self
             .doc
             .presented_number(Leaf {
                 node: self.id,
-                path: "slider.value".parse().unwrap(),
+                path: leaf!("slider.value").path(),
             })
             .unwrap_or(0.);
         let t = if max > min {
@@ -950,16 +1168,16 @@ impl Paint<'_> {
         let (w, h, t) = self.slider_geometry();
         let at = Affine::IDENTITY;
         let thumb = slider::thumb(w, h, t);
-        let track = self.color("slider.track_color");
+        let track = self.color(leaf!("slider.track_color"));
         if let Some(c) = track {
             b.fill(at, c, slider::track(w, h));
         }
         if t > 0.
-            && let Some(c) = self.color("slider.color")
+            && let Some(c) = self.color(leaf!("slider.color"))
         {
             b.fill(at, c, slider::track(w * t, h));
         }
-        if let Some(c) = self.color("slider.thumb_color") {
+        if let Some(c) = self.color(leaf!("slider.thumb_color")) {
             b.fill(at, c, thumb);
         }
         if let Some(c) = track {

@@ -9,14 +9,14 @@
 //! cost is one leaked allocation per distinct name over the process's life,
 //! which for parameter names is nothing.
 
-use std::collections::HashSet;
+use crate::tables::HashSet;
 use std::sync::{Mutex, OnceLock};
 
 static INTERNED: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
 
 /// The one `&'static str` for `name`, allocated on first sight.
 pub fn intern(name: &str) -> &'static str {
-    let set = INTERNED.get_or_init(|| Mutex::new(HashSet::new()));
+    let set = INTERNED.get_or_init(|| Mutex::new(HashSet::default()));
     let mut set = set.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(s) = set.get(name) {
         return s;

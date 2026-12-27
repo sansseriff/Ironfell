@@ -139,7 +139,7 @@ impl Marquee {
         let rect = self.rect();
         let touched = self.nodes.iter().filter(|(_, m, r)| touches(*m, *r, rect));
         let mut out = self.base.clone();
-        let kept: std::collections::HashSet<_> = out.iter().copied().collect();
+        let kept: iron_document::tables::HashSet<_> = out.iter().copied().collect();
         out.extend(touched.map(|n| n.0).filter(|id| !kept.contains(id)));
         out
     }
@@ -154,7 +154,7 @@ fn touches(m: Affine, own: Rect, rect: Rect) -> bool {
 
 /// Those with no selected ancestor, so nothing moves or goes twice.
 pub fn outermost(tree: Tree<'_>, ids: &[NodeId]) -> Vec<NodeId> {
-    let all: std::collections::HashSet<_> = ids.iter().copied().collect();
+    let all: iron_document::tables::HashSet<_> = ids.iter().copied().collect();
     ids.iter()
         .copied()
         .filter(|&id| {

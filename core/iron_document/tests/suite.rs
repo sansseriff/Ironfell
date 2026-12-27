@@ -18,6 +18,8 @@ mod cells_demo;
 mod clients;
 mod clock;
 mod code_model;
+mod live_model;
+mod told;
 mod compose;
 mod component3d;
 mod compositions;

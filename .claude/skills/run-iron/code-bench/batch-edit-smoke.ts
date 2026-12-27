@@ -24,8 +24,8 @@ try {
     const n = tx.createParam(page, "Length", 5);
     const bars = [1, 2].map(factor => tx.createCodeModel(page, {
       name: "Bar " + factor, inputs: { n },
-      source: "function run({ n }, ui) { const scale = " + factor + "; return { scene: [ui.rect({ key: 'bar', x: 20, y: " +
-        (factor * 40) + ", width: scale * n, height: 12, fill: '#2456e6' })] }; }"
+      source: "defineModel(({ n }, ui) => { const scale = " + factor + "; return { scene: [ui.rect({ key: 'bar', x: 20, y: " +
+        (factor * 40) + ", width: () => scale * n(), height: 12, fill: '#2456e6' })] }; })"
     }));
     const result = await tx.commit("Seed bars");
     if (!result.ok) throw Error(JSON.stringify(result.errors));

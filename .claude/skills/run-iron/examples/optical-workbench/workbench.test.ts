@@ -1,36 +1,47 @@
 /**
  * The optical workbench, without a browser: the optics against textbook values, the
- * three models compiled and run the way the code-model worker runs them, their scenes
- * through Iron's own normaliseScene, the actions the buttons call, and the build script
+ * three models compiled and run the way Iron runs them, checked for anything that stays still when an
+ * input moves, the actions the buttons call, and the build script
  * dry-run against a recording stand-in for the `iron` SDK.
  *
  *   bun test .claude/skills/run-iron/examples/optical-workbench
  */
 import { describe, expect, test } from 'bun:test';
-import { normaliseScene, ui } from '../../../../../src-ui/model/scene';
+import { compile, wire, type Setup } from '../../../../../src-ui/model/live';
+import { check } from '../../../../../src-ui/model/live-check';
+import { ui } from '../../../../../src-ui/model/scene';
+import { measureText } from '../../../../../src-ui/model/text-measure';
 import { buildScript, checkScript, updateScript } from './build';
 import { ACTIONS, DEFAULTS, LAYOUT, MODEL_NAMES, SLIDERS, SOURCES } from './models';
 import { loadOptics } from './optics';
 
 const O = loadOptics();
 
-// ---- the worker's way of running a model (src-ui/runtime/code_model_worker.ts) ----
-type Model = { run: (i: any, ui: any, s?: any) => any; actions?: Record<string, (a: any, i: any, s?: any) => any> };
-function compile(source: string): Model {
-  const factory = new Function(`"use strict"; let __model; const defineModel = (m) => (__model = m); ${source}\n; return __model ?? (typeof run === 'function' ? run : undefined);`);
-  const made = factory();
-  return typeof made === 'function' ? { run: made } : made;
-}
+// ---- a model, run as Iron runs it, and its items as it writes them ----
 const models = { optics: compile(SOURCES.optics), diagram: compile(SOURCES.diagram), bench3d: compile(SOURCES.bench3d) };
+/** The items of a scene that is one ui.items, before Iron turns them into what it draws. */
+const written = (setup: Setup, inputs: Record<string, unknown>): any[] =>
+  (setup(Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, () => v])), { ...ui, derived: (f: unknown) => f, items: (f: () => unknown) => f() }).scene as any[]) ?? [];
 
-function runModel(m: Model, inputs: Record<string, unknown>) {
+function runModel(setup: Setup, inputs: Record<string, unknown>) {
   const t0 = performance.now();
-  const r = m.run(inputs, ui);
+  const m = wire(setup, inputs), f = m.flush();
   const ms = performance.now() - t0;
-  const norm = normaliseScene(r.scene, Object.keys(inputs));
-  // Through JSON, as the worker sends it to Rust.
-  const data = JSON.parse(JSON.stringify(r.data));
-  return { data, scene: r.scene as any[], norm, ms };
+  if (f.errors) throw new Error(f.errors[0]);
+  const all = [...m.records.values()] as any[];
+  return { data: JSON.parse(JSON.stringify(m.outputs)), scene: written(setup, inputs), norm: { scene: all.filter((r) => r.kind !== 'polyline3'), lines: all.filter((r) => r.kind === 'polyline3') }, ms };
+}
+/** Where a shape is drawn, half its line included. A curve counts with its handles. */
+function extent(r: any): [number, number, number, number] {
+  const x = r['transform2d.x'], y = r['transform2d.y'], d = r['path.d'], half = (r['stroke.color'] ?? '#00000000').endsWith('00') ? 0 : (r['stroke.width'] ?? 1) / 2;
+  const box = (l: number, t: number, w: number, h: number): [number, number, number, number] => [x + l - half, y + t - half, x + l + w + half, y + t + h + half];
+  if (r['size.w'] !== undefined) return box(0, 0, r['size.w'], r['size.h']);
+  if (r['radius.rx'] !== undefined) return box(-r['radius.rx'], -r['radius.ry'], 2 * r['radius.rx'], 2 * r['radius.ry']);
+  if (r['text.content'] !== undefined) { const m = measureText(r['text.content'], { fontSize: r['font.size'], fontWeight: r['font.weight'] }); return box(0, 0, m.width, m.height); }
+  if (typeof d === 'string' && /[^MLQCZ\d\s.,e+-]/.test(d)) throw new Error(`${r.key}: a path this cannot measure: ${d}`);
+  const at = typeof d === 'string' ? (d.match(/-?\d*\.?\d+(?:e[+-]?\d+)?/g) ?? []).map(Number) : d as number[];
+  const xs = at.filter((_, i) => i % 2 === 0), ys = at.filter((_, i) => i % 2 === 1), l = Math.min(...xs), t = Math.min(...ys);
+  return box(l, t, Math.max(...xs) - l, Math.max(...ys) - t);
 }
 /** The whole chain for one bench setting: optics upstream, then both views. */
 function bench(settings: Partial<Record<string, number>> = {}) {
@@ -40,7 +51,7 @@ function bench(settings: Partial<Record<string, number>> = {}) {
   const bench3d = runModel(models.bench3d, { b: optics.data.bench });
   return { inputs, optics, diagram, bench3d, a: optics.data };
 }
-const act = (name: string, settings: Partial<Record<string, number>> = {}) => models.optics.actions![name]({}, { ...DEFAULTS, ...settings });
+const act = (name: string, settings: Partial<Record<string, number>> = {}) => { const set = wire(models.optics, { ...DEFAULTS, ...settings }).act(name); return set && { set }; };
 
 describe('thin-lens optics', () => {
   test('Gaussian lens law and magnification', () => {
@@ -194,6 +205,13 @@ describe('the views', () => {
     { f: 25 }, { f: 300 }, { D: 3 }, { D: 50.8 }, { h: 2 }, { h: 30 }, { lambda: 400 }, { lambda: 700 }, { coc: 2 }, { coc: 100 },
     { lens: O.focalAt(100, 550) }, { lens: 110, screen: 1000 }, { f: 50, D: 50.8, lens: 55, screen: 600 }, act('twoF').set, act('focusScreen').set];
 
+  test('moved in any way, each model shows what it would set up afresh', () => {
+    const { inputs, optics } = bench();
+    expect(check(models.optics, inputs)).toEqual([]);
+    expect(check(models.diagram, { a: optics.data, lens: inputs.lens, screen: inputs.screen })).toEqual([]);
+    expect(check(models.bench3d, { b: optics.data.bench })).toEqual([]);
+  });
+
   test('every setting draws: valid scenes, unique keys, finite numbers, fast', () => {
     for (const c of cases) {
       const b = bench(c);
@@ -202,7 +220,7 @@ describe('the views', () => {
       expect(b.diagram.norm.scene.length).toBeLessThan(400);
       expect(b.bench3d.norm.scene.length).toBeGreaterThan(10);
       expect(b.bench3d.norm.lines.length).toBeLessThanOrEqual(2000);
-      for (const ln of b.bench3d.norm.lines) for (const p of ln.points) expect(Number.isFinite(p)).toBe(true);
+      for (const ln of b.bench3d.norm.lines) for (const p of ln['line3.points']) expect(Number.isFinite(p)).toBe(true);
       for (const m of [b.optics, b.diagram, b.bench3d]) expect(m.ms).toBeLessThan(50);
     }
   });
@@ -211,9 +229,9 @@ describe('the views', () => {
     const V = LAYOUT.diagram;
     for (const c of cases) {
       for (const r of bench(c).diagram.norm.scene as any[]) {
-        const [x0, y0, x1, y1] = r.bb;                               // Iron's own bounds (measured text included)
+        const [x0, y0, x1, y1] = extent(r);
         if (x0 < V.x - 0.5 || x1 > V.x + V.width + 0.5 || y0 < V.y - 0.5 || y1 > V.y + V.height + 0.5) {
-          throw new Error(`${r.key} (${r.kind}) spans ${r.bb.join(', ')}: outside the panel for ${JSON.stringify(c)}`);
+          throw new Error(`${r.key} (${r.kind}) spans ${extent(r).join(', ')}: outside the panel for ${JSON.stringify(c)}`);
         }
       }
     }
@@ -245,7 +263,7 @@ describe('the views', () => {
     expect([lens.drag.min, lens.drag.max]).toEqual([spec.lens.min, spec.lens.max]);
     expect([screen.drag.min, screen.drag.max]).toEqual([spec.screen.min, spec.screen.max]);
     // The carrier is drawn where the slider says.
-    expect(items.lensCarrier.x + 12).toBeCloseTo(LAYOUT.diagram.x + 50 + DEFAULTS.lens * kx, 6);
+    expect(items.lensCarrier['transform2d.x'] + 12).toBeCloseTo(LAYOUT.diagram.x + 50 + DEFAULTS.lens * kx, 6);
   });
 
   test('the spot on the screen shrinks to a point at best focus', () => {
@@ -328,7 +346,7 @@ describe('the build script', () => {
     // Buttons call the analysis's actions, all of which exist.
     const buttons = calls.filter((c) => c.op === 'place' && c.args[0] === 'std:button');
     expect(buttons.map((c) => c.args[2].inputs.action)).toEqual(ACTIONS.map((a) => a.action));
-    for (const b of buttons) expect(typeof models.optics.actions![b.args[2].inputs.action]).toBe('function');
+    for (const b of buttons) expect(Object.keys(wire(models.optics, DEFAULTS).actions)).toContain(b.args[2].inputs.action);
     expect(calls.filter((c) => c.op === 'embed').length).toBe(1);
     expect(out.ids.optics).toMatch(/^#\d+$/);
   });

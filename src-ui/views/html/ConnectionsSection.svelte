@@ -3,6 +3,7 @@
   // the selected node sits, what it derives from, why each leaf has its value
   // (the layers it is read through, the last winning), what drives it and
   // what it drives. Read only while open, so a closed section costs nothing.
+  import { getContext } from "svelte";
   import Section from "../../lib/ui/Section.svelte";
   import Disclosure from "../../lib/ui/Disclosure.svelte";
   import EmptyState from "../../lib/ui/EmptyState.svelte";
@@ -15,6 +16,7 @@
   type Inspection = { node: NodeRef; path: NodeRef[]; derives: string[]; why: Why[]; driven_by: Link[]; drives: Link[] };
 
   let { node }: { node: string } = $props();
+  const panelOf = getContext<() => string>("iron-panel");
   const doc = controllerManager.docClient;
   let open = $state(false);
   let inspection: Inspection | null = $state(null);
@@ -25,7 +27,7 @@
     const id = node;
     inspection = null; error = "";
     if (!open) return;
-    return doc.subscribe<Inspection | null>({ op: "connections", node: id }, (r) => { inspection = r; }, (e) => { error = String(e); });
+    return doc.subscribe<Inspection | null>({ op: "connections", node: id }, (r) => { inspection = r; }, (e) => { error = String(e); }, panelOf?.());
   });
 
   const pathText = (p: NodeRef[]) => p.map((r) => r.name ?? `${r.type} ${r.id}`).join(" › ");

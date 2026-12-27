@@ -1,6 +1,7 @@
 //! Scope storage owns the binary. The worker keeps verified PNGs for this
 //! document. Live pages hold the GPU references, including across duplicates.
 use super::*;
+use crate::target::Target;
 use crate::solids::MAX_SIDE;
 use base64::Engine;
 use iron_document::{
@@ -8,13 +9,14 @@ use iron_document::{
     facet::{Frame, Name, Raster, Size, Transform2d},
 };
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, rc::Weak};
+use iron_document::tables::HashMap;
+use std::{rc::Weak};
 
 pub type Bin = HashMap<String, Photo>;
 pub struct Photo {
     png: Vec<u8>,
     pub size: UVec2,
-    pub view: Weak<TextureView>,
+    pub view: Weak<Target>,
     pub see_through: bool,
     first: Option<Vec<u8>>,
 }

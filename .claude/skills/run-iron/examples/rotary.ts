@@ -16,74 +16,54 @@ const DIALS_SOURCE = `const R = 84, DIALS = {
   "dial:pitch": { param: "pitch", label: "Pitch (X)", cx: 390, cy: 270, color: "#e8590c" },
 };
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a)), ang = (p, d) => Math.atan2(p[1] - d.cy, p[0] - d.cx), r3 = (n) => Math.round(n * 1000) / 1000;
-export default defineModel({
-  state: () => ({ drag: null, last: null }),
-  actions: {
-    turn(args, inputs, state) {
-      const d = DIALS[args?.key];
-      if (!d || !Array.isArray(args.start) || !Array.isArray(args.current)) return;
-      const base = Number(inputs[d.param] ?? 0);
-      if (args.phase === "cancel") {
-        state.drag = null;
-        state.last = { phase: args.phase, key: args.key };
-        return;
-      }
-      if (args.phase === "move") {
-        const cur = ang(args.current, d);
-        if (!state.drag || state.drag.key !== args.key || state.drag.start[0] !== args.start[0] || state.drag.start[1] !== args.start[1])
-          state.drag = { key: args.key, start: args.start, prev: ang(args.start, d), turned: 0, angle: base };
-        state.drag.turned += wrap(cur - state.drag.prev);
-        state.drag.prev = cur;
-        state.drag.angle = r3(base + state.drag.turned);
-        state.last = { phase: args.phase, key: args.key, start: args.start, current: args.current, delta: args.delta, points: args.points?.length ?? 0, angle: state.drag.angle };
-        return;
-      }
-      if (args.phase === "end") {
-        let turned = 0, prev = ang(args.start, d);
-        const pts = Array.isArray(args.points) && args.points.length ? args.points : [args.current];
-        for (const p of pts) { const c = ang(p, d); turned += wrap(c - prev); prev = c; }
-        const next = r3(base + turned);
-        state.drag = null;
-        state.last = { phase: args.phase, key: args.key, start: args.start, current: args.current, delta: args.delta, points: pts.length, angle: next };
-        return { set: { [d.param]: next } };
-      }
+defineModel((inputs, ui) => {
+  const turning = ui.state(null), last = ui.state(null);   // how far round the held dial has gone; what the last stroke said
+  return {
+    outputs: { shown: () => ({ yaw: inputs.yaw(), pitch: inputs.pitch() }), last },
+    actions: {
+      turn({ key, phase, start, current, delta, points }) {
+        const d = DIALS[key];
+        if (phase === "cancel") { turning.set(null); last.set({ phase, key }); return; }
+        // A move brings its new points, the end the whole path: added up, a dial goes round as often as the pointer does.
+        let { prev, turned } = (phase === "move" && turning()) || { prev: ang(start, d), turned: 0 };
+        for (const p of points) { const at = ang(p, d); turned += wrap(at - prev); prev = at; }
+        turning.set(phase === "move" ? { prev, turned } : null);
+        const angle = r3(inputs[d.param]() + turned);       // the input as it was before the stroke
+        last.set({ phase, key, start, current, delta, points: points.length, angle });
+        return { set: { [d.param]: angle } };               // shown on a move, kept at the end
+      },
     },
-  },
-  run(inputs, ui, state) {
-    const shown = { yaw: Number(inputs.yaw ?? 0), pitch: Number(inputs.pitch ?? 0) };
-    if (state.drag) shown[DIALS[state.drag.key].param] = state.drag.angle;
-    const scene = [
+    scene: [
       ui.text({ key: "title", x: 96, y: 60, content: "Rotary Dials -> 3D Orientation", fontSize: 22, fontWeight: 700, fill: "#1e293b" }),
       ui.text({ key: "sub", x: 96, y: 88, content: "Drag either dial in an arc; release commits one undo step", fontSize: 13, fill: "#64748b" }),
-    ];
-    for (const [key, d] of Object.entries(DIALS)) {
-      const a = shown[d.param], nx = d.cx + Math.cos(a) * (R - 18), ny = d.cy + Math.sin(a) * (R - 18);
-      scene.push(ui.circle({ key, cx: d.cx, cy: d.cy, r: R, fill: "#f8fafc", stroke: d.color, strokeWidth: 3, drag: { action: "turn" } }));
-      for (let i = 0; i < 12; i++) {
-        const t = (i * Math.PI) / 6, r0 = i % 3 === 0 ? R - 13 : R - 8;
-        scene.push(ui.line({ key: key + ":t" + i, x1: d.cx + Math.cos(t) * r0, y1: d.cy + Math.sin(t) * r0, x2: d.cx + Math.cos(t) * (R - 2), y2: d.cy + Math.sin(t) * (R - 2), stroke: "#94a3b8", strokeWidth: i % 3 === 0 ? 2 : 1, inert: true }));
-      }
-      scene.push(
-        ui.line({ key: key + ":needle", x1: d.cx, y1: d.cy, x2: nx, y2: ny, stroke: d.color, strokeWidth: 4, inert: true }),
-        ui.circle({ key: key + ":knob", cx: nx, cy: ny, r: 7, fill: d.color, inert: true }),
-        ui.circle({ key: key + ":hub", cx: d.cx, cy: d.cy, r: 5, fill: "#1e293b", inert: true }),
-        ui.text({ key: key + ":lbl", x: d.cx, y: d.cy - R - 20, content: d.label, fontSize: 15, fontWeight: 600, fill: "#1e293b", textAnchor: "middle", dominantBaseline: "alphabetic" }),
-        ui.text({ key: key + ":val", x: d.cx, y: d.cy + R + 16, content: ui.fmt((a * 180) / Math.PI, 1) + " deg (" + ui.fmt(a, 2) + " rad)", fontSize: 13, fill: "#475569", textAnchor: "middle", dominantBaseline: "hanging" }),
-      );
-    }
-    return { data: { shown, last: state.last }, scene };
-  },
+      Object.entries(DIALS).map(([key, d]) => {
+        const a = inputs[d.param], nx = () => d.cx + Math.cos(a()) * (R - 18), ny = () => d.cy + Math.sin(a()) * (R - 18);
+        return [
+          ui.circle({ key, cx: d.cx, cy: d.cy, r: R, fill: "#f8fafc", stroke: d.color, strokeWidth: 3, drag: { action: "turn" } }),
+          Array.from({ length: 12 }, (_, i) => {
+            const t = (i * Math.PI) / 6, r0 = i % 3 === 0 ? R - 13 : R - 8;
+            return ui.line({ key: key + ":t" + i, x1: d.cx + Math.cos(t) * r0, y1: d.cy + Math.sin(t) * r0, x2: d.cx + Math.cos(t) * (R - 2), y2: d.cy + Math.sin(t) * (R - 2), stroke: "#94a3b8", strokeWidth: i % 3 === 0 ? 2 : 1, inert: true });
+          }),
+          ui.line({ key: key + ":needle", x1: d.cx, y1: d.cy, x2: nx, y2: ny, stroke: d.color, strokeWidth: 4, inert: true }),
+          ui.circle({ key: key + ":knob", cx: nx, cy: ny, r: 7, fill: d.color, inert: true }),
+          ui.circle({ key: key + ":hub", cx: d.cx, cy: d.cy, r: 5, fill: "#1e293b", inert: true }),
+          ui.text({ key: key + ":lbl", x: d.cx, y: d.cy - R - 20, content: d.label, fontSize: 15, fontWeight: 600, fill: "#1e293b", textAnchor: "middle", dominantBaseline: "alphabetic" }),
+          ui.text({ key: key + ":val", x: d.cx, y: d.cy + R + 16, content: () => ui.fmt((a() * 180) / Math.PI, 1) + " deg (" + ui.fmt(a(), 2) + " rad)", fontSize: 13, fill: "#475569", textAnchor: "middle", dominantBaseline: "hanging" }),
+        ];
+      }),
+    ],
+  };
 });`;
 
-const ROTOR_SOURCE = `function run(inputs, ui) {
-  const yaw = Number(inputs.yaw ?? 0), pitch = Number(inputs.pitch ?? 0);
-  return { data: { yaw, pitch }, scene: [
-    ui.mesh3d({ key: "rotor", shape: "box", pos: [0, 0, 0], rot: [pitch, yaw, 0], scale: [2.4, 0.55, 1.25], color: "#228be6", roughness: 0.35, metallic: 0.2 }),
+const ROTOR_SOURCE = `defineModel(({ yaw, pitch }, ui) => ({
+  outputs: { yaw, pitch },
+  scene: [
+    ui.mesh3d({ key: "rotor", shape: "box", pos: [0, 0, 0], rot: () => [pitch(), yaw(), 0], scale: [2.4, 0.55, 1.25], color: "#228be6", roughness: 0.35, metallic: 0.2 }),
     ui.polyline3({ key: "ax:x", points: [[-1.8, 0, 0], [1.8, 0, 0]], color: "#ef4444" }),
     ui.polyline3({ key: "ax:y", points: [[0, -1.4, 0], [0, 1.4, 0]], color: "#22c55e" }),
     ui.polyline3({ key: "ax:z", points: [[0, 0, -1.8], [0, 0, 1.8]], color: "#3b82f6" }),
-  ] };
-}`;
+  ],
+}))`;
 
 export function buildScript(): string {
   return `const idx = await iron.index(), tx = await iron.tx();

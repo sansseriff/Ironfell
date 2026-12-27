@@ -3,7 +3,8 @@
 // layout gave it, and pictures of the other theme.
 import { describe, expect, test } from 'bun:test';
 import { makeCodeTools, type CodeHost } from '../src-ui/model/code-tools';
-import { hexColour, normaliseScene, tokensOf } from '../src-ui/model/scene';
+import { hexColour, tokensOf } from '../src-ui/model/scene';
+import { drawn } from './draw-scene';
 import { previewProblems } from '../src-ui/runtime/preview';
 
 const TOKENS = [
@@ -98,8 +99,8 @@ describe('theme tokens in the SDK', () => {
     expect(hexColour('@accent', '#000000ff', tokens)).toBe('#2a78d6ff');
     expect(hexColour('@ink-2', '#000000ff', tokens)).toBe('#c3c2b7ff');
     expect(() => hexColour('@nope', '#000000ff', tokens)).toThrow(/not a theme token.*@accent/);
-    const { scene } = normaliseScene([{ kind: 'rect', key: 'r', x: 0, y: 0, width: 4, height: 4, fill: '@accent' }], [], {}, tokens);
-    expect(scene[0].fill).toBe('#2a78d6ff');
+    const [r] = drawn([{ kind: 'rect', key: 'r', x: 0, y: 0, width: 4, height: 4, fill: '@accent' }], { tokens: [['accent', '#2a78d6']] });
+    expect(r['fill.color']).toBe('#2a78d6ff');
   });
 });
 

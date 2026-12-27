@@ -312,3 +312,20 @@ hides W and H that the sizing mode computes.
   view full of large emoji costs more to encode and rasterise than plain text
   (§5).
 - The caret does not blink: blinking would re-encode the overlay twice a second.
+
+### 9.1 Placing a text by a point
+
+**Built 26 December 2026** (`OG-11e` of [one-graph.md](one-graph.md)), after the user: "we should have built this a while ago". `align` and `valign` place words inside a box that has room. These say which point of its box a text's place is, and it grows from there:
+
+| Leaf | Words | In a program or the SDK |
+|---|---|---|
+| `text.anchor` | `start`, `middle`, `end` | `textAnchor` |
+| `text.baseline` | `top`, `middle`, `capitals` (the middle of its capital letters), `alphabetic`, `bottom` | `dominantBaseline` (`hanging` is `top`, `text-after-edge` is `bottom`) |
+
+- **One place knows it:** `text::measure` puts the box and the letters round the text's origin, as an ellipse has its box round its centre. Drawing, picking, selection, snapping, the caret and SVG read that box.
+- **A layout gives a text the same box,** whichever point it is placed by. So does a constraint. Pulling a side of it leaves the other side where it is.
+- **In the inspector:** Type settings, "Placed by". Choosing another point leaves the words where they are and moves X and Y (`text::place_by`).
+- A program no longer measures a text to place it. `ui.measure` stays, for programs that make room for one.
+- **Not built:** choosing the point on the canvas. The words of an SVG that is not Iron's are not imported yet; when they are, these two are what they say.
+
+Later, and not needed for that: justified text, and aligning and snapping texts to each other's baselines outside a stack.

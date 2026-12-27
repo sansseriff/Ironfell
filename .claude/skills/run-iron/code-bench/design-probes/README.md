@@ -155,7 +155,7 @@ const side = tx.stack(row, { width: 240, gap: 16 });                            
 tx.place('std:slider', controls, { inputs: { label: 'Gap', level: 12, min: 0, max: 20, unit: 1 } }); // @accent [slider-default-colour]
 tx.place('std:button', controls, { inputs: { label: 'Run', color: '@accent' } });                    // hugs its label [button-color-token]
 tx.place('std:readout', side, { inputs: { label: 'Spread', value: 12.5, color: '@series-1' } });
-tx.createCodeModel(controls, { name: 'trace', source: 'function run(i, ui) { const [w] = ui.size; /* draw 0..w */ return { size: [w, 120], scene } }' }); // [code-model-in-stack-*]
+tx.createCodeModel(controls, { name: 'trace', source: 'defineModel((i, ui) => ({ size: () => [ui.size().width, 120], scene: [/* draw 0..ui.size().width */] }))' }); // [code-model-in-stack-*]
 await tx.commit('bench');
 const dark = await iron.capture(page.id, { theme: 'dark' });                              // [capture-theme-option]
 ```

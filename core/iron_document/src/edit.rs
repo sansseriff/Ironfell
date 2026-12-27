@@ -181,7 +181,7 @@ pub fn plan_intents(store: &StoreCore, intents: &serde_json::Value) -> Result<Pl
     if !taken.is_empty() {
         return Err(Failure::Errors(taken));
     }
-    let mut sources = std::collections::HashMap::new();
+    let mut sources = crate::tables::HashMap::default();
     let mut consts = BTreeMap::new();
     let literal_source = |node: NodeId| store.tree().get::<crate::facet::Query>(node)
         .filter(|query| query.model.constant().and_then(|value| value.as_str()) == Some("code:js"))

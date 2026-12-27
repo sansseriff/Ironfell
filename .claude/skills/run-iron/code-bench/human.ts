@@ -15,6 +15,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { PageHost } from "./page-host";
 import { locate, type Candidate } from "./locate";
+import { SHAPES_JS } from "./shapes";
 
 export type Check = { step: string; name: string; pass: boolean | null; detail: string; frames?: { p50: number; p95: number; source: string } };
 type Arm = "a" | "b";
@@ -30,12 +31,12 @@ async function viewer(h: PageHost): Promise<{ x: number; y: number; width: numbe
   return h.eval(`JSON.parse(JSON.stringify(document.querySelector('[data-panel-id="viewer"]').getBoundingClientRect()))`) as any;
 }
 async function ironState(h: PageHost) {
-  // 3D items' full poses (bounds hold only x, y): their scene records' p3/r3/s3.
-  return h.eval(`const i = await __iron.code.index(); const items = await __iron.code.sceneItems(); const data = {};
+  // 3D items have no bounds on a page: where they stand instead.
+  return h.eval(`${SHAPES_JS}
+    const i = await __iron.code.index(); const items = await __iron.code.sceneItems(); const data = {};
     for (const m of i.codeModels) data[m.id] = (await __iron.code.get(m.id)).data;
-    const v = await __iron.command({ op: 'leaf_json', nodes: i.codeModels.map(m => m.id), leaf: 'query.value' });
-    const poses = {}; for (const [m, val] of Object.entries(v)) for (const r of (val?.scene ?? [])) if (r.p3) poses[m + ':' + r.key] = [r.p3, r.r3, r.s3];
-    for (const it of items) if (it.kind === 'mesh3d') it.bounds = poses[it.model + ':' + it.key] ?? it.bounds;
+    const solids = items.filter((it) => it.kind === 'mesh3d');
+    (await shapesOf(solids)).forEach(({ leaves: l }, at) => { solids[at].bounds = ['x', 'y', 'z', 'rx', 'ry', 'rz', 'sx', 'sy', 'sz'].map((k) => l['transform3d.' + k]); });
     return { i, items, data }`) as Promise<{ i: any; items: any[]; data: Record<string, unknown> }>;
 }
 // The study's overrides: lets on a page (a library part's own record-valued lets have no page).

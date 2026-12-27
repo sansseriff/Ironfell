@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getContext } from "svelte";
   import { controllerManager } from "../../controller-manager.svelte";
   import { activeView } from "../active_view.svelte";
   import Select from "../../lib/ui/Select.svelte";
@@ -8,6 +9,7 @@
   import Checkbox from "../../lib/ui/Checkbox.svelte";
 
   const doc = controllerManager.docClient;
+  const panelOf = getContext<() => string>("iron-panel");
   const entries = $derived(doc.compositions.filter(c => !c.session));
   let followed = $state<string | null>(null);
   $effect(() => {
@@ -28,7 +30,7 @@
     info = null;
     error = "";
     if (!id) return;
-    return doc.subscribe<Info>({ op: "inspect", node: id }, r => { info = r; }, e => { error = String(e); });
+    return doc.subscribe<Info>({ op: "inspect", node: id }, r => { info = r; }, e => { error = String(e); }, panelOf?.());
   });
   async function refresh() {
     const id = current?.id, generation = doc.generation;

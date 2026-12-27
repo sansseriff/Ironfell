@@ -632,7 +632,7 @@ impl StoreCore {
     /// not asked about, or an answer not yet published. False once its
     /// status leaves say how it answered its newest input.
     pub fn query_busy(&self, n: NodeId) -> bool {
-        self.queries.busy(n) || self.reactive.is_woken(n, FacetKind::Query)
+        self.queries.busy(n) || self.program_busy(n) || self.reactive.is_woken(n, FacetKind::Query)
     }
 
     /// An idle model with no usable input cannot make progress until edited.
@@ -700,7 +700,7 @@ impl StoreCore {
                 }
             }
         }
-        models.extend(self.reactive.code_models_reading(leaves).into_iter().filter(|&n| self.is_live_code_model(n) && (!visited_only || self.queries.published(n).is_some())));
+        models.extend(self.reactive.code_models_reading(leaves).into_iter().filter(|&n| self.is_live_code_model(n) && (!visited_only || self.query_published(n).is_some())));
         models.into_iter().collect()
     }
 
@@ -725,7 +725,7 @@ impl StoreCore {
         self.queries.continue_after(floor);
     }
     pub fn query_published(&self, n: NodeId) -> Option<u64> {
-        self.queries.published(n)
+        self.programs.answered(n).or_else(|| self.queries.published(n))
     }
 
     /// A scope's subtree, preorder, at most `limit` nodes (module docs).

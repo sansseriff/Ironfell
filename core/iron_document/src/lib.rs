@@ -17,6 +17,8 @@
 //! ```
 
 pub mod facet;
+pub mod array;
+pub mod tell;
 pub mod raster;
 pub mod assets;
 pub mod crop;
@@ -33,6 +35,7 @@ pub mod reads;
 mod engine;
 mod clocks;
 mod demand;
+mod drawn;
 pub mod analysis;
 pub mod composition;
 pub mod compose;
@@ -85,11 +88,13 @@ pub mod layers;
 pub mod layout;
 pub mod list;
 pub mod step;
+pub mod programs;
 pub mod query;
 pub mod narrative;
 pub mod variation;
 pub mod promote;
 pub mod table;
+pub mod tables;
 pub mod time;
 pub mod palette;
 pub mod types;
@@ -129,6 +134,7 @@ pub type Store = StoreCore;
 #[cfg(feature = "differential")]
 pub use differential::Store;
 
+use crate::tables::HashSet;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Result of a successful apply.
@@ -618,6 +624,7 @@ pub struct StoreCore {
     theme_maker: ThemeMaker,
     /// Queries to Models (query.rs): presentation state.
     queries: query::Queries,
+    programs: programs::Programs,
     /// Items entering and leaving, by owner (a repeat or a conditional):
     /// presentation state (reactivity.md §13, phase 7).
     presence: work::Counted<BTreeMap<NodeId, Presence>, { work::STORE_PRESENCE }>,
@@ -663,7 +670,7 @@ pub struct StoreCore {
     repeats: work::Counted<expand::Items, { work::STORE_REPEATS }>,
     /// What each repeat without enter or exit timing settled
     /// to last, and from what: a cache, a pure function of its key.
-    item_memo: work::Counted<BTreeMap<NodeId, (ItemsKey, ItemsOf)>, { work::STORE_ITEM_MEMO }>,
+    item_memo: work::Counted<BTreeMap<NodeId, (ItemsKey, std::sync::Arc<ItemsOf>)>, { work::STORE_ITEM_MEMO }>,
     /// Per-root Stage 2 makers for layouts/pins, across/through network
     /// islands, derived connection/anchor bindings, and drawn repeats (EN-2a..2c, EN-7),
     /// plus the x-placed nodes of each layout root (for glide specs).
@@ -703,8 +710,6 @@ pub struct StoreCore {
     /// Events actions emitted for the host (`take_emitted`); the newest
     /// `EMITTED_KEPT`, as no host drains them yet.
     emitted: Vec<(NodeId, String)>,
-    /// Calls to code models' actions not yet sent (`take_action_requests`, `BL-5`).
-    action_requests: Vec<query::Request>,
     /// Repeats that asked for more items than `repeat.max` allows.
     /// Repeats whose inputs read their own items' layout, so that they did
     /// not come to rest (decision D6), as of the last `resolve_physics`.
@@ -730,8 +735,8 @@ pub struct StoreCore {
     /// How the last gesture ended, for its tool to find out.
     ended: Option<(GestureId, GestureStatus)>,
     next_gesture: u64,
-    /// What moved, for spatial consumers (`geom::Revisions`).
-    geometry: geom::Revisions,
+    /// What moved, for spatial consumers (`geom::Moves`).
+    geometry: geom::Moves,
     /// Canonical post-commit embed topology across 2D and 3D compositions (`EN-13+EN-7`).
     embed_topology: composition::EmbedTopology,
     /// Host producers of runtime signals, by id (vision 10 §4). The two
@@ -838,6 +843,7 @@ impl StoreCore {
             clips_end: BTreeMap::new(),
             theme_maker: self.theme_maker.clone(),
             queries: self.queries.clone(),
+            programs: self.programs.clone(),
             presence: self.presence.clone(),
             presence_moving: self.presence_moving.clone(),
             presence_at: self.presence_at,
@@ -879,7 +885,6 @@ impl StoreCore {
             item_shown: self.item_shown.clone(),
             session_state: self.session_state.clone(),
             emitted: Vec::new(),
-            action_requests: Vec::new(),
             truncated: self.truncated.clone(),
             feedback: self.feedback.clone(),
             pending: Changes::default(),
@@ -950,7 +955,6 @@ impl StoreCore {
         r.take();
         self.owners.commit_tx();
         self.docs.commit();
-        self.queries.bump_epoch();
     }
 
     pub fn new() -> StoreCore {
@@ -1020,6 +1024,7 @@ impl StoreCore {
             clips_end: BTreeMap::new(),
             theme_maker: ThemeMaker::default(),
             queries: query::Queries::default(),
+            programs: programs::Programs::default(),
             presence: Default::default(),
             presence_moving: BTreeSet::new(),
             presence_at: None,
@@ -1057,7 +1062,6 @@ impl StoreCore {
             glide_nodes: BTreeMap::new(),
             session_state: BTreeMap::new(),
             emitted: Vec::new(),
-            action_requests: Vec::new(),
             truncated: Vec::new(),
             feedback: Vec::new(),
             pending: Changes::default(),
@@ -1067,7 +1071,7 @@ impl StoreCore {
             gesture: None,
             ended: None,
             next_gesture: 1,
-            geometry: geom::Revisions::default(),
+            geometry: geom::Moves::default(),
             embed_topology: composition::EmbedTopology::default(),
             producers: Default::default(),
             text_generation: iron_text::engine().generation(),
@@ -1586,10 +1590,11 @@ impl StoreCore {
     pub fn set_playhead(&mut self, page: NodeId, t: f64) {
         // Taken first, so the op's own sync finds nothing to do and the
         // resample below runs once.
+        self.program_event();
         self.times.insert(page, t);
         self.playhead_epoch += 1;
         if let Ok(c) = self.ensure_clock(page) {
-            let _ = self.apply_session(vec![Op::Set { id: c, path: clock_path("t"), slot: Slot::Const(Value::Number(t)) }]);
+            let _ = self.session_ops(vec![Op::Set { id: c, path: clock_path("t"), slot: Slot::Const(Value::Number(t)) }]);
         }
         self.resample_running(Some(&[page]));
         self.settle(SettleMode::Live { clusters: true });
@@ -1678,7 +1683,7 @@ impl StoreCore {
         let last = doc.children(root).last().and_then(|&n| doc.order_of(n));
         let order = last.map_or_else(OrderKey::first, |o| OrderKey::after(&o));
         ops.push(Op::Create { id, ty: ty("clock"), parent: Some(root), order, facets: vec![clock] });
-        self.apply_session(ops)?;
+        self.session_ops(ops)?;
         Ok(id)
     }
 
@@ -1723,7 +1728,7 @@ impl StoreCore {
                     ops.push(Op::Set { id: c, path: clock_path("t"), slot: Slot::Const(Value::Number(t)) });
                 }
             }
-            let _ = self.apply_session(ops);
+            let _ = self.session_ops(ops);
         }
         true
     }
@@ -1842,6 +1847,7 @@ impl StoreCore {
     /// A leaf another producer holds, or a bound leaf, is refused and listed
     /// in `signal_errors`.
     pub fn publish(&mut self, producer: ProducerId, values: std::collections::BTreeMap<Leaf, Value>) {
+        self.program_event();
         self.reactive.publish(Tree::of(&self.docs), producer, values);
         self.settle(SettleMode::Live { clusters: true });
     }
@@ -1850,6 +1856,7 @@ impl StoreCore {
     /// producer that knows what changed sends, rather than all it drives
     /// (`EN-10`).
     pub fn publish_delta(&mut self, producer: ProducerId, set: std::collections::BTreeMap<Leaf, Value>, unset: &[Leaf]) {
+        self.program_event();
         self.reactive.publish_delta(Tree::of(&self.docs), producer, set, unset);
         self.settle(SettleMode::Live { clusters: true });
     }
@@ -1860,7 +1867,7 @@ impl StoreCore {
     }
 
     /// Every runtime signal currently published, by leaf.
-    pub fn signals(&self) -> &std::collections::BTreeMap<Leaf, Signal> {
+    pub fn signals(&self) -> std::collections::BTreeMap<Leaf, Signal> {
         self.reactive.signals()
     }
 
@@ -1922,7 +1929,7 @@ impl StoreCore {
         let (values, marks, touched) = self.reactive.peek();
         c.values = values;
         c.marks = marks;
-        c.geometry = self.geometry.classify(Tree::of(&self.docs), touched);
+        c.geometry = self.geometry.classify(Tree::of(&self.docs), &touched);
         c.geometry.add_parents(&c.structure);
         c.revisions = changes::Revisions { authored: self.docs.authored.version(), session: self.session_version };
         c.sorted()
@@ -1964,9 +1971,8 @@ impl StoreCore {
         geom::local_bounds(self, id)
     }
 
-    /// Per-node placement and local revisions and the structure revision,
-    /// as of the last `take_changes`.
-    pub fn revisions(&self) -> &geom::Revisions {
+    #[cfg(feature = "differential")]
+    pub(crate) fn moves(&self) -> &geom::Moves {
         &self.geometry
     }
 
@@ -1979,14 +1985,14 @@ impl StoreCore {
         if generation == self.text_generation {
             return false;
         }
+        self.program_event();
         self.text_generation = generation;
         let text = TypeId::lookup("text").expect("registered");
         let path: LeafPath = "text.content".parse().expect("declared leaf");
         let ids: Vec<NodeId> = Tree::of(&self.docs).nodes_of_type(text).filter(|&n| Tree::of(&self.docs).is_live(n)).collect();
         for id in &ids {
             let leaf = Leaf { node: *id, path };
-            let value = self.reactive.read(Tree::of(&self.docs), leaf).unwrap_or(Value::Str(String::new()));
-            self.reactive.mark(leaf, value);
+            self.reactive.mark(leaf);
         }
         // New faces measure differently: layouts holding text reflow.
         self.reactive.set_input(Tree::of(&self.docs), graph::InputKey::Fonts, Some(std::sync::Arc::new(generation)));
@@ -2000,9 +2006,10 @@ impl StoreCore {
     pub fn preview(&mut self, id: NodeId, path: LeafPath, value: Value) {
         self.watch(id);
         let leaf = Leaf { node: id, path };
+        self.program_event();
+        self.edited([leaf].into_iter());
         self.drivers.insert(leaf);
         self.reactive.preview(Tree::of(&self.docs), leaf, value);
-        self.queries.bump_epoch();
         self.sync_clock();
         self.settle(SettleMode::Live { clusters: true });
     }
@@ -2010,9 +2017,10 @@ impl StoreCore {
     /// Withdraw one leaf's preview (it reads as the document again).
     pub fn unpreview(&mut self, id: NodeId, path: LeafPath) {
         let leaf = Leaf { node: id, path };
+        self.program_event();
+        self.edited([leaf].into_iter());
         self.drivers.remove(&leaf);
         self.reactive.unpreview(Tree::of(&self.docs), leaf);
-        self.queries.bump_epoch();
         let clocked = self.sync_clock();
         self.settle(SettleMode::Live { clusters: clocked });
     }
@@ -2061,12 +2069,6 @@ impl StoreCore {
         let (leaf, v) = self.current(|s| handle::resolve_entry(Tree::of(&s.docs), &s.reactive, e, y))?;
         self.preview(leaf.node, leaf.path, v);
         Ok(())
-    }
-
-    /// Whether `seq` was an action called here and not answered yet. What an
-    /// action sets is the person's, however many answers have passed it.
-    pub fn take_action(&mut self, seq: u64) -> bool {
-        self.queries.take_action(seq)
     }
 
     pub fn gesture_in_progress(&self) -> bool {
@@ -2305,7 +2307,7 @@ impl StoreCore {
         // session ops: never in history (timeline.md §4.1).
         let (session, ops): (Vec<Op>, Vec<Op>) = ops.into_iter().partition(|op| matches!(op, Op::Set { id, .. } | Op::AddFacet { id, .. } if id.is_session()));
         if !session.is_empty() {
-            let _ = self.apply_session(session);
+            let _ = self.session_ops(session);
         }
         if ops.is_empty() {
             self.cancel_gesture();
@@ -2342,6 +2344,10 @@ impl StoreCore {
     /// undo never see it, and it is never saved. All or nothing: an error
     /// rolls back the ops already applied.
     pub fn apply_session(&mut self, ops: Vec<Op>) -> Result<(), ApplyError> {
+        self.program_event();
+        self.session_ops(ops)
+    }
+    fn session_ops(&mut self, ops: Vec<Op>) -> Result<(), ApplyError> {
         let stamp = self.docs.authored.version();
         let mut undo: Vec<Op> = Vec::new();
         // A failure part-way puts the document back exactly, through the
@@ -2388,6 +2394,12 @@ impl StoreCore {
         if self.sync_clock() {
             self.settle(SettleMode::Live { clusters: true });
         }
+        // Each deleted node's inverse makes it again.
+        for op in &undo {
+            if let Op::Create { id, .. } = op {
+                self.docs.authored.forget(*id);
+            }
+        }
         Ok(())
     }
 
@@ -2411,6 +2423,7 @@ impl StoreCore {
         let ran = self.reactive.take_ran_repeats();
         self.repeat_dirty.extend(ran);
         if self.repeat_dirty.is_empty() {
+            self.write_shapes();
             self.settling = false;
             return engine::views::ViewDelta::default();
         }
@@ -2442,6 +2455,7 @@ impl StoreCore {
                 self.presence.remove(r);
                 self.presence_moving.remove(r);
                 self.repeat_problems.remove(r);
+                self.place_shapes(*r, &[]);
                 unset.extend(self.item_shown.remove(r).unwrap_or_default());
                 if self.repeats.remove(r).is_some() {
                     changed_repeats.insert(*r);
@@ -2459,13 +2473,13 @@ impl StoreCore {
             // A repeat with no enter or exit timing settles to a function
             // of its inputs: what it gave last is reused while they hold
             // (reactive-engine handoff §4.4, stage 3b).
-            let mut results: Vec<(NodeId, ItemsOf)> = Vec::with_capacity(inputs.len());
+            let mut results: Vec<(NodeId, std::sync::Arc<ItemsOf>, Option<drawn::Edit>)> = Vec::with_capacity(inputs.len());
             for (r, [each, count, key, shown, _, _, _, omit]) in &inputs {
                 let r = *r;
                 if self.restless.contains(&r)
                     && let Some((_, got)) = self.item_memo.get(&r)
                 {
-                    results.push((r, got.clone()));
+                    results.push((r, got.clone(), None));
                     continue;
                 }
                 let is_repeat = Tree::of(&self.docs).facet(r, facet::FacetKind::Repeat).is_some();
@@ -2482,10 +2496,21 @@ impl StoreCore {
                     && let Some((was, got)) = self.item_memo.get(&r)
                     && was == k
                 {
-                    results.push((r, got.clone()));
+                    results.push((r, got.clone(), None));
                     continue;
                 }
-                let mut got = ItemsOf { keys: Vec::new(), values: Vec::new(), problems: Vec::new() };
+                // One of a program's shapes came, went or moved: the others stand.
+                if let Some(k) = &memo_key
+                    && let Some((was, got)) = self.item_memo.get(&r)
+                    && let Some((got, edit)) = respliced(was, got, k, r, &self.programs.places)
+                {
+                    let got = std::sync::Arc::new(got);
+                    self.item_memo.insert(r, (memo_key.expect("has one"), got.clone()));
+                    results.push((r, got, Some(edit)));
+                    continue;
+                }
+                let mut keys: Vec<expand::ItemKey> = Vec::new();
+                let mut got = ItemsOf { keys: Default::default(), drawn: Vec::new(), values: Vec::new(), problems: Vec::new() };
                 if !is_repeat {
                     let wanted = if shown { vec![("on".to_owned(), Value::Bool(true))] } else { Vec::new() };
                     let all = settle_presence(&mut self.presence, &mut self.presence_moving, r, wanted, enter_ms, exit_ms);
@@ -2494,7 +2519,7 @@ impl StoreCore {
                         got.values.push((Leaf { node: scope, path: item("value") }, element.clone()));
                         got.values.push((Leaf { node: scope, path: item("index") }, Value::Number(k as f64)));
                     }
-                    got.keys = all.into_iter().map(|(k, _)| k).collect();
+                    keys = all.into_iter().map(|(key, _)| expand::ItemKey { key: key.into(), drawn: None }).collect();
                 } else {
                     let listed = each.as_ref().and_then(|v| v.len());
                     let asked = listed.unwrap_or_else(|| count.as_ref().and_then(|v| v.as_f64()).filter(|n| n.is_finite()).map_or(0, |n| n.floor().max(0.0) as usize));
@@ -2508,25 +2533,32 @@ impl StoreCore {
                     };
                     elements.truncate(n);
                     // The template reads the first item's.
-                    if let Some(first) = elements.first() {
+                    if let Some(first) = elements.first().filter(|e| drawn::shape_of(e).is_none()) {
                         got.values.push((Leaf { node: r, path: path("item") }, first.clone()));
                     }
-                    let keys = match item_keys(&elements, listed.is_some(), key.as_ref()) {
-                        Ok(keys) => keys,
+                    let named = match item_keys(&elements, listed.is_some(), key.as_ref()) {
+                        Ok(named) => named,
                         Err(why) => {
                             got.problems.push(expand::Problem { node: r, kind: "keys", message: format!("{why}; items are keyed by index instead") });
                             (0..elements.len()).map(|k| k.to_string()).collect()
                         }
                     };
                     // Copies a person deleted (`repeat.omit`) are not made.
-                    let omitted: Vec<String> = omit.as_ref().and_then(|v| v.elements()).unwrap_or_default().iter().filter_map(|v| v.as_str().map(str::to_owned)).collect();
-                    let wanted: Vec<(String, Value)> = if shown { keys.into_iter().zip(elements).filter(|(k, _)| !omitted.contains(k)).collect() } else { Vec::new() };
+                    let omitted: HashSet<String> = omit.as_ref().and_then(|v| v.elements()).unwrap_or_default().iter().filter_map(|v| v.as_str().map(str::to_owned)).collect();
+                    let wanted: Vec<(String, Value)> = if shown { named.into_iter().zip(elements).filter(|(k, _)| !omitted.contains(k)).collect() } else { Vec::new() };
                     let here = wanted.len();
                     // Those leaving come after, keeping the element and index
                     // they had.
                     let all = settle_presence(&mut self.presence, &mut self.presence_moving, r, wanted, enter_ms, exit_ms);
                     for (k, (key, element)) in all.iter().enumerate() {
+                        let shape = drawn::shape_of(element);
+                        keys.push(expand::ItemKey { key: key.as_str().into(), drawn: shape.as_ref().and_then(|s| Some((s.ty?, s.inert))) });
                         let Some(scope) = NodeId::item_scope(r, key) else { continue };
+                        // What a code model drew it writes itself (`write_shapes`).
+                        if let Some(s) = shape {
+                            got.drawn.push((scope, s.of, s.n));
+                            continue;
+                        }
                         got.values.push((Leaf { node: scope, path: item("value") }, element.clone()));
                         let index = if k < here { k as f64 } else { self.presence.get(&r).and_then(|p| p.items.get(key)).map_or(k as f64, |e| e.index) };
                         got.values.push((Leaf { node: scope, path: item("index") }, Value::Number(index)));
@@ -2538,8 +2570,9 @@ impl StoreCore {
                             }
                         }
                     }
-                    got.keys = all.into_iter().map(|(k, _)| k).collect();
                 }
+                got.keys = std::sync::Arc::new(keys);
+                let got = std::sync::Arc::new(got);
                 match memo_key {
                     Some(k) => {
                         self.item_memo.insert(r, (k, got.clone()));
@@ -2548,10 +2581,10 @@ impl StoreCore {
                         self.item_memo.remove(&r);
                     }
                 }
-                results.push((r, got));
+                results.push((r, got, None));
             }
             let mut set: BTreeMap<Leaf, Value> = BTreeMap::new();
-            for ((r, input), (_, got)) in inputs.into_iter().zip(results) {
+            for ((r, input), (_, got, edit)) in inputs.into_iter().zip(results) {
                 self.repeat_inputs.insert(r, input);
                 if got.problems.is_empty() {
                     self.repeat_problems.remove(&r);
@@ -2559,17 +2592,21 @@ impl StoreCore {
                     self.repeat_problems.insert(r, got.problems.clone());
                 }
                 let leaves: Vec<Leaf> = got.values.iter().map(|(l, _)| *l).collect();
-                for (l, v) in got.values {
-                    set.insert(l, v);
+                set.extend(got.values.iter().cloned());
+                let was = self.item_shown.get(&r);
+                if was != Some(&leaves) {
+                    // What it no longer gives is withdrawn below, unless another gives it.
+                    unset.extend(was.into_iter().flatten());
+                    self.item_shown.insert(r, leaves);
                 }
-                for l in self.item_shown.insert(r, leaves.clone()).unwrap_or_default() {
-                    if !leaves.contains(&l) {
-                        unset.push(l);
-                    }
+                let changed = edit.is_some() || self.repeats.get(&r) != Some(&got.keys);
+                match edit {
+                    Some(edit) => self.move_shapes(r, edit),
+                    None => self.place_shapes(r, &got.drawn),
                 }
-                if self.repeats.get(&r) != Some(&got.keys) {
+                if changed {
                     changed_repeats.insert(r);
-                    self.repeats.insert(r, got.keys);
+                    self.repeats.insert(r, got.keys.clone());
                 }
             }
             let mut truncated: Vec<expand::Problem> = self.repeat_problems.values().flatten().cloned().collect();
@@ -2616,6 +2653,7 @@ impl StoreCore {
             if !set.is_empty() || !unset.is_empty() {
                 self.reactive.publish_delta(Tree::of(&self.docs), ProducerId::ITEMS, set, &unset);
             }
+            self.write_shapes();
             // An item that has just joined starts unseen, in this same pass.
             self.publish_presence();
             if structural {
@@ -2764,6 +2802,7 @@ impl StoreCore {
         if !self.is_session_state(leaf) {
             return Err(format!("{leaf} is not session state (a let with keep=\"session\" holding a constant)"));
         }
+        self.program_event();
         // Back at its initial value, it is no longer held.
         if Tree::of(&self.docs).leaf(leaf.node, leaf.path).and_then(|s| s.constant()) == Some(&value) {
             self.session_state.remove(&leaf);
@@ -2925,43 +2964,9 @@ impl StoreCore {
             })
             .collect();
         for (model, name, args) in calls {
-            self.call_action(model, &name, args, false)?;
+            self.call_action(model, &name, args)?;
         }
         Ok(())
-    }
-
-    /// Call code model `model`'s action `name` with `args` (bitter-lesson
-    /// `BL-5`): the request goes out with the next queries
-    /// (`take_action_requests`); the answer brings what the model draws
-    /// after it, and the inputs it set, applied by `apply_action_writes`.
-    /// `preview`: a stroke's move, whose writes are not applied.
-    pub fn call_action(&mut self, model: NodeId, name: &str, args: serde_json::Value, preview: bool) -> Result<(), String> {
-        let request = self.queries.act(model, query::Action { name: name.to_owned(), args, preview }).ok_or_else(|| format!("{model} is not a code model that has run yet"))?;
-        self.action_requests.push(request);
-        Ok(())
-    }
-
-    /// The action calls made since the last take, to send to the host.
-    pub fn take_action_requests(&mut self) -> Vec<query::Request> {
-        std::mem::take(&mut self.action_requests)
-    }
-
-    /// A host that runs linked jobs together can show the whole stroke
-    /// preview in one frame. Keep every action in order (paint needs every
-    /// point), but only extend the latest still-current preview.
-    pub fn take_action_batch(&mut self) -> Vec<query::Request> {
-        let actions = self.take_action_requests();
-        if actions.iter().any(|r| r.action.as_ref().is_some_and(|a| a.preview) && self.queries.pending_seq(r.node) == Some(r.seq)) {
-            self.chain_code_models(actions)
-        } else {
-            actions
-        }
-    }
-
-    /// Call just before dispatch on hosts that substitute upstream data
-    /// within a batch. Other hosts still need the follow-up requests.
-    pub fn link_batch(&mut self, requests: &[query::Request]) {
-        self.queries.link_batch(requests);
     }
 
     /// What an action set (`{input: value}`), written to the leaves those
@@ -3722,27 +3727,40 @@ impl StoreCore {
         running
     }
 
-    /// Publish how each query stands at `now` (seconds, the host's clock)
-    /// and answer the requests that became due, for the host to carry out
-    /// and answer with `resolve_query` (query.rs).
     /// The nodes whose watched leaves of `kind` changed (a held trace's
     /// input, a query's): the graph keeps one list, taken by both players.
     fn take_woken(&mut self, kind: FacetKind) -> Vec<NodeId> {
         self.reactive.take_woken(kind)
     }
 
+    /// Publish how each query stands at `now` (seconds, the host's clock)
+    /// and answer the requests that became due, for the host to carry out
+    /// and answer with `resolve_query` (query.rs).
     pub fn advance_queries(&mut self, now: f64) -> Vec<query::Request> {
-        self.queries_step(now).0
-    }
-
-    /// The queries alone, again within a frame (bitter-lesson BL-11): after
-    /// the tools have written a drag, so a code model reading it is asked in
-    /// the drag's own frame, not the next. The requests that became due, and
-    /// whether anything was published.
-    pub fn ask_queries(&mut self, now: f64) -> (Vec<query::Request>, bool) {
-        let out = self.recorded(|s| s.queries_step(now));
-        self.queries.note_late(out.0.len());
-        out
+        // Which queries are live is maintained incrementally by `sync_owners` / `sync_gate`.
+        self.sync_gate(now);
+        let woken = self.take_woken(FacetKind::Query);
+        self.touch_queries(woken);
+        // A request is made from its inputs as they are now: a query in a
+        // resting owner pulls them first (council review of EN-8c).
+        let inputs: BTreeSet<Leaf> = self.queries.to_visit().flat_map(query::Queries::input_leaves).collect();
+        if self.reactive.need(Tree::of(&self.docs), &inputs) {
+            self.settle(SettleMode::Live { clusters: true });
+        }
+        let mut trace = self.reactive.frame_trace.take();
+        let reactive = &self.reactive;
+        let doc = Tree::of(&self.docs);
+        let wanted = |n: NodeId| query::OUTPUTS.iter().any(|f| reactive.is_read(Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: f } }));
+        let ((values, gone), due) = self.queries.advance(doc, &|l| reactive.read(doc, l), &wanted, now, trace.as_mut());
+        if let Some(t) = &mut trace {
+            due.iter().for_each(|r| t.model(doc, r.node, "query", r.seq, "request"));
+        }
+        self.reactive.frame_trace = trace;
+        if !values.is_empty() || !gone.is_empty() {
+            self.reactive.publish_delta(Tree::of(&self.docs), ProducerId::QUERIES, values, &gone);
+            self.settle(SettleMode::Live { clusters: true });
+        }
+        due
     }
 
     /// Bring explicitly requested models up to date even when no view
@@ -3779,114 +3797,6 @@ impl StoreCore {
         self.demand.as_ref().is_some_and(|d| self.owner_index.query_owner.get(&n).is_some_and(|u| !d.contains(u)))
     }
 
-    fn visit_queries(&mut self, now: f64) -> (BTreeMap<Leaf, Value>, Vec<query::Request>) {
-        let mut trace = self.reactive.frame_trace.take();
-        let reactive = &self.reactive;
-        let doc = Tree::of(&self.docs);
-        let read = |l: Leaf| reactive.read(doc, l);
-        let wanted = |n: NodeId, code: bool| {
-            if code {
-                // A woken leaf can belong to a library blueprint. It is
-                // never a runtime query, even when observing all pages.
-                self.owner_index.query_owner.get(&n).is_some_and(|u| self.demand.as_ref().is_none_or(|d| d.contains(u)))
-            } else {
-                query::OUTPUTS.iter().any(|f| reactive.is_read(Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: f } }))
-            }
-        };
-        let result = self.queries.advance(doc, &read, &wanted, now, trace.as_mut());
-        self.reactive.frame_trace = trace;
-        result
-    }
-
-    fn queries_step(&mut self, now: f64) -> (Vec<query::Request>, bool) {
-        // Which queries are live is maintained incrementally by `sync_owners` / `sync_gate`.
-        self.sync_gate(now);
-        let woken = self.take_woken(FacetKind::Query);
-        self.queries.touch(woken);
-        // A request is made from its inputs as they are now: a query in a
-        // resting owner pulls them first (council review of EN-8c).
-        let inputs: BTreeSet<Leaf> = self.queries.to_visit()
-            .filter(|&q| !self.model_asleep(q) || self.queries.requested(q) || !self.is_live_code_model(q))
-            .flat_map(query::Queries::input_leaves).collect();
-        if self.reactive.need(Tree::of(&self.docs), &inputs) {
-            self.settle(SettleMode::Live { clusters: true });
-        }
-        let (values, mut due) = self.visit_queries(now);
-        let published = !values.is_empty();
-        if published {
-            self.reactive.publish_delta(Tree::of(&self.docs), ProducerId::QUERIES, values, &[]);
-            self.settle(SettleMode::Live { clusters: true });
-            // Pass 2 (`BL-17`): a published answer (e.g. a kernel's size
-            // moving Taffy layout) may have changed another query's input.
-            let woken2 = self.take_woken(FacetKind::Query);
-            if !woken2.is_empty() {
-                self.queries.touch(woken2);
-                let (v2, d2) = self.visit_queries(now);
-                if !v2.is_empty() {
-                    self.reactive.publish_delta(Tree::of(&self.docs), ProducerId::QUERIES, v2, &[]);
-                    self.settle(SettleMode::Live { clusters: true });
-                }
-                due.extend(d2);
-            }
-        }
-        let due = self.chain_code_models(due);
-        if let Some(trace) = &mut self.reactive.frame_trace {
-            let doc = Tree::of(&self.docs);
-            for r in &due {
-                trace.model(doc, r.node, "query", r.seq, if query::is_code(&r.model) { "code" } else { "request" });
-            }
-        }
-        (due, published)
-    }
-
-    /// A batch of code model requests with the chains they start
-    /// (bitter-lesson `BL-4`): each code model whose input links to the
-    /// data of one in the batch is asked too, after it, so the host runs the
-    /// whole chain in one round trip and every answer is published together.
-    /// Each request carries its links; upstream models come first.
-    fn chain_code_models(&mut self, mut due: Vec<query::Request>) -> Vec<query::Request> {
-        if !due.iter().any(|r| query::is_code(&r.model)) {
-            return due;
-        }
-        let doc = Tree::of(&self.docs);
-        let input = LeafPath::new(facet::FacetKind::Query, "input").expect("declared leaf");
-        let links_of = |n: NodeId| -> Vec<query::Link> { doc.leaf(n, input).and_then(|s| s.expr()).map(query::links).unwrap_or_default() };
-        let value = LeafPath::new(FacetKind::Query, "value").expect("declared leaf");
-        // Downstream of the batch, breadth first.
-        let mut asked: BTreeSet<NodeId> = due.iter().map(|r| r.node).collect();
-        let mut frontier: Vec<NodeId> = asked.iter().copied().collect();
-        let mut extra = Vec::new();
-        while let Some(up) = frontier.pop() {
-            // SDK links are direct reads of the upstream query.value.
-            for cell in self.reactive.readers_of_leaf(Leaf { node: up, path: value }) {
-                let graph::CellId::Leaf(Leaf { node: q, path }) = cell else { continue };
-                if path != input || asked.contains(&q) || (self.model_asleep(q) && !self.queries.requested(q)) { continue; }
-                if self.owner_index.query_owner.contains_key(&q) && links_of(q).iter().any(|l| l.node == up) {
-                    asked.insert(q);
-                    frontier.push(q);
-                    extra.push(q);
-                }
-            }
-        }
-        for q in extra {
-            if let Some(r) = self.queries.ask_again(q) {
-                due.push(r);
-            }
-        }
-        for r in &mut due {
-            if query::is_code(&r.model) {
-                r.links = links_of(r.node);
-            }
-        }
-        // Upstream first: a request after every batch member it links to.
-        let mut ordered: Vec<query::Request> = Vec::with_capacity(due.len());
-        while !due.is_empty() {
-            let ready = due.iter().position(|r| !r.links.iter().any(|l| l.node != r.node && due.iter().any(|o| o.node == l.node))).unwrap_or(0);
-            ordered.push(due.remove(ready));
-        }
-        ordered
-    }
-
     /// The host's answer to a request. False when a newer request has
     /// replaced it: the answer is dropped. Shown at the next
     /// `advance_queries`.
@@ -3894,41 +3804,27 @@ impl StoreCore {
         self.queries.resolve(node, seq, result)
     }
 
-    /// Show `why` as query `node`'s error, its value kept (an action's write
-    /// was refused).
-    pub fn fail_query(&mut self, node: NodeId, why: String) {
-        self.queries.fail(node, why);
-    }
-
     /// The webview running the models has closed, but its document lives on.
     pub fn disconnect_models(&mut self) {
-        self.action_requests.clear();
         self.queries.disconnect();
+        self.disconnect_programs();
     }
 
     /// Does a callback-driven host need another tick before a reply arrives?
     pub fn query_tick_due(&self) -> bool {
-        self.queries.tick_due()
+        self.queries.tick_due() || self.programs.tick_due() || !self.reactive.due.is_empty()
     }
 
     pub fn has_pending_queries(&self) -> bool {
-        self.queries.pending().next().is_some()
+        self.queries.pending().next().is_some() || self.waiting_programs().next().is_some()
     }
 
-    /// The queries with a request unanswered or still to send.
+    /// The queries with a request unanswered or still to send, and the
+    /// programs that are at work or have some that will be done.
     pub fn pending_queries(&self) -> Vec<NodeId> {
-        self.queries.pending().collect()
-    }
-
-    /// Frames from each code model's input change to its answer's
-    /// publication, recorded since the last call (bitter-lesson BL-11).
-    pub fn take_query_lags(&mut self) -> Vec<(NodeId, u64)> {
-        self.queries.take_lags().0
-    }
-
-    /// As `take_query_lags`, with how many requests `ask_queries` made.
-    pub fn take_query_latency(&mut self) -> (Vec<(NodeId, u64)>, u64) {
-        self.queries.take_lags()
+        let mut all: Vec<_> = self.queries.pending().chain(self.waiting_programs()).collect();
+        all.sort_unstable();
+        all
     }
 
     /// Step the traces and accumulators to `now` (seconds, the host's
@@ -4137,7 +4033,7 @@ impl StoreCore {
             (None, None) => (Vec::new(), Vec::new()),
             (Some(_), None) => {
                 let woke = self.reactive.wake_all(doc);
-                self.queries.touch(self.owner_index.query_owner.keys().copied());
+                self.touch_queries(self.owner_index.query_owner.keys().copied().collect::<Vec<_>>());
                 self.demand = None;
                 let all: Vec<NodeId> = self.owner_index.clip_targets.keys().copied().filter(|&c| !self.running_clips.contains(&c)).collect();
                 self.run_clips(all, false);
@@ -4154,7 +4050,7 @@ impl StoreCore {
             Some(d) => rest.iter().flat_map(|&o| self.cells_of_owner(o)).filter(|&c| self.rests(c, d)).collect(),
             None => Vec::new(),
         };
-        self.queries.touch(wake.iter().filter_map(|u| self.owner_index.queries_by_owner.get(u)).flatten().copied());
+        self.touch_queries(wake.iter().chain(&rest).filter_map(|u| self.owner_index.queries_by_owner.get(u)).flatten().copied().collect::<Vec<_>>());
         let wake_cells: Vec<graph::CellId> = wake.iter().flat_map(|&o| self.cells_of_owner(o)).collect();
         // Clips follow what is shown, not what runs on time: one is sampled
         // at the playhead while a page in demand holds a target of it, an
@@ -4550,7 +4446,8 @@ impl StoreCore {
                 for n in models {
                     if self.is_live_code_model(n) {
                         if let Some(ids) = &mut waiting { ids.insert(n); }
-                        if self.model_asleep(n) { self.queries.request(n, |l| self.reactive.read(doc, l)); }
+                        // Awake it works by itself, but not on outputs nobody follows.
+                        if self.model_asleep(n) || waiting.is_some() { self.look_at_program(n); }
                     }
                 }
                 return round != 0;
@@ -4688,7 +4585,7 @@ impl StoreCore {
         self.unseeded_accs.extend(self.owner_index.acc_owner.keys().copied());
         self.running_clips = self.owner_index.clip_targets.keys().copied().collect();
         self.recompute_animated();
-        self.queries.touch(self.owner_index.query_owner.keys().copied());
+        self.touch_queries(self.owner_index.query_owner.keys().copied().collect::<Vec<_>>());
         self.machines_full = true;
         self.machines_dirty.clear();
         self.active_owners.clear();
@@ -4721,8 +4618,10 @@ impl StoreCore {
             .chain(views.map(|v| v.moved.as_slice()).unwrap_or_default().iter().filter(|m| m.1 != m.2).map(|m| m.0))
             .filter(|&id| doc.is_live(id))
             .collect();
-        if !moved.is_empty() {
-            let mut sub: Vec<NodeId> = Vec::new();
+        // One that comes back may have readers from before. Each has its op.
+        let made = ops.iter().filter_map(|op| if let Op::Create { id, .. } = op { Some(*id) } else { None });
+        let mut sub: Vec<NodeId> = made.filter(|&id| doc.is_live(id)).collect();
+        if !moved.is_empty() || !sub.is_empty() {
             for id in moved {
                 sub.push(id);
                 sub.extend(doc.descendants(id));
@@ -4951,11 +4850,12 @@ impl StoreCore {
         }
         for q in d.queries_added {
             query::Queries::input_leaves(q).into_iter().for_each(|l| self.reactive.watch_leaf(l));
-            self.queries.touch([q]);
+            self.touch_queries([q]);
         }
         for q in d.queries_gone {
             query::Queries::input_leaves(q).into_iter().for_each(|l| self.reactive.unwatch_leaf(l));
             queries_gone.extend(self.queries.forget(q));
+            queries_gone.extend(self.programs.forget(q));
         }
         for (n, o) in d.entities {
             if o.is_some() {
@@ -5035,7 +4935,7 @@ impl StoreCore {
         }
         let fresh = self.decide_demand_fresh(doc);
         assert_eq!(demand, &fresh, "demand kept differs from a fresh decision");
-        let awake: Vec<_> = expected.difference(resting).collect();
+        let awake: Vec<_> = expected.difference(&resting).collect();
         let woken: Vec<_> = resting.difference(&expected).collect();
         let what = |c: &&graph::CellId| match c {
             graph::CellId::Leaf(l) => format!("{l} {:?} owner {:?}", doc.leaf(l.node, l.path).map(|s| s.expr().is_some()), self.owner_index.owner_of(doc, l.node)),
@@ -5050,6 +4950,12 @@ impl StoreCore {
         assert!(reads.is_empty(), "awake cells read resting ones: {:?}", reads.iter().map(|(c, d, _)| (what(&c), what(&d))).collect::<Vec<_>>());
     }
 
+    /// What of the graph is not as it should be (`Reactive::audit`).
+    #[cfg(feature = "differential")]
+    pub fn audit(&mut self) -> Vec<String> {
+        self.reactive.audit(Tree::of(&self.docs))
+    }
+
     #[cfg(not(feature = "differential"))]
     fn check_demand(&self) {}
 
@@ -5061,7 +4967,7 @@ impl StoreCore {
         self.sync_owner_makers();
         let query_deps = self.reactive.take_query_dep_changed();
         if !query_deps.is_empty() {
-            self.queries.touch(query_deps);
+            self.touch_queries(query_deps);
         }
         let cross_changed = self.sync_cross();
         let decide = cross_changed || self.gate_dirty || self.gate_mode_switched || !self.gate_initialized || !self.new_owners.is_empty();
@@ -5200,6 +5106,11 @@ impl StoreCore {
     /// and whether anything changed.
     pub fn advance(&mut self, now: f64) -> Advanced {
         let _hot = work::hot();
+        // What did not answer in the last frame says so.
+        self.programs_frame(now);
+        if self.say_programs(true) {
+            self.settle(SettleMode::Live { clusters: true });
+        }
         self.sync_gate(now);
         self.check_demand();
         let (moving, running, stepping, queries, entering, played) = self.recorded(|s| (s.advance_motion(now), s.advance_machines(now), s.advance_steps(now), s.advance_queries(now), s.advance_presence(now), s.advance_playheads(now)));
@@ -5210,9 +5121,11 @@ impl StoreCore {
             self.settle(SettleMode::Live { clusters: true });
         }
         let waiting = self.pending_queries();
+        self.programs.playing = playing || !moving.is_empty() || !running.is_empty() || !stepping.is_empty() || !entering.is_empty();
+        let ticking: Vec<_> = self.programs.ticking().filter(|n| self.program_ticks(*n)).collect();
         let doc = Tree::of(&self.docs);
         let comp = |n: NodeId| composition::composition_of(doc, n);
-        let mut live: BTreeSet<NodeId> = moving.iter().chain(&stepping).chain(&waiting).chain(&entering).filter_map(|&n| comp(n)).collect();
+        let mut live: BTreeSet<NodeId> = moving.iter().chain(&stepping).chain(&waiting).chain(&entering).chain(&ticking).filter_map(|&n| comp(n)).collect();
         // A machine is drawn where its entity is pictured.
         for r in &running {
             live.extend(doc.relations_to(r.entity).filter(|x| x.rel == RelKind::Figures).filter_map(|x| comp(x.from)));
@@ -5226,7 +5139,7 @@ impl StoreCore {
         // composition (a trace at the root driving a shape in one; the
         // playhead with nothing animated). Unneeded cells stay at rest until
         // observed or pulled, tracked via epoch version stamps (`EN-8a`).
-        let continuous = !moving.is_empty() || !running.is_empty() || !stepping.is_empty() || !entering.is_empty() || playing;
+        let continuous = !moving.is_empty() || !running.is_empty() || !stepping.is_empty() || !entering.is_empty() || !ticking.is_empty() || playing;
         let active = continuous || !waiting.is_empty();
         let changed = active || read || !was_live.is_empty() || waiting != was_waiting;
         let next = active.then_some(now);
@@ -5284,7 +5197,7 @@ impl StoreCore {
             }
             self.set_playhead(page, t);
             if stop {
-                let _ = self.apply_session(vec![Op::Set { id: clock, path: clock_path("playing"), slot: Slot::Const(Value::Bool(false)) }]);
+                let _ = self.session_ops(vec![Op::Set { id: clock, path: clock_path("playing"), slot: Slot::Const(Value::Bool(false)) }]);
             }
             played.push(page);
         }
@@ -5305,6 +5218,7 @@ impl StoreCore {
     /// as its canvas is drawn). Everything using a token redraws.
     pub fn set_theme(&mut self, dark: bool) {
         if self.dark != dark {
+            self.program_event();
             self.dark = dark;
             self.resolve_theme();
             self.settle(SettleMode::Flush);
@@ -5373,6 +5287,7 @@ impl StoreCore {
     /// gap a dragged item would land in opens by ordinary layout.
     pub fn set_layout_preview(&mut self, preview: Option<layout::Preview>) {
         if self.layout_preview != preview {
+            self.program_event();
             self.layout_preview = preview;
             if let Some(g) = self.reactive.glide.as_mut() {
                 g.floating = self.layout_preview.as_ref().and_then(|p| p.floating).map(|(n, _)| n);
@@ -5854,8 +5769,8 @@ impl StoreCore {
                     }
                     let filtered: BTreeMap<Leaf, Value> = values.into_iter().filter(|(l, _)| native.outputs().contains(l)).collect();
                     for (leaf, v) in &filtered {
-                        let kept = self.reactive.signal(*leaf).filter(|s| s.producer == ProducerId::LAYOUT).map(|s| &s.value);
-                        let same = match (kept, v) {
+                        let kept = self.reactive.signal(*leaf).filter(|s| s.producer == ProducerId::LAYOUT).map(|s| s.value);
+                        let same = match (&kept, v) {
                             (Some(Value::Number(a)), Value::Number(b)) => (a - b).abs() < 1e-9,
                             (Some(a), b) => a == b,
                             (None, _) => false,
@@ -5875,8 +5790,8 @@ impl StoreCore {
                 layout::LayoutRule::Pins(pn) => {
                     let filtered: BTreeMap<Leaf, Value> = layout::constrained_of(self, pn.uses()).into_iter().filter(|(l, _)| native.outputs().contains(l)).collect();
                     for (leaf, v) in &filtered {
-                        let kept = self.reactive.signal(*leaf).filter(|s| s.producer == ProducerId::LAYOUT).map(|s| &s.value);
-                        let same = match (kept, v) {
+                        let kept = self.reactive.signal(*leaf).filter(|s| s.producer == ProducerId::LAYOUT).map(|s| s.value);
+                        let same = match (&kept, v) {
                             (Some(Value::Number(a)), Value::Number(b)) => (a - b).abs() < 1e-9,
                             (Some(a), b) => a == b,
                             (None, _) => false,
@@ -6023,6 +5938,16 @@ impl StoreCore {
             self.owners.note_touched(&unconsumed_ak, &unconsumed_dk);
         }
         let keys = self.docs.take_touched();
+        // A shape's copy that is another now, or has an override more or less.
+        if !self.programs.places.is_empty() {
+            for k in &keys {
+                if let structure::Key::Node(n) | structure::Key::Facet(n, _) | structure::Key::FacetSet(n) | structure::Key::Leaf(Leaf { node: n, .. }) = k
+                    && let Some((scope, _)) = n.expanded_parts()
+                {
+                    self.programs.places.touch(scope);
+                }
+            }
+        }
         let clip_ty = TypeId::lookup("clip").expect("registered");
         let key_ty = TypeId::lookup("key").expect("registered");
         let doc = Tree::of(&self.docs);
@@ -6064,8 +5989,8 @@ impl StoreCore {
         if mark_session {
             let doc = Tree::of(&self.docs);
             for &leaf in &leaves {
-                if let Some(v) = self.reactive.read(doc, leaf) {
-                    self.reactive.mark(leaf, v);
+                if self.reactive.read(doc, leaf).is_some() {
+                    self.reactive.mark(leaf);
                 }
             }
         }
@@ -6141,6 +6066,7 @@ impl StoreCore {
         if self.selection() == items {
             return Ok(());
         }
+        self.program_event();
         let mut ops = Vec::new();
         let sel = match self.live_of_type("selection") {
             Some(sel) => sel,
@@ -6158,7 +6084,7 @@ impl StoreCore {
         for ((to, data), id) in items.iter().zip(self.docs.authored.next_session_relation_ids(items.len())) {
             ops.push(Op::Link { rel: Relation { id, from: sel, to: *to, rel: RelKind::Selects, data: data.clone() } });
         }
-        self.apply_session(ops)?;
+        self.session_ops(ops)?;
         // Bindings that read the selection follow it.
         if Tree::of(&self.docs).nodes_with(facet::FacetKind::Selection).next().is_some() {
             self.settle(SettleMode::Live { clusters: true });
@@ -6879,6 +6805,7 @@ impl StoreCore {
                 input.ops = machine::record(Tree::of(&self.docs), &pin, std::mem::take(&mut input.ops)).map_err(|message| vec![ApplyError { op: 0, kind: ErrorKind::BadInstance, message }])?;
             }
         }
+        self.program_event();
         // What `attachment::validate` compares against: the points attached
         // before.
         // Only in the roots the ops touch (§4.4, kind 4).
@@ -6983,6 +6910,8 @@ impl StoreCore {
             return Err(errors);
         }
         docs.authored.set_version(stamp);
+        self.edited_by(&input.ops);
+        self.edited(edited_copy_leaves.iter().copied());
         let rollback = Rollback(true);
         // Derived nodes and relations come back by re-expansion, never by
         // undo: a deleted instance's expanded children are not restored by
@@ -7320,9 +7249,43 @@ impl graph::Native for RepeatNative {
 /// it publishes, and its problems (`settle_repeats`).
 #[derive(Clone, Debug, PartialEq)]
 struct ItemsOf {
-    keys: Vec<String>,
+    keys: std::sync::Arc<Vec<expand::ItemKey>>,
+    /// The items that show a code model's shapes: each one's node, the model and the shape's number.
+    drawn: Vec<(NodeId, NodeId, u32)>,
     values: Vec<(Leaf, Value)>,
     problems: Vec<expand::Problem>,
+}
+
+/// What `was` settled to, made into what `now` does, when both are a list of
+/// programs' shapes and nothing else: only where they differ is looked at.
+/// `None` when it is not so simple.
+fn respliced(was: &ItemsKey, got: &ItemsOf, now: &ItemsKey, r: NodeId, places: &drawn::Places) -> Option<(ItemsOf, drawn::Edit)> {
+    let (Some(Value::List(old)), Some(Value::List(new))) = (&was.inputs[0], &now.inputs[0]) else { return None };
+    let plain = now.is_repeat && now.shown && was.shown && was.is_repeat && was.max == now.max && was.inputs[1..] == now.inputs[1..] && !matches!(now.inputs[2], Some(Value::Fn(_))) && now.inputs[3].as_ref().is_none_or(|o| o.len() == Some(0));
+    if !plain || new.len() > now.max || new.is_empty() || got.drawn.len() != old.len() || !got.values.is_empty() || !got.problems.is_empty() {
+        return None;
+    }
+    let head = old.iter().zip(new.iter()).take_while(|(a, b)| a == b).count();
+    let tail = old[head..].iter().rev().zip(new[head..].iter().rev()).take_while(|(a, b)| a == b).count();
+    let (gone, came) = (head..old.len() - tail, &new[head..new.len() - tail]);
+    let went: HashSet<NodeId> = got.drawn[gone.clone()].iter().map(|d| d.0).collect();
+    let (mut keys, mut drawn, mut seen) = (Vec::with_capacity(came.len()), Vec::with_capacity(came.len()), HashSet::default());
+    for e in came {
+        let s = drawn::shape_of(e)?;
+        let key = key_text(e.field("id")?);
+        let scope = NodeId::item_scope(r, &key)?;
+        // Two of one key are for the longer way to say.
+        if !seen.insert(scope) || places.shows(r, scope) && !went.contains(&scope) {
+            return None;
+        }
+        keys.push(expand::ItemKey { key: key.into(), drawn: Some((s.ty?, s.inert)) });
+        drawn.push((scope, s.of, s.n));
+    }
+    let edit = drawn::Edit { at: gone.clone(), came: drawn.clone() };
+    let mut all = ItemsOf { keys: got.keys.clone(), drawn: got.drawn.clone(), values: Vec::new(), problems: Vec::new() };
+    std::sync::Arc::make_mut(&mut all.keys).splice(gone.clone(), keys);
+    all.drawn.splice(gone, drawn);
+    Some((all, edit))
 }
 
 /// What a repeat with no enter or exit timing settles from: its `each`,
@@ -7336,6 +7299,12 @@ struct ItemsKey {
 }
 
 fn settle_presence(all: &mut BTreeMap<NodeId, Presence>, moving: &mut BTreeSet<NodeId>, r: NodeId, wanted: Vec<(String, Value)>, enter_ms: f64, exit_ms: f64) -> Vec<(String, Value)> {
+    // Without time to come or go in, an item is there or it is not.
+    if enter_ms == 0. && exit_ms == 0. {
+        all.remove(&r);
+        moving.remove(&r);
+        return wanted;
+    }
     let first = !all.contains_key(&r);
     let p = all.entry(r).or_default();
     (p.enter_ms, p.exit_ms) = (enter_ms, exit_ms);
@@ -7350,8 +7319,9 @@ fn settle_presence(all: &mut BTreeMap<NodeId, Presence>, moving: &mut BTreeSet<N
             }
         }
     }
+    let here: HashSet<&str> = wanted.iter().map(|(k, _)| k.as_str()).collect();
     p.items.retain(|key, e| {
-        if wanted.iter().any(|(k, _)| k == key) {
+        if here.contains(key.as_str()) {
             return true;
         }
         e.leaving = true;

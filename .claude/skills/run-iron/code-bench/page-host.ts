@@ -50,8 +50,8 @@ export class PageHost {
     h.page.on("pageerror", (e) => h.errors.push(String(e)));
     h.page.on("console", (m) => {
       const t = m.text().replace(/%c/g, "").replace(/ color:.*$/s, "").trim();
-      // The agent host (port 4319) is optional, and says nothing of the page.
-      const host = /:4319\b/.test(m.location().url + t);
+      // The agent host (port 4319) and accounts (a server's, not Vite's) are optional, and say nothing of the page.
+      const host = /:4319\b|\/api\/me$/.test(m.location().url + (m.location().url.endsWith("/api/me") ? "" : t));
       if (m.type() === "error" && !host) h.errors.push(t);
       h.logs.push(t);
       if (h.logs.length > 2000) h.logs.splice(0, 1000);

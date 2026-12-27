@@ -51,7 +51,7 @@ fn named_math_paths_animate_and_keep_their_group_identity_after_revision() {
         &mut store,
         r##"<edit>
       <composition id="$scene" name="scene" dims="2d"/>
-      <timeline id="$timeline" name="timeline"/>
+      <timeline in="$scene" id="$timeline" name="timeline"/>
       <let in="$scene" id="$write" value="0"/>
       <typeset-math in="$scene" id="$equation" x="80" y="100" size="50"
         source="\frac{\ironpart{num}{x+1}}{\ironpart{den}{x-1}}">
@@ -102,7 +102,7 @@ fn named_math_paths_animate_and_keep_their_group_identity_after_revision() {
         (3.0, 0.0, 0.0),
         (1.0, 1.0, 1.0),
     ] {
-        store.set_time(t);
+        store.set_playhead(initial.aliases["$scene"], t);
         assert!(store.time_errors().is_empty(), "{:?}", store.time_errors());
         assert_eq!(read(&store, glyph, "trim.end").as_f64(), Some(trim));
         assert_eq!(read(&store, glyph, "fill.opacity").as_f64(), Some(fill));
@@ -142,7 +142,7 @@ fn named_math_paths_animate_and_keep_their_group_identity_after_revision() {
         read(&store, new_glyph, "fill.color").as_color(),
         Some([1.0, 0.0, 0.0, 1.0])
     );
-    store.set_time(3.0);
+    store.set_playhead(initial.aliases["$scene"], 3.0);
     assert_eq!(read(&store, new_glyph, "trim.end").as_f64(), Some(0.0));
     assert_eq!(read(&store, den, "transform2d.y").as_f64(), Some(40.0));
     store.undo(0).unwrap().unwrap();

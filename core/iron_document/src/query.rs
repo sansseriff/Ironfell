@@ -16,12 +16,17 @@
 //!   failed, with `stale` true while the value answers older input;
 //! - drops an answer to anything but its newest request.
 //!
+//! A program (a `code_model`) has the same leaves and is no query: it is a cell of
+//! the graph (`programs.rs`).
+//!
 //! Session state under `ProducerId::QUERIES`: never saved, never undone.
 //! `query.initial` (a constant or a formula) is what readers see before the
 //! first answer.
 
-use crate::Tree;
-use std::collections::BTreeMap;
+pub mod live;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use crate::expr::Leaf;
 use crate::facet::{FacetKind, LeafPath};
@@ -34,81 +39,46 @@ pub struct Request {
     pub node: NodeId,
     /// Names this request among the node's: answer with it.
     pub seq: u64,
-    pub model: String,
-    /// A code model's program (`code:js`): the host runs it on `input`.
-    /// Empty for a Model named by a URL.
-    pub source: String,
+    pub model: Arc<str>,
     pub input: Value,
-    /// Input fields that are another code model's data (bitter-lesson
-    /// `BL-4`): when that model runs in the same batch, the host uses its
-    /// new answer for the field instead of the value sent, so a chain of
-    /// code models runs in one round trip.
-    pub links: Vec<Link>,
-    /// A call to one of the model's actions (bitter-lesson `BL-5`), run
-    /// before the model runs again on the same input.
-    pub action: Option<Action>,
 }
 
-/// A code model's action, called by a press or a stroke (`BL-5`): the host
-/// runs `actions[name](args, inputs, state)`, then the model, and answers
-/// with what it draws now and the inputs the action set (`writes`).
+/// A code model's action, called by a press or a stroke (`BL-5`): it changes
+/// the program's state, or says which inputs to set.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Action {
     pub name: String,
     pub args: serde_json::Value,
-    /// A stroke's move: what it sets is not written (its end is).
-    pub preview: bool,
 }
 
-/// `field` of a code model's input is `node`'s data, at `path` inside it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Link {
-    pub field: String,
-    pub node: NodeId,
-    pub path: Vec<String>,
-}
-
-/// The links in a code model's input formula, as the SDK writes it:
-/// `record(k: get(#a.query.value, 'data', …), j: get(get(#a.query.value, 'data', …), 'x', …))`.
-pub fn links(input: &crate::expr::Expr) -> Vec<Link> {
+/// The output of another program that `field` of an input is, no more and no
+/// less, as the SDK writes it: `get(get(#a.query.value, 'data', …), 'x', 0)`.
+pub(crate) fn link(field: &crate::expr::Expr) -> Option<(NodeId, &'static str)> {
     use crate::expr::Expr;
-    let data_of = |e: &Expr| match e {
-        Expr::Call(f, args) if f == "get" && args.len() >= 2 => match (&args[0], &args[1]) {
-            (Expr::Ref(l), Expr::Lit(Value::Str(k))) if l.path.facet == FacetKind::Query && l.path.field == "value" && k == "data" => Some(l.node),
+    let of = |e: &Expr| match e {
+        Expr::Call(f, args) if f == "get" => match &args[..] {
+            [Expr::Ref(l), Expr::Lit(Value::Str(k)), ..] if l.path.facet == FacetKind::Query && l.path.field == "value" && k == "data" => Some(l.node),
             _ => None,
         },
         _ => None,
     };
-    let Expr::Call(f, args) = input else { return Vec::new() };
-    if f != "record" || args.len() % 2 != 0 {
-        return Vec::new();
+    match field {
+        Expr::Call(f, args) if f == "get" => match &args[..] {
+            [data, Expr::Lit(Value::Str(k)), or @ ..] if or.iter().all(|e| matches!(e, Expr::Lit(_))) => Some((of(data)?, crate::sym::intern(k))),
+            _ => None,
+        },
+        _ => None,
     }
-    args.chunks(2)
-        .filter_map(|p| {
-            let Expr::Lit(Value::Str(field)) = &p[0] else { return None };
-            if let Some(node) = data_of(&p[1]) {
-                return Some(Link { field: field.clone(), node, path: Vec::new() });
-            }
-            match &p[1] {
-                Expr::Call(g, a) if g == "get" && a.len() >= 2 => match (data_of(&a[0]), &a[1]) {
-                    (Some(node), Expr::Lit(Value::Str(k))) => Some(Link { field: field.clone(), node, path: vec![k.clone()] }),
-                    _ => None,
-                },
-                _ => None,
-            }
-        })
-        .collect()
 }
 
-/// What a request asks: the model, its source, its input.
-type Ask = (String, String, Value);
-
-/// A code model (`code:…`) runs in the host's sandbox, cheaply and often:
-/// it is always wanted, since its scene is drawn whether or not a binding
-/// reads its value.
-pub fn is_code(model: &str) -> bool {
-    model.starts_with("code:")
+/// Whether `n` is a program, written with signals and run in the host's
+/// sandbox (`programs.rs`).
+pub(crate) fn is_code(doc: crate::Tree<'_>, n: NodeId) -> bool {
+    doc.ty_of(n).is_some_and(|t| t.name() == "code_model")
 }
+
+/// What a request asks: the model and its input.
+type Ask = (Arc<str>, Value);
 
 #[derive(Clone, Default)]
 struct State {
@@ -122,166 +92,76 @@ struct State {
     /// What `value` answers.
     answers: Option<Ask>,
     error: Option<String>,
-    /// The frame (`advance` call) the input last changed in, and whether its
-    /// answer is still to be published (bitter-lesson BL-11's latency count).
-    changed_frame: u64,
-    lag_open: bool,
-    /// Kernel-reported size (`BL-17`): epoch of the last external change and
-    /// how many layout-changing size updates landed in it (capped at 2).
-    size_epoch: u64,
-    size_passes: u8,
     /// The request the newest answer replied to, and that answer once
     /// published (the SDK's `settled`).
     answered_seq: u64,
     published_seq: u64,
-    /// Exact upstream requests whose data the host substitutes into this ask.
-    linked: Vec<(Link, u64)>,
+}
+
+impl State {
+    /// Take in what query `n` asks for now.
+    fn see(&mut self, read: &dyn Fn(Leaf) -> Option<Value>, n: NodeId, now: f64) {
+        // A failed input asks nothing: the query keeps what it has.
+        let Some(input) = read(leaf(n, "input")) else { return };
+        let v = read(leaf(n, "model"));
+        let model = v.as_ref().and_then(Value::as_str).unwrap_or_default();
+        if self.seen.as_ref().is_none_or(|s| *s.0 != *model || s.1 != input) {
+            self.seen = Some((model.into(), input));
+            self.changed_at = now;
+        }
+    }
 }
 
 #[derive(Clone, Default)]
 pub struct Queries {
     states: crate::work::Counted<BTreeMap<NodeId, State>, { crate::work::QUERIES }>,
     seq: u64,
-    /// The actions called and not answered yet, by sequence number.
-    acting: std::collections::BTreeSet<u64>,
     /// The queries to visit at the next advance: an input changed, an
     /// answer arrived, or the document's structure changed (DS-2: a query
     /// at rest is not visited each frame).
-    dirty: std::collections::BTreeSet<NodeId>,
+    dirty: BTreeSet<NodeId>,
     /// The queries waiting: a request out, or one to go once the input
     /// rests. Only the latter stays dirty while awaiting its deadline.
-    waiting: std::collections::BTreeSet<NodeId>,
-    /// Permission for one dispatch. Subscriptions renew it on the next read.
-    requested: std::collections::BTreeSet<NodeId>,
+    waiting: BTreeSet<NodeId>,
     /// What the queries last published, by leaf.
     shown: BTreeMap<Leaf, Value>,
-    /// Frames so far: `advance` calls with a new `now` (the host may ask
-    /// more than once a frame, at one time).
-    frame: u64,
-    last_now: Option<f64>,
-    /// For each code model whose answer was published: frames from the one
-    /// its input changed in to the one its answer was published in (0: the
-    /// same frame). The newest 256, until taken.
-    lags: std::collections::VecDeque<(NodeId, u64)>,
-    /// Requests made by a second pass in a frame (`Store::ask_queries`),
-    /// until taken: evidence that a late input was asked in its own frame.
-    late: u64,
-    /// Bumped on every authored or gesture change, resetting per-query
-    /// size-change budgets (`BL-17`: at most 2 layout passes per change).
-    epoch: u64,
 }
+
+/// What the queries show now, and the leaves they no longer say.
+type Published = (BTreeMap<Leaf, Value>, Vec<Leaf>);
 
 fn leaf(node: NodeId, field: &'static str) -> Leaf {
     Leaf { node, path: LeafPath { facet: FacetKind::Query, field } }
 }
 
 /// The leaves a reader of a query binds to.
-pub const OUTPUTS: [&str; 4] = ["value", "status", "error", "stale"];
+pub const OUTPUTS: [&str; 5] = ["value", "status", "error", "stale", "size"];
 
 impl Queries {
-    pub(crate) fn pending_seq(&self, node: NodeId) -> Option<u64> {
-        self.states.get(&node)?.pending
-    }
-
-    pub(crate) fn link_batch(&mut self, requests: &[Request]) {
-        let mut earlier = BTreeMap::new();
-        for r in requests {
-            if let Some(st) = self.states.get_mut(&r.node).filter(|s| s.pending == Some(r.seq)) {
-                st.linked = r.links.iter().filter_map(|l| Some((l.clone(), *earlier.get(&l.node)?))).collect();
-            }
-            if is_code(&r.model) {
-                earlier.insert(r.node, r.seq);
-            }
-        }
-    }
-
-    // The worker used fresh data, while the dispatched input still held
-    // the previous publication. Account for just those fields when they
-    // arrive in the graph. Any other input change still needs a new ask.
-    fn reconcile_links(&mut self, n: NodeId, input: &Value) {
-        let Some(st) = self.states.get_mut(&n) else { return };
-        if st.linked.is_empty() || st.seen.as_ref().is_some_and(|a| a.2 == *input) { return; }
-        let mut linked = std::mem::take(&mut st.linked);
-        let mut updates = Vec::new();
-        linked.retain(|(link, seq)| {
-            let Some(up) = self.states.get(&link.node) else { return false };
-            if up.pending == Some(*seq) || up.published_seq != up.answered_seq { return true; }
-            if up.published_seq == *seq && up.error.is_none()
-                && let Some(data) = up.value.as_ref().and_then(|v| v.field("data"))
-                && let Some(value) = link.path.iter().try_fold(data, |v, k| v.field(k))
-                && input.field(&link.field) == Some(value)
-            {
-                updates.push((link.field.clone(), value.clone()));
-            }
-            false
-        });
-        let st = self.states.get_mut(&n).unwrap();
-        st.linked = linked;
-        if let Some((_, _, Value::Record { shape, vals })) = &mut st.asked {
-            for (field, value) in updates {
-                if let Some(i) = shape.index(&field) {
-                    std::sync::Arc::make_mut(vals)[i] = value;
-                }
-            }
-            if st.pending.is_none() && st.error.is_none() {
-                st.answers = st.asked.clone();
-            }
-        }
-    }
-
     /// What changed to publish at `now` (seconds on the host's clock), and
     /// the requests that became due. A request in flight has no work
     /// until an input changes or its host responds.
-    pub(crate) fn advance(&mut self, doc: Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, wanted: &dyn Fn(NodeId, bool) -> bool, now: f64, mut trace: Option<&mut crate::graph::frame_trace::FrameTrace>) -> (BTreeMap<Leaf, Value>, Vec<Request>) {
-        if self.last_now != Some(now) {
-            self.last_now = Some(now);
-            self.frame += 1;
-        }
-        let visit = std::mem::take(&mut self.dirty);
-        let mut out = BTreeMap::new();
+    pub(crate) fn advance(&mut self, doc: crate::Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, wanted: &dyn Fn(NodeId) -> bool, now: f64, mut trace: Option<&mut crate::graph::frame_trace::FrameTrace>) -> (Published, Vec<Request>) {
+        let (mut out, mut gone) = (BTreeMap::new(), Vec::new());
         let mut due = Vec::new();
-        for n in visit {
+        for n in std::mem::take(&mut self.dirty) {
             if !doc.is_live(n) {
                 continue;
             }
-            let input = read(leaf(n, "input"));
-            if let Some(value) = &input {
-                self.reconcile_links(n, value);
-            }
             let st = self.states.entry(n).or_default();
-            let model = read(leaf(n, "model")).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
-            let source = read(leaf(n, "source")).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
-            let explicit = self.requested.remove(&n);
-            let wanted = explicit || wanted(n, is_code(&model));
-            // A failed input asks nothing: the query keeps what it has.
-            if let Some(input) = input {
-                let now_seen = Some((model.clone(), source, input));
-                if st.seen != now_seen {
-                    st.seen = now_seen;
-                    st.changed_at = now;
-                    st.changed_frame = self.frame;
-                    st.lag_open = is_code(&model);
-                }
-            }
+            st.see(read, n, now);
             let debounce = read(leaf(n, "debounce")).and_then(|v| v.as_f64()).filter(|d| d.is_finite()).unwrap_or(0.0).max(0.0);
-            // A one-shot read cannot wait indefinitely for a moving
-            // input to rest, or keep requesting after its reader leaves.
-            let rested = explicit || st.asked.is_none() || now - st.changed_at >= debounce;
-            if let Some((model, source, input)) = &st.seen
-                && !model.is_empty()
-                && st.asked != st.seen
-                && rested
-                && wanted
-            {
+            let asks = st.asked != st.seen && st.seen.as_ref().is_some_and(|(m, _)| !m.is_empty()) && wanted(n);
+            let rested = st.asked.is_none() || now - st.changed_at >= debounce;
+            if asks && rested {
+                let (model, input) = st.seen.clone().expect("it asks");
                 self.seq += 1;
-                st.linked.clear();
                 st.pending = Some(self.seq);
                 st.asked = st.seen.clone();
-                due.push(Request { node: n, seq: self.seq, model: model.clone(), source: source.clone(), input: input.clone(), links: Vec::new(), action: None });
+                due.push(Request { node: n, seq: self.seq, model, input });
             }
-            let debouncing = st.asked != st.seen && st.seen.as_ref().is_some_and(|(m, ..)| !m.is_empty()) && wanted;
-            if debouncing { self.dirty.insert(n); }
-            if st.pending.is_some() || debouncing {
+            if asks && !rested { self.dirty.insert(n); }
+            if st.pending.is_some() || asks && !rested {
                 self.waiting.insert(n);
             } else {
                 self.waiting.remove(&n);
@@ -292,75 +172,41 @@ impl Queries {
                 (None, None, Some(_)) => "ready",
                 _ => "idle",
             };
-            let mut put = |l: Leaf, v: Value| {
+            let mut put = |field, v: Value| {
+                let l = leaf(n, field);
                 if self.shown.get(&l) != Some(&v) {
                     self.shown.insert(l, v.clone());
                     out.insert(l, v);
                 }
             };
-            put(leaf(n, "status"), Value::Enum(status.into()));
-            put(leaf(n, "error"), Value::Str(st.error.clone().unwrap_or_default()));
-            put(leaf(n, "stale"), Value::Bool(st.value.is_some() && st.answers != st.seen));
+            put("error", Value::Str(st.error.clone().unwrap_or_default()));
+            put("status", Value::Enum(status.into()));
+            put("stale", Value::Bool(st.value.is_some() && st.answers != st.seen));
+            let mut unsized_ = false;
             // Before the first answer, the placeholder: readers always
             // have a value of the answer's shape.
             if let Some(v) = st.value.clone().or_else(|| read(leaf(n, "initial"))) {
-                put(leaf(n, "value"), v);
+                // Its size apart: a layout reads that, and not the rest.
+                match v.field("size") {
+                    Some(size) => put("size", size.clone()),
+                    None => unsized_ = true,
+                }
+                put("value", v);
+            }
+            if unsized_ && self.shown.remove(&leaf(n, "size")).is_some() {
+                gone.push(leaf(n, "size"));
             }
             if st.published_seq != st.answered_seq && let Some(t) = trace.as_deref_mut() {
-                let outcome = if st.error.is_some() { "error" } else if out.contains_key(&leaf(n, "value")) { "changed" } else { "equal" };
-                t.model(doc, n, "answer", st.answered_seq, outcome);
+                t.model(doc, n, "answer", st.answered_seq, if st.error.is_some() { "error" } else if out.contains_key(&leaf(n, "value")) { "changed" } else { "equal" });
             }
             st.published_seq = st.answered_seq;
-            if st.lag_open && st.pending.is_none() && st.value.is_some() && st.answers == st.seen {
-                st.lag_open = false;
-                if self.lags.len() == 256 {
-                    self.lags.pop_front();
-                }
-                self.lags.push_back((n, self.frame - st.changed_frame));
-            }
         }
-        (out, due)
-    }
-
-    /// Ask code model `n` again with the input it has now, as part of a
-    /// batch an upstream model's run makes stale (`BL-4`): its answer is
-    /// published with the upstream's, in the same round trip. `None` when it
-    /// has asked nothing yet.
-    pub fn ask_again(&mut self, n: NodeId) -> Option<Request> {
-        let st = self.states.get_mut(&n)?;
-        let (model, source, input) = st.seen.clone()?;
-        if !is_code(&model) {
-            return None;
-        }
-        self.seq += 1;
-        st.linked.clear();
-        st.pending = Some(self.seq);
-        st.asked = st.seen.clone();
-        self.dirty.insert(n); // publish the new pending status once
-        self.waiting.insert(n);
-        Some(Request { node: n, seq: self.seq, model, source, input, links: Vec::new(), action: None })
-    }
-
-    /// Call one of code model `n`'s actions on the input it has now (`BL-5`).
-    /// `None` when it has asked nothing yet.
-    pub fn act(&mut self, n: NodeId, action: Action) -> Option<Request> {
-        let mut r = self.ask_again(n)?;
-        // A stroke's move sets nothing.
-        if !action.preview {
-            self.acting.insert(r.seq);
-        }
-        r.action = Some(action);
-        Some(r)
-    }
-
-    pub fn take_action(&mut self, seq: u64) -> bool {
-        self.acting.remove(&seq)
+        ((out, gone), due)
     }
 
     /// A replacement host has no outstanding jobs. Reissue unanswered
-    /// reads with fresh sequence numbers, never replay an action.
+    /// reads with fresh sequence numbers.
     pub(crate) fn disconnect(&mut self) {
-        self.acting.clear();
         for n in &self.waiting {
             if let Some(state) = self.states.get_mut(n)
                 && state.pending.take().is_some()
@@ -371,34 +217,8 @@ impl Queries {
         }
     }
 
-    pub(crate) fn requested(&self, n: NodeId) -> bool {
-        self.requested.contains(&n)
-    }
-
     pub(crate) fn busy(&self, n: NodeId) -> bool {
         self.dirty.contains(&n) || self.waiting.contains(&n)
-    }
-
-    /// `settled` can be polled. A current answer must not schedule another frame.
-    pub(crate) fn request(&mut self, n: NodeId, read: impl Fn(Leaf) -> Option<Value>) {
-        if self.requested(n) { return; }
-        // A failed input or absent model has no answer to wait for. A
-        // subsequent change wakes it through the usual input watches.
-        let Some(input) = read(leaf(n, "input")) else { return };
-        let model = read(leaf(n, "model"));
-        if model.as_ref().and_then(Value::as_str).is_none_or(str::is_empty) { return; }
-        if self.states.get(&n).and_then(|s| s.asked.as_ref()).is_some_and(|(m, s, v)| {
-            &input == v
-                && read(leaf(n, "source")).as_ref().and_then(Value::as_str) == Some(s.as_str())
-                && model.as_ref().and_then(Value::as_str) == Some(m.as_str())
-        }) { return; }
-        self.requested.insert(n);
-        self.dirty.insert(n);
-    }
-
-    /// The queries the next advance visits.
-    pub fn to_visit(&self) -> impl Iterator<Item = NodeId> + '_ {
-        self.dirty.iter().copied()
     }
 
     /// Visit `nodes` at the next advance.
@@ -406,7 +226,12 @@ impl Queries {
         self.dirty.extend(nodes);
     }
 
-    /// The leaves a query is visited again when they change.
+    /// The queries the next advance visits.
+    pub fn to_visit(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.dirty.iter().copied()
+    }
+
+    /// The leaves a query, or a program, is looked at again when they change.
     pub fn input_leaves(n: NodeId) -> [Leaf; 5] {
         ["model", "source", "input", "debounce", "initial"].map(|f| leaf(n, f))
     }
@@ -415,16 +240,9 @@ impl Queries {
     /// published so the caller withdraws them (`EN-8b`, replacing O(all) `prune`).
     pub fn forget(&mut self, n: NodeId) -> Vec<Leaf> {
         self.states.remove(&n);
-        self.requested.remove(&n);
         self.waiting.remove(&n);
         self.dirty.remove(&n);
         OUTPUTS.map(|f| leaf(n, f)).into_iter().filter(|l| self.shown.remove(l).is_some()).collect()
-    }
-
-    /// Note an authored or gesture change so kernel-driven layout sizing may
-    /// take up to two passes again (`BL-17`).
-    pub fn bump_epoch(&mut self) {
-        self.epoch += 1;
     }
 
     /// The host's answer to request `seq` of `node`. False when it was not
@@ -435,51 +253,14 @@ impl Queries {
         st.answered_seq = seq;
         self.dirty.insert(node);
         match result {
-            Ok(mut v) => {
-                if st.size_epoch != self.epoch {
-                    st.size_epoch = self.epoch;
-                    st.size_passes = 0;
-                }
-                if let Some(next) = size_of(&v) {
-                    match st.value.as_ref().and_then(size_of) {
-                        Some(prev) if ((next[0] - prev[0]).abs() <= 2.0 && (next[1] - prev[1]).abs() <= 2.0) || st.size_passes >= 2 => {
-                            v = with_size(v, prev);
-                        }
-                        _ => st.size_passes += 1,
-                    }
-                }
+            Ok(v) => {
                 st.value = Some(v);
-                st.answers = st.asked.clone();
                 st.error = None;
+                st.answers = st.asked.clone();
             }
             Err(e) => st.error = Some(e),
         }
         true
-    }
-
-    /// Show `why` as the query's error (an action's write was refused), its
-    /// value kept.
-    pub fn fail(&mut self, node: NodeId, why: String) {
-        if let Some(st) = self.states.get_mut(&node) {
-            // Redraw from authored inputs after a refused action. Otherwise
-            // its proposed values can remain on screen indefinitely.
-            if st.pending.is_none() {
-                st.asked = None;
-            }
-            st.error = Some(why);
-            self.dirty.insert(node);
-        }
-    }
-
-    /// The latencies recorded since the last take (see `lags`), and how many
-    /// requests a second pass in a frame made.
-    pub fn take_lags(&mut self) -> (Vec<(NodeId, u64)>, u64) {
-        (self.lags.drain(..).collect(), std::mem::take(&mut self.late))
-    }
-
-    /// Count requests made by a second pass in a frame.
-    pub fn note_late(&mut self, n: usize) {
-        self.late += n as u64;
     }
 
     /// The newest request made, and the newest request query `n` has
@@ -487,6 +268,11 @@ impl Queries {
     /// model fed by a clock is never at rest, but has caught up with a commit
     /// once it publishes an answer to a request made after it.
     pub fn seq(&self) -> u64 {
+        self.seq
+    }
+    /// The next of those numbers, which the batches for programs share.
+    pub(crate) fn number(&mut self) -> u64 {
+        self.seq += 1;
         self.seq
     }
     /// Number requests after `floor`: a store replacing another continues
@@ -499,7 +285,7 @@ impl Queries {
         self.states.get(&n).map(|s| s.published_seq)
     }
 
-    /// Debounced or unsent work still needs time, an in-flight request can wake the host on completion.
+    /// Debounced work still needs time, an in-flight request can wake the host on completion.
     pub(crate) fn tick_due(&self) -> bool {
         !self.dirty.is_empty()
     }
@@ -511,18 +297,14 @@ impl Queries {
 }
 
 /// Size reported by a kernel (`{ size: { w, h } }`, bitter-lesson `BL-17`).
-pub fn size_of(v: &Value) -> Option<[f64; 2]> {
-    let s = v.field("size")?;
+pub(crate) fn size_of(v: &Value) -> Option<[f64; 2]> {
+    width_height(v.field("size")?)
+}
+/// Such a size, when both are numbers above nothing.
+pub fn width_height(s: &Value) -> Option<[f64; 2]> {
     let w = s.field("w")?.as_f64().filter(|x| x.is_finite() && *x > 0.0)?;
     let h = s.field("h")?.as_f64().filter(|x| x.is_finite() && *x > 0.0)?;
     Some([w, h])
-}
-
-/// Replace `v`'s `size` field with `keep` (hysteresis / 2-pass cap).
-fn with_size(v: Value, [w, h]: [f64; 2]) -> Value {
-    let Value::Record { shape, vals } = v else { return v };
-    let size = Value::record("record", [("w", Value::Number(w)), ("h", Value::Number(h))]);
-    Value::record(shape.kind(), shape.keys().iter().zip(vals.iter()).map(|(&k, x)| (k, if k == "size" { size.clone() } else { x.clone() })))
 }
 
 /// A value as plain JSON, for a Model that knows nothing of Iron: a
@@ -542,9 +324,10 @@ pub fn to_plain(v: &Value) -> serde_json::Value {
         Value::Vec2(a) => J::Array(a.iter().map(|x| num(*x)).collect()),
         Value::Vec3(a) => J::Array(a.iter().map(|x| num(*x)).collect()),
         Value::Series { data, .. } => J::Array(data.iter().map(|x| num(*x)).collect()),
+        Value::Array(a) => J::Array(a.numbers().iter().map(|x| num(*x)).collect()),
         Value::List(items) => J::Array(items.iter().map(to_plain).collect()),
         Value::Record { shape, vals } => J::Object(shape.keys().iter().zip(vals.iter()).map(|(k, v)| ((*k).to_owned(), to_plain(v))).collect()),
-        Value::Geometry(_) | Value::Fn(_) => J::Null,
+        Value::Geometry(_) | Value::Fn(_) | Value::Away(_) => J::Null,
     }
 }
 

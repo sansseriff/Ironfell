@@ -13,7 +13,7 @@ export default definition("plot_area", [
   input("strokeWidth", 0, { id: "$strokeWidth", datatype: "number", show: "auto", group: "Look" }),
   node("template", { id: "$T", notation: "free", "size.w": 300, "size.h": 200 }, [
     ...plotFrame(true),
-    kernel("$k", "kernel:plot_layer", { name: "kernel", initial: bind("record(data: record(d: ''))"), input: bind("record(kind: 'area', frame: $view, low: $low == '' ? 0 : get($cols, $low, series()), high: get($cols, $high, series()), xs: $xs, w: $T.size.w, h: $T.size.h)") }),
+    kernel("$k", "kernel:plot_layer", { name: "kernel", initial: bind("record(data: record(d: ''))"), input: bind("record(kind: 'area', frame: $view, low: $low == '' ? 0 : series(get($cols, $low, series())), high: series(get($cols, $high, series())), xs: $xs, w: $T.size.w, h: $T.size.h)") }),
     node("path", { name: "band", x: 0, y: 0, d: bind("get(get($k, 'data', record()), 'd', '')"), "fill.color": bind("kind($fill) == 'color' ? $fill : @series-1"), "fill.opacity": bind("$opacity"), "stroke.color": bind("kind($stroke) == 'color' ? $stroke : rgb(0, 0, 0, 0)"), "stroke.width": bind("$strokeWidth"), "affords.style": "select: inert" }),
   ]),
 ]);

@@ -1,5 +1,6 @@
-//! Native hosts feed the same commands as the browser. Model answers arrive
-//! asynchronously as query_result commands on the host's control queue.
+//! Native hosts feed the same commands as the browser. Code models
+//! answer through the host's `live`, in the frame that asked if they are quick;
+//! those at a URL later, as query_result commands on its control queue.
 use super::*;
 use std::{
     rc::Rc,
@@ -26,13 +27,23 @@ pub(crate) fn instance() -> String {
 }
 
 #[derive(Clone)]
-pub(crate) struct Host(pub Rc<dyn Fn(Value)>);
+pub(crate) struct Host {
+    pub emit: Rc<dyn Fn(Value)>,
+    pub ask: Rc<dyn Fn(Vec<u8>)>,
+    pub live: Rc<dyn Fn() -> Vec<Vec<u8>>>,
+}
 impl Host {
     pub fn emit(&self, event: Value) {
-        (self.0)(event)
+        (self.emit)(event)
     }
-    pub fn collect(&self) -> Vec<(NodeId, u64, bool, Value)> {
-        Vec::new()
+    /// What programs are told next (`iron_document::tell`).
+    pub fn ask(&self, batch: Vec<u8>) {
+        (self.ask)(batch)
+    }
+    /// What the code models answered, as bytes (`query::live`), waited for a
+    /// little if they are at work.
+    pub fn live(&self) -> Vec<Vec<u8>> {
+        (self.live)()
     }
     pub fn trace_input(&self, start: f64) -> Vec<f64> {
         vec![timestamp() as f64 - now_ms(), start]
@@ -46,11 +57,22 @@ impl Editor {
         size: [u32; 2],
         dpr: f64,
         emit: impl Fn(Value) + 'static,
+        ask: impl Fn(Vec<u8>) + 'static,
+        live: impl Fn() -> Vec<Vec<u8>> + 'static,
     ) -> Result<Self, String> {
-        let host = Host(Rc::new(emit));
+        let host = Host { emit: Rc::new(emit), ask: Rc::new(ask), live: Rc::new(live) };
         let gpu = panels::Panels::new(host.clone(), instance, surface, size).await?;
         let mut editor = Self::new(host, size, dpr);
         editor.gpu = Some(gpu);
         Ok(editor)
+    }
+
+    /// One that draws nowhere, and its document: for tests of the programs
+    /// and the engine together.
+    pub fn unseen(ask: impl Fn(Vec<u8>) + 'static, live: impl Fn() -> Vec<Vec<u8>> + 'static) -> Self {
+        Self::new(Host { emit: Rc::new(|_| {}), ask: Rc::new(ask), live: Rc::new(live) }, [800, 600], 1.)
+    }
+    pub fn document(&mut self) -> &mut iron_document::Store {
+        &mut self.doc
     }
 }

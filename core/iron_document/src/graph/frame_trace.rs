@@ -32,14 +32,15 @@ impl Reactive {
     }
 
     // Record before any early return. A provisional run has no equality outcome.
-    pub(super) fn trace_run<'a>(&mut self, doc: Tree<'_>, cell: CellId, reads: impl Iterator<Item = &'a Leaf>, verified: u64) {
-        let target = match cell {
+    pub(super) fn trace_run(&mut self, doc: Tree<'_>, c: u32, reads: &[Leaf]) {
+        let target = match self.name(c) {
             CellId::Leaf(l) => format!("{}.{}", label(doc, l.node), l.path),
             CellId::Native(k) => format!("{k:?}"),
         };
+        let ran = self.cells[c as usize].ran;
         let mut input = String::new();
         for &l in reads {
-            let newer = self.leaf_version(l) > verified;
+            let newer = self.find(l).is_some_and(|i| self.leaf(i).moved > ran);
             if newer || input.is_empty() {
                 input = format!(" · read {}.{}{}", label(doc, l.node), l.path, if newer { " (newer)" } else { "" });
             }

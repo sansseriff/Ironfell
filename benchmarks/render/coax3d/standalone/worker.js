@@ -1,15 +1,13 @@
-import { ModelLoader } from "../../../../src-ui/runtime/model_loader.ts";
+import { LiveModels } from "../../../../src-ui/runtime/live_models.ts";
 
-const late = [];
-const loader = new ModelLoader((...answer) => late.push(answer));
+const live = new LiveModels();
 let canvas,
   start,
   phase = 0,
   viewer,
   mode = 4,
   times = [];
-globalThis.enqueue = (json) => loader.request(JSON.parse(json));
-globalThis.collect = () => JSON.stringify([...late.splice(0), ...loader.collect(start + 8)]);
+globalThis.programs = (batch) => live.run(JSON.parse(batch));
 function frame() {
   start = performance.now();
   const sign = ++phase % 2 ? 1 : -1;

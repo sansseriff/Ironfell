@@ -21,7 +21,7 @@ pub(super) fn call(store: &mut Store, name: &str, args: &[Json]) -> Option<Resul
         "font_previews" | "table" | "netlist" | "netlists" | "computed" | "detach"
         | "export_svg" | "reset_state" | "port_candidates" | "narrative_read"
         | "narrative_markdown" | "narrative_targets" => 1,
-        "author" | "text_style" => 2,
+        "author" | "text_style" | "text_point" => 2,
         "table_edit" | "narrative_create" => 3,
         "link" | "narrative_edit" => 4,
         _ => return None,
@@ -50,6 +50,7 @@ pub(super) fn call(store: &mut Store, name: &str, args: &[Json]) -> Option<Resul
             "narrative_targets" => narrative_targets(store, s(0)?),
             "author" => author(store, s(0)?, s(1)?),
             "text_style" => text_style(store, s(0)?, s(1)?),
+            "text_point" => text_point(store, s(0)?, s(1)?)?,
             "table_edit" => table_edit(store, s(0)?, s(1)?, s(2)?),
             "narrative_create" => narrative_create(store, s(0)?, s(1)?, s(2)?),
             "link" => link(store, s(0)?, s(1)?, s(2)?, s(3)?),
@@ -1314,6 +1315,22 @@ fn text_style(store: &mut Store, node: String, patch: String) -> String {
                 .join("; "),
         ),
     }
+}
+
+/// Place texts by another point of their boxes, `{anchor?, baseline?, nodes?}`,
+/// leaving them where they are (text.md §9.1).
+fn text_point(store: &mut Store, node: String, patch: String) -> Result<String, String> {
+    use iron_document::{Actor, TransactionInput};
+    let patch: Json = serde_json::from_str(&patch).map_err(|e| e.to_string())?;
+    let ids = inspector_targets(&node, &patch)?;
+    store.pull_nodes(&ids);
+    let word = |k: &str| patch.get(k).and_then(Json::as_str);
+    let ops = ids.iter().flat_map(|id| iron_document::text::place_by(store, *id, word("anchor"), word("baseline"))).collect();
+    let input = TransactionInput { label: "place text".into(), actor: Actor::Human, ts: timestamp(), idempotency_key: None, ops, exact: false };
+    Ok(match store.apply(input) {
+        Ok(a) => json!({"ok": true, "version": a.version.0}).to_string(),
+        Err(es) => json!({"ok": false, "error": es.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; ")}).to_string(),
+    })
 }
 
 /// The Entities panel's list (`EN-21`): every entity under the model root,

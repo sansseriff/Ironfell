@@ -278,7 +278,7 @@ HTML's agent has nothing like this, so it is a place Iron can lead.
 
 - A kernel may return the size it needs, for example a tick gutter as wide as its widest
   label.
-- Taffy lays out with that size, and runs a second pass if it changed: at most two passes,
+- Taffy lays out with that size, and runs again if it changed: at most eight times for one edit (`OG-13`; first two),
   with hysteresis.
 - This replaces hand-picked margins such as `plot.xml`'s 54/16/30/40. Opus named this
   cycle as the hardest problem.
@@ -291,7 +291,7 @@ HTML's agent has nothing like this, so it is a place Iron can lead.
 - **`std:plot` dynamic gutters (`plot.xml`, `plot.js`):** deleted `plot.xml`'s hardcoded 54/16/30/40/70/-50/44 margin formulas; `plot.xml` passes the outer box `w`/`h` and title flags to `plot.js`, which measures the widest y-tick, rightmost x-tick overhang and legend entries with `ui.measure` (`BL-15`), snaps gutters to 4 px with 2 px hysteresis (at most 2 passes), and returns `ml`, `mt`, `aw`, `ah`, `yw`, `xw`. `plot.preview.json` regenerated.
 - **`std:readout` sizes to content:** `readout.xml` defaults `size.w="0" size.h="0"`, hugging its Parley-measured content in a layout while still accepting explicit `w`/`h`.
 - **Checked:**
-  - `code_model::a_kernel_sizes_itself_in_a_layout_with_hysteresis_and_two_pass_cap`, `plot::gutters_size_to_their_tick_labels`, updated `library::a_readout_takes_a_size`.
+  - `code_model::a_kernel_sizes_itself_in_a_layout_and_ends_if_it_never_rests`, `plot::gutters_size_to_their_tick_labels`, updated `library::a_readout_takes_a_size`.
   - Live browser probe: a `260 × 180` kernel-sized card beside a `fill: 'w'` `std:plot` in a `960 px` row gave the plot `684 px` (`960 - 260 - 16`), wide y-tick gutters (`-100000`..`100000`) and right margin (`100000`) fit cleanly, and a headline `std:readout` hugged `186.2 × 66.5` with zero overlaps or clips.
   - `iron_document` differential suite (647/647), JS tests (120/120), `smoke.txt` (6/6), `plot-view.txt` (5/5).
 

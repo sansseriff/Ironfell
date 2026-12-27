@@ -17,9 +17,10 @@
  * Both scripts run inside `__iron.code.run` and return ledger entries
  * (../continuity/ledger.ts) for what the agent must preserve.
  */
+import { wired } from "../wired";
 
 /** One mount: a card on the page and its pose as data for the trace. */
-export const MOUNT_KERNEL = String.raw`function run({ label, kind, f_mm, z_mm, dx_mm, dy_mm, r_mm }, ui) {
+export const MOUNT_KERNEL = wired(String.raw`function draw({ label, kind, f_mm, z_mm, dx_mm, dy_mm, r_mm }, ui) {
   const pose = { label, kind, f: f_mm, z: z_mm, dx: dx_mm, dy: dy_mm, r: r_mm };
   const what = kind === 'lens' ? 'lens  f ' + f_mm + ' mm' : kind === 'stop' ? 'pinhole  Ø ' + (2 * r_mm) + ' mm' : 'detector  ' + (2 * r_mm) + ' mm';
   return {
@@ -30,10 +31,10 @@ export const MOUNT_KERNEL = String.raw`function run({ label, kind, f_mm, z_mm, d
       ui.text({ key: 'at', x: 10, y: 37, content: 'rail z ' + z_mm + ' mm', fontSize: 11, fill: '#495057' }),
     ],
   };
-}`;
+}`, ["pose"]);
 
 /** The trace and the plan (top) view. Only the x fan is drawn here. */
-export const TRACE_SOURCE = String.raw`function run({ L1, P1, L2, DET, beam_mm, moves }, ui) {
+export const TRACE_SOURCE = wired(String.raw`function draw({ L1, P1, L2, DET, beam_mm, moves }, ui) {
   // Relay B2: thin-lens paraxial trace from the source plane (z = 0), x and y fans of 9 rays.
   // Plan view: rail z left to right at 3 px/mm from x 300, beam x at 6 px/mm about y 230.
   const S = 3, X0 = 300, YC = 230, K = 6;
@@ -91,10 +92,10 @@ export const TRACE_SOURCE = String.raw`function run({ L1, P1, L2, DET, beam_mm, 
     scene.push(ui.text({ key: e.label + '_lbl', x, y: py(-14) - 6, content: e.label, fontSize: 12, fill: '#495057', textAnchor: 'middle' }));
   }
   return { data, scene };
-}`;
+}`, ["spot_x_um", "spot_y_um", "rms_um", "throughput_pct", "on_detector", "elems", "rays_x", "rays_y"]);
 
 /** The 3D bench, drawn from the trace's elements and rays (mm, y up, z along the rail). */
-export const BENCH3D_SOURCE = String.raw`function run({ trace }, ui) {
+export const BENCH3D_SOURCE = wired(String.raw`function draw({ trace }, ui) {
   const els = (trace && trace.elems) || [];
   const scene = [
     ui.mesh3d({ key: 'm_rail', shape: 'box', pos: [0, -20, 180], scale: [30, 3, 420], color: '#ced4da' }),
@@ -108,7 +109,7 @@ export const BENCH3D_SOURCE = String.raw`function run({ trace }, ui) {
   const fans = [['ry', (trace && trace.rays_y) || [], (z, h) => [0, h, z]], ['rx', (trace && trace.rays_x) || [], (z, h) => [h, 0, z]]];
   for (const [k, rays, at] of fans) rays.forEach((pts, i) => scene.push({ kind: 'polyline3', key: k + i, points: pts.map(([z, h]) => at(z, h)), color: '#e03131' }));
   return { data: { elements: els.length }, scene };
-}`;
+}`, ["elements"]);
 
 export const AUTHOR_TITLE = "Relay B2 — alignment bench (rev 3)";
 export const AUTHOR_NOTES = [

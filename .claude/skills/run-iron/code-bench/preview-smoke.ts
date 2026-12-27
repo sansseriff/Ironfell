@@ -38,7 +38,7 @@ function assertUnchanged(before: Snap, after: Snap, label: string) {
 }
 
 const SNAP_JS = `const waitFrames=(n=4)=>new Promise(r=>{const f=()=>(--n<=0?r(true):requestAnimationFrame(f));requestAnimationFrame(f)});
-const snap=async(wantVer)=>{await waitFrames(4);const g=globalThis.__iron;
+const snap=async(wantVer)=>{await waitFrames(4);const g=(()=>{}).constructor("return this")().__iron;
 if(wantVer!==undefined&&typeof g?.protocolState==="function")for(let i=0;i<20&&g.protocolState().version<wantVer;i++)await waitFrames(1);
 const p=typeof g?.protocolState==="function"?g.protocolState():null;
 return{version:(await iron.index()).version,save:typeof g?.save==="function"?await g.save():null,canUndo:p?p.canUndo:null,canRedo:p?p.canRedo:null}};`;
@@ -121,7 +121,7 @@ try {
   const kernel = await runSdk(host, `
     const tx = await iron.tx(), page = tx.createComposition('Kernel preview', '2d');
     const tile = tx.defineComponent('PreviewTile', { width: 120, height: 80, inputs: { span: 5 },
-      outputs: { extent: 'number' }, kernel: 'function run(inputs) { return { data: { extent: inputs.span } } }' });
+      outputs: { extent: 'number' }, kernel: 'defineModel(({ span }) => ({ outputs: { extent: span } }))' });
     const instance = tx.place(tile, page, { name: 'instance', inputs: { span: 100 } });
     tx.createNode(page, 'rect', { x: 5, y: 5, width: instance.out('extent'), height: 60, fill: '#00cc00' });
     return await tx.preview({ composition: page, width: ${W}, height: ${H} });

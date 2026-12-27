@@ -25,6 +25,7 @@
 
   const doc = controllerManager.docClient;
   const active = getContext<() => boolean>("iron-view-active") ?? (() => true);
+  const panelOf = getContext<() => string>("iron-panel");
 
   let entities = $state<Entity[]>([]);
   let error = $state("");
@@ -38,6 +39,7 @@
         if (r.ok) { entities = r.entities ?? []; error = ""; } else error = r.error ?? "entities failed";
       },
       (e) => { error = String(e); },
+      panelOf?.(),
     );
   });
 

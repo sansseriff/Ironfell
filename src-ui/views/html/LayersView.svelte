@@ -58,6 +58,7 @@
 
   const doc = controllerManager.docClient;
   const active = getContext<() => boolean>("iron-view-active") ?? (() => true);
+  const panelOf = getContext<() => string>("iron-panel");
 
   // --- Source: following the last composition view, or pinned ---------------
   // svelte-ignore state_referenced_locally
@@ -122,6 +123,7 @@
         if (r.ok) { reply = r; error = ""; } else error = r.error ?? "layers failed";
       },
       (e) => { error = String(e); },
+      panelOf?.(),
     );
   });
 

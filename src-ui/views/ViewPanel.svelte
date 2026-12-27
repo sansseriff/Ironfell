@@ -53,6 +53,7 @@
   });
 
   setContext('iron-view-active', () => visible);
+  setContext('iron-panel', () => id);
 
   // A view the workspace's strip offers wears the strip at its left edge
   // (panel-primitives.md §5); its content sits right of it.
@@ -83,7 +84,7 @@
   }
 </script>
 
-<div class="row" class:stripped bind:this={row}>
+<div class="row" class:stripped data-view={id} bind:this={row}>
   {#if stripped}<ViewStrip {api} {spec} />{/if}
   {#if bare && visible}<GroupGrab {api} />{/if}
   {#if missing}

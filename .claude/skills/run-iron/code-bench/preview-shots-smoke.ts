@@ -77,11 +77,11 @@ const WORKER_PROBE = `(() => {
 })();`;
 
 const SNAP_JS = `const waitFrames=(n=4)=>new Promise(r=>{const f=()=>(--n<=0?r(true):requestAnimationFrame(f));requestAnimationFrame(f)});
-const snap=async(wantVer)=>{await waitFrames(4);const g=globalThis.__iron;
+const snap=async(wantVer)=>{await waitFrames(4);const g=(()=>{}).constructor("return this")().__iron;
 if(wantVer!==undefined&&typeof g?.protocolState==="function")for(let i=0;i<20&&g.protocolState().version<wantVer;i++)await waitFrames(1);
 const p=typeof g?.protocolState==="function"?g.protocolState():null;
 return{version:(await iron.index()).version,save:typeof g?.save==="function"?await g.save():null,canUndo:p?p.canUndo:null,canRedo:p?p.canRedo:null}};
-const workers=async(fn)=>{const log=globalThis.__workerLog,mark=log.length,baseline=globalThis.__engineWorkersAlive();const value=await fn();
+const workers=async(fn)=>{const page=(()=>{}).constructor("return this")(),log=page.__workerLog,mark=log.length,baseline=page.__engineWorkersAlive();const value=await fn();
 return{value,workers:{baseline,created:log.slice(mark).filter(e=>e.engine).map(({url,alive,terminated})=>({url,alive,terminated}))}}};`;
 
 const runSdk = async (host: PageHost, script: string): Promise<{ returned: any; images: ModelImage[] }> => {
@@ -199,11 +199,11 @@ function assertFrame2d(shot: Shot, image: ModelImage, want: { region?: Box; dens
 
 // The scene: red box nearer +Z, blue box nearer -Z, same size, so each hides the other from
 // its own side; a green marker at +X tells left from right.
-const sceneSource = `function run(inputs, ui) { return { scene: [
+const sceneSource = `defineModel((inputs, ui) => ({ scene: [
   ui.mesh3d({ key: "red", shape: "box", pos: [0, 0, 1.5], scale: [2, 2, 2], color: "#e02020", unlit: true }),
   ui.mesh3d({ key: "blue", shape: "box", pos: [0, 0, -1.5], scale: [2, 2, 2], color: "#2040e0", unlit: true }),
   ui.mesh3d({ key: "marker", shape: "box", pos: [3, 0, 0], scale: [1, 1, 1], color: "#20c020", unlit: true }),
-] }; }`;
+] }))`;
 // The page: red at (40, 30) 200×100, blue at (300, 30) 100×100, so content is [40, 30, 400, 130].
 const RED: [number, number] = [40, 30], BLUE: [number, number] = [300, 30], CONTENT: Box = [40, 30, 400, 130];
 const REGION: Box = [30, 20, 130, 90], HALF: Box = [0, 0, 400, 200];
@@ -337,14 +337,15 @@ try {
   // without waiting for the deadline or returning the previous scope's pixels.
   const switched = await runSdk(host, `
     const tx = await iron.tx(), page = tx.createComposition("Interrupted", "2d");
-    const baseline = globalThis.__engineWorkersAlive();
-    const started = new Promise(resolve => globalThis.__holdPreview = resolve);
+    const page$ = (()=>{}).constructor("return this")();
+    const baseline = page$.__engineWorkersAlive();
+    const started = new Promise(resolve => page$.__holdPreview = resolve);
     try {
       const pending = tx.preview({ shots: [{ source: page }] });
       await Promise.race([started, pending.then(() => { throw Error("preview ended before worker start"); })]);
-      await globalThis.__iron.scopes.create('empty');
-      return { result: await pending, baseline, alive: globalThis.__engineWorkersAlive() };
-    } finally { delete globalThis.__holdPreview; }
+      await page$.__iron.scopes.create('empty');
+      return { result: await pending, baseline, alive: page$.__engineWorkersAlive() };
+    } finally { delete page$.__holdPreview; }
   `);
   assert.equal(switched.returned.result.ok, false);
   assert.match(JSON.stringify(switched.returned.result.errors), /document changed/);

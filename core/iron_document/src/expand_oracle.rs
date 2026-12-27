@@ -146,7 +146,7 @@ pub(crate) fn verify_tree(doc: Tree<'_>, counts: &Items, problems: &[Problem]) -
         let Some(actual) = doc.live(w.id) else {
             return Err(format!("virtual node {} missing", w.id));
         };
-        if actual.ty != w.ty || actual.parent != Some(w.parent) || actual.order != w.order {
+        if actual.ty != w.ty || actual.parent != Some(w.parent) || actual.order != w.order && !w.id.is_item_scope() {
             return Err(format!(
                 "virtual node {} metadata differs: got ({:?}, {:?}, {:?}) vs expected ({:?}, {:?}, {:?})",
                 w.id, actual.ty, actual.parent, actual.order, w.ty, Some(w.parent), w.order
@@ -157,6 +157,18 @@ pub(crate) fn verify_tree(doc: Tree<'_>, counts: &Items, problems: &[Problem]) -
         let actual_facets: Vec<Facet> = doc.facets_of(w.id).cloned().collect();
         if actual_facets != expected_facets {
             return Err(format!("virtual node {} facets differ:\n  got:      {actual_facets:?}\n  expected: {expected_facets:?}", w.id));
+        }
+    }
+    // An item keeps the order it was given: where it stands is what counts,
+    // after the template and among the others.
+    let mut items: BTreeMap<NodeId, Vec<NodeId>> = BTreeMap::new();
+    for w in nodes.iter().filter(|w| w.id.is_item_scope()) {
+        items.entry(w.parent).or_default().push(w.id);
+    }
+    for (parent, expected) in items {
+        let here: Vec<NodeId> = doc.children(parent).iter().copied().filter(|c| c.is_item_scope()).collect();
+        if here != expected || here.windows(2).any(|w| doc.order_of(w[0]) >= doc.order_of(w[1])) {
+            return Err(format!("the items of {parent} stand otherwise:\n  got:      {here:?}\n  expected: {expected:?}"));
         }
     }
     let expected_rels: BTreeMap<RelationId, Relation> = rels
@@ -231,7 +243,7 @@ fn wanted_for(doc: Tree<'_>, owner: NodeId, counts: &Items, cap: usize) -> Wante
         }
         "group" => {
             if is_item_owner(doc, owner) && draws_repeat(doc, owner, &doc.facets_of(owner).cloned().collect::<Vec<_>>()) && !in_repeat_template(doc, owner) {
-                want_items(doc, owner, counts.get(&owner).map_or(&[][..], Vec::as_slice), &mut out);
+                want_items(doc, owner, counts.get(&owner).map_or(&[][..], |k| k.as_slice()), &mut out);
             }
         }
         _ => {}
@@ -280,22 +292,31 @@ fn want_scopes(doc: Tree<'_>, counts: &Items, out: &mut Wanted, mut repeats: Vec
         }
         let Some(r) = repeats.pop() else { break };
         if done.insert(r) && !in_template(doc, out, r) {
-            want_items(doc, r, counts.get(&r).map_or(&[][..], Vec::as_slice), out);
+            want_items(doc, r, counts.get(&r).map_or(&[][..], |k| k.as_slice()), out);
         }
     }
 }
 
-fn want_items(doc: Tree<'_>, r: NodeId, keys: &[String], out: &mut Wanted) {
+fn want_items(doc: Tree<'_>, r: NodeId, keys: &[ItemKey], out: &mut Wanted) {
     if keys.is_empty() || !out.enter(r) {
         return;
     }
     let (template, template_rels) = template_of_repeat(doc, r, out);
-    let inside: BTreeSet<NodeId> = template.iter().map(|(id, ..)| *id).collect();
+    let (all, all_rels) = (template, template_rels);
     let group = TypeId::lookup("group").expect("registered");
-    let mut key = template.iter().filter(|(_, p, ..)| *p == r).map(|(_, _, _, o, _)| o.clone()).max().unwrap_or_else(OrderKey::first);
-    for k in keys {
-        let k = k.as_str();
+    let mut key = all.iter().filter(|(_, p, ..)| *p == r).map(|(_, _, _, o, _)| o.clone()).max().unwrap_or_else(OrderKey::first);
+    let mut missing = BTreeSet::new();
+    for item in keys {
+        let k = &*item.key;
         let Some(scope) = NodeId::item_scope(r, k) else { continue };
+        // A shape a code model drew copies the first child of its type.
+        let mut under: Option<BTreeSet<NodeId>> = item.drawn.map(|(ty, _)| all.iter().filter(|(_, p, t, ..)| *p == r && *t == ty).min_by(|a, b| (&a.3, a.0).cmp(&(&b.3, b.0))).map(|t| t.0).into_iter().collect());
+        let template: Vec<_> = all.iter().filter(|(id, p, ..)| under.as_mut().is_none_or(|u| u.contains(id) || (u.contains(p) && u.insert(*id)))).cloned().collect();
+        let template_rels: Vec<_> = all_rels.iter().filter(|x| under.as_ref().is_none_or(|u| u.contains(&x.from))).cloned().collect();
+        let inside: BTreeSet<NodeId> = template.iter().map(|(id, ..)| *id).collect();
+        if let (Some((ty, _)), true) = (item.drawn, template.is_empty()) && missing.insert(ty) {
+            out.problems.push(Problem { node: r, kind: "expansion", message: format!("no {} among its children, to draw a code model's by", ty.name()) });
+        }
         key = OrderKey::after(&key);
         if !out.push(Want { id: scope, ty: group, parent: r, order: key.clone(), facets: vec![FacetKind::Item.default_facet()], scoped: true }) {
             return;
@@ -351,6 +372,12 @@ fn want_items(doc: Tree<'_>, r: NodeId, keys: &[String], out: &mut Wanted) {
                 })
                 .collect();
             let target = local.path().last().copied().unwrap_or(*local);
+            if *parent == r && let Some((_, leaf, v)) = drawn_override(item, target) {
+                if !facets.iter().any(|f| f.kind() == leaf.facet) {
+                    facets.push(leaf.facet.default_facet());
+                }
+                facets.iter_mut().find(|f| f.kind() == leaf.facet).expect("there").set(leaf.field, Slot::Const(v)).expect("field exists");
+            }
             apply_overrides(doc, scope, target, *ty, &mut facets);
             if !out.push(Want { id: copy, ty: *ty, parent: parent_copy, order: order.clone(), facets, scoped: false }) {
                 return;

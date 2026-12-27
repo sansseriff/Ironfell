@@ -56,6 +56,7 @@ pub fn validate(name: &str, text: &str) -> Result<(), String> {
         "set_run_mode" => check::<crate::ui_replies::DoneReply>(text),
         "inspect_list" => check::<crate::ui_replies::DoneReply>(text),
         "text_style" => check::<crate::ui_replies::DoneReply>(text),
+        "text_point" => check::<crate::ui_replies::DoneReply>(text),
         "detach" => check::<crate::ui_replies::DoneReply>(text),
         "table_edit" => check::<crate::ui_replies::DoneReply>(text),
         "inspect_bind" => check::<crate::ui_replies::DoneReply>(text),

@@ -84,7 +84,7 @@ impl Painter<'_> {
     }
 
     fn glyph_path(&mut self, glyph: GlyphId) -> BezPath {
-        self.outlines.get(self.font, glyph.to_u32(), self.coords).map(|(p, _)| (*p).clone()).unwrap_or_default()
+        self.outlines.get(self.font, glyph.to_u32(), self.coords).map(|(g, _)| g.outline.clone()).unwrap_or_default()
     }
 
     fn color(&self, palette_index: u16, alpha: f32) -> ColorFill {

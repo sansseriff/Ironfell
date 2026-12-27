@@ -11,7 +11,7 @@ try {
     const tx = await iron.tx(), scene = tx.createComposition('Inspection', '3d');
     const position = [6,0,0];
     const camera = tx.camera(scene, { name:'Side', position, rotation:iron.lookAt(position,[0,0,0]), aspect:4/3 });
-    tx.createCodeModel(scene, { name:'Assembly', inputs:{}, source:'function run(inputs, ui) { return { scene: [ui.mesh3d({key:"rear", shape:"box", pos:[0,0,0], color:"#0000ff", unlit:true}), ui.mesh3d({key:"front", shape:"box", pos:[2,0,0], color:"#ff0000", unlit:true})] }; }' });
+    tx.createCodeModel(scene, { name:'Assembly', inputs:{}, source:'defineModel((inputs, ui) => ({ scene: [ui.mesh3d({key:"rear", shape:"box", pos:[0,0,0], color:"#0000ff", unlit:true}), ui.mesh3d({key:"front", shape:"box", pos:[2,0,0], color:"#ff0000", unlit:true})] }))' });
     const done = await tx.commit('occlusion');
     if (!done.ok) throw Error(JSON.stringify(done));
     const picture = await iron.capture(camera.id);

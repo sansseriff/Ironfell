@@ -18,7 +18,8 @@ use crate::graph::{CellId, Reactive};
 use crate::id::{NodeId, RelationId};
 use crate::registry::TypeId;
 use crate::tree::Tree;
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use crate::tables::HashMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Delta-maintained composition and pictured-entity clocks (`EN-8b`).
 #[derive(Clone, Debug, Default)]

@@ -506,7 +506,8 @@ struct Baked {
 
 /// A standard component's kernel answer for its library preview (bitter-lesson
 /// BL-3 follow-up 5): a preview is baked in Rust, where no kernel runs, so the
-/// plot's answer for the preview's inputs is kept beside its kernel.
+/// plot's answers for the preview's inputs are kept beside its kernel, each
+/// a packet as `src-ui/runtime/pack.ts` writes it, in hexadecimal digits.
 /// `tests/plot.rs` checks it against the kernel and rewrites it with
 /// `IRON_WRITE_PREVIEW=1`.
 pub fn kernel_preview(key: &str) -> Option<&'static str> {
@@ -517,9 +518,9 @@ pub fn kernel_preview(key: &str) -> Option<&'static str> {
     }
 }
 
-/// The store a preview is baked in, `key` placed, and the code-model requests
-/// it makes: (store, the placed use, the requests).
-pub fn preview_store(key: &str) -> Option<(crate::StoreCore, NodeId, Vec<crate::query::Request>)> {
+/// The store a preview is baked in, `key` placed, and what its programs
+/// are told: (store, the placed use, the first batch).
+pub fn preview_store(key: &str) -> Option<(crate::StoreCore, NodeId, Option<crate::programs::Batch>)> {
     let mut store = crate::StoreCore::new();
     let ids = store.authored().next_ids(3);
     let mut c = Composition::default();
@@ -536,24 +537,19 @@ pub fn preview_store(key: &str) -> Option<(crate::StoreCore, NodeId, Vec<crate::
     {
         let _ = store.apply(crate::TransactionInput { label: "show preview".into(), actor: crate::Actor::System, ts: 0, idempotency_key: None, ops: vec![Op::Set { id: e, path: "args.show".parse().unwrap(), slot: Slot::Const(Value::Bool(true)) }], exact: false });
     }
-    let due = store.advance_queries(0.0).into_iter().filter(|r| crate::query::is_code(&r.model)).collect();
-    Some((store, u, due))
+    let first = store.hand_out(0.);
+    Some((store, u, first))
 }
 
 fn bake(key: &str) -> Baked {
     let empty = Baked { nodes: Vec::new(), bounds: None };
-    let Some((mut store, u, due)) = preview_store(key) else { return empty };
-    if let Some(answer) = kernel_preview(key).and_then(|a| serde_json::from_str::<serde_json::Value>(a).ok()) {
-        // Layout publishes the projection used by the series request.
-        let mut pending = due;
-        for round in 1..=2 {
-            for r in pending {
-                if let Some(payload) = r.input.field("kind").and_then(Value::as_str).and_then(|k| answer.get(k)) {
-                    store.resolve_query(r.node, r.seq, Ok(crate::query::from_plain(payload)));
-                }
-            }
-            pending = store.advance_queries(round as f64);
-        }
+    let Some((mut store, u, mut batch)) = preview_store(key) else { return empty };
+    let kept: serde_json::Value = kernel_preview(key).and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();
+    // Layout gives the projection that the series read.
+    for _ in 0..8 {
+        let Some(b) = batch else { break };
+        let _ = store.take_turns(b.run, crate::query::live::kept(&b, &kept));
+        batch = store.hand_out(0.);
     }
     // Accumulators hold a value once stepped: their initial one, for what
     // reads them (the energy meter's reading).
@@ -581,8 +577,8 @@ fn bake(key: &str) -> Baked {
             .map(|f| {
                 let mut f = f.clone();
                 for field in f.field_names() {
-                    if f.get(field).and_then(|s| s.expr()).is_some() {
-                        let path = crate::facet::LeafPath::new(f.kind(), field).expect("own field");
+                    let path = crate::facet::LeafPath::new(f.kind(), field).expect("own field");
+                    if f.get(field).and_then(|s| s.expr()).is_some() || store.reactive().driven_by(crate::Leaf { node: id, path }, crate::graph::ProducerId::PROGRAMS) {
                         if let Some(v) = store.resolved(id, path) {
                             let _ = f.set(field, Slot::Const(v));
                         }

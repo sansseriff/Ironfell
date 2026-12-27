@@ -26,10 +26,10 @@ try {
     const n = tx.createParam(page, "Length", 5);
     const bars = [1, 2].map(factor => tx.createCodeModel(page, {
       name: "Bar " + factor, inputs: { n },
-      source: "function run({ n }, ui) {\\n  const scale = " + factor + ";\\n  return { scene: [ui.rect({ key: 'bar', x: 20, y: " +
-        (factor * 40) + ", width: scale * n, height: 12, fill: '#2456e6' })] };\\n}"
+      source: "defineModel(({ n }, ui) => {\\n  const scale = " + factor + ";\\n  return { scene: [ui.rect({ key: 'bar', x: 20, y: " +
+        (factor * 40) + ", width: () => scale * n(), height: 12, fill: '#2456e6' })] };\\n})"
     }));
-    tx.defineComponent("Gauge", { width: 80, height: 20, inputs: { v: 1 }, kernel: "function run({ v }) { return { data: { v } }; }" });
+    tx.defineComponent("Gauge", { width: 80, height: 20, inputs: { v: 1 }, kernel: "defineModel(({ v }) => ({ outputs: { v } }))" });
     const result = await tx.commit("Seed sources");
     if (!result.ok) throw Error(JSON.stringify(result.errors));
     return [page.id, n.id, ...bars.map(b => b.id)];
@@ -120,7 +120,7 @@ try {
   assert.equal(failed.structuredContent.failure, 'rejected');
   assert.equal(failed.structuredContent.committed, 'none');
   const { draft } = failed.structuredContent;
-  await peer('function run({ n }, ui) {', 'function run({ n }, ui) { // peer two');
+  await peer('defineModel(({ n }, ui) => {', 'defineModel(({ n }, ui) => { // peer two');
   const afterSecond = await read();
   const blocked = await call('iron_draft', { action: 'retry', draft, revision: 1 });
   assert.equal(blocked.structuredContent.stale, true, JSON.stringify(blocked.structuredContent));

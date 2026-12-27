@@ -11,9 +11,10 @@
  * Both scripts run inside `__iron.code.run` (plain JavaScript, top-level await) and
  * return the ledger entries (ledger.ts) that later turns must preserve.
  */
+import { wired } from "../wired";
 
 /** The bank component's kernel: one decoupling bank's impedance |Z(f)| and self-resonance. */
-export const BANK_KERNEL = String.raw`function run({ C_uF, esl_nH, esr_mOhm, count }, ui) {
+export const BANK_KERNEL = wired(String.raw`function draw({ C_uF, esl_nH, esr_mOhm, count }, ui) {
   const F = [];
   for (let i = 0; i <= 48; i++) F.push(Math.pow(10, 3 + (i * 5) / 48));
   const n = Math.max(1, count || 1);
@@ -31,10 +32,10 @@ export const BANK_KERNEL = String.raw`function run({ C_uF, esl_nH, esr_mOhm, cou
       ui.text({ key: 'srf', x: 10, y: 40, content: 'ESL ' + esl_nH + ' nH, ESR ' + esr_mOhm + ' mΩ', fontSize: 11, fill: '#495057' }),
     ],
   };
-}`;
+}`, ["z", "srf"]);
 
 /** The rail model: parallel banks plus placement-dependent mounting inductance, and the floorplan. */
-export const ZSUM_SOURCE = String.raw`function run({ bulk, mid, hf, vdd, ripple, istep, moves, lplane_pH }, ui) {
+export const ZSUM_SOURCE = wired(String.raw`function draw({ bulk, mid, hf, vdd, ripple, istep, moves, lplane_pH }, ui) {
   // rev B: target Z = Vdd * ripple / I_step, 1 kHz to 100 MHz. Each cap's loop L: plane spreading + 40 pH per mm
   // from U7 (10 px = 1 mm); the six loops are in parallel.
   const F = [];
@@ -70,7 +71,7 @@ export const ZSUM_SOURCE = String.raw`function run({ bulk, mid, hf, vdd, ripple,
   const mOhm = (a) => a.map((v) => v * 1e3);
   return { data: { f: F, z, zt: F.map(() => zt * 1e3), bulk: mOhm(bulk), mid: mOhm(mid), hf: mOhm(hf),
     zmax_mOhm: r2(zmax * 1e3), fworst_MHz: r2(fworst / 1e6), zt_mOhm: r2(zt * 1e3), margin_dB: r2(20 * Math.log10(zt / zmax)) }, scene };
-}`;
+}`, ["f", "z", "zt", "bulk", "mid", "hf", "zmax_mOhm", "fworst_MHz", "zt_mOhm", "margin_dB"]);
 
 export const AUTHOR_TITLE = "VDD_CORE decoupling — rev B";
 export const AUTHOR_NOTES = [

@@ -4,19 +4,8 @@ mod live;
 use wgpu::util::DeviceExt;
 #[wasm_bindgen]
 extern "C" {
-    fn enqueue(json: &str);
-    fn collect() -> String;
-}
-fn send(due: Vec<query::Request>) {
-    if due.is_empty() {
-        return;
-    }
-    let jobs:Vec<_>=due.into_iter().map(|r|{
-        assert!(r.action.is_none() && r.model.starts_with("code:"));
-        let links:Vec<_>=r.links.iter().map(|l|json!({"field":l.field,"node":l.node,"path":l.path})).collect();
-        json!({"node":r.node,"seq":r.seq,"model":r.model,"source":r.source,"input":query::to_plain(&r.input),"links":links})
-    }).collect();
-    enqueue(&serde_json::to_string(&jobs).unwrap());
+    /// Run a batch of programs: what they answer.
+    fn programs(batch: &str) -> Vec<u8>;
 }
 
 #[wasm_bindgen]
@@ -191,29 +180,15 @@ impl Viewer {
         }
         if mode != 2 {
             let out = self.doc.advance(now);
-            self.stats[1] += out.queries.len() as f64;
-            send(out.queries);
+            assert!(out.queries.is_empty(), "a document of programs alone");
             let change = self.doc.take_changes();
             let early = change.nodes();
             self.stats[2] += early.len() as f64;
-            send(self.doc.ask_queries(now).0);
-            if !self.doc.pending_queries().is_empty() {
-                let answers: Vec<(NodeId, u64, bool, Value)> =
-                    serde_json::from_str(&collect()).unwrap();
-                for (id, seq, ok, mut value) in answers {
-                    assert!(ok, "model failed {id}");
-                    if let Some(map) = value.as_object_mut() {
-                        map.remove("writes");
-                        map.remove("action");
-                    }
-                    if self
-                        .doc
-                        .resolve_query(id, seq, Ok(query::from_plain(&value)))
-                    {
-                        self.stats[3] += 1.;
-                    }
-                }
-                send(self.doc.ask_queries(now).0);
+            while let Some(batch) = self.doc.hand_out(now) {
+                self.stats[1] += batch.turns.len() as f64;
+                let answer = programs(&batch.to_json().to_string());
+                assert!(self.doc.take_in(&answer).unwrap());
+                self.stats[3] += batch.turns.len() as f64;
             }
             let next = self.doc.take_changes();
             let late = next.nodes();

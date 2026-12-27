@@ -1,10 +1,12 @@
 <script lang="ts">
+  import { getContext } from "svelte";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import { controllerManager } from "../../controller-manager.svelte";
   import Button from "../../lib/ui/Button.svelte";
   import Section from "../../lib/ui/Section.svelte";
 
   let { node }: { node: string } = $props();
+  const panelOf = getContext<() => string>("iron-panel");
   let image = $state(false);
   let error = $state("");
   const doc = controllerManager.docClient;
@@ -16,6 +18,8 @@
     return doc.subscribe<Record<string, string>>(
       { op: "leaf_json", nodes: [id], leaf: "mesh.asset" },
       values => { image = values[id] === "image"; },
+      undefined,
+      panelOf?.(),
     );
   });
 

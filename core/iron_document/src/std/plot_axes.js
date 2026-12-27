@@ -1,5 +1,5 @@
 // Measure tick labels and publish only the resulting geometry to series.
-function run(i, ui) {
+function draw(i, ui) {
   const space = plotSpace(i, ui);
   const { textW, ok, xk, yk, Tx, Ty, Pxi, Pyi, okX, okY, r1, clamp, view } = space;
   const boxW = Math.max(1, i.w), boxH = Math.max(1, i.h);
@@ -185,6 +185,11 @@ function run(i, ui) {
 
   const projection = { x: i.x, y: i.y, x_view: i.x_view, y_view: i.y_view,
     x_plain: i.x_plain, y_plain: i.y_plain, x_scale: xk, y_scale: yk, w: W, h: H };
-  return { data: { projection, view: view(W, H), ml, mt, aw: W, ah: H, yw, xw,
-    grid, xTicks, yTicks, xMarks, yMarks } };
+  return { projection, view: view(W, H), ml, mt, aw: W, ah: H, yw, xw,
+    grid, xTicks, yTicks, xMarks, yMarks };
 }
+// One picture, worked out again when anything it reads changes.
+defineModel((inputs, ui) => {
+  const drawn = ui.derived(() => draw(Object.fromEntries(Object.keys(inputs).map((k) => [k, inputs[k]()])), ui));
+  return { outputs: Object.fromEntries(['projection', 'view', 'ml', 'mt', 'aw', 'ah', 'yw', 'xw', 'grid', 'xTicks', 'yTicks', 'xMarks', 'yMarks'].map((k) => [k, () => drawn()[k]])) };
+});

@@ -9,6 +9,7 @@ default-run = "iron-native"
 iron_engine = { path = "../engine" }
 wgpu = { version = "30", default-features = false, features = ["metal"] }
 pollster = "0.4"
+peniko = { version = "0.6.1", default-features = false, features = ["std"] }
 tauri = { version = "2", features = ["macos-private-api"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -19,6 +20,9 @@ objc2-app-kit = { version = "0.3", features = ["NSView", "objc2-quartz-core"] }
 objc2-foundation = { version = "0.3", features = ["NSRunLoop"] }
 objc2-quartz-core = { version = "0.3", features = ["CADisplayLink"] }
 objc2-core-video = "0.3"
+
+[dev-dependencies]
+iron_document = { path = "../core/iron_document" }
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

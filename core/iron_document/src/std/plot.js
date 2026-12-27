@@ -1,7 +1,7 @@
 // Paths and legend for the measured plot area. Echo the projected view so
 // the shell can carry these paths through a pan while the next answer runs.
-function run(i, ui) {
-  if (!i.projection.x) return { data: {} };
+function draw(i, ui) {
+  if (!i.projection.x) return {};
   const { w: W, h: H } = i.projection;
   const space = plotSpace(i.projection, ui);
   const { textW, xk, okX, okY, r1, clamp, view } = space;
@@ -97,5 +97,10 @@ function run(i, ui) {
       maxx: Math.max(0, W - bw), maxy: Math.max(0, H - bh), text: e.label, tone: e.tone, index: e.index }));
   }
 
-  return { data: { view: view(W, H), paths, legend } };
+  return { view: view(W, H), paths, legend };
 }
+// One picture, worked out again when anything it reads changes.
+defineModel((inputs, ui) => {
+  const drawn = ui.derived(() => draw(Object.fromEntries(Object.keys(inputs).map((k) => [k, inputs[k]()])), ui));
+  return { outputs: Object.fromEntries(['view', 'paths', 'legend'].map((k) => [k, () => drawn()[k]])) };
+});

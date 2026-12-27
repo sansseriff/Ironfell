@@ -361,7 +361,7 @@ impl Points {
     /// Take out the selected points, leaving two in each contour.
     pub fn delete(&mut self, doc: &Store) -> Vec<iron_document::Op> {
         let tree = doc.tree();
-        let mut left = std::collections::HashMap::new();
+        let mut left = iron_document::tables::HashMap::default();
         let mut ops = Vec::new();
         for id in std::mem::take(&mut self.selected) {
             let Some(contour) = tree.parent_of(id) else { continue };

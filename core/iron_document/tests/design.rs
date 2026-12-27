@@ -199,15 +199,13 @@ fn a_code_model_s_box_hugs_the_size_it_returns_and_stretches_across() {
         { "op": "create", "type": "group", "in": "$col", "id": "$s", "props": { "name": "m scene", "x": 0, "y": 0, "size.w": 0, "size.h": 0, "repeat.each": { "bind": "get($m, 'scene', list())" } } },
         { "op": "create", "type": "text", "in": "$col", "id": "$t", "props": { "name": "footer", "content": "after" } },
     ]));
-    let due = store.advance_queries(0.0);
-    let answer = json!({ "data": {}, "scene": [], "size": { "w": 320.0, "h": 50.0 } });
-    assert!(store.resolve_query(a["$m"], due[0].seq, Ok(query::from_plain(&answer))));
-    // Its box changed, which it reads (`_ui.size`): it runs again and answers the same.
-    for t in [0.1, 0.2, 0.3] {
-        for d in store.advance_queries(t) {
-            assert!(store.resolve_query(d.node, d.seq, Ok(query::from_plain(&answer))));
-        }
+    // Its box changes, which it reads (`_ui.size`): it runs again and answers the same.
+    let mut turns = 0;
+    while let asks = crate::told::told(&mut store, 0.) && !asks.is_empty() {
+        turns += 1;
+        crate::told::answer(&mut store, &asks, |_| json!({ "data": {}, "scene": [], "size": { "w": 320.0, "h": 50.0 } }));
     }
+    assert_eq!(turns, 2);
     assert_eq!((f(&store, a["$s"], "size.w"), f(&store, a["$s"], "size.h")), (600.0, 50.0), "stretched across, as tall as it asked");
     assert_eq!(f(&store, a["$t"], "transform2d.y") - f(&store, a["$s"], "transform2d.y"), 58.0, "the footer after it");
 }

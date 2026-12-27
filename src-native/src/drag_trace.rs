@@ -1,15 +1,9 @@
-//! Opt-in drag trace (bitter-lesson mission M2, "See what recomputed during a
-//! drag"): for each engine tick while recording, the code-model answers the
-//! host applied (`query_result`, with whether the engine took each and how long
-//! applying it took), the tick's frame time, whether it rendered, and when its
-//! drawable reached the display (`MTLDrawable.presentedTime`, through
-//! `present_feedback`). The webview's model trace (`src-ui/runtime/model_trace.ts`)
-//! says what was asked, evaluated and sent; this says when it landed and showed.
+//! Opt-in drag trace: for each engine tick while recording, its frame time,
+//! whether it rendered, and when its drawable reached the display
+//! (`MTLDrawable.presentedTime`, through `present_feedback`).
 //!
-//! Absent unless `IRON_NATIVE_DRAG_TRACE` is set. The self-test driver
-//! (`test/coax-drag.js`) starts and takes it through `native_test`. Times are
-//! epoch ms, the clock the webview trace uses.
-use crate::bridge::Request;
+//! Absent unless `IRON_NATIVE_DRAG_TRACE` is set. A self-test script starts and
+//! takes it through `native_test`. Times are epoch ms.
 use objc2_quartz_core::CACurrentMediaTime;
 use serde_json::{Value, json};
 use std::sync::{
@@ -37,17 +31,8 @@ struct Tick {
     popped: u32,
     rendered: bool,
     dragging: bool,
-    answers: Vec<Answer>,
     present: Option<f64>,
     glass: Option<f64>,
-}
-
-struct Answer {
-    node: String,
-    seq: u64,
-    taken: Option<bool>,
-    /// Applying it: payload JSON to engine value, and the store's take.
-    ms: f64,
 }
 
 pub fn install() {
@@ -69,22 +54,7 @@ pub fn begin_tick(start: f64) {
     }
     let mut t = TRACE.lock().unwrap();
     if t.recording {
-        t.current = Some(Tick { start, frame_end: 0.0, popped: 0, rendered: false, dragging: false, answers: Vec::new(), present: None, glass: None });
-    }
-}
-
-/// The answer a request carries, if it is a code model's (`query_result`).
-pub fn answer_of(request: &Request) -> Option<(String, u64, f64)> {
-    if !enabled() {
-        return None;
-    }
-    match request {
-        Request::DocumentCall { r#fn, args, .. } if r#fn == "query_result" => Some((
-            args.first().and_then(Value::as_str).unwrap_or_default().to_string(),
-            args.get(1).and_then(Value::as_u64).unwrap_or_default(),
-            CACurrentMediaTime(),
-        )),
-        _ => None,
+        t.current = Some(Tick { start, frame_end: 0.0, popped: 0, rendered: false, dragging: false, present: None, glass: None });
     }
 }
 
@@ -94,20 +64,6 @@ pub fn popped() {
     }
     if let Some(tick) = TRACE.lock().unwrap().current.as_mut() {
         tick.popped += 1;
-    }
-}
-
-/// After dispatching an answer: the engine's reply says whether it took it.
-pub fn answered(answer: Option<(String, u64, f64)>, reply: Option<&Value>) {
-    let Some((node, seq, began)) = answer else { return };
-    let ms = (CACurrentMediaTime() - began) * 1000.0;
-    let taken = reply
-        .and_then(|r| r.get("text"))
-        .and_then(Value::as_str)
-        .and_then(|text| serde_json::from_str::<Value>(text).ok())
-        .and_then(|v| v.get("taken").and_then(Value::as_bool));
-    if let Some(tick) = TRACE.lock().unwrap().current.as_mut() {
-        tick.answers.push(Answer { node, seq, taken, ms });
     }
 }
 
@@ -173,7 +129,6 @@ pub fn control(cmd: &str) -> Result<Value, String> {
                         "dragging": k.dragging,
                         "present": k.present.map(ms),
                         "glass": k.glass.filter(|g| *g > 0.0).map(ms),
-                        "answers": k.answers.iter().map(|a| json!({"node": a.node, "seq": a.seq, "taken": a.taken, "ms": a.ms})).collect::<Vec<_>>(),
                     })
                 })
                 .collect();

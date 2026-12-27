@@ -1,13 +1,10 @@
 use glam::{DAffine3, DQuat, DVec3, Vec3};
 use iron_document::{Actor, Dim, NodeId, Op, Slot, Store, TransactionInput, Value};
 use serde_json::{Value as Json, json};
-#[allow(dead_code)]
+#[path = "../render3d/geometry.rs"]
+mod geometry;
 mod forward {
-    pub struct Geometry {
-        pub vertices: Vec<[f32; 10]>,
-        pub indices: Vec<u32>,
-        pub lines: bool,
-    }
+    pub use super::geometry::Geometry;
 }
 #[allow(dead_code)]
 #[path = "../sight.rs"]
@@ -135,7 +132,7 @@ fn the_tree_finds_what_trying_every_triangle_does() {
     }
     let every = vertices.clone();
     let count = vertices.len() as u32;
-    let shape = solids::Shape::new(forward::Geometry { vertices, indices: (0..count).collect(), lines: false }).unwrap();
+    let shape = solids::Shape::new(forward::Geometry::of(&vertices, (0..count).collect(), false)).unwrap();
     let mut found = 0;
     for _ in 0..400 {
         let turn = DQuat::from_scaled_axis(DVec3::new(random(), random(), random()) * 3.);
@@ -145,7 +142,7 @@ fn the_tree_finds_what_trying_every_triangle_does() {
         let ray = solids::Ray { origin, direction: (to - origin).normalize() };
         // One triangle alone has no tree to go wrong.
         let alone = every.chunks_exact(3).enumerate().filter_map(|(i, t)| {
-            let one = forward::Geometry { vertices: t.to_vec(), indices: vec![0, 1, 2], lines: false };
+            let one = forward::Geometry::of(t, vec![0, 1, 2], false);
             Some((solids::Shape::new(one).unwrap().hit(&pose, &ray)?.distance, i))
         });
         let best = alone.min_by(|a, b| a.0.total_cmp(&b.0));
@@ -181,7 +178,7 @@ fn a_section_discards_only_the_removed_hits_and_picks_the_cap_as_its_owner() {
 #[test]
 fn out_of_order_sections_hold_the_last_matched_revision() {
     let (mut doc, id) = scene(r#"<mesh id="$m" asset="indexed"/>"#);
-    let mut shapes = std::collections::HashMap::new();
+    let mut shapes = iron_document::tables::HashMap::default();
     let mut model: Option<solids::Model> = None;
     for (body, cut, expected) in [(1,1,1), (1,2,1), (2,2,2), (3,2,2), (3,3,3)] {
         let data = iron_document::query::from_plain(&json!({

@@ -1,11 +1,9 @@
 # Scattered publication in one ordered point batch
 
-Apple M5, Bun 1.4.3, Iron 5d6481d4. [Driver](scattered.ts) and
-[50 raw windows](scattered.jsonl). Reproduce from the repository root.
-
-```sh
-bun benchmarks/render/coax3d/scattered.ts > benchmarks/render/coax3d/scattered.jsonl
-```
+Apple M5, Bun 1.4.3, Iron 5d6481d4, [50 raw windows](scattered.jsonl). The
+driver, `scattered.ts` in this folder, measured an answer format that
+[OG-11](../../../plans/specs/one-graph.md) replaced, and went with it: it is in
+git at 393c8fbd.
 
 For 960 scattered changes in 100,000 points, indexed publication took
 **91% less process CPU** in this isolated loop. At full movement it cost

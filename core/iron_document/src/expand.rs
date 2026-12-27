@@ -54,8 +54,22 @@ pub const DEPTH_MAX: usize = 128;
 /// Independent derived-node safety cap per top-level authored owner (`EN-13+EN-7`).
 pub const NODE_BUDGET: usize = 50_000;
 
+/// An item of a repeat or conditional.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ItemKey {
+    pub key: std::sync::Arc<str>,
+    /// A shape a code model drew: the type of the one child of the group that
+    /// is copied for it, and whether the pointer goes through it.
+    pub drawn: Option<(TypeId, bool)>,
+}
+
 /// The items each repeat and conditional has now, by key, in order.
-pub type Items = BTreeMap<NodeId, Vec<String>>;
+pub type Items = BTreeMap<NodeId, std::sync::Arc<Vec<ItemKey>>>;
+
+/// What an item adds beneath the overrides of its copies.
+pub(crate) fn drawn_override(item: &ItemKey, target: NodeId) -> Option<(NodeId, LeafPath, Value)> {
+    item.drawn.filter(|(_, inert)| *inert).map(|_| (target, LeafPath { facet: FacetKind::Affords, field: "style" }, Value::Str("select: inert".into())))
+}
 
 /// The definition a linked entity instantiates, if it is one.
 /// Definitions are authored (`!def.is_expanded()`).
@@ -193,10 +207,13 @@ pub(crate) struct IndexedOverrides {
     /// 1-step targets (`target.path().len() == 1`), for direct children (`rest.is_empty()`).
     direct: Vec<OwnOverride>,
     /// Multi-step targets grouped by `target.path()[0]` (e.g. item scope `~key`).
-    by_first: std::collections::HashMap<NodeId, Vec<OwnOverride>>,
+    by_first: crate::tables::HashMap<NodeId, Vec<OwnOverride>>,
 }
 
 impl IndexedOverrides {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.direct.is_empty() && self.by_first.is_empty()
+    }
     pub(crate) fn from_vec(list: Vec<OwnOverride>) -> IndexedOverrides {
         let mut out = IndexedOverrides::default();
         for item in list {

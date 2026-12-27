@@ -13,7 +13,7 @@ try {
     const camera = tx.camera(scene, { name: 'Front', position: [0,0,6] });
     tx.embed(page, scene, { camera });
     const size = tx.createParam(scene, 'size', 1);
-    const model = tx.createCodeModel(scene, { name: 'Sample', inputs: { size }, source: 'function run(inputs, ui) { return { scene: [ui.mesh3d({key:"cube", pos:[0,0,0], shape:"box", scale:[inputs.size,inputs.size,inputs.size]})] } }' });
+    const model = tx.createCodeModel(scene, { name: 'Sample', inputs: { size }, source: 'defineModel(({ size }, ui) => ({ scene: [ui.mesh3d({key:"cube", pos:[0,0,0], shape:"box", scale:[size,size,size]})] }))' });
     const plan = await tx.plan();
     if (!plan.ok) throw Error(JSON.stringify(plan));
     if ((await iron.index()).version !== before.version) throw Error('plan changed document');
@@ -33,7 +33,7 @@ try {
     const resizedMeshes = await iron.scene3d(scene.id);
     const resizedHits = await iron.raycast(scene.id, [0,0,6], [0,0,-2]);
     const edit = await iron.tx();
-    edit.editModel(model.id, 'shape:"box", scale:[inputs.size,inputs.size,inputs.size]', 'shape:"indexed",unlit:true,geometry:{positions:[1,0,0,3,0,0,1,2,0],indices:[0,1,2]}');
+    edit.editModel(model.id, 'shape:"box", scale:[size,size,size]', 'shape:"indexed",unlit:true,geometry:{positions:[1,0,0,3,0,0,1,2,0],indices:[0,1,2]}');
     const stale = await edit.commit('stale', before.version);
     const changed = await edit.commit('move', resized.version);
     return { outline: view.text, modelId: model.id, sizeId: size.id, meshes, hits, screen, back, picked, explained, resized, resizedMeshes, resizedHits, stale, changed, after: await iron.raycast(scene.id, [0,0,6], [0,0,-1]), triangle: await iron.raycast(scene.id, [1.5,0.5,6], [0,0,-1]), bounds: await iron.scene3d(scene.id) };
@@ -72,9 +72,9 @@ try {
     const tx = await iron.tx();
     const slider = tx.place('std:slider', page, { name: 'gain', inputs: { level: 2, min: 0, max: 10, unit: 1 } });
     const first = tx.createCodeModel(page, { name: 'first', inputs: { x: slider.out('value') },
-      source: 'function run(i) { return { data: { n: i.x * 2 }, scene: [] } }' });
+      source: 'defineModel(({ x }) => ({ outputs: { n: () => x() * 2 } }))' });
     const second = tx.createCodeModel(page, { name: 'second', inputs: { first },
-      source: 'function run(i) { return { data: { n: i.first.n + 1 }, scene: [] } }' });
+      source: 'defineModel(({ first }) => ({ outputs: { n: () => first().n + 1 } }))' });
     const setup = await tx.commit('chain');
     if (!setup.ok || setup.timedOut) throw Error(JSON.stringify(setup));
     const update = await iron.tx();

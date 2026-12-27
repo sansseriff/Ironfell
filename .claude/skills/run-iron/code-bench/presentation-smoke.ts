@@ -13,13 +13,13 @@ import { PageHost } from './page-host';
 import { decodePng } from './png';
 
 const url = process.env.IRON_URL ?? 'http://localhost:5197/Ironfell/?gfx=webgl2&new=empty';
-const model = (bottom: number) => `function run(inputs, ui) {
+const model = (bottom: number) => `defineModel((inputs, ui) => {
   return { scene: [
     ui.text({ key: 'title', x: 260, y: ${bottom - 400}, content: 'Side view', fontSize: 14, fill: '#212529' }),
     ui.rect({ key: 'panel', x: 260, y: ${bottom - 380}, width: 1100, height: 340, fill: '#e7f5ff', stroke: '#1c7ed6', strokeWidth: 1 }),
     ui.text({ key: 'note', x: 260, y: ${bottom - 16}, content: 'As found: L2 sat 0.4 mm high', fontSize: 12, fill: '#495057' }),
   ] };
-}`;
+})`;
 
 for (const dpr of [1, 2]) {
   const host = await PageHost.launch({ size: '1300x900@' + dpr });

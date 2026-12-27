@@ -668,7 +668,7 @@ fn steady_stepped_producers_are_at_rest() {
         let now = i as f64 * 0.0163 + (i % 3) as f64 * 0.001;
         assert_eq!(store.advance_steps(now), vec![], "steps at frame {i}");
         assert_eq!(store.advance_presence(now), vec![], "presence at frame {i}");
-        assert!(store.advance_queries(now).is_empty() && store.pending_queries().is_empty());
+        assert!(store.advance_queries(now).is_empty() && store.hand_out(now).is_none() && store.pending_queries().is_empty());
         assert!(store.advance_motion(now).is_empty(), "motion at frame {i}");
         let moved: Vec<String> = store.take_changes().values.iter().map(|l| l.to_string()).collect();
         assert!(moved.is_empty(), "frame {i} changed {moved:?}");
@@ -693,7 +693,7 @@ fn a_query_asks_when_read_debounces_and_drops_a_late_answer() {
     // The first request goes at once, and only for the query that is read.
     let due = store.advance_queries(0.0);
     assert_eq!(due.len(), 1);
-    assert_eq!((due[0].node, due[0].model.as_str()), (n["q"], "sim"));
+    assert_eq!((due[0].node, &*due[0].model), (n["q"], "sim"));
     assert_eq!(query::to_plain(&due[0].input), serde_json::json!({"k": 1.0}));
     assert!(store.advance_queries(0.1).is_empty());
     assert_eq!(text(&store), "pending 0", "the placeholder shows until an answer");

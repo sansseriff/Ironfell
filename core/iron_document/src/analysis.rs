@@ -168,8 +168,10 @@ impl Resolver<'_> {
         // A repeat item's value and index, and the template's own
         // `repeat.item`, are the repeat's `each` and `count` taken apart
         // (`Store::settle_repeats`): they depend on what those depend on.
-        if self.reactive.driven_by(leaf, crate::graph::ProducerId::ITEMS) {
-            let repeat = if leaf.path.facet == FacetKind::Item { leaf.node.repeat_item().map(|(r, ..)| r) } else { Some(leaf.node) };
+        // So does what a code model says of a shape in one.
+        let drawn = self.reactive.driven_by(leaf, crate::graph::ProducerId::PROGRAMS);
+        if drawn || self.reactive.driven_by(leaf, crate::graph::ProducerId::ITEMS) {
+            let repeat = if drawn || leaf.path.facet == FacetKind::Item { leaf.node.repeat_item().map(|(r, ..)| r) } else { Some(leaf.node) };
             let inputs = [(FacetKind::Repeat, "each"), (FacetKind::Repeat, "count"), (FacetKind::Repeat, "key"), (FacetKind::Repeat, "omit"), (FacetKind::When, "is")];
             for (facet, field) in inputs {
                 if let (Some(r), Ok(path)) = (repeat, LeafPath::new(facet, field)) {

@@ -1044,6 +1044,22 @@ impl Document {
         self.touched.on = on;
     }
 
+    /// Forget tombstoned node `id`, which nothing will restore: a session
+    /// node, whose deletion no undo or peer ever sees.
+    pub(crate) fn forget(&mut self, id: NodeId) {
+        debug_assert!(self.journal.0.is_none() && id.is_session());
+        if self.nodes.get(&id).is_some_and(|n| !n.is_live()) {
+            self.nodes.remove(&id);
+            self.children.remove(&id);
+            self.facets.values_mut().for_each(|m| drop(m.remove(&id)));
+            let ends = [self.by_source.remove(&id), self.by_target.remove(&id)];
+            for r in ends.into_iter().flatten().flatten().filter_map(|r| self.relations.remove(&r)) {
+                self.by_source.get_mut(&r.from).map(|s| s.remove(&r.id));
+                self.by_target.get_mut(&r.to).map(|s| s.remove(&r.id));
+            }
+        }
+    }
+
     pub(crate) fn set_parent(&mut self, id: NodeId, parent: Option<NodeId>, order: OrderKey) {
         let on = self.touched.on;
         self.touched.on &= !crate::structure::silenced("set_parent");

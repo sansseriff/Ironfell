@@ -42,8 +42,14 @@ wgpu = { version = "30", default-features = false, features = ["metal"] }
 work = ["iron_document/work"]
 coax-probe = []
 mesh-bench = []
+# Count what the engine has allocated (`heap.rs`), for the soak test.
+count-heap = []
 
 [dev-dependencies]
 # The reference edges are measured against, and a GPU to draw ours with.
 vello_cpu = { version = "=0.1.0", default-features = false, features = ["std", "u8_pipeline"] }
 pollster = "0.4"
+
+[lints.rust]
+# `benchmarks/scan` builds its test with this set.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(iron_scan)'] }

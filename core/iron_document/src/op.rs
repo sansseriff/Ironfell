@@ -214,6 +214,9 @@ pub(crate) fn apply_op(
     stamp: Version,
 ) -> Result<Vec<Op>, ApplyError> {
     let cx = Ctx { index, stamp };
+    if holds_array(op) {
+        return Err(cx.err(ErrorKind::TypeMismatch, "a typed array is in no document: bind to it, or make it a list with series(…)"));
+    }
     match op {
         Op::Create {
             id,
@@ -244,6 +247,20 @@ pub(crate) fn apply_op(
             Ok(vec![Op::Link { rel: r }])
         }
         Op::Solve { leaf, slot } => solve_op(docs, &cx, *leaf, slot),
+    }
+}
+
+/// Whether a constant in it is a typed array, or has one in it (crossing.md §6).
+fn holds_array(op: &Op) -> bool {
+    let slot = |s: &Slot| s.constant().is_some_and(crate::array::holds);
+    let facet = |f: &Facet| f.field_names().into_iter().any(|n| f.get(n).is_some_and(slot));
+    match op {
+        Op::Set { slot: s, .. } => slot(s),
+        Op::AddFacet { facet: f, .. } => facet(f),
+        Op::Create { facets, .. } => facets.iter().any(facet),
+        Op::Link { rel } => rel.data.values().any(crate::array::holds),
+        Op::Solve { slot: s, .. } => s.as_ref().is_some_and(slot),
+        _ => false,
     }
 }
 

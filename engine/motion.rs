@@ -28,6 +28,8 @@ fn stretch(m: Affine) -> f64 {
 }
 
 impl Motion {
+    /// The first of `items` is one that no group inside this one carries: it
+    /// stands where the motion `around` the group, as last drawn, carries it.
     /// None when the group cannot move as one piece: something outside it
     /// clips or blurs it, or a 3D view inside is drawn for its exact size.
     pub fn begin<'a>(
@@ -35,11 +37,13 @@ impl Motion {
         id: NodeId,
         range: Range<usize>,
         items: impl Iterator<Item = &'a Item>,
+        around: impl Fn(&[NodeId]) -> Affine,
     ) -> Option<Self> {
         let mut items = items.peekable();
         let first = items.peek()?;
         let (depth, rest, clips) = first.ancestor(id)?;
         let path = first.ancestors()[..=depth].to_vec();
+        let m = around(&path[..depth]);
         let blurred = |&id: &NodeId| {
             doc.resolved(id, "blur.radius".parse().unwrap())
                 .and_then(|v| v.as_f64())
@@ -60,7 +64,7 @@ impl Motion {
         }
         Some(Self {
             range,
-            m: Affine::IDENTITY,
+            m,
             path,
             rest,
             bounds: bounds.unwrap_or_default(),
@@ -85,8 +89,9 @@ impl Motion {
     }
 }
 
-/// The innermost motion an item is in.
+/// The innermost motion an item is in: of two groups with the same shapes, the
+/// one inside the other.
 pub fn of(motions: &[Motion], item: usize) -> Option<usize> {
     let inside = motions.iter().enumerate().filter(|(_, m)| m.range.contains(&item));
-    inside.min_by_key(|(_, m)| m.range.len()).map(|(i, _)| i)
+    inside.max_by_key(|(_, m)| m.path.len()).map(|(i, _)| i)
 }

@@ -187,7 +187,7 @@ pub(crate) fn call_pure(id: FuncId, args: &[Value], work_so_far: u64) -> Option<
     let func = id.name();
     let any_series = args.iter().any(|a| matches!(a, Value::Series { .. }));
     Some(match id {
-        Series => make(args).map(|v| (v, 0)),
+        Series => make(args, work_so_far),
         Range => range(args, work_so_far),
         Step => step(args, work_so_far),
         Len | First | Last | Sum | Mean => reduce(func, args, work_so_far),
@@ -683,12 +683,18 @@ pub(crate) fn broadcast_counted(func: &str, args: &[Value], work_so_far: u64) ->
     Ok((Value::series(out, dim), n))
 }
 
-/// `series(a, b, …)`: numbers or quantities of one dimension.
-fn make(args: &[Value]) -> Result<Value, EvalError> {
+/// `series(a, b, …)`: numbers or quantities of one dimension; of one list or
+/// series, what is in it.
+fn make(args: &[Value], work_so_far: u64) -> Result<(Value, usize), EvalError> {
+    match args {
+        [v @ Value::Series { .. }] => return Ok((v.clone(), 0)),
+        [Value::List(_)] => return concat(args, work_so_far),
+        _ => {}
+    }
     collect("series", args.iter().map(|v| match v.as_quantity() {
         Some(_) => Ok(v.clone()),
         None => err(format!("series takes numbers, got {}", v.kind().name())),
-    }))
+    })).map(|v| (v, 0))
 }
 
 fn two_same(func: &str, a: &Value, b: &Value) -> Result<(f64, f64, Dim), EvalError> {

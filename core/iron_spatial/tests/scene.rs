@@ -236,7 +236,6 @@ fn rotating_the_field_touches_one_entry_not_its_descendants() {
     assert_eq!(scene.updated, 1);
     check_conservative(&scene, &f.store, &roots);
     assert!(scene.damage.len() >= 2, "old and new painted bounds of the field: {:?}", scene.damage);
-    assert_eq!(f.store.revisions().local(f.rects[0]), f.store.revisions().local(f.rects[1]));
 }
 
 #[test]

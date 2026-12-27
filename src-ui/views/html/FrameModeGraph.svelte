@@ -7,7 +7,7 @@
   // changes with their reasons. Drawn on a 2D canvas at the start of every
   // page frame (FrameHold calls `draw` from its rAF callback), all of it
   // redrawn, batched into a few paths per colour; no DOM changes per frame.
-  import { onDestroy, onMount } from "svelte";
+  import { onMount } from "svelte";
   import { frameMode } from "../../runtime/frame_mode.svelte";
   import { FRAMES, Outcome, Mode, MISSED, INTERACTING, GRACE, type FrameGraphSource } from "../../runtime/frame_log";
 
@@ -155,9 +155,8 @@
 
   onMount(() => {
     size();
-    frameMode.graphs.add(draw);
+    return frameMode.watch(draw);
   });
-  onDestroy(() => frameMode.graphs.delete(draw));
 </script>
 
 <div class="frame-graph" data-frame-graph>

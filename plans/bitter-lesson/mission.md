@@ -8,6 +8,8 @@ This document decides what remains, in what order, and what counts as success.
 
 ## Checkpoint and next action
 
+25 December 2026 · **Performance goal: as fast as plain JavaScript and HTML, or faster.** The [tiny engine](../../benchmarks/pair/straight.ts) is the north star: the same programs, on Iron's threads and with overrides, in half a plain page's instructions and a sixth of Iron's. [One graph](../specs/one-graph.md) §6 is approved whole and being built on `t3/one-graph`: a changed value keeps its place from the program to the screen.
+
 22 December 2026 · [Live demo drags](../specs/demo.md#5-live-model-drags) in iron_engine. The doublet now redraws before release. Linked consumers skip the repeated request when the graph publishes the same data. [Binary geometry](../specs/kernel-geometry.md#binary-columns-in-iron_engine) cut iron_engine collection to 2.7 ms and isolated vertex color uploads. The [GPU section](../specs/kernel-geometry.md#sections-in-iron_engine) now keeps the heatsink body. The [shape helpers](../specs/kernel-geometry.md#shape-helpers-in-iron_engine) isolate the coax jacket and heatsink fields. [Fixed plot panels](../specs/plot.md#fixed-panels-and-annotated-plots) now share axes and marks across the seven demos. The [seven-page audit](../specs/demo-library.md) recommends testing a draggable readout on the existing slider. Next check snapping, Escape and undo on Ising and compare cutoff draws with identical pointer samples.
 
 Rendering checkpoint, 21 December 2026. [A–C web evidence](../rendering/implementation/production-roadmap.md).
@@ -259,7 +261,7 @@ instance. Offer a local fork before editing an imported definition.
 
 #### M2 · See what recomputed during a drag
 
-🟢 **17 December · Native baseline.** The [coax benchmark](../../benchmarks/coax-drag/README.md)
+🟢 **17 December · Native baseline.** The coax benchmark (`benchmarks/coax-drag`, deleted by `OG-5`)
 uses the original cable in an unsaved page. Each run crosses cutaway shown
 or hidden with clock playing or paused. It measures eight plot kernels,
 physics, signal and cutaway, including worker queues, port hashes, payload

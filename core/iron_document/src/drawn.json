@@ -1,0 +1,9 @@
+{
+  "ellipse": ["transform2d.x", "transform2d.y", "radius.rx", "radius.ry", "fill.color", "stroke.color", "stroke.width", "stroke.dash", "appearance.opacity"],
+  "line3": ["line3.points", "fill.color"],
+  "mesh": ["transform3d.x", "transform3d.y", "transform3d.z", "transform3d.rx", "transform3d.ry", "transform3d.rz", "transform3d.sx", "transform3d.sy", "transform3d.sz", "mesh.asset", "mesh.geometry", "mesh.look", "mesh.cast_shadow", "mesh.roughness", "mesh.metallic", "fill.color"],
+  "path": ["transform2d.x", "transform2d.y", "path.d", "fill.color", "stroke.color", "stroke.width", "stroke.dash", "appearance.opacity"],
+  "raster": ["transform2d.x", "transform2d.y", "size.w", "size.h", "raster.cols", "raster.rows", "raster.values", "raster.colormap", "raster.palette", "raster.lo", "raster.hi", "appearance.opacity"],
+  "rect": ["transform2d.x", "transform2d.y", "size.w", "size.h", "corners.tl", "corners.tr", "corners.br", "corners.bl", "fill.color", "stroke.color", "stroke.width", "stroke.dash", "appearance.opacity"],
+  "text": ["transform2d.x", "transform2d.y", "text.anchor", "text.baseline", "text.content", "font.size", "font.weight", "fill.color", "appearance.opacity"]
+}

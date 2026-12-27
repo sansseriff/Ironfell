@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PendingRequests } from '../src-ui/runtime/pending_requests';
-import { QuerySubscriptions, SETTLE_MS, type StateChange } from '../src-ui/runtime/query_subscriptions';
+import { QuerySubscriptions, type StateChange } from '../src-ui/runtime/query_subscriptions';
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
-const change = (nodes: string[], extra = {}): StateChange => ({ version: 1, sessionVersion: 0, resolvedVersion: 1, expressions: [], nodes, authored: true, structure: false, compositions: false, narratives: false, entities: false, reset: false, canUndo: true, canRedo: false, ...extra });
+const change = (nodes: string[], extra = {}): StateChange => ({ version: 1, sessionVersion: 0, resolvedVersion: 1, expressions: [], nodes, authored: true, structure: false, compositions: false, narratives: false, entities: false, reset: false, moving: false, canUndo: true, canRedo: false, ...extra });
 test('replacement, failed sends, timeouts and disposal settle promises; stale sessions cannot reply', async () => {
   const requests = new PendingRequests(); requests.attach(1);
   const replaced = requests.request(() => {}); const check = assert.rejects(replaced, /session replaced/);
@@ -61,16 +61,30 @@ test('whole-document readers watch authored changes without mirroring every node
   const before = reads;
   queries.invalidate(change(['#session'], { authored: false, sessionVersion: 2, resolvedVersion: 9 })); await tick();
   assert.equal(reads, before);
-  assert.deepEqual(interests.at(-1), { all: true, compositions: false, expressions: [], nodes: [] });
-  // Live values alone (playback, a drag before release) wait until they settle:
-  // one read after a burst, none during it.
-  for (let i = 0; i < 5; i++) { queries.invalidate(change(['#a'], { authored: true, resolvedVersion: 10 + i })); await tick(); }
-  assert.equal(reads, before);
-  await new Promise(resolve => setTimeout(resolve, SETTLE_MS + 50));
-  assert.equal(reads, before + 1);
+  assert.deepEqual(interests.at(-1), { all: true, compositions: false, expressions: [], nodes: [], live: { all: false, expressions: false, nodes: [] } });
   // A commit (a new authored version) reads at once.
   queries.invalidate(change(['#a'], { version: 2, resolvedVersion: 20 })); await tick();
-  assert.equal(reads, before + 2);
+  assert.equal(reads, before + 1);
+  queries.dispose();
+});
+
+test('while something moves only the panel in use and agents\' waits read, and the rest catch up once', async () => {
+  const reads: Record<string, number> = {}; let live: unknown;
+  const queries = new QuerySubscriptions(async c => { reads[c.op] = (reads[c.op] ?? 0) + 1; return JSON.stringify({ n: reads[c.op] }); }, interest => { live = interest.live; });
+  queries.subscribe({ op: 'inspect_nodes', nodes: ['#a'] }, () => {}, undefined, 'inspector');
+  queries.subscribe({ op: 'layers', source: '#p', open_json: '[]' }, () => {}, undefined, 'layers');
+  queries.subscribe({ op: 'settled', nodes: ['#a'] }, () => {});
+  queries.start(); await tick();
+  assert.deepEqual(reads, { inspect_nodes: 1, layers: 1, settled: 1 });
+  assert.deepEqual(live, { all: false, expressions: false, nodes: ['#a'] });
+  const moving = () => queries.invalidate(change(['#a'], { moving: true, authored: false, structure: true }));
+  for (let i = 0; i < 5; i++) { moving(); await tick(); }
+  assert.deepEqual(reads, { inspect_nodes: 1, layers: 1, settled: 6 });
+  // Taking up a panel shows it as it is now, then it follows.
+  queries.use('inspector'); await tick(); moving(); await tick();
+  assert.deepEqual(reads, { inspect_nodes: 3, layers: 1, settled: 8 });
+  queries.invalidate(change(['#a'], { authored: false, structure: true })); await tick();
+  assert.deepEqual(reads, { inspect_nodes: 4, layers: 2, settled: 9 });
   queries.dispose();
 });
 
@@ -86,14 +100,14 @@ test('idle workspace and narrative panels do not observe or reread every animate
   await tick();
   const baseline = reads;
   for (let i = 0; i < 10; i++) {
-    queries.invalidate(change(['#animated'], { resolvedVersion: i + 2 }));
+    queries.invalidate(change(['#animated'], { authored: false, resolvedVersion: i + 2 }));
     await tick();
   }
   assert.equal(reads, baseline);
   queries.invalidate(change([], { version: 2 }));
   await tick();
   assert.equal(reads, baseline + 1);
-  queries.invalidate(change([], {version: 2, narratives: true}));
+  queries.invalidate(change([], {version: 2, authored: false, narratives: true}));
   await tick();
   assert.equal(reads, baseline + 2);
   queries.dispose();
@@ -166,7 +180,7 @@ test('dock and entity lists only refresh for their own metadata, even when empty
   }, interest => interests.push(interest));
   for (const op of ['entities', 'compositions', 'narrative_list'] as const) queries.subscribe({op}, () => {});
   queries.start(); await tick();
-  assert.deepEqual(interests.at(-1), {all:false, compositions:true, nodes:[], expressions:[]});
+  assert.deepEqual(interests.at(-1), {all:false, compositions:true, nodes:[], expressions:[], live:{all:false, expressions:false, nodes:[]}});
   calls.length = 0;
   queries.invalidate(change(['#7'], {version:2, structure:true})); await tick();
   assert.deepEqual(calls, []);

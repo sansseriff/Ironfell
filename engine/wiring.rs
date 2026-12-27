@@ -60,7 +60,7 @@ pub fn drawn(shape: impl Shape, width: f64, color: Color, dashed: bool) -> Mark 
 pub fn words(text: &str, size: f64) -> (BezPath, f64) {
     let style = iron_text::TextStyle { size: size as f32, weight: 550., ..Default::default() };
     let l = iron_text::engine().layout(text, &style, &[], None);
-    ((*l.outline).clone(), l.width)
+    (l.outline(), l.width)
 }
 
 fn name(doc: &Store, id: NodeId, other: &str) -> String {

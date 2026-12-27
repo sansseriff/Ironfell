@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test';
-import { normaliseScene, ui } from '../src-ui/model/scene';
+import { compile, wire } from '../src-ui/model/live';
+import { ui } from '../src-ui/model/scene';
+import { drawn } from './draw-scene';
 
 const box: [number, number, number, number] = [10, 20, 120, 80];
 const frame = () =>
@@ -38,7 +40,7 @@ test('bands share a boundary, right-axis data and reference lines meet the same 
   expect(p.reference('target', 'y', 5)).toMatchObject({ y1: 60, y2: 60 });
   const pt = p.point('pt', 10, 5, { stroke: 'blue', fill: 'white', drag: { action: 'move' } });
   expect(pt).toMatchObject({ cx: 70, cy: 60, inert: false });
-  expect(normaliseScene([pt], [], { move() {} }).scene[0].drag).toBeDefined();
+  expect(drawn([pt], { actions: { move() {} } })[0].drag).toBeDefined();
 });
 test('linked live histories use a moving window without joining clipped endpoints', () => {
   const panel = (last: number) =>
@@ -61,7 +63,7 @@ test('a moving window with no visible samples keeps its axes, and null splits a 
     frame().reference('zero', 'x', 0),
     p.reference('missing', 'y', gap[2]),
   ];
-  expect(normaliseScene(empty, []).scene.map((row) => row.d)).toEqual(empty.map(() => ''));
+  expect(drawn(empty).map((row) => row['path.d'])).toEqual(empty.map(() => ''));
 });
 
 test('bands clip both boundaries, skip log zero and do not bridge gaps', () => {
@@ -94,41 +96,34 @@ test('fractional labels preserve their precision, explicit ticks stay in bounds 
 });
 
 // Exercise the actual demo kernels at the extremes of their controls.
-function demoModel(id: string) {
-  const doc = JSON.parse(require('node:fs').readFileSync(new URL('../src-ui/demo/demo.json', import.meta.url), 'utf8'));
-  const source = doc.facets.query[id].source;
-  return new Function('let m; const defineModel = model=>m=model;\n' + source + '\nreturn m ?? {run};')();
-}
+const source = (id: string): string => JSON.parse(require('node:fs').readFileSync(new URL('../src-ui/demo/demo.json', import.meta.url), 'utf8')).facets.query[id].source;
+/** Every token its text names, white. */
+const tokens = (s: string) => [...s.matchAll(/@([a-z0-9-]+)/g)].map((m) => [m[1], [1, 1, 1, 1]]).concat(['grid', 'axis', 'muted', 'ink', 'ink-2'].map((k) => [k, [1, 1, 1, 1]]));
+const demoModel = (id: string, inputs: Record<string, unknown>) => { const m = wire(compile(source(id)), { ...inputs, _ui: { tokens: tokens(source(id)), size: [0, 0] } }), f = m.flush(); if (f.errors) throw new Error(f.errors[0]); return m; };
 
 test('Ising with a field keeps all 400 samples and updates the lower limit', () => {
-  const simulation = demoModel('#6I'),
-    state = simulation.state();
-  simulation.actions.cold({}, {}, state);
-  let sim;
-  for (let t = 0; t < 420; t++) sim = simulation.run({ t, T: 1, h: 1, running: true }, ui, state).data;
-  const d = demoModel('#6W').run({ sim }, ui).data;
+  const _ui = { tokens: [], size: [600, 300] };
+  const simulation = wire(compile(source('#6I')), { T: 1, h: 1, running: true, _ui });
+  simulation.act('cold', {});
+  for (let t = 0; t < 420; t++) simulation.tick(1 / 30);
+  simulation.flush();
+  const energy = wire(compile(source('#6W')), { sim: simulation.outputs, _ui });
+  energy.flush();
+  const d = energy.outputs as any;
   expect(d.floor).toBe(-3);
   expect(Math.max(...d.es)).toBeLessThan(-2);
-  const scene = demoModel('#Au').run(
-    { w: 292, h: 128, x: [d.from, d.last], y: [d.floor, 0], xs: d.xs, ys: d.es, lines: d.energy },
-    ui,
-  ).scene;
-  expect(scene.at(-1).xy.length).toBe(800);
+  const panel = demoModel('#Au', { kind: 'panel', w: 292, h: 128, x: [d.from, d.last], y: [d.floor, 0], sx: 'linear', sy: 'linear', dx: 0, dy: 0, xlabel: '', ylabel: '', labels: true, xs: d.xs, ys: d.es, lines: d.energy });
+  const curve = panel.records.get(panel.order().at(-1)!) as any;
+  expect(curve['path.d'].length).toBe(800);
 });
 
 test('the 40 inch brass cable stays on its trade-off curve at 10 GHz', () => {
   const inputs = { L: 40, f: 10, Th: 60.7, Tc: 16.58, eps: 0, cable: 0 };
-  const d = demoModel('#8l').run(inputs, ui).data;
-  const model = demoModel('#96'),
-    state = model.state(),
-    args = { d, ...inputs };
-  const { scene } = model.run(args, ui, state);
-  const dot = scene.find((item: { key: string }) => item.key === 'dot');
-  const line = scene.find((item: { key: string }) => item.key === 'curve0');
-  expect(dot.cx).toBeLessThanOrEqual(1544);
-  expect(line.xy.at(-2)).toBeCloseTo(dot.cx);
-  expect(model.actions.slide({ current: [dot.cx, dot.cy], phase: 'end' }, args, state).set).toEqual({
-    L: 40,
-    cable: 0,
-  });
+  const d = demoModel('#8l', inputs).outputs;
+  const model = demoModel('#96', { d, L: 40, cable: 0 });
+  const at = (key: string) => [...model.records.values()].find((r) => r.key === key) as any;
+  const dot = at('dot'), centre = [dot['transform2d.x'], dot['transform2d.y']];
+  expect(centre[0]).toBeLessThanOrEqual(1544);
+  expect(at('curve0')['path.d'].at(-2)).toBeCloseTo(centre[0]);
+  expect(model.act('slide', { current: centre, phase: 'end' } as any)).toEqual({ L: 40, cable: 0 });
 });

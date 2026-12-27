@@ -37,7 +37,7 @@ pub fn rgba(store: &dyn Reads, id: NodeId) -> Option<(u32, u32, Vec<u8>)> {
     let get = |leaf: &str| store.resolved(id, leaf.parse().expect("declared leaf"));
     let num = |leaf: &str| get(leaf).and_then(|v| v.as_f64()).filter(|x| x.is_finite());
     let values: Vec<f64> = match get("raster.values")? {
-        Value::Series { data, .. } => data.to_vec(),
+        v @ (Value::Series { .. } | Value::Array(_)) => v.numbers().expect("numbers").to_vec(),
         Value::List(items) => items.iter().map(|v| v.as_f64().unwrap_or(f64::NAN)).collect(),
         _ => return None,
     };

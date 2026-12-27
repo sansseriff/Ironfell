@@ -25,7 +25,8 @@ RUSTFLAGS="-Ctarget-feature=+simd128" cargo build --locked --profile wasm-bench 
 wasm-bindgen --web --out-dir .agents/coax-viewer target/wasm32-unknown-unknown/wasm-bench/iron_engine.wasm
 ```
 
-The following numbers describe the December 19 experiment only.
+The following numbers describe the December 19 experiment only. Since `OG-13`
+the programs run on the viewer's own thread, a batch at a time.
 
 ### Measurements
 

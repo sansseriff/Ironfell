@@ -6,5 +6,9 @@ use glam::UVec2;
 mod display_list;
 #[path = "../../core/render/mesh.rs"]
 mod mesh;
+#[path = "../../core/render/target.rs"]
+mod target;
+#[path = "../../core/render/pool.rs"]
+mod pool;
 #[path = "../../core/render/retained_buffer.rs"]
 mod retained_buffer;

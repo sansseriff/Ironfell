@@ -13,7 +13,6 @@
   }
   try {
     await until(() => window.__documentOpened && window.__dock?.panels.length, "demo");
-    const trace = invoke && globalThis.__ironModelTrace;
     // Freeze both std:clock instances before reloading. This fixes the
     // Ising seed and coax pulse position regardless of display cadence.
     const pause = await __iron.edit('<edit><set id="#6H" value="false"/><set id="#9S" args.playing="false"/></edit>', "Freeze demo clocks");
@@ -25,7 +24,6 @@
     const stats = async () => (await __iron.command({ op: "frame_stats" })).work;
     await sleep(800);
     const before = await stats();
-    trace?.start();
     await __iron.load(saved);
     await until(async () => !(await __iron.command({ op: "scope_log", since: Number.MAX_SAFE_INTEGER })).pending, "reload");
     await until(() => __iron.protocolState().pending === 0, "shell reads");
@@ -51,16 +49,7 @@
       if (!result.ok) throw Error(result.error);
       pictures[name] = result.image.data;
     }
-    trace?.stop();
-    const report = { pictures, theme, events: trace?.take(), before, after: await stats() };
-    if (trace) {
-      trace.start();
-      const play = await __iron.edit('<edit><set id="#9S" args.playing="true"/></edit>', "Resume coax");
-      if (!play.ok) throw Error(JSON.stringify(play));
-      await sleep(1500);
-      trace.stop();
-      report.live = trace.take();
-    }
+    const report = { pictures, theme, before, after: await stats() };
     if (!invoke) return report;
     await invoke("native_test", { action: "dump", report });
   } catch (error) {

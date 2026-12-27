@@ -131,7 +131,7 @@ try {
   // status without waking them. Output reads wait for just their target.
   const fresh = await page.evaluate(() => __iron.edit(
     "<edit>" + ["read", "export", "capture", "asleep"].map(key =>
-      `<composition id="$${key}" name="fresh ${key}"><code_model id="$m${key}" name="${key}" model="code:js" source="function run() { return { data: { answer: 42 }, scene: [] } }" input="1" debounce="0"/>
+      `<composition id="$${key}" name="fresh ${key}"><code_model id="$m${key}" name="${key}" model="code:js" source="defineModel(() => ({ outputs: { answer: 42 } }))" input="1" debounce="0"/>
        <rect x="0" y="0" w="{= get(get($m${key}, 'data', record()), 'answer', 1)}" h="15"/></composition>`
     ).join("") + "</edit>"
   ));

@@ -15,7 +15,7 @@ try {
     const a = tx.createParam(page, 'a', 3);
     const b = tx.createParam(page, 'b', 5);
     const model = tx.createCodeModel(page, { name: 'Two views', inputs: { a },
-      source: 'function run(i, ui) { return {scene:[ui.rect({key:"lens/左",x:20,y:30,width:40,height:50}),ui.rect({key:"two",x:80,y:30,width:40,height:50})]} }' });
+      source: 'defineModel((i, ui) => ({scene:[ui.rect({key:"lens/左",x:20,y:30,width:40,height:50}),ui.rect({key:"two",x:80,y:30,width:40,height:50})]}))' });
     const planned = await tx.plan();
     if (!planned.ok || !planned.operations || planned.aliases || (await iron.sceneItems()).length) throw Error(JSON.stringify(planned));
     const first = await tx.commit();
@@ -80,18 +80,18 @@ try {
   const mixedScript = `
     const page = '${r.second}';
     const t = await iron.tx();
-    const fallback = t.createCodeModel(page, { name: 'Fallback', inputs: {}, source: 'function run(){ return {scene:[]} }' });
+    const fallback = t.createCodeModel(page, { name: 'Fallback', inputs: {}, source: 'defineModel(() => ({scene:[]}))' });
     const created = await t.commit();
     if (!created.ok) throw Error(JSON.stringify(created));
     const next = await iron.tx();
     const group = next.createNode(page, 'group', {name:'Mixed', 'repeat.each':{formula:"get(${r.one.model}.query.value, 'scene', get("+fallback.id+".query.value, 'scene', list()))"}});
-    next.createNode(group, 'rect', {x:350,y:150,width:20,height:20});
+    next.createNode(group, 'rect', {});
     const committed = await next.commit();
     if (!committed.ok) throw Error(JSON.stringify(committed));
     const items = await iron.query({type:'scene',in:group.id});
     const item = await iron.get(items[0].id);
     const explanation = await iron.explain(item.id);
-    const hits = await iron.inRect(page, [300,100,400,200]);
+    const hits = await iron.inRect(page, [0,0,100,100]);
     return {item, explanation, hits, fallback:fallback.id};
   `;
   const mixed = await host.eval(`return await __iron.code.run(${JSON.stringify(mixedScript)})`) as any;

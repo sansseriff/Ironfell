@@ -45,7 +45,7 @@ pub const EXPANDED: u64 = 1 << 63;
 
 mod paths {
     use super::EXPANDED;
-    use std::collections::HashMap;
+    use crate::tables::HashMap;
     use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
     use std::sync::{OnceLock, RwLock};
 
@@ -129,6 +129,11 @@ mod paths {
         Some((o.load(Ordering::Relaxed), l.load(Ordering::Relaxed), r.load(Ordering::Relaxed)))
     }
 
+    /// The last step of a slot's path.
+    pub fn last(slot: u64) -> Option<u64> {
+        entry(slot).map(|e| e.1)
+    }
+
     /// How many paths are interned, and their steps in total.
     pub fn size() -> (usize, usize) {
         let n = LEN.load(Ordering::Acquire);
@@ -202,7 +207,7 @@ pub fn registry_sizes() -> (usize, usize, usize, usize) {
 }
 
 mod keys {
-    use std::collections::HashMap;
+    use crate::tables::HashMap;
     use std::sync::{OnceLock, RwLock};
 
     #[derive(Default)]
@@ -536,7 +541,7 @@ impl NodeId {
 
     /// Whether this is a repeat item's own node (`#g/~k`).
     pub fn is_item_scope(self) -> bool {
-        expanded_path(self.0).and_then(|p| p.last().copied()).is_some_and(is_item_step)
+        self.is_expanded() && paths::last(self.0 & !EXPANDED).is_some_and(is_item_step)
     }
 
     /// How many scopes this node is inside (reactivity.md §3.3): one for

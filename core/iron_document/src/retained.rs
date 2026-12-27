@@ -51,16 +51,15 @@ impl PartialEq for Series {
     fn eq(&self, other: &Self) -> bool {
         self.dots == other.dots
             && self.placement == other.placement
-            && Arc::ptr_eq(&self.x, &other.x)
-            && Arc::ptr_eq(&self.y, &other.y)
+            && [(&self.x, &other.x), (&self.y, &other.y)].iter().all(|(a, b)| Arc::ptr_eq(a, b) || crate::value::same_floats(a, b))
     }
 }
 
 impl Series {
     pub(crate) fn resolve(v: &Value, previous: Option<&Self>) -> Option<Self> {
         let num = |key| v.field(key)?.as_f64().filter(|n| n.is_finite());
-        let x = v.field("xs")?.as_series()?.0.clone();
-        let y = v.field("ys")?.as_series()?.0.clone();
+        let x = v.field("xs")?.numbers()?.clone();
+        let y = v.field("ys")?.numbers()?.clone();
         let dots = v.field("dots").and_then(Value::as_bool) == Some(true);
         let placement = if dots {
             Affine::IDENTITY

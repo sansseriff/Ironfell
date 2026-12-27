@@ -81,3 +81,29 @@ fn content_ops_are_refused_as_session_ops() {
     assert_eq!(err.kind, ErrorKind::BadId);
     assert!(store.tree().is_live(ids[0]));
 }
+
+/// A page that is left and entered makes its timeline anew each time, so what
+/// a session deletes has to go: nothing brings it back.
+#[test]
+fn what_the_session_deletes_is_forgotten() {
+    let mut store = Store::new();
+    let make = |store: &Store| {
+        let ids = store.authored().next_session_ids(2);
+        let node = |id, ty: &str, parent| Op::Create { id, ty: TypeId::lookup(ty).unwrap(), parent, order: OrderKey::first(), facets: if parent.is_none() { vec![iron_document::facet::Name::default().wrap(), iron_document::facet::Composition::default().wrap()] } else { vec![] } };
+        let rel = Relation { id: store.authored().next_session_relation_ids(1)[0], from: ids[0], to: ids[1], rel: RelKind::References, data: Default::default() };
+        (ids.clone(), vec![node(ids[0], "composition", None), node(ids[1], "group", Some(ids[0])), Op::Link { rel }])
+    };
+    let (ids, ops) = make(&store);
+    store.apply_session(ops).unwrap();
+    store.apply_session(vec![Op::Delete { id: ids[0] }]).unwrap();
+    assert!(ids.iter().all(|id| store.authored().node(*id).is_none() && store.tree().relations_from(*id).next().is_none()));
+    let (next, ops) = make(&store);
+    assert!(ids.iter().all(|id| !next.contains(id)), "an id is not used again");
+    store.apply_session(ops).unwrap();
+    assert!(store.tree().is_live(next[1]));
+    // A document's own node stays, for undo and for peers.
+    let (own, ops) = rect(&mut store, 1);
+    store.apply(tx("rect", ops)).unwrap();
+    store.apply(tx("delete", vec![Op::Delete { id: own[0] }])).unwrap();
+    assert!(store.authored().node(own[0]).is_some_and(|n| !n.is_live()));
+}

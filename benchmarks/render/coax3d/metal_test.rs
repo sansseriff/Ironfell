@@ -15,13 +15,8 @@ fn forward_matte_in_page_space() {
     }
     camera[18] = 5.;
     object[20..].copy_from_slice(&[1., 1., 1., 1., 0.6, 0., 0., 0.5]);
-    let geometry = Rc::new(Geometry {
-        vertices: [(-0.5, -0.5), (0.5, -0.5), (0., 0.5)]
-            .map(|(x, y)| [x, y, 0., -0.36, 0.8, 0.48, 1., 1., 1., 1.])
-            .to_vec(),
-        indices: vec![0, 1, 2],
-        lines: false,
-    });
+    let geometry = Rc::new(Geometry::of(&[(-0.5, -0.5), (0.5, -0.5), (0., 0.5)]
+            .map(|(x, y)| [x, y, 0., -0.36, 0.8, 0.48, 1., 1., 1., 1.]), vec![0, 1, 2], false));
     let mut frame = Frame {
         camera,
         clear: wgpu::Color::BLACK,
@@ -60,15 +55,11 @@ fn forward_reuses_geometry_and_respects_depth() {
     }
     object[23] = 1.;
     object[26] = 1.; // unlit
-    let triangle = Rc::new(Geometry {
-        vertices: vec![
+    let triangle = Rc::new(Geometry::of(&[
             [-0.5, -0.5, 0., 0., 0., 1., 1., 1., 1., 1.],
             [0.5, -0.5, 0., 0., 0., 1., 1., 1., 1., 1.],
             [0., 0.5, 0., 0., 0., 1., 1., 1., 1., 1.],
-        ],
-        indices: vec![0, 1, 2],
-        lines: false,
-    });
+        ], vec![0, 1, 2], false));
     let make = |z, channel: usize| {
         let mut instance = object;
         instance[14] = z;
@@ -123,11 +114,7 @@ fn forward_coalesces_only_adjacent_records() {
     let g = futures_lite::future::block_on(Gpu::new());
     let mut pass = Forward::new(&g.device, g.view.texture(), 1);
     pass.coalesce = true;
-    let geo = Rc::new(Geometry {
-        vertices: vec![[0.; 10]; 3],
-        indices: vec![0, 1, 2],
-        lines: false,
-    });
+    let geo = Rc::new(Geometry::of(&[[0.; 10]; 3], vec![0, 1, 2], false));
     let mut frame = Frame {
         camera: Default::default(),
         clear: wgpu::Color::BLACK,
@@ -160,15 +147,11 @@ fn forward_coalesces_only_adjacent_records() {
 #[ignore = "requires a GPU"]
 fn forward_restores_color_and_depth_and_invalidates() {
     let g = futures_lite::future::block_on(Gpu::with_usage(wgpu::TextureUsages::COPY_DST));
-    let geo = Rc::new(Geometry {
-        vertices: vec![
+    let geo = Rc::new(Geometry::of(&[
             [-0.5, -0.5, 0., 0., 0., 1., 1., 1., 1., 1.],
             [0.5, -0.5, 0., 0., 0., 1., 1., 1., 1., 1.],
             [0., 0.5, 0., 0., 0., 1., 1., 1., 1., 1.],
-        ],
-        indices: vec![0, 1, 2],
-        lines: false,
-    });
+        ], vec![0, 1, 2], false));
     let make = |channel: usize, z, alpha| {
         let mut object = [0.; 28];
         for i in [0, 5, 10, 15] {
@@ -227,11 +210,7 @@ fn forward_restores_color_and_depth_and_invalidates() {
         check(&frame, size, false);
         frame.draws[0].double_sided = true;
         check(&frame, size, false);
-        frame.draws[0].geometry = Rc::new(Geometry {
-            vertices: geo.vertices.clone(),
-            indices: vec![0, 2, 1],
-            lines: false,
-        });
+        frame.draws[0].geometry = Rc::new(Geometry { indices: Rc::new(vec![0, 2, 1]), ..(*geo).clone() });
         check(&frame, size, false);
         frame.camera[12] = 0.1;
         check(&frame, size, false);
@@ -324,10 +303,7 @@ fn forward_grazing_plate_and_orbit() {
     buffers.lights.sources[0].axis_cone = [x,y,0.,-1.];
     buffers.lights.sources[0].color_power = [1., 1., 1., 2.];
     let plate = |p: [[f32;3];4]| {
-        let geometry = Rc::new(Geometry {
-            vertices: p.map(|[x,y,z]| [x,y,z,0.,1.,0.,1.,1.,1.,1.]).to_vec(),
-            indices: vec![0,1,2,2,3,0], lines:false,
-        });
+        let geometry = Rc::new(Geometry::of(&p.map(|[x,y,z]| [x,y,z,0.,1.,0.,1.,1.,1.,1.]), vec![0,1,2,2,3,0], false));
         let mut object = [0.;28];
         for i in [0,5,10,15,19,20,21,22,23,24] { object[i] = 1.; }
         Draw { geometry, object, double_sided: true, picture: None }
@@ -378,9 +354,8 @@ fn forward_grazing_plate_and_orbit() {
     // A new geometry record with only the colour stream changed
     // must keep the caster and the same shadow.
     let old = &frame.draws[1].geometry;
-    let mut vertices = old.vertices.clone();
-    for v in &mut vertices { v[6] = 0.; }
-    frame.draws[1].geometry = Rc::new(Geometry { vertices, indices: old.indices.clone(), lines: false });
+    let colors = old.colors.iter().map(|c| [0., c[1], c[2], c[3]]).collect();
+    frame.draws[1].geometry = Rc::new(Geometry { colors: Rc::new(colors), ..(**old).clone() });
     buffers.dirty.push(1);
     let render = |buf: &mut Buffers, camera: &mut CameraPass| {
         let mut enc = g.device.create_command_encoder(&Default::default());

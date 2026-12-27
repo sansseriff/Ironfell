@@ -668,7 +668,7 @@ fn steady_stepped_producers_are_at_rest() {
         let now = i as f64 * 0.0163 + (i % 3) as f64 * 0.001;
         assert_eq!(store.advance_steps(now), vec![], "steps at frame {i}");
         assert_eq!(store.advance_presence(now), vec![], "presence at frame {i}");
-        assert!(store.advance_queries(now).is_empty() && store.pending_queries().is_empty());
+        assert!(store.advance_queries(now).is_empty() && store.hand_out(now).is_none() && store.pending_queries().is_empty());
         assert!(store.advance_motion(now).is_empty(), "motion at frame {i}");
         let moved: Vec<String> = store.take_changes().values.iter().map(|l| l.to_string()).collect();
         assert!(moved.is_empty(), "frame {i} changed {moved:?}");

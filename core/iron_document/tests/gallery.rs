@@ -393,7 +393,7 @@ fn plot_overlays_move_without_requesting_javascript() {
         store.apply(tx("move", vec![Op::Set { id: control, path: "slider.value".parse().unwrap(), slot: Slot::Const(Value::Number(next)) }])).unwrap();
         assert!((before - x(&store)).abs() > 1.0, "{name} must move synchronously");
         for now in [1e6, 2e6] {
-            assert!(!store.advance_queries(now).iter().any(|r| query::is_code(&r.model)), "{name} requested JS");
+            assert!(store.hand_out(now).is_none(), "{name} requested JS");
         }
     }
 }

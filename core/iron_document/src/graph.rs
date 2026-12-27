@@ -1987,7 +1987,12 @@ impl Reactive {
         let f = self.leaf(c).formula.as_ref().expect("a formula");
         let input = f.program.as_ref().expect("a program's");
         let (seen, n, tracks) = (input.seen, input.fields.len(), f.tracks);
+        let tracing = self.tracing();
         let (mut changed, now) = (input.other, (self.event, if self.event == u64::MAX { self.frame } else { 0 }));
+        if tracing {
+            let reads: Vec<Leaf> = self.inputs(c).iter().map(|i| self.leaf(i.cell).leaf).collect();
+            self.trace_run(doc, c, &reads);
+        }
         for k in 0..n {
             let f = self.leaf(c).formula.as_ref().expect("a formula");
             let field = &f.program.as_ref().expect("a program's").fields[k];
@@ -2028,6 +2033,9 @@ impl Reactive {
         let input = x.formula.as_mut().and_then(|f| f.program.as_mut()).expect("a program's");
         (input.seen, input.other) = (clock, false);
         self.unblock(c);
+        if tracing {
+            self.trace_result(if changed { "changed" } else { "equal" }, false);
+        }
         if !changed && !self.is(c, FAILED) {
             return;
         }

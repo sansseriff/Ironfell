@@ -199,21 +199,18 @@ fn a_button_calls_a_code_model_action_whose_writes_are_one_undo_step() {
     let a = apply(&mut store, json!([
         { "op": "create", "type": "let", "in": c.to_string(), "id": "$t", "props": { "name": "T", "value": 2.5 } },
         { "op": "create", "type": "code_model", "in": c.to_string(), "id": "$m", "props": { "name": "sim", "model": "code:js", "initial": { "bind": "record(scene: list())" },
-          "source": "defineModel({ state: () => ({}), actions: { quench() { return { set: { T: 1.5 } } } }, run(i) { return { data: { t: i.T } } } })",
+          "source": "defineModel(({ T }) => ({ actions: { quench: () => ({ set: { T: 1.5 } }) }, outputs: { t: () => T() } }))",
           "input": { "bind": "record(T: $t.let.value)" } } },
         { "op": "place", "def": "std:button", "in": c.to_string(), "id": "$b", "props": { "name": "q", "x": 0, "y": 0, "label": "Quench", "model": { "bind": "$m.node" }, "action": "quench" } },
     ]));
     crate::kernels::settle(&mut store);
     let errors: Vec<String> = store.reactive().errors.iter().map(|(l, m)| format!("{l}: {m}")).collect();
     assert!(errors.is_empty(), "{errors:?}");
-    assert!(store.take_action_requests().is_empty());
+    assert!(store.hand_out(1e6).is_none());
     store.fire_at(a["$b"], "click", Actor::Human, 0).unwrap();
-    let calls = store.take_action_requests();
-    assert_eq!(calls.len(), 1, "{calls:?}");
-    let call = &calls[0];
-    assert_eq!((call.node, call.action.as_ref().map(|x| (x.name.as_str(), x.preview))), (a["$m"], Some(("quench", false))));
-    // The host's answer: what the action set, written through the input.
-    assert!(store.resolve_query(call.node, call.seq, Ok(Value::record("record", Vec::<(&str, Value)>::new()))));
+    let calls = crate::told::told(&mut store, 1e6);
+    assert_eq!((calls.len(), calls[0].node, calls[0].actions[0].name.as_str(), calls[0].actions[0].preview), (1, a["$m"], "quench", false));
+    // What it sets is written through the input.
     store.apply_action_writes(a["$m"], &json!({ "T": 1.5 }), "quench", Actor::Human, 0).unwrap().expect("a write");
     assert_eq!(num(&store, a["$t"], "let.value"), Value::Number(1.5));
     store.undo(0).expect("an undo").expect("it applies");

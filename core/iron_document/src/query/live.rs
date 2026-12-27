@@ -63,6 +63,32 @@ pub struct Answer {
     pub runs: bool,
 }
 
+impl Answer {
+    pub(crate) fn says_nothing(&self) -> bool {
+        self.items.is_empty() && self.order.is_none() && self.outputs.is_empty() && self.size.is_none()
+    }
+    /// A first picture given whole, as `{data, scene, size}`: what a test
+    /// answers with. Its shapes, of the `kind` they name, are what is said
+    /// about them, and no leaf of them.
+    pub fn whole(node: NodeId, says: &serde_json::Value) -> Answer {
+        let list = says["scene"].as_array().map_or(&[][..], |s| s);
+        let shape = |(n, s): (usize, &serde_json::Value)| {
+            let id = s["id"].as_str().map_or_else(|| n.to_string(), str::to_owned);
+            let kind = drawn::kinds().iter().position(|k| Some(k.name) == s["kind"].as_str()).unwrap_or(0);
+            (n as u32, Told::Made(kind, id, Said { leaves: Vec::new(), about: Some(super::from_plain(s)) }))
+        };
+        Answer {
+            node: node.to_string(),
+            fresh: true,
+            items: list.iter().enumerate().map(shape).collect(),
+            order: Some(Moved { at: 0, gone: 0, came: (0..list.len() as u32).collect() }),
+            outputs: says["data"].as_object().into_iter().flatten().map(|(k, v)| (crate::sym::intern(k), Output::Value(super::from_plain(v)))).collect(),
+            size: says["size"]["w"].as_f64().zip(says["size"]["h"].as_f64()).map(|(w, h)| [w, h]),
+            ..Default::default()
+        }
+    }
+}
+
 /// Where the shapes stand otherwise: `gone` of them from the place `at` on
 /// went, and these are there now.
 #[derive(Clone, Debug)]

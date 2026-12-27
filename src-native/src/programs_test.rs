@@ -209,8 +209,12 @@ impl World {
         }
         all
     }
-    /// Whether an action of `k` can do anything: not when it cannot begin, or never ends.
-    fn able(&mut self, k: usize) -> bool { let a = self.param(k % PARAMS); a != 9. && !(a == 3. && self.kind(k).wrong == 3) }
+    /// Whether something is wrong with a program that `k` reads, however far.
+    fn stuck(&mut self, k: usize) -> bool {
+        self.from(k).program().is_some_and(|j| { let a = self.param(j % PARAMS); a == 9. || a == 3. && self.kind(j).wrong != 0 || self.said(j).is_none() || self.stuck(j) })
+    }
+    /// Whether an action of `k` must do something: not when it cannot begin, never ends, or may have no input.
+    fn able(&mut self, k: usize) -> bool { let a = self.param(k % PARAMS); a != 9. && !(a == 3. && self.kind(k).wrong == 3) && !self.stuck(k) }
 }
 
 fn run(m: &Rc<Models>, steps: &[Step]) -> Result<(), String> {
@@ -220,8 +224,9 @@ fn run(m: &Rc<Models>, steps: &[Step]) -> Result<(), String> {
     w.settle()?;
     let mut params: Vec<May> = (0..PARAMS).map(|p| vec![w.param(p)]).collect();
     let mut was: Vec<f64> = params.iter().map(|p| p[0]).collect();
-    // Whether an action that writes may still be on its way.
+    // Whether an action that writes may still be on its way; and all that were called, with the state there was.
     let mut writing = false;
+    let mut called: Vec<(usize, f64)> = vec![];
     let loud = std::env::var("SAY").is_ok();
     for (i, s) in steps.iter().enumerate() {
         if loud { println!("{i} {s:?}"); }
@@ -232,17 +237,19 @@ fn run(m: &Rc<Models>, steps: &[Step]) -> Result<(), String> {
             // It undid what there was then: with an action on its way, one thing or the other.
             Undo | Redo => for p in 0..PARAMS {
                 let v = w.param(p);
-                if writing { params[p].push(v); } else { params[p] = vec![v]; }
+                if writing { params[p].push(v); } else { (params[p], was[p]) = (vec![v], v); }
                 moved(&mut w, &mut expect, &[0, 1, 2], &(0..PROGRAMS).collect::<Vec<_>>());
             },
             Write(k, to) => {
                 let p = k % PARAMS;
                 if w.able(k) && !writing { params[p] = vec![to]; } else { params[p].push(to); }
                 (writing, expect[k].noted) = (true, true);
+                called.push((k, expect[k].is));
                 moved(&mut w, &mut expect, &[p], &[]);
             }
             Put(k, to) => {
                 let able = w.able(k);
+                called.push((k, expect[k].is));
                 let e = &mut expect[k];
                 e.set.push(to);
                 // What it was before may also stay, if it could not do it.
@@ -260,12 +267,21 @@ fn run(m: &Rc<Models>, steps: &[Step]) -> Result<(), String> {
             }
             _ => {}
         }
+        // An action that is not done yet finds an input that fails now.
+        for &(k, is) in &called {
+            if !w.able(k) {
+                (expect[k].after, expect[k].moved) = (true, true);
+                expect[k].set.push(is);
+                if writing { params[k % PARAMS].push(was[k % PARAMS]); }
+            }
+        }
         // One that never ends takes the worker with it, and what all others had there.
         if (0..PROGRAMS).any(|k| w.param(k % PARAMS) == 9.) { moved(&mut w, &mut expect, &[], &(0..PROGRAMS).collect::<Vec<_>>()); }
         if *s != Settle && i + 1 != steps.len() { continue; }
         let at = |what: String| format!("after step {i}, {s:?}: {what}");
         w.settle().map_err(&at)?;
         writing = false;
+        called.clear();
         for p in 0..PARAMS {
             let v = w.param(p);
             if !params[p].contains(&v) { return Err(at(format!("x{p} is {v}, and should be {:?}", params[p]))); }
@@ -294,6 +310,8 @@ fn check(w: &mut World, expect: &mut [Expect]) -> Result<(), String> {
             (None, Some(was)) => Err(format!("{name}: it showed {was:?}, and that is gone")),
             _ => Ok(()),
         };
+        // One that is stuck was perhaps never asked for what is read of it now, or lost it.
+        if w.stuck(k) && ["has not come yet", "has not answered yet", "went with the worker", "three"].iter().any(|w| error.starts_with("u: ") && error.contains(w)) { stands()?; continue; }
         if a == 9. {
             if !error.contains("ran longer") { return Err(format!("{name}: it never ends, and should say so")); }
             stands()?;
@@ -305,14 +323,7 @@ fn check(w: &mut World, expect: &mut [Expect]) -> Result<(), String> {
             stands()?;
             continue;
         }
-        // One that broke was never asked for what is read of it now.
-        let stuck = from.program().is_some_and(|j| w.param(j % PARAMS) == 9. || w.param(j % PARAMS) == 3. && w.kind(j).wrong != 0 || w.u(j).is_err());
-        let u = match w.u(k) {
-            Err(why) if error.contains(why) => { stands()?; continue }
-            Err(why) => return Err(format!("{name}: {why:?} is wrong with what it reads")),
-            _ if stuck && (error.contains("has not come yet") || error.contains("went with the worker")) => { stands()?; continue }
-            Ok(u) => u,
-        };
+        let u = w.u(k).map_err(|why| format!("{name}: {why:?} is wrong with what it reads"))?;
         if !error.is_empty() && !(e.noted && ["bad", "changed", "three", "ran longer"].iter().any(|w| error.contains(w))) { return Err(format!("{name}: nothing is wrong with it")); }
         let Some([sa, su, ss, sv]) = said else { return Err(format!("{name}: it should show something")) };
         if sa != a || su != u || sv != 10. * sa + su + ss { return Err(format!("{name}: it should have a {a}, u {u}")); }

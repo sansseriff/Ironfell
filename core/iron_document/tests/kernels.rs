@@ -1,43 +1,45 @@
-//! Code models for the tests: the std kernels (plot.js, bitter-lesson BL-3)
-//! run as the web host runs them, through bun.
+//! The std kernels (plot.js, bitter-lesson BL-3) for the tests: run as the
+//! web's worker runs them, through bun.
 
 use iron_document::*;
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, Command, Stdio};
 
-/// Answer `r` with a kept packet, whole.
-pub fn answer(store: &mut Store, r: &query::Request, kept: &str, now: f64) {
-    for told in store.live_asks(&mut vec![r.clone()], now) {
-        assert!(store.take_live(&query::live::addressed(told.node, told.seq, &query::live::unhex(kept))).unwrap());
+/// A worker, which holds what programs have there as long as it lives.
+pub struct Worker(Child, BufReader<std::process::ChildStdout>);
+impl Worker {
+    pub fn new() -> Worker {
+        let runner = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/run-kernels.ts");
+        let mut child = Command::new("bun").arg(runner).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("bun runs the kernels");
+        let out = BufReader::new(child.stdout.take().unwrap());
+        Worker(child, out)
+    }
+    pub fn run(&mut self, batch: &programs::Batch) -> String {
+        writeln!(self.0.stdin.as_mut().unwrap(), "{}", batch.to_json()).unwrap();
+        let mut line = String::new();
+        self.1.read_line(&mut line).unwrap();
+        line.trim().to_owned()
+    }
+}
+impl Drop for Worker {
+    fn drop(&mut self) {
+        drop(self.0.stdin.take());
+        let _ = self.0.wait();
     }
 }
 
-/// Run every code model the store asks for (the plot's kernel) through
-/// `tests/run-kernels.ts`, answering each as the web host does, until
-/// nothing more is asked.
+/// Give the programs their turns in a new worker, until none has work.
 pub fn settle(store: &mut Store) {
-    use std::io::Write;
     use std::sync::atomic::{AtomicU64, Ordering};
     static CLOCK: AtomicU64 = AtomicU64::new(0);
-    let now = || CLOCK.fetch_add(1, Ordering::Relaxed) as f64 * 10.0;
-    for _ in 0..6 {
-        let due: Vec<query::Request> = store.advance_queries(now()).into_iter().filter(|r| query::is_code(&r.model)).collect();
-        if due.is_empty() {
-            return;
-        }
-        let jobs = serde_json::Value::Array(due.iter().map(|r| serde_json::json!({ "source": &*r.source, "input": query::to_plain(&r.input) })).collect());
-        let runner = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/run-kernels.ts");
-        let mut child = std::process::Command::new("bun").arg(runner).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().expect("bun runs the kernels");
-        child.stdin.take().unwrap().write_all(jobs.to_string().as_bytes()).unwrap();
-        let out = child.wait_with_output().unwrap();
-        let answers: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stdout)));
-        for (r, a) in due.iter().zip(answers) {
-            let said = a["payload"].as_str().unwrap();
-            if a["ok"] == true {
-                answer(store, r, said, now());
-            } else {
-                store.resolve_query(r.node, r.seq, Err(said.to_owned()));
-            }
-        }
+    store.disconnect_models();
+    let mut worker = None;
+    for _ in 0..40 {
+        let now = CLOCK.fetch_add(1, Ordering::Relaxed) as f64 * 10.;
+        store.advance(now);
+        let Some(batch) = store.hand_out(now) else { return };
+        let answer = worker.get_or_insert_with(Worker::new).run(&batch);
+        store.take_in(&query::live::unhex(&answer)).unwrap();
     }
-    store.advance_queries(now());
+    panic!("the programs never rest");
 }
-

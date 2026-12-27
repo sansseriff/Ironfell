@@ -122,8 +122,7 @@ pub(crate) struct Program {
     changed_at: f64,
     stopped: Option<Stopped>,
     undo: bool,
-    /// Someone asked to see all its outputs, once; and the batch that had them.
-    looked: bool,
+    /// The batch in which it last gave all its outputs, to who asked.
     seen: u64,
     /// Its clock runs; when it was last given time.
     runs: bool,
@@ -172,6 +171,8 @@ pub(crate) struct Programs {
     ticking: BTreeSet<NodeId>,
     /// To be looked at: a leaf of theirs is another, or they are new.
     touched: BTreeSet<NodeId>,
+    /// Someone asked to see all their outputs, once.
+    looks: BTreeSet<NodeId>,
     /// Nobody may see them, but someone asked: for a look, or an action. With
     /// all that they read.
     asked: BTreeSet<NodeId>,
@@ -235,7 +236,7 @@ impl Programs {
     pub(crate) fn forget(&mut self, n: NodeId) -> Vec<Leaf> {
         let Some(p) = self.all.remove(&n) else { return Vec::new() };
         self.leaving.insert(n, p);
-        for set in [&mut self.work, &mut self.ticking, &mut self.touched, &mut self.asked, &mut self.say, &mut self.alone] {
+        for set in [&mut self.work, &mut self.ticking, &mut self.touched, &mut self.looks, &mut self.asked, &mut self.say, &mut self.alone] {
             set.remove(&n);
         }
         crate::query::OUTPUTS.map(|f| leaf(n, f)).into_iter().filter(|l| self.shown.remove(l).is_some()).collect()
@@ -321,7 +322,8 @@ impl StoreCore {
         // Any that came since the last look may have touched them.
         let since = Since { oldest: event.min(std::mem::replace(&mut self.programs.synced, event) + 1), newest: event };
         for n in std::mem::take(&mut self.programs.touched) {
-            if !Tree::of(&self.docs).is_live(n) || !self.owner_index.query_owner.contains_key(&n) {
+            // One in the library is a blueprint: it never runs, and shows its placeholder.
+            if !Tree::of(&self.docs).is_live(n) {
                 continue;
             }
             if !self.programs.all.contains_key(&n) {
@@ -373,7 +375,7 @@ impl StoreCore {
 
     fn sync_asked(&mut self) {
         let p = &self.programs;
-        let roots: BTreeSet<NodeId> = p.all.iter().filter(|(_, p)| p.looked).map(|(n, _)| *n).chain(p.acts.iter().map(|a| a.node)).collect();
+        let roots: BTreeSet<NodeId> = p.looks.iter().copied().chain(p.acts.iter().map(|a| a.node)).collect();
         if !roots.is_empty() || !p.asked.is_empty() {
             self.programs.asked = self.reactive.programs_beneath(roots);
         }
@@ -389,12 +391,13 @@ impl StoreCore {
     /// The next batch, if none is out and any program has work. Everything
     /// that needs no program is worked out.
     pub fn hand_out(&mut self, now: f64) -> Option<Batch> {
+        self.programs_frame(now);
         self.sync_gate(now);
         for _ in 0..ROUNDS {
             self.sync_programs(now);
             let said = self.say_programs(false);
             // What was worked out before a hidden page's formulas had their turn.
-            let inputs: BTreeSet<Leaf> = self.programs.work.iter().filter(|&&n| self.program_needed(n)).flat_map(|&n| crate::query::Queries::input_leaves(n)).collect();
+            let inputs: BTreeSet<Leaf> = self.programs.work.iter().filter(|&&n| self.program_shown(n)).chain(&self.programs.asked).flat_map(|&n| crate::query::Queries::input_leaves(n)).collect();
             let behind = self.reactive.need(Tree::of(&self.docs), &inputs);
             if !self.write_shapes() && !said && !behind {
                 break;
@@ -417,7 +420,7 @@ impl StoreCore {
                 continue;
             }
             let debounce = self.read_query(n, "debounce").and_then(|v| v.as_f64()).filter(|d| d.is_finite()).unwrap_or(0.);
-            if debounce > 0. && p.answered > 0 && !p.looked && now - p.changed_at < debounce {
+            if debounce > 0. && p.answered > 0 && !self.programs.looks.contains(&n) && now - p.changed_at < debounce {
                 self.programs.debounced = true;
                 continue;
             }
@@ -495,7 +498,7 @@ impl StoreCore {
         let names: Vec<_> = fields.iter().map(|f| f.0).collect();
         let anew = p.made.as_ref().is_none_or(|m| m.0 != source || m.1 != names);
         let fields: Vec<_> = fields.into_iter().filter(|f| anew || f.2).map(|(k, v, _)| (k, v.clone())).collect();
-        if p.looked {
+        if self.programs.looks.contains(&n) {
             wants.insert("*", 2);
         }
         let told = (anew || wants != p.wants).then(|| wants.clone());
@@ -532,7 +535,14 @@ impl StoreCore {
             let why = match self.programs.all.get(&n) {
                 None => Some("it is gone".to_owned()),
                 Some(_) if self.program_source(n) != a.source => Some("the program was changed after this was called".into()),
-                Some(_) if self.program_blocked(n).is_some() => self.program_blocked(n).cloned(),
+                Some(_) if self.program_blocked(n).is_some() => {
+                    // It may fail only until one that it reads has had its turn.
+                    let beneath = self.reactive.programs_beneath([n].into());
+                    if ready.iter().any(|r| beneath.contains(&r.0)) {
+                        return None;
+                    }
+                    self.program_blocked(n).cloned()
+                }
                 Some(p) if p.stopped.is_some() => Some(p.error.clone().unwrap_or_default()),
                 Some(_) => return Some((n, number)),
             };
@@ -613,6 +623,10 @@ impl StoreCore {
             if !out.turns.iter().any(|(n, owner)| *n == node && self.programs.all.get(&node).is_some_and(|p| p.owner == *owner)) {
                 continue;
             }
+            let news = if t.failed.is_some() { "error" } else if t.says_nothing() { "equal" } else { "changed" };
+            if let Some(trace) = &mut self.reactive.frame_trace {
+                trace.model(Tree::of(&self.docs), node, "answer", out.run, news);
+            }
             if let Err(why) = self.take_turn(node, t, out.run) {
                 wrong = Some(why);
             }
@@ -662,7 +676,8 @@ impl StoreCore {
         let p = self.programs.all.get_mut(&node).expect("checked");
         if let Some(why) = t.failed.take() {
             p.error = Some(why);
-            (p.looked, p.seen) = (false, run);
+            p.seen = run;
+            self.programs.looks.remove(&node);
             if t.fresh {
                 (p.made, p.stopped) = (None, Some(Stopped::Unmade));
                 p.runs = false;
@@ -672,9 +687,12 @@ impl StoreCore {
         }
         let fresh = t.fresh;
         let mut said = std::mem::take(&mut t.outputs);
+        let all_of_it = said.iter().any(|(k, _)| k.is_empty());
         // One that is new says all of it, and one nobody wants may be another by now.
         let wanted = |k: &str| !fresh && (p.wants.contains_key("*") || p.wants.contains_key(k));
-        let (stay, went): (Vec<_>, Vec<_>) = p.picture.data().map(|(k, v)| (k, v.clone())).partition(|(k, _)| wanted(k));
+        // One that was asked for since is still to come.
+        let to_come = |k: &str, v: &Value| !p.wants.contains_key("*") && !p.wants.contains_key(k) && matches!(v, Value::Away(a) if matches!(**a, Away::Failed(_)));
+        let (stay, went): (Vec<_>, Vec<_>) = p.picture.data().map(|(k, v)| (k, v.clone())).partition(|(k, v)| wanted(k) || to_come(k, v));
         let mut data: BTreeMap<&'static str, Value> = stay.into_iter().collect();
         for k in went.into_iter().map(|(k, _)| k).chain((!wanted("")).then_some("")) {
             self.reactive.given.remove(&(node, k));
@@ -693,20 +711,20 @@ impl StoreCore {
             }
         }
         // A size it reports settles (`BL-17`).
-        if let (Some(next), Some(prev)) = (t.size, p.picture.value().filter(|_| !fresh).and_then(crate::query::size_of)) && next != [0., 0.] {
+        if let (Some(next), Some(prev)) = (t.size, p.picture.value().and_then(crate::query::size_of)) && next != [0., 0.] {
             if p.sized.0 != event {
                 p.sized = (event, 0);
             }
             if (next[0] - prev[0]).abs() <= 2. && (next[1] - prev[1]).abs() <= 2. || p.sized.1 >= 2 {
-                if next != prev { t.size = None; }
+                t.size = Some(prev);
             } else {
                 p.sized.1 += 1;
             }
         }
         p.picture.apply(&mut t, node, Value::record("record", data))?;
         p.error = p.picture.wrong().cloned();
-        if p.looked && p.wants.contains_key("*") {
-            (p.looked, p.seen) = (false, run);
+        if p.wants.contains_key("*") && self.programs.looks.remove(&node) {
+            p.seen = run;
         }
         if p.lag_open && p.since.is_none() {
             p.lag_open = false;
@@ -718,8 +736,8 @@ impl StoreCore {
         if p.picture.has_said() {
             self.programs.places.said(node);
         }
-        if fresh {
-            // The same number of a new one is another value.
+        if fresh || all_of_it {
+            // What a handle stands for is another, though all that is shown of it is the same.
             let value = p.picture.value().cloned().expect("applied");
             self.put_leaves([(leaf(node, "value"), value)].into(), &[]);
             self.reactive.look_again(leaf(node, "value"));
@@ -757,7 +775,8 @@ impl StoreCore {
             }
             (p.runs, p.ticked, p.undo) = (false, None, false);
             if Some(n) == to_blame {
-                (p.error, p.looked) = (Some(why.to_owned()), false);
+                p.error = Some(why.to_owned());
+                self.programs.looks.remove(&n);
                 self.programs.alone.remove(&n);
                 let at = out.as_ref().map_or(0, |o| o.at);
                 // What came while it hung may have been what it needs.
@@ -836,12 +855,6 @@ impl StoreCore {
         }
         let any = !set.is_empty() || !unset.is_empty();
         if any {
-            if let Some(t) = &mut self.reactive.frame_trace {
-                let doc = Tree::of(&self.docs);
-                for l in set.keys().filter(|l| l.path.field == "value") {
-                    t.model(doc, l.node, "answer", self.programs.all[&l.node].answered, "changed");
-                }
-            }
             self.put_leaves(set, &unset);
         }
         any
@@ -850,15 +863,16 @@ impl StoreCore {
     /// Someone asks for all of `n`'s outputs as they are.
     pub(crate) fn look_at_program(&mut self, n: NodeId) {
         let (event, out) = (self.programs.event, self.programs.is_out(n));
-        let Some(p) = self.programs.all.get_mut(&n) else {
+        let Some(p) = self.programs.all.get(&n) else {
             self.programs.touched.insert(n);
+            self.programs.looks.insert(n);
             return;
         };
-        let known = p.since.is_none() && p.answered > 0 && !out && (p.seen == p.answered || p.error.is_some());
-        if p.looked || p.stopped.is_some() || known {
+        let stale = self.reactive.is_stale(leaf(n, "input")) || self.reactive.due.contains_key(&n);
+        let known = !stale && p.since.is_none() && p.answered > 0 && !out && (p.seen == p.answered || p.error.is_some());
+        if p.stopped.is_some() || known || !self.programs.looks.insert(n) {
             return;
         }
-        p.looked = true;
         self.programs.say.insert(n);
         self.programs.give_work(n, Since { oldest: event, newest: event });
         self.sync_asked();

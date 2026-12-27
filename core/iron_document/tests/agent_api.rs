@@ -1,6 +1,7 @@
 //! The agent SDK's typed RPCs (bitter-lesson plan 1, `BL-10`): intents
 //! planned by the edit planner with no markup, and scoped reads.
 
+use crate::told::{answer, told};
 use iron_document::agent_api::{FindQuery, TreeQuery};
 use iron_document::edit::{self, Failure};
 use iron_document::*;
@@ -234,13 +235,12 @@ fn constant_record_overrides_survive_drag_save_reload_and_undo() {
     let plain = |st: &Store| query::to_plain(&st.resolved(ov, p).unwrap());
     let initial = json!({ "via-1": { "x": 100.0, "y": 200.0 }, "bind": { "x": 50.0 }, "α 1": { "z": -2.5 } });
     assert!(store.tree().leaf(ov, p).unwrap().expr().is_none() && plain(&store) == initial);
-    let due = store.advance_queries(0.0);
+    let due = told(&mut store, 0.0);
     let scene = json!({ "data": {}, "scene": [
-        { "id": "via-1", "x": 100.0, "y": 200.0, "d": "M 0 0 L 1 0", "drag": { "input": "ov", "key": "via-1", "fx": "x", "vx": 100.0, "scale": 1.0 } },
-        { "id": "r1_pad", "x": 10.0, "y": 20.0, "d": "M 0 0 L 1 0", "drag": { "input": "ov", "key": "r1/pad", "fx": "x", "vx": 10.0, "scale": 1.0 } },
+        { "id": "via-1", "kind": "path", "x": 100.0, "y": 200.0, "d": "M 0 0 L 1 0", "drag": { "input": "ov", "key": "via-1", "fx": "x", "vx": 100.0, "scale": 1.0 } },
+        { "id": "r1_pad", "kind": "path", "x": 10.0, "y": 20.0, "d": "M 0 0 L 1 0", "drag": { "input": "ov", "key": "r1/pad", "fx": "x", "vx": 10.0, "scale": 1.0 } },
     ]});
-    assert!(store.resolve_query(m, due[0].seq, Ok(query::from_plain(&scene))));
-    store.advance_queries(0.1);
+    answer(&mut store, &due, |_| scene.clone());
     let shapes: Vec<NodeId> = store.tree().children(s).iter().copied().filter(|k| k.is_expanded()).map(|k| store.tree().children(k)[0]).collect();
     for (shape, x, label) in [(shapes[1], 75.0, "drag r1/pad"), (shapes[0], 120.0, "drag via-1")] {
         store.begin_gesture(&[shape]);
@@ -401,10 +401,9 @@ fn owners_name_scene_items_and_nested_parts_of_placed_components() {
           "children": [{ "type": "path", "id": "$shape", "props": { "name": "shape", "d": { "bind": "$s.repeat.item.d" }, "x": { "bind": "$s.repeat.item.x" } } }] },
     ]));
     let (m, s, shape) = (a["$m"], a["$s"], a["$shape"]);
-    let due = store.advance_queries(0.0);
-    let scene = json!({ "data": {}, "scene": [{ "id": "wheel-2", "x": 10.0, "d": "M 0 0 L 1 0" }] });
-    assert!(store.resolve_query(m, due[0].seq, Ok(query::from_plain(&scene))));
-    store.advance_queries(0.1);
+    let due = told(&mut store, 0.0);
+    let scene = json!({ "data": {}, "scene": [{ "id": "wheel-2", "kind": "path", "x": 10.0, "d": "M 0 0 L 1 0" }] });
+    answer(&mut store, &due, |_| scene.clone());
     let copy = NodeId::item(s, "wheel-2", shape).unwrap();
     let read = |store: &Store, id: NodeId| store.agent_tree(&TreeQuery { scope: Some(id.to_string()), depth: Some(0), include_derived: true, ..Default::default() });
     let owners = serde_json::to_value(&read(&store, copy).unwrap().nodes[0].owners).unwrap();
@@ -464,14 +463,13 @@ fn unicode_and_punctuation_keys_survive_owners_delete_missing_and_undo() {
           "children": [{ "type": "rect", "id": "$cell", "props": { "name": "cell", "w": 10, "h": 10 } }] },
     ]));
     let (m, s, shape, rep, cell) = (a["$m"], a["$s"], a["$shape"], a["$rep"], a["$cell"]);
-    let due = store.advance_queries(0.0);
+    let due = told(&mut store, 0.0);
     // Simulate scene.ts emitting a sanitized ASCII `id` alongside the original Unicode/punctuation `key`.
     let scene = json!({ "data": {}, "scene": [
-        { "id": "1_abc", "key": "α/1", "d": "M 0 0 L 1 0" },
-        { "id": "ob_2", "key": "o'brien:2", "d": "M 0 0 L 1 0" },
+        { "id": "1_abc", "kind": "path", "key": "α/1", "d": "M 0 0 L 1 0" },
+        { "id": "ob_2", "kind": "path", "key": "o'brien:2", "d": "M 0 0 L 1 0" },
     ]});
-    assert!(store.resolve_query(m, due[0].seq, Ok(query::from_plain(&scene))));
-    store.advance_queries(0.1);
+    answer(&mut store, &due, |_| scene.clone());
 
     let read = |st: &Store, id: NodeId| st.agent_tree(&TreeQuery { scope: Some(id.to_string()), depth: Some(0), include_derived: true, ..Default::default() });
     let alpha_copy = NodeId::item(s, "1_abc", shape).unwrap();

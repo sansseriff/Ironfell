@@ -63,15 +63,15 @@ test('what is asked while a run is out goes in the next: the newest inputs, ever
   expect(has(w.all(), '16 1 2')).toBe(true);
 });
 
-test('a model that fails keeps its picture, says so once, and comes back; so does one that reads it', () => {
+test('a model that fails keeps its picture, says so to whoever asks, and comes back; one that reads it is left alone', () => {
   const w = world();
   w.ask(...both());
   w.all();
   w.ask({ node: '#a', seq: 3, input: { a: -1 } });
   const bad = w.all();
-  expect([has(bad, 'below zero'), has(bad, 'a -1')]).toEqual([true, true]);
+  expect([has(bad, 'below zero'), has(bad, 'a -1'), has(bad, '#d')]).toEqual([true, false, false]);
   w.ask({ node: '#a', seq: 4, input: { a: -2 } });
-  expect(has(w.all(), 'below zero')).toBe(false);
+  expect(has(w.all(), 'below zero')).toBe(true);
   w.ask({ node: '#a', seq: 5, input: { a: 4 } });
   expect(has(w.all(), '8 1 0')).toBe(true);
   // One that cannot be set up stops nobody else.
@@ -185,14 +185,14 @@ test('an action that throws loses nothing else: not the picture, nor the actions
   expect(said).toMatchObject([{ seq: 12, action: { name: 'good', set: '{"x":8}' } }, { drawn: [0.125] }, { seq: 11, failed: 'Error: oops' }]);
 });
 
-test('a model that fails gives those that follow it what it last gave, and an edited buffer is heard', () => {
+test('a model that fails leaves those that follow it with what it last gave, and an edited buffer is heard', () => {
   const go = answers(), link = (path: string) => [{ field: 'y', node: '#a', path: [path] }];
   go([{ source: `defineModel(({ x }, ui) => { const all = ui.buffer(Float32Array.of(1)); return { outputs: { v: x, all }, ${bar}, actions: { more() { all.edit((v) => { v[0]++; }); } } }; })`, input: { x: 1 }, data: true },
     { node: '#b', source: 'defineModel(({ y }) => ({ outputs: { of: () => y() } }))', links: link('v'), data: true },
     { node: '#c', source: 'defineModel(({ y }) => ({ outputs: { of: () => y() } }))', links: [{ field: 'y', node: '#b', path: ['of'] }], data: true },
     { node: '#d', source: 'defineModel(({ y }) => ({ outputs: { of: () => y()[0] } }))', links: link('all'), data: true }]);
   const outs = (said: any[]) => Object.fromEntries(said.map((s) => [s.node, s.failed ? 'failed' : s.outputs?.of ?? s.outputs?.v]));
-  expect(outs(go([{ input: { x: 0 } }]))).toEqual({ '#a': 'failed', '#b': 1, '#c': 1 });
+  expect(outs(go([{ input: { x: 0 } }]))).toEqual({ '#a': 'failed' });
   expect(outs(go([{ input: { x: 3 } }]))).toEqual({ '#a': 3, '#b': 3, '#c': 3 });
   expect(outs(go([{ actions: [{ name: 'more', args: null, seq: 20 }] }]))['#d']).toBe(2);
 });

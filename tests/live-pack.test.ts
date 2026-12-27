@@ -23,24 +23,25 @@ test('the packets the store reads are the ones the worker writes', () => {
   const m = wire(compile(source), { n: 1, w: 30, words: ['μ', 'b'] }), pack = new Packer();
   const packets: string[] = [], shown: any[] = [];
   let outputs = {}, size: any;
-  const step = (change: object, seq: number) => {
+  let run = 0;
+  const step = (change: object) => {
     m.set(change as any);
     const f = m.flush();
     if (f.errors) throw new Error(f.errors[0]);
     const [w, h] = m.size.value as number[];
-    pack.start();
-    pack.model({ node: '#7j', seq, fresh: seq === 1, change: f, outputs: Object.keys(f.outputs).length ? f.outputs : undefined, size: { w, h } });
+    pack.start(++run);
+    pack.turn({ node: '#7j', fresh: run === 1, change: f, outputs: Object.keys(f.outputs).length ? f.outputs : undefined, size: { w, h } });
     packets.push(Buffer.from(pack.taken()).toString('hex'));
     // What a store that took them holds: the outputs and the size, and each shape by its id.
     Object.assign(outputs, f.outputs);
     size = { h, w };
     shown.push(JSON.parse(JSON.stringify({ data: outputs, size, scene: [...m.records.values()].map(({ id, key, kind, inert, meta, drag, ...leaves }) => ({ about: { id, key, kind, inert, meta, drag }, leaves })) }, (_, v) => (ArrayBuffer.isView(v) ? Array.from(v as any) : v))));
   };
-  step({}, 1);
-  step({ n: 2 }, 2);
-  step({ w: 31.5 }, 0);
-  step({ words: ['b', 'c', 'μ'] }, 3);
-  step({ words: [], n: 1 }, 4);
+  step({});
+  step({ n: 2 });
+  step({ w: 31.5 });
+  step({ words: ['b', 'c', 'μ'] });
+  step({ words: [], n: 1 });
   const now = JSON.stringify([...packets, JSON.stringify(shown)], null, 1) + '\n';
   if (process.env.UPDATE) writeFileSync(file, now);
   expect(now).toBe(readFileSync(file, 'utf8'));

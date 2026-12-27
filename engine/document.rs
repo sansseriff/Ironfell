@@ -1696,6 +1696,18 @@ fn panel_lists_follow_tombstones_and_undo() {
     assert_eq!(flags(&mut store), (false, true, false));
 }
 
+/// The programs answer, all with `v`: who had a turn.
+#[cfg(test)]
+fn answer_all(store: &mut Store, now: f64, v: f64) -> Vec<NodeId> {
+    let mut had = vec![];
+    while let Some(batch) = store.hand_out(now) {
+        had.extend(batch.turns.iter().map(|t| t.node));
+        let all = batch.turns.iter().map(|t| iron_document::query::live::Answer::whole(t.node, &json!({"data": {"v": v}}))).collect();
+        store.take_turns(batch.run, all).unwrap();
+    }
+    had
+}
+
 #[test]
 fn settling_a_hidden_chain_waits_for_its_upstream_answer() {
     let mut store = Store::new();
@@ -1703,48 +1715,34 @@ fn settling_a_hidden_chain_waits_for_its_upstream_answer() {
         <composition id="$p" name="hidden">
           <let id="$v" name="v" value="1"/>
           <code_model id="$a" model="code:js" source="a" input="{= record(v: $v)}" debounce="0"/>
-          <code_model id="$b" model="code:js" source="b" input="{= record(x: get($a, 'data', 0))}" debounce="0"/>
+          <code_model id="$b" model="code:js" source="b" input="{= record(x: 1 * get(get($a, 'data', record()), 'v', 0))}" debounce="0"/>
         </composition>
         <composition id="$q" name="other"><code_model model="code:js" source="other" input="0"/></composition>
         <composition id="$r" name="show"><embed source="$p" w="100" h="100"/></composition>
     </edit>"#, "setup", Actor::Human).unwrap();
     store.apply(tx).unwrap();
     store.set_observe_all(false);
-    assert!(store.advance_queries(0.).is_empty());
+    assert!(store.hand_out(0.).is_none());
     let (a, b) = (plan.aliases["$a"], plan.aliases["$b"]);
-    let answer = |v: i32| Ok(iron_document::query::from_plain(&json!({"data":v})));
     let read = |store: &mut Store| serde_json::from_str::<Json>(&settled(store, vec![b.to_string()])).unwrap();
     let page: Json = serde_json::from_str(&settled_page(&mut store, "show")).unwrap();
     assert_eq!(page["models"].as_array().unwrap().len(), 2);
-    // A missing initial value can defer the first downstream request
-    // until the upstream answer has been published.
-    let mut asked = std::collections::BTreeSet::new();
-    for i in 1..8 {
-        for r in store.advance_queries(i as f64) {
-            asked.insert(r.node);
-            assert!(store.resolve_query(r.node, r.seq, answer(1)));
-        }
-        if read(&mut store)["done"] == true { break; }
-    }
-    assert_eq!(asked, [a, b].into_iter().collect());
+    assert_eq!(answer_all(&mut store, 1., 1.), [a, b]);
     assert_eq!(read(&mut store)["done"], true);
     store.take_changes();
     let (tx, _) = edit::transaction(&store, &format!(r#"<edit><set id="{}" value="3"/></edit>"#, plan.aliases["$v"]), "change", Actor::Human).unwrap();
     store.apply(tx).unwrap();
     assert_eq!(store.layout_pages(&[]).len(), 1);
     assert_eq!(read(&mut store)["done"], false);
-    let due = store.advance_queries(8.);
-    assert_eq!(due.len(), 1);
-    assert_eq!(due[0].node, a);
-    assert!(store.resolve_query(a, due[0].seq, answer(3)));
-    store.advance_queries(9.);
+    let due = store.hand_out(8.).unwrap();
+    assert_eq!((due.turns.len(), due.turns[0].node), (1, a));
+    let say = |n| vec![iron_document::query::live::Answer::whole(n, &json!({"data": {"v": 3}}))];
+    assert!(store.take_turns(due.run, say(a)).unwrap());
     assert_eq!(read(&mut store)["done"], false);
-    let due = store.advance_queries(10.);
-    assert_eq!(due.len(), 1);
-    assert_eq!(due[0].node, b);
-    assert_eq!(due[0].input.field("x"), Some(&iron_document::Value::Number(3.)));
-    assert!(store.resolve_query(b, due[0].seq, answer(3)));
-    store.advance_queries(11.);
+    let due = store.hand_out(8.).unwrap();
+    assert_eq!((due.turns.len(), due.turns[0].node), (1, b));
+    assert_eq!(store.resolved(b, "query.input".parse().unwrap()).unwrap().field("x"), Some(&iron_document::Value::Number(3.)));
+    assert!(store.take_turns(due.run, say(b)).unwrap());
     assert_eq!(read(&mut store)["done"], true);
 }
 
@@ -1769,16 +1767,15 @@ fn explicit_model_reads_wait_through_shared_or_visible_inputs() {
         store.set_observe_all(false);
         let ids = plan.aliases;
         if !shared { store.observe(iron_document::Interest::Nodes(vec![ids["$source"]])); }
-        let due = store.advance_queries(0.);
-        assert_eq!(due.len(), 1);
-        assert_eq!(due[0].node, ids["$a"]);
+        let due = store.hand_out(0.).unwrap();
+        assert_eq!((due.turns.len(), due.turns[0].node), (1, ids["$a"]));
         let read = |s: &str| serde_json::from_str::<Json>(s).unwrap();
         let page = read(&settled_page(&mut store, "reader"));
         assert_eq!(page["done"], false);
         assert_eq!(page["models"][0]["id"], ids["$a"].to_string());
         let model = read(&settled(&mut store, vec![ids["$a"].to_string()]));
         assert_eq!(model["models"].as_array().unwrap().len(), 1);
-        assert!(store.advance_queries(0.5).is_empty(), "a read must not request downstream consumers");
+        assert!(store.hand_out(0.5).is_none(), "a read must not request downstream consumers");
         let dependent = read(&settled(&mut store, vec![ids["$b"].to_string()]));
         assert_eq!(dependent["models"].as_array().unwrap().len(), 2);
         assert_eq!(dependent["done"], false);
@@ -1805,14 +1802,15 @@ fn hidden_playheads_are_not_visited_on_preview_or_advance() {
 }
 
 #[test]
-fn an_unconfigured_model_is_diagnosable_without_an_endless_wait() {
+fn a_model_that_cannot_run_is_diagnosable_without_an_endless_wait() {
     let mut store = Store::new();
-    let (tx, plan) = edit::transaction(&store, r#"<edit><composition><code_model id="$m" model="" source="run()" input="1"/></composition></edit>"#, "fixture", Actor::Human).unwrap();
+    let (tx, plan) = edit::transaction(&store, r#"<edit><composition><code_model id="$m" source="run()" input="{= get(record(), 'nothing')}"/></composition></edit>"#, "fixture", Actor::Human).unwrap();
     store.apply(tx).unwrap();
     store.set_observe_all(false);
-    assert!(store.advance_queries(0.).is_empty());
+    assert!(store.hand_out(0.).is_none());
     let answer: Json = serde_json::from_str(&settled(&mut store, vec![plan.aliases["$m"].to_string()])).unwrap();
     assert_eq!(answer["done"], true);
-    assert!(answer["models"][0]["error"].is_string());
+    assert!(answer["models"][0]["error"].as_str().unwrap().contains("nothing"));
+    store.advance(1.);
     assert!(!store.query_tick_due());
 }

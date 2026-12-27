@@ -221,3 +221,74 @@ fn an_input_that_fails_for_a_moment_costs_no_click() {
     c.rest();
     assert_eq!(c.num("y", "let.value"), 5.);
 }
+
+/// A text that says `of`'s output `out`.
+fn says(name: &str, of: &str, out: &str) -> String { format!(r#"<text in="$c" id="${name}" name="{name}" x="0" y="0" content="{{= get(get(${of}, 'data', record()), '{out}', 'none')}}"/>"#) }
+
+#[test]
+fn a_hand_that_drags_on_from_a_value_that_hangs_brings_the_program_back() {
+    for input in ["$x", "get(get($a, 'data', record()), 'v', 0)"] {
+        let mut c = Case::new(&(param("x", 1.) + &program("a", "a: $x", "({ a }) => ({ outputs: { v: () => a() } })")
+            + &program("b", &format!("u: {input}"), "({ u }) => ({ outputs: { w: () => { while (u() === 90) ; return 'u' + u(); } } })") + &says("t", "b", "w")));
+        for v in [90, 60, 3] {
+            c.edit(&format!(r#"<set id="$x" value="{v}"/>"#));
+            c.ticks(5);
+        }
+        c.rest();
+        assert_eq!((c.text("t", "text.content").as_str(), c.text("b", "query.error").as_str()), ("u3", ""), "{input}");
+    }
+}
+
+#[test]
+fn what_reads_a_program_that_hangs_keeps_its_picture_and_says_why() {
+    let mut c = Case::new(&(param("x", 5.) + &param("z", 0.) + &program("a", "a: $x", "({ a }) => ({ outputs: { v: () => { while (a() === 90) ; return a(); } } })")
+        + &program("b", "u: get(get($a, 'data', record()), 'v', -1), z: $z", "({ u, z }) => ({ outputs: { w: () => 'u' + u() + ' z' + z() } })") + &says("t", "b", "w")));
+    c.edit(r#"<set id="$x" value="90"/>"#);
+    c.rest();
+    assert!(c.text("a", "query.error").contains("ran longer"), "{}", c.text("a", "query.error"));
+    assert_eq!(c.text("t", "text.content"), "u5 z0");
+    c.edit(r#"<set id="$z" value="7"/>"#);
+    c.rest();
+    // It has the last value of what it reads, or can no longer have it and says so.
+    assert!(c.text("t", "text.content") == "u5 z7" || c.text("t", "text.content") == "u5 z0" && !c.text("b", "query.error").is_empty());
+    c.edit(r#"<set id="$x" value="6"/>"#);
+    c.rest();
+    assert_eq!((c.text("t", "text.content").as_str(), c.text("b", "query.error").as_str()), ("u6 z7", ""));
+}
+
+#[test]
+fn a_hidden_programs_box_is_told_when_something_shown_needs_it() {
+    let mut c = Case::new(&(String::from(r#"<composition id="$d" name="B" dims="2d"/><group in="$d" id="$col" name="col" x="0" y="0" layout.mode="stack_x" layout.gap="8" layout.sizing_w="fixed" layout.sizing_h="fixed" size.w="600" size.h="60"/>
+          <group in="$col" id="$s" name="s" size.w="40" size.h="40" layout.mode="stack_x" layout.sizing_w="fixed" layout.contain="both" layout_item.w="fill"><rect w="10" h="10"/></group>"#)
+        + &program("p", "z: 1, _ui: record(size: list($s.size.w, $s.size.h))", "({}, ui) => ({ outputs: { w: () => 'box ' + ui.size().width } })").replace(r#"in="$c""#, r#"in="$col""#) + &says("t", "p", "w")));
+    for w in [600, 400, 300] {
+        c.edit(&format!(r#"<set id="$col" size.w="{w}"/>"#));
+        c.rest();
+        assert_eq!(c.text("t", "text.content"), format!("box {w}"));
+    }
+}
+
+#[test]
+fn a_program_that_is_gone_for_a_moment_keeps_its_state() {
+    let mut c = Case::new(&(param("k", 1.) + &program("a", "k: $k", "({ k }) => ({ outputs: { n: () => 3 - k() } })")
+        + &format!(r##"<group in="$c" id="$g" name="g" repeat.each="{{= range(0, 1, get(get($a, 'data', record()), 'n', 0) + $k)}}"><code_model name="p" model="code:js" debounce="0" source="defineModel({COUNTS})" input="{{= record(i: 1)}}"/></group>"##)));
+    let g = c.ids["g"];
+    let all = |c: &mut Case| -> Vec<NodeId> {
+        let t = c.e.document().tree();
+        let model = |n: &NodeId| t.live(*n).is_some_and(|x| x.ty.name() == "code_model");
+        t.children(g).iter().filter(|n| n.is_expanded()).flat_map(|n| if model(n) { vec![*n] } else { t.children(*n).to_vec() }).collect()
+    };
+    let counts = |c: &mut Case, ps: &[NodeId]| ps.iter().map(|p| c.e.document().resolved(*p, "query.value".parse().unwrap()).and_then(|v| v.field("data")?.field("n")?.as_f64())).collect::<Vec<_>>();
+    let ps = all(&mut c);
+    assert_eq!(ps.len(), 3);
+    for p in &ps { c.e.document().call_action(*p, "add", serde_json::json!({}), false).unwrap(); }
+    c.rest();
+    c.edit(r#"<set id="$k" value="0"/>"#);
+    c.rest();
+    for p in &ps { c.e.document().call_action(*p, "add", serde_json::json!({}), false).unwrap(); }
+    c.rest();
+    let shows = c.e.document().request_models(&ps);
+    assert!(!shows.is_empty() && all(&mut c) == ps);
+    c.rest();
+    assert_eq!(counts(&mut c, &ps), [Some(2.); 3]);
+}

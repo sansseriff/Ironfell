@@ -1087,7 +1087,17 @@ fn what_failed_before_a_click_that_works_is_said_no_more() {
     wrote(&mut c, &b, 1 | 1 << 31, "bad step");
     c.rest();
     assert_eq!((c.num("t", "transform2d.x"), c.text("p", "query.error")), (2., String::new()));
-    // Or it was a click that failed, in the same turn or the one before; what works writes to the document or not.
+    // Or a click failed in the turn before, whose answer comes after the one that works was called.
+    let mut c = Case::new(&(param("x", 1.) + &program("p", "a: $x", ADDS) + &shows("t", "p", "a")));
+    c.call("p", "add");
+    let b = c.e.document().hand_out(20.).unwrap();
+    c.call("p", "add");
+    let mut a = query::live::Answer::of(b.turns[0].node);
+    (a.acted, a.refused) = (1, Some("oops".into()));
+    c.e.document().take_turns(b.run, vec![a]).unwrap();
+    c.rest();
+    assert_eq!((c.num("t", "transform2d.x"), c.text("p", "query.error")), (2., String::new()));
+    // Or in the same turn; what works writes to the document or not.
     let src = "({ a }, ui) => { const n = ui.state(0); return { outputs: { n: () => a() + n() }, actions: { bad() { throw new Error('oops'); }, up() { n.set(n() + 1); }, add: () => ({ set: { a: a() + 1 } }) } }; }";
     for clicks in [&["bad", "up"][..], &["bad", "add"], &["add", "bad", "up"], &["add", "bad", "add"]] {
         let mut c = Case::new(&(param("x", 1.) + &program("p", "a: $x", src) + &shows("t", "p", "n")));

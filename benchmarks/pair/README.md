@@ -42,6 +42,15 @@ The plain page is not steady: Chrome draws its SVG with more or fewer tiles from
 | Written without looking | `spin` 0.71, `sparse` 1.02, `scatter` 1.17, `words` 1.18, `curves` 1.25, `heat` 1.50, `network` 1.98, `list` 2.06, `readouts` 2.73, `faded` 3.94. Mean 1.55 |
 | Scenes | `swings` 0.95, `board` 1.16, `paths` 1.27, `optics` 1.51, `day` 1.93, `drum` and `mergesort` 1.94, `arm` 2.03, `quicksort` 2.21, `orbits` 2.26, `ising` 2.29, `replay` 3.04. Mean 1.79 |
 
+**Again,** 26 December, with text shaped once and the drawing work on both (fewer passes, writes and draws). A page that plays by itself is now counted by the sixtieth of a second and not by Iron's own frames: Iron draws nothing when nothing changed, which had made `replay` look dearer than it is. One round:
+
+| | |
+|---|---|
+| Written without looking | `sparse` 1.08, `spin` 1.13, `words` 1.19, `curves` 1.24, `scatter` 1.29, `heat` 1.57, `faded` 1.96, `list` 2.04, `network` 2.16, `readouts` 2.69. Mean 1.56 |
+| Scenes | `swings` 0.95, `board` 1.18, `paths` 1.34, `optics` 1.52, `arm` 1.89, `mergesort` 1.96, `day` 2.05, `drum` 2.10, `replay` 2.15, `quicksort` 2.22, `orbits` 2.45, `ising` 2.55. Mean 1.79 |
+
+**The means did not move,** though Iron does less: `faded` 107 to 53 million a frame, `readouts` 55 to 53. The plain side of `spin` alone went from 45 to 27 between the two days. On the pages with little on them Iron costs 17 to 26 million a frame and the plain page 6 to 13, and about 7 of Iron's are what Chrome asks to show a canvas of this size at all, however little is drawn on it.
+
 **At the start,** 25 December 2026, `t3/one-graph`, fast build, Chrome 159, M5, 1600 × 1000 at 2×, a frame while dragging, nothing taken off, two rounds:
 
 | | Iron, million instructions | plain | Iron, ms | plain |

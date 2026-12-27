@@ -2,6 +2,7 @@
 // for all of Chrome's processes: instructions (work, whatever the clock does), cycles and processor time, a frame. Nothing is
 // taken off for a still page, which is shown beside. Chrome goes on compiling the engine in the background for a while after it
 // starts: the page is warmed up first, and what its helper threads still do is told apart. --threads says it by thread.
+// A page that plays by itself is counted by the sixtieth of a second: Iron draws nothing when nothing changed, and that is no dearer frame.
 // macOS. Needs Vite (BASE). Run alone: bun run.mjs [pages] [--rounds 2] [--shots DIR] [--threads].
 // --look DIR only takes both pictures of each page.
 import { dlopen, ptr } from 'bun:ffi';
@@ -46,10 +47,10 @@ async function measure(page, what, open, like) {
   const b = await launch(), v = await open(b, page, like), { p, handle, zoom } = v, plays = PLAYS.includes(page), go = (ms) => (plays ? sleep(ms) : stroke(p, handle, zoom, ms));
   if (shots) await p.screenshot({ path: `${shots}/${page}-${what}.png`, clip: v.clip });
   if (!plays) { await p.mouse.move(...handle); await p.mouse.down(); }
-  await go(open === iron ? WARM : 3000); await sleep(500); const s0 = await used(b); await sleep(1000); const s1 = await used(b), t1 = await threads(b), n = await v.frames(); await go(MS); const k = (await v.frames()) - n, s2 = await used(b), t2 = await threads(b), per = (x, y, i, d) => Object.fromEntries(Object.keys(s2).map((q) => [q, (y[q][i] - (x[q]?.[i] ?? 0)) / d]));
+  await go(open === iron ? WARM : 3000); await sleep(500); const s0 = await used(b); await sleep(1000); const s1 = await used(b), t1 = await threads(b), n = await v.frames(); await go(MS); const drew = (await v.frames()) - n, k = plays ? MS * 0.06 : drew, s2 = await used(b), t2 = await threads(b), per = (x, y, i, d) => Object.fromEntries(Object.keys(s2).map((q) => [q, (y[q][i] - (x[q]?.[i] ?? 0)) / d]));
   if (shots) await p.screenshot({ path: `${shots}/${page}-${what}-moved.png`, clip: v.clip });
   await b.close();
-  return { like: v, k, by: per(s1, s2, 0, k), cycles: sum(per(s1, s2, 1, k)), ms: sum(per(s1, s2, 2, k)), still: plays ? null : sum(per(s0, s1, 0, 60)), threads: Object.fromEntries(Object.keys(t2).map((q) => [q, ((t2[q] ?? 0) - (t1[q] ?? 0)) / k])) };
+  return { like: v, k: drew, by: per(s1, s2, 0, k), cycles: sum(per(s1, s2, 1, k)), ms: sum(per(s1, s2, 2, k)), still: plays ? null : sum(per(s0, s1, 0, 60)), threads: Object.fromEntries(Object.keys(t2).map((q) => [q, ((t2[q] ?? 0) - (t1[q] ?? 0)) / k])) };
 }
 const ratios = [];
 for (const page of all) for (let r = 0; r < rounds; r++) { const got = {}; let like;

@@ -895,7 +895,7 @@ impl Editor {
         loop {
             if let Some(batch) = self.doc.hand_out(now) {
                 self.work.asks += batch.turns.len() as u64;
-                self.host.emit(batch.to_json());
+                self.host.ask(self.doc.tell(&batch));
             }
             if !self.take_answers() {
                 break;

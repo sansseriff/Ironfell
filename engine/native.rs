@@ -29,11 +29,16 @@ pub(crate) fn instance() -> String {
 #[derive(Clone)]
 pub(crate) struct Host {
     pub emit: Rc<dyn Fn(Value)>,
+    pub ask: Rc<dyn Fn(Vec<u8>)>,
     pub live: Rc<dyn Fn() -> Vec<Vec<u8>>>,
 }
 impl Host {
     pub fn emit(&self, event: Value) {
         (self.emit)(event)
+    }
+    /// What programs are told next (`iron_document::tell`).
+    pub fn ask(&self, batch: Vec<u8>) {
+        (self.ask)(batch)
     }
     /// What the code models answered, as bytes (`query::live`), waited for a
     /// little if they are at work.
@@ -52,9 +57,10 @@ impl Editor {
         size: [u32; 2],
         dpr: f64,
         emit: impl Fn(Value) + 'static,
+        ask: impl Fn(Vec<u8>) + 'static,
         live: impl Fn() -> Vec<Vec<u8>> + 'static,
     ) -> Result<Self, String> {
-        let host = Host { emit: Rc::new(emit), live: Rc::new(live) };
+        let host = Host { emit: Rc::new(emit), ask: Rc::new(ask), live: Rc::new(live) };
         let gpu = panels::Panels::new(host.clone(), instance, surface, size).await?;
         let mut editor = Self::new(host, size, dpr);
         editor.gpu = Some(gpu);
@@ -63,8 +69,8 @@ impl Editor {
 
     /// One that draws nowhere, and its document: for tests of the programs
     /// and the engine together.
-    pub fn unseen(emit: impl Fn(Value) + 'static, live: impl Fn() -> Vec<Vec<u8>> + 'static) -> Self {
-        Self::new(Host { emit: Rc::new(emit), live: Rc::new(live) }, [800, 600], 1.)
+    pub fn unseen(ask: impl Fn(Vec<u8>) + 'static, live: impl Fn() -> Vec<Vec<u8>> + 'static) -> Self {
+        Self::new(Host { emit: Rc::new(|_| {}), ask: Rc::new(ask), live: Rc::new(live) }, [800, 600], 1.)
     }
     pub fn document(&mut self) -> &mut iron_document::Store {
         &mut self.doc

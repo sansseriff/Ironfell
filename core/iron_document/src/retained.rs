@@ -58,8 +58,8 @@ impl PartialEq for Series {
 impl Series {
     pub(crate) fn resolve(v: &Value, previous: Option<&Self>) -> Option<Self> {
         let num = |key| v.field(key)?.as_f64().filter(|n| n.is_finite());
-        let x = v.field("xs")?.as_series()?.0.clone();
-        let y = v.field("ys")?.as_series()?.0.clone();
+        let x = v.field("xs")?.numbers()?.clone();
+        let y = v.field("ys")?.numbers()?.clone();
         let dots = v.field("dots").and_then(Value::as_bool) == Some(true);
         let placement = if dots {
             Affine::IDENTITY

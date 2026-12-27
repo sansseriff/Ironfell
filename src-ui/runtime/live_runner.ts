@@ -4,8 +4,8 @@
  * never ends takes the worker with it. Which one it was is all that is known
  * here: Rust knows what the next worker is to be told.
  */
-import type { Batch } from './live_models';
 import { Packer } from './pack';
+import { runOf } from './unpack';
 
 /** How long one function of a program may run before it is stopped. */
 const STUCK_MS = 250;
@@ -21,7 +21,7 @@ export class LiveRunner {
   private still = 0;
 
   constructor(
-    private post: (batch: Batch) => void,
+    private post: (batch: Uint8Array) => void,
     private running: () => { owner: number; turns: number } | null,
     private replace: () => void,
     private ready: () => void,
@@ -29,8 +29,9 @@ export class LiveRunner {
 
   busy() { return this.out !== null; }
 
-  give(batch: Batch) {
-    this.out = batch.run;
+  /** A batch, as `tell.rs` writes it. */
+  give(batch: Uint8Array) {
+    this.out = runOf(batch);
     this.post(batch);
     this.watch(this.running() ? STUCK_MS : START_MS);
   }

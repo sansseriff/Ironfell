@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { drain, write } from '../src-ui/runtime/answer_buffer';
 import { CodeModels } from '../src-ui/runtime/code_models';
+import { runOf } from '../src-ui/runtime/unpack';
 
 class Fake {
   static made: Fake[] = [];
@@ -10,19 +11,20 @@ class Fake {
   onmessage: ((e: { data: unknown }) => void) | null = null;
   onerror: ((e: { preventDefault(): void; message: string }) => void) | null = null;
   onmessageerror: (() => void) | null = null;
-  runs: { run: number }[] = [];
+  runs: Uint8Array[] = [];
   ended = 0;
   constructor() { if (Fake.refuse === 'start') throw new Error('no worker'); Fake.made.push(this); }
-  postMessage(m: any) { if (Fake.refuse === 'send') throw new Error('no send'); this.runs.push(structuredClone(m)); }
+  postMessage(m: any) { if (Fake.refuse === 'send') throw new Error('no send'); if (m instanceof Uint8Array) this.runs.push(m.slice()); }
   terminate() { this.ended++; }
-  answer(text: string, run = this.runs.at(-1)!.run) { this.onmessage?.({ data: { run, bytes: new TextEncoder().encode(text) } }); }
+  answer(text: string, run = runOf(this.runs.at(-1)!)) { this.onmessage?.({ data: { run, bytes: new TextEncoder().encode(text) } }); }
 }
 const real = globalThis.Worker;
 let models: CodeModels, ready = 0;
 beforeEach(() => { globalThis.Worker = Fake as never; Fake.made = []; Fake.refuse = null; ready = 0; models = new CodeModels(() => ready++); });
 afterEach(() => { models.reset(); globalThis.Worker = real; });
 let run = 0;
-const give = () => models.give({ run: ++run, gone: [], turns: [] });
+/** A batch of nothing, as `tell.rs` writes it. */
+const give = () => models.give(new Uint8Array(new Uint32Array([++run, 0, 0]).buffer));
 const said = () => models.answers(0).map((b) => new TextDecoder().decode(b));
 
 test('one worker, made when first asked, and an answer between frames says so', () => {

@@ -4446,6 +4446,8 @@ fn resolve_cell_structure(
 /// (`path.d`) becomes geometry (plans/specs/plot.md §2), and a quoted word
 /// on a text leaf is text.
 pub(crate) fn as_leaf_kind(path: crate::facet::LeafPath, v: Value, last: Option<&Value>) -> Result<Value, crate::expr::EvalError> {
+    // What draws a typed array draws its numbers.
+    let v = if path.kind() == crate::value::ValueKind::Any { v } else { crate::array::listed(v) };
     match v {
         Value::Record { .. } if path.kind() == crate::value::ValueKind::Geometry && v.field("series").is_some() => {
             let previous = match last {

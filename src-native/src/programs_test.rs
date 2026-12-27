@@ -26,14 +26,14 @@ impl Kind {
     fn source(self) -> String {
         let at = |n: usize| if self.wrong == n { "if (a() === 3) throw new Error('three'); " } else { "" };
         let begins = if self.wrong == 3 { format!("() => {{ {}return {}; }}", at(3), ["0", "a()", "U()"][self.begins]) } else { BEGINS[self.begins].into() };
-        format!("defineModel(({{ a, u }}, ui) => {{ const U = () => typeof u() === 'object' ? ('v' in u() ? u().v : -1000) : u(), s = ui.state({begins}), n = ui.state({}), v = () => 10 * a() + U() + s(); ui.tick(() => n.set(n() + 1), {{ while: () => n() < 3 }}); return {{ outputs: {{ v: () => {{ {}return v(); }}, w: () => a() % 2 ? undefined : s() }},
+        format!("defineModel(({{ a, u }}, ui) => {{ const U = () => {{ const q = u(); return typeof q !== 'object' ? q : 'length' in q ? q[0] + (ArrayBuffer.isView(q) ? 0.25 : 0) : 'v' in q ? q.v : -1000; }}, s = ui.state({begins}), n = ui.state({}), v = () => 10 * a() + U() + s(); ui.tick(() => n.set(n() + 1), {{ while: () => n() < 3 }}); return {{ outputs: {{ v: () => {{ {}return v(); }}, w: () => a() % 2 ? undefined : s(), l: () => {{ {}return a() % 2 ? [v(), 1] : Float32Array.of(v(), 1); }} }},
           actions: {{ put: ({{ to }}) => {{ s.set(to); }}, write: ({{ to }}) => ({{ set: {{ a: to }} }}), both: ({{ to }}) => {{ if (to === 9) while (true) ; s.set(100 + to); return {{ set: {{ a: to }} }}; }}, bad: () => {{ s.set(-1); throw new Error('bad'); }}, hang: () => {{ while (true) ; }} }},
-          scene: [ui.text({{ key: 't', x: 0, y: 0, content: () => {{ {}while (a() === 9) ; return [a(), U(), s(), v(), n(), ui.size().width].join(' '); }} }})] }}; }})", if self.clock { 0 } else { 3 }, at(2), at(1))
+          scene: [ui.text({{ key: 't', x: 0, y: 0, content: () => {{ {}while (a() === 9) ; return [a(), U(), s(), v(), n(), ui.size().width].join(' '); }} }})] }}; }})", if self.clock { 0 } else { 3 }, at(2), at(2), at(1))
     }
 }
 /// Where a program's `u` comes from.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum From { Param(usize), Direct(usize), Missing(usize), Formula(usize), Whole(usize) }
+enum From { Param(usize), Direct(usize), Missing(usize), Formula(usize), Whole(usize), Numbers(usize, bool) }
 impl From {
     fn text(self, of: &[NodeId], params: &[NodeId]) -> String {
         let out = |j: usize, k: &str, or: f64| format!("get(get({}.query.value, 'data', record()), '{k}', {or})", of[j]);
@@ -43,9 +43,12 @@ impl From {
             From::Missing(j) => out(j, "w", 77.),
             From::Whole(j) => format!("get({}.query.value, 'data', record())", of[j]),
             From::Formula(j) => format!("1 + {}", out(j, "v", 0.)),
+            // A list or a typed array, as it is or through a formula.
+            From::Numbers(j, true) => out(j, "l", 0.),
+            From::Numbers(j, false) => format!("1 == 1 ? {} : 0", out(j, "l", 0.)),
         }
     }
-    fn program(self) -> Option<usize> { match self { From::Param(_) => None, From::Direct(j) | From::Missing(j) | From::Formula(j) | From::Whole(j) => Some(j) } }
+    fn program(self) -> Option<usize> { match self { From::Param(_) => None, From::Direct(j) | From::Missing(j) | From::Formula(j) | From::Whole(j) | From::Numbers(j, _) => Some(j) } }
 }
 #[derive(Clone, Debug, PartialEq)]
 enum Step { Param(usize, f64), Kind(usize, Kind), From(usize, From), Show(usize), Put(usize, f64), Write(usize, f64), Both(usize, f64), Choke(usize), Bad(usize), Undo, Redo, Tick(usize), Late(bool), Reader(usize, bool), Lose, Delete(usize), Move(usize, f64), Hang(usize), Motion(bool), Settle }
@@ -69,12 +72,10 @@ impl World {
         let (is_dead, heard) = (dead.clone(), dead.clone());
         let loud = std::env::var("SAY").is_ok();
         let e = Editor::unseen(
-            move |e| {
-                if e["ty"] == "programs" {
-                    if loud { println!("  asks {e}"); }
-                    counts.set(counts.get() + 1);
-                    if !is_dead.get() { asked.ask(&e); }
-                }
+            move |batch| {
+                if loud { println!("  asks {}", batch.escape_ascii()); }
+                counts.set(counts.get() + 1);
+                if !is_dead.get() { asked.ask(batch); }
             },
             move || {
                 let mut kept = kept.borrow_mut();
@@ -228,6 +229,7 @@ impl World {
             // One that cannot run has what it last gave.
             _ if self.broken(j) && !self.stuck(j) => Err("three"),
             From::Formula(_) => Ok(1. + s[3]),
+            From::Numbers(..) => Ok(s[3] + if s[0] % 2. == 0. { 0.25 } else { 0. }),
             _ => Ok(s[3]),
         }
     }
@@ -436,7 +438,7 @@ fn steps(seed: u64, n: usize) -> Vec<Step> {
             7..=8 => Kind(k, self::Kind { wrong: dice(4), begins: dice(3), clock: dice(3) == 0 }),
             // Now and then one that reads itself, through another or none.
             9..=11 if dice(8) == 0 => From(k, self::From::Direct(dice(PROGRAMS))),
-            9..=11 => From(k, match (dice(4), k) { (0, _) | (_, 0) => self::From::Param(dice(PARAMS)), (1, _) => if dice(3) == 0 { self::From::Whole(dice(k)) } else { self::From::Direct(dice(k)) }, (2, _) => self::From::Missing(dice(k)), _ => self::From::Formula(dice(k)) }),
+            9..=11 => From(k, match (dice(5), k) { (0, _) | (_, 0) => self::From::Param(dice(PARAMS)), (1, _) => if dice(3) == 0 { self::From::Whole(dice(k)) } else { self::From::Direct(dice(k)) }, (2, _) => self::From::Missing(dice(k)), (3, _) => self::From::Numbers(dice(k), dice(2) == 0), _ => self::From::Formula(dice(k)) }),
             12..=13 => Show(dice(2)),
             14..=15 => Put(k, 100. + dice(9) as f64),
             16..=17 => Write(k, dice(6) as f64),

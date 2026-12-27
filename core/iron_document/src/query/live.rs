@@ -6,6 +6,7 @@
 use crate::drawn;
 use crate::id::NodeId;
 use crate::units::Dim;
+use crate::array::{Array, KINDS, Place};
 use crate::value::{Away, RecordShape, Value};
 use crate::tables::HashMap;
 use std::collections::BTreeMap;
@@ -41,9 +42,9 @@ pub enum Output {
 }
 
 /// One program's part of an answer.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Answer {
-    pub node: String,
+    pub node: NodeId,
     /// How many of its actions are done, and why the last that failed did.
     pub acted: u32,
     pub refused: Option<String>,
@@ -64,6 +65,10 @@ pub struct Answer {
 }
 
 impl Answer {
+    /// That nothing is another.
+    pub fn of(node: NodeId) -> Answer {
+        Answer { node, acted: 0, refused: None, fresh: false, failed: None, action: None, items: Vec::new(), order: None, outputs: Vec::new(), size: None, runs: false }
+    }
     pub(crate) fn says_nothing(&self) -> bool {
         self.items.is_empty() && self.order.is_none() && self.outputs.is_empty() && self.size.is_none()
     }
@@ -78,13 +83,12 @@ impl Answer {
             (n as u32, Told::Made(kind, id, Said { leaves: Vec::new(), about: Some(super::from_plain(s)) }))
         };
         Answer {
-            node: node.to_string(),
             fresh: true,
             items: list.iter().enumerate().map(shape).collect(),
             order: Some(Moved { at: 0, gone: 0, came: (0..list.len() as u32).collect() }),
             outputs: says["data"].as_object().into_iter().flatten().map(|(k, v)| (crate::sym::intern(k), Output::Value(super::from_plain(v)))).collect(),
             size: says["size"]["w"].as_f64().zip(says["size"]["h"].as_f64()).map(|(w, h)| [w, h]),
-            ..Default::default()
+            ..Answer::of(node)
         }
     }
 }
@@ -172,7 +176,7 @@ impl Picture {
     }
 
     /// Whether the numbers in an answer are ones that are here.
-    fn fits(&self, a: &Answer) -> Result<(), String> {
+    pub(crate) fn fits(&self, a: &Answer) -> Result<(), String> {
         let (mut made, mut went) = (HashMap::default(), crate::tables::HashSet::default());
         for (n, t) in &a.items {
             let kind = match t {
@@ -225,26 +229,26 @@ impl Picture {
     /// another.
     pub(crate) fn lose(&mut self, node: NodeId) -> Option<Value> {
         let there = |v: &Value| matches!(v, Value::Away(a) if matches!(**a, Away::There { .. }));
-        let lost: Vec<_> = self.data().filter(|(_, v)| there(v)).map(|(k, _)| (k, format!("output {k:?} of {node} went with the worker"))).collect();
+        let lost: Vec<_> = self.data().filter(|(_, v)| there(v)).map(|(k, _)| (k, Away::Failed(format!("output {k:?} of {node} went with the worker")))).collect();
         self.fail(lost).then(|| self.value.clone()).flatten()
     }
 
-    /// These outputs cannot be had, each for a reason, till they are said again. Whether there are any.
-    pub(crate) fn fail(&mut self, which: Vec<(&'static str, String)>) -> bool {
+    /// These outputs cannot be had till they are said again. Whether there are any.
+    pub(crate) fn fail(&mut self, which: Vec<(&'static str, Away)>) -> bool {
         let Some(Value::Record { shape, vals }) = self.value.as_ref().filter(|_| !which.is_empty()) else { return false };
         let mut data: BTreeMap<_, _> = self.data().map(|(k, v)| (k, v.clone())).collect();
-        data.extend(which.into_iter().map(|(k, why)| (k, Value::Away(Arc::new(Away::Failed(why))))));
+        data.extend(which.into_iter().map(|(k, why)| (k, Value::Away(Arc::new(why)))));
         let mut now: BTreeMap<_, _> = shape.keys().iter().copied().zip(vals.iter().cloned()).collect();
         now.insert("data", Value::record("record", data));
         self.value = Some(Value::record("record", now));
         true
     }
 
-    /// Apply an answer that did not fail, all of it or none, with its outputs
-    /// as they are now. A shape, and an output, that did not change stays the
+    /// Apply an answer that `fits` and did not fail, with its outputs as they
+    /// are now. A shape, and an output, that did not change stays the
     /// same object, so what compares them sees it at once.
-    pub fn apply(&mut self, a: &mut Answer, node: NodeId, data: Value) -> Result<(), String> {
-        self.fits(a)?;
+    pub fn apply(&mut self, a: &mut Answer, data: Value) {
+        let node = a.node;
         if a.fresh {
             *self = Picture { value: self.value.take(), base: self.next, next: self.next, ..Default::default() };
         }
@@ -295,7 +299,6 @@ impl Picture {
         };
         out.extend(size.map(|s| ("size", s)));
         self.value = Some(Value::record("record", out));
-        Ok(())
     }
 
     /// Hold what is said of shape `n`, as its leaves have it.
@@ -326,7 +329,7 @@ pub fn kept(batch: &crate::programs::Batch, kept: &serde_json::Value) -> Vec<Ans
         let kind = t.fields.iter().find(|f| f.0 == "kind").and_then(|f| f.1.as_str());
         let bytes = kind.filter(|_| t.source.is_some()).and_then(|k| kept.get(k)?.as_str()).map(unhex);
         let first = bytes.and_then(|b| match read(&b) { Ok(Packet::Answered { mut turns, .. }) => turns.pop(), _ => None });
-        Answer { node: t.node.to_string(), ..first.unwrap_or_default() }
+        Answer { node: t.node, ..first.unwrap_or(Answer::of(t.node)) }
     }).collect()
 }
 
@@ -346,7 +349,7 @@ pub fn unhex(text: &str) -> Vec<u8> {
 }
 
 pub fn read(bytes: &[u8]) -> Result<Packet, String> {
-    let mut r = Reader { rest: bytes, texts: Vec::new(), shapes: Vec::new(), deep: 0 };
+    let mut r = Reader { rest: bytes, texts: Vec::new(), shapes: Vec::new(), deep: 0, place: None };
     r.packet().filter(|_| r.rest.is_empty()).ok_or_else(|| "what the worker answered is cut short or malformed".into())
 }
 
@@ -357,6 +360,9 @@ struct Reader<'a> {
     shapes: Vec<(Arc<RecordShape>, Box<[u16]>, usize)>,
     /// How many values the one being read is in.
     deep: u32,
+    /// The output being read, and its next typed array. Any other value is one
+    /// that is drawn, which has lists.
+    place: Option<Place>,
 }
 /// More than `data` in `model/live.ts` lets through.
 const DEEPEST: u32 = 80;
@@ -394,10 +400,20 @@ impl<'a> Reader<'a> {
         }
         Some(out)
     }
-    fn numbers<const N: usize>(&mut self, of: impl Fn([u8; N]) -> f64) -> Option<Value> {
+    fn list(&mut self) -> Option<Value> {
         let n = self.int()?;
-        let raw = self.take(n.checked_mul(N)?)?;
-        Some(Value::series(raw.chunks_exact(N).map(|b| of(b.try_into().expect("N"))).collect::<Arc<[f64]>>(), Dim::NONE))
+        let raw = self.take(n.checked_mul(8)?)?;
+        Some(Value::series(raw.as_chunks().0.iter().map(|b| f64::from_le_bytes(*b)).collect::<Arc<[f64]>>(), Dim::NONE))
+    }
+    fn array(&mut self) -> Option<Value> {
+        let (kind, n) = (self.u8()?, self.int()?);
+        let raw = self.take(n.checked_mul(KINDS.get(kind as usize)?.1)?)?;
+        let a = Value::Array(Arc::new(Array::new(kind, raw, self.place)?));
+        match &mut self.place {
+            Some(p) => p.at += 1,
+            None => return Some(crate::array::listed(a)),
+        }
+        Some(a)
     }
     fn value(&mut self) -> Option<Value> {
         self.deep += 1;
@@ -425,9 +441,8 @@ impl<'a> Reader<'a> {
                 let vals = if order.iter().enumerate().all(|(a, b)| a == *b as usize) { sent } else { order.iter().map(|&k| sent[k as usize].clone()).collect() };
                 Value::Record { shape: shape.clone(), vals: vals.into() }
             }
-            7 => self.numbers::<8>(f64::from_le_bytes)?,
-            8 => self.numbers::<4>(|b| f32::from_le_bytes(b) as f64)?,
-            9 => self.numbers::<4>(|b| u32::from_le_bytes(b) as f64)?,
+            7 => self.list()?,
+            8 => self.array()?,
             _ => return None,
         })
     }
@@ -450,7 +465,7 @@ impl<'a> Reader<'a> {
         self.rest = &self.rest[is as usize..];
         Some(is)
     }
-    fn outputs(&mut self) -> Option<Vec<(&'static str, Output)>> {
+    fn outputs(&mut self, node: NodeId, nth: u64) -> Option<Vec<(&'static str, Output)>> {
         if self.u8()? != 6 {
             return None;
         }
@@ -459,15 +474,20 @@ impl<'a> Reader<'a> {
         let (shape, order, n) = &self.shapes[i];
         let mut names = vec![""; *n];
         shape.keys().iter().zip(order).for_each(|(k, at)| names[*at as usize] = k);
-        names.into_iter().map(|name| Some((name, if self.is(10)? {
-            Output::Gone
-        } else if self.is(11)? {
-            Output::There
-        } else if self.is(12)? {
-            Output::Failed(self.text()?.to_owned())
-        } else {
-            Output::Value(self.value()?)
-        }))).collect()
+        let all = names.into_iter().map(|name| {
+            self.place = Some(Place { node, output: name, nth, at: 0 });
+            Some((name, if self.is(10)? {
+                Output::Gone
+            } else if self.is(11)? {
+                Output::There
+            } else if self.is(12)? {
+                Output::Failed(self.text()?.to_owned())
+            } else {
+                Output::Value(self.value()?)
+            }))
+        }).collect();
+        self.place = None;
+        all
     }
     fn said(&mut self) -> Option<Said> {
         let mask = self.int()?;
@@ -493,15 +513,16 @@ impl<'a> Reader<'a> {
         }
         let mut turns = Vec::new();
         while kind == 0 && !self.rest.is_empty() {
-            turns.push(self.turn()?);
+            turns.push(self.turn(run)?);
         }
         (kind == 0).then_some(Packet::Answered { run, turns })
     }
-    fn turn(&mut self) -> Option<Answer> {
+    fn turn(&mut self, run: u64) -> Option<Answer> {
         if self.u8()? != 1 {
             return None;
         }
-        let mut a = Answer { node: self.text()?.to_owned(), acted: self.int()? as u32, refused: Some(self.text()?.to_owned()).filter(|w| !w.is_empty()), ..Default::default() };
+        let node = self.text()?.parse().ok()?;
+        let mut a = Answer { acted: self.int()? as u32, refused: Some(self.text()?.to_owned()).filter(|w| !w.is_empty()), ..Answer::of(node) };
         let flags = self.u8()?;
         a.fresh = flags & FRESH != 0;
         if flags & FAILED != 0 {
@@ -519,7 +540,7 @@ impl<'a> Reader<'a> {
             a.order = Some(Moved { at, gone, came: self.many(n, |r| r.int().map(|n| n as u32))? });
         }
         if flags & OUTPUTS != 0 {
-            a.outputs = self.outputs()?;
+            a.outputs = self.outputs(node, run)?;
         }
         a.runs = flags & RUNS != 0;
         if flags & SIZE != 0 {
@@ -569,7 +590,8 @@ mod tests {
             let order = all[0].order.is_some();
             let last = p.value().cloned();
             let data = outputs(&p, &mut all[0], node);
-            p.apply(&mut all[0], node, data).unwrap();
+            p.fits(&all[0]).unwrap();
+            p.apply(&mut all[0], data);
             assert_eq!(p.wrong(), None);
             // The list is the same object while no shape comes, goes or moves.
             if let (Some(Value::List(a)), Some(Value::List(b)), false) = (last.as_ref().and_then(|v| v.field("scene")), p.value().unwrap().field("scene"), order) {
@@ -598,7 +620,7 @@ mod tests {
     }
 
     /// Whatever the bytes are, reading them ends in an answer or a refusal,
-    /// and a refusal leaves the picture as it was.
+    /// and what fits can be applied.
     #[test]
     fn damaged_packets_are_refused_and_nothing_else_happens() {
         let packets: Vec<String> = serde_json::from_str(include_str!("../../../../tests/fixtures/live/packets.json")).unwrap();
@@ -625,11 +647,10 @@ mod tests {
                 let Ok(all) = turns(&raw) else { continue };
                 for mut a in all {
                     read_well += 1;
-                    let before = (p.order.clone(), p.value.clone());
-                    let data = outputs(&p, &mut a, node);
-                    match p.apply(&mut a, node, data) {
-                        Ok(()) => applied += 1,
-                        Err(_) => assert!(p.order == before.0 && p.value == before.1),
+                    if p.fits(&a).is_ok() {
+                        let data = outputs(&p, &mut a, node);
+                        p.apply(&mut a, data);
+                        applied += 1;
                     }
                     let stand: crate::tables::HashSet<u32> = p.order.iter().copied().collect();
                     assert!(stand.len() == p.order.len() && stand.len() == p.items.len() && stand.iter().all(|n| p.items.contains_key(n)), "a shape stands that is not there, or twice, or is there and does not stand");

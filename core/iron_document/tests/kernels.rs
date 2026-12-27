@@ -14,8 +14,10 @@ impl Worker {
         let out = BufReader::new(child.stdout.take().unwrap());
         Worker(child, out)
     }
-    pub fn run(&mut self, batch: &programs::Batch) -> String {
-        writeln!(self.0.stdin.as_mut().unwrap(), "{}", batch.to_json()).unwrap();
+    /// `batch` as `Store::tell` has it.
+    pub fn run(&mut self, batch: &[u8]) -> String {
+        let hex: String = batch.iter().map(|b| format!("{b:02x}")).collect();
+        writeln!(self.0.stdin.as_mut().unwrap(), "{hex}").unwrap();
         let mut line = String::new();
         self.1.read_line(&mut line).unwrap();
         line.trim().to_owned()
@@ -38,7 +40,7 @@ pub fn settle(store: &mut Store) {
         let now = CLOCK.fetch_add(1, Ordering::Relaxed) as f64 * 10.;
         store.advance(now);
         let Some(batch) = store.hand_out(now) else { return };
-        let answer = worker.get_or_insert_with(Worker::new).run(&batch);
+        let answer = worker.get_or_insert_with(Worker::new).run(&store.tell(&batch));
         store.take_in(&query::live::unhex(&answer)).unwrap();
     }
     panic!("the programs never rest");

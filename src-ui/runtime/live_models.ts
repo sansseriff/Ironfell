@@ -7,7 +7,11 @@
  */
 import { compile, data, Failed, same, settle, wire, type Setup, type Wired } from '../model/live';
 import { inputsOf } from './model_inputs';
-import { Packer, Said, type TurnAnswer } from './pack';
+import { arraysIn, Packer, Said, type TurnAnswer } from './pack';
+import { unpack } from './unpack';
+
+/** In place of a field's value: another program's output, which is held here. */
+export class Here { constructor(readonly node: string, readonly output: string) {} }
 
 export type Turn = {
   node: string;
@@ -16,11 +20,9 @@ export type Turn = {
   /** With `source`: the number its functions are timed under. */
   owner?: number;
   fields?: Record<string, unknown>;
-  /** Fields that are another program's output, which is here: whose, and which ('' for all of them). */
-  links?: Record<string, [node: string, output: string]>;
   /** What is wanted of its outputs from now on ('*': of each): 1, to know when one has another value; 2, the value too. */
   wants?: Record<string, 1 | 2>;
-  /** What its last action wrote was refused. */
+  /** A stroke of its is over (1), or what its last action wrote was refused (2). */
   undo?: 1 | 2;
   /** The seconds that have passed for it. */
   dt?: number;
@@ -36,7 +38,7 @@ type Held = {
   /** Its clock stands: a step failed, and nothing changed since. */
   stands: boolean;
   /** Of each output that is wanted: how it was, as given and as it was said, or why it failed. */
-  said: Map<string, { raw?: unknown; v?: unknown; failed?: string; sent: boolean }>;
+  said: Map<string, { raw?: unknown; v?: unknown; failed?: string; sent: boolean; arrays?: unknown[] }>;
 };
 
 /** What went wrong, in words, whatever was thrown. */
@@ -53,13 +55,22 @@ export class LiveModels {
   private pack = new Packer();
 
   private fields(t: Turn, kinds: unknown): Record<string, unknown> {
-    const { _ui, ...own } = t.fields ?? {}, out: Record<string, unknown> = inputsOf(own, kinds);
-    if (_ui) out._ui = _ui;
-    for (const [field, [node, name]] of Object.entries(t.links ?? {})) {
-      const of = this.given.get(node)?.get(name);
-      out[field] = of && of.v !== undefined ? of.v : new Failed(new Error(`the model it reads, ${node}, has no answer`));
-    }
+    const has = (of: Record<string, unknown>) => Object.fromEntries(Object.entries(of).map(([k, v]) => [k, v instanceof Here ? this.output(v) : v]));
+    const { _ui, ...own } = t.fields ?? {}, out: Record<string, unknown> = inputsOf(has(own), kinds);
+    if (_ui) out._ui = has(_ui as Record<string, unknown>);
     return out;
+  }
+  private output({ node, output }: Here) {
+    const v = this.given.get(node)?.get(output)?.v;
+    return v !== undefined ? v : new Failed(new Error(`the model it reads, ${node}, has no answer`));
+  }
+  /** What `tell.rs` wrote. */
+  read(bytes: Uint8Array): Batch {
+    return unpack(bytes, (node, output, at) => {
+      const of = this.given.get(node)?.get(output), a = of && (of.arrays ??= arraysIn(of.v))[at];
+      if (!a) throw new Error(`the typed array ${at} of ${output} of ${node} is not here`);
+      return a;
+    });
   }
 
   private make(t: Turn): Held {

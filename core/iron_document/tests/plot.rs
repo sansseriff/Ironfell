@@ -430,7 +430,7 @@ fn preview_answer(key: &str) -> (StoreCore, serde_json::Value) {
         let mut turns = vec![];
         for t in all.turns {
             let kind = t.fields.iter().find(|f| f.0 == "kind").and_then(|f| f.1.as_str()).filter(|_| t.source.is_some()).map(str::to_owned);
-            let said = worker.run(&programs::Batch { run: 0, gone: vec![], turns: vec![t] });
+            let said = worker.run(&programs::Batch { run: 0, gone: vec![], turns: vec![t] }.tell(&Default::default()));
             match query::live::read(&query::live::unhex(&said)) {
                 Ok(query::live::Packet::Answered { turns: mut one, .. }) => turns.append(&mut one),
                 other => panic!("{other:?}"),

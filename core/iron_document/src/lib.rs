@@ -17,6 +17,8 @@
 //! ```
 
 pub mod facet;
+pub mod array;
+pub mod tell;
 pub mod raster;
 pub mod assets;
 pub mod crop;
@@ -1588,11 +1590,11 @@ impl StoreCore {
     pub fn set_playhead(&mut self, page: NodeId, t: f64) {
         // Taken first, so the op's own sync finds nothing to do and the
         // resample below runs once.
-        self.program_event(std::iter::empty());
+        self.program_event();
         self.times.insert(page, t);
         self.playhead_epoch += 1;
         if let Ok(c) = self.ensure_clock(page) {
-            let _ = self.apply_session(vec![Op::Set { id: c, path: clock_path("t"), slot: Slot::Const(Value::Number(t)) }]);
+            let _ = self.session_ops(vec![Op::Set { id: c, path: clock_path("t"), slot: Slot::Const(Value::Number(t)) }]);
         }
         self.resample_running(Some(&[page]));
         self.settle(SettleMode::Live { clusters: true });
@@ -1681,7 +1683,7 @@ impl StoreCore {
         let last = doc.children(root).last().and_then(|&n| doc.order_of(n));
         let order = last.map_or_else(OrderKey::first, |o| OrderKey::after(&o));
         ops.push(Op::Create { id, ty: ty("clock"), parent: Some(root), order, facets: vec![clock] });
-        self.apply_session(ops)?;
+        self.session_ops(ops)?;
         Ok(id)
     }
 
@@ -1726,7 +1728,7 @@ impl StoreCore {
                     ops.push(Op::Set { id: c, path: clock_path("t"), slot: Slot::Const(Value::Number(t)) });
                 }
             }
-            let _ = self.apply_session(ops);
+            let _ = self.session_ops(ops);
         }
         true
     }
@@ -1845,6 +1847,7 @@ impl StoreCore {
     /// A leaf another producer holds, or a bound leaf, is refused and listed
     /// in `signal_errors`.
     pub fn publish(&mut self, producer: ProducerId, values: std::collections::BTreeMap<Leaf, Value>) {
+        self.program_event();
         self.reactive.publish(Tree::of(&self.docs), producer, values);
         self.settle(SettleMode::Live { clusters: true });
     }
@@ -1853,6 +1856,7 @@ impl StoreCore {
     /// producer that knows what changed sends, rather than all it drives
     /// (`EN-10`).
     pub fn publish_delta(&mut self, producer: ProducerId, set: std::collections::BTreeMap<Leaf, Value>, unset: &[Leaf]) {
+        self.program_event();
         self.reactive.publish_delta(Tree::of(&self.docs), producer, set, unset);
         self.settle(SettleMode::Live { clusters: true });
     }
@@ -1981,6 +1985,7 @@ impl StoreCore {
         if generation == self.text_generation {
             return false;
         }
+        self.program_event();
         self.text_generation = generation;
         let text = TypeId::lookup("text").expect("registered");
         let path: LeafPath = "text.content".parse().expect("declared leaf");
@@ -2001,7 +2006,8 @@ impl StoreCore {
     pub fn preview(&mut self, id: NodeId, path: LeafPath, value: Value) {
         self.watch(id);
         let leaf = Leaf { node: id, path };
-        self.program_event([leaf].into_iter());
+        self.program_event();
+        self.edited([leaf].into_iter());
         self.drivers.insert(leaf);
         self.reactive.preview(Tree::of(&self.docs), leaf, value);
         self.sync_clock();
@@ -2011,7 +2017,8 @@ impl StoreCore {
     /// Withdraw one leaf's preview (it reads as the document again).
     pub fn unpreview(&mut self, id: NodeId, path: LeafPath) {
         let leaf = Leaf { node: id, path };
-        self.program_event([leaf].into_iter());
+        self.program_event();
+        self.edited([leaf].into_iter());
         self.drivers.remove(&leaf);
         self.reactive.unpreview(Tree::of(&self.docs), leaf);
         let clocked = self.sync_clock();
@@ -2300,7 +2307,7 @@ impl StoreCore {
         // session ops: never in history (timeline.md §4.1).
         let (session, ops): (Vec<Op>, Vec<Op>) = ops.into_iter().partition(|op| matches!(op, Op::Set { id, .. } | Op::AddFacet { id, .. } if id.is_session()));
         if !session.is_empty() {
-            let _ = self.apply_session(session);
+            let _ = self.session_ops(session);
         }
         if ops.is_empty() {
             self.cancel_gesture();
@@ -2337,6 +2344,10 @@ impl StoreCore {
     /// undo never see it, and it is never saved. All or nothing: an error
     /// rolls back the ops already applied.
     pub fn apply_session(&mut self, ops: Vec<Op>) -> Result<(), ApplyError> {
+        self.program_event();
+        self.session_ops(ops)
+    }
+    fn session_ops(&mut self, ops: Vec<Op>) -> Result<(), ApplyError> {
         let stamp = self.docs.authored.version();
         let mut undo: Vec<Op> = Vec::new();
         // A failure part-way puts the document back exactly, through the
@@ -2791,6 +2802,7 @@ impl StoreCore {
         if !self.is_session_state(leaf) {
             return Err(format!("{leaf} is not session state (a let with keep=\"session\" holding a constant)"));
         }
+        self.program_event();
         // Back at its initial value, it is no longer held.
         if Tree::of(&self.docs).leaf(leaf.node, leaf.path).and_then(|s| s.constant()) == Some(&value) {
             self.session_state.remove(&leaf);
@@ -5185,7 +5197,7 @@ impl StoreCore {
             }
             self.set_playhead(page, t);
             if stop {
-                let _ = self.apply_session(vec![Op::Set { id: clock, path: clock_path("playing"), slot: Slot::Const(Value::Bool(false)) }]);
+                let _ = self.session_ops(vec![Op::Set { id: clock, path: clock_path("playing"), slot: Slot::Const(Value::Bool(false)) }]);
             }
             played.push(page);
         }
@@ -5206,6 +5218,7 @@ impl StoreCore {
     /// as its canvas is drawn). Everything using a token redraws.
     pub fn set_theme(&mut self, dark: bool) {
         if self.dark != dark {
+            self.program_event();
             self.dark = dark;
             self.resolve_theme();
             self.settle(SettleMode::Flush);
@@ -5274,6 +5287,7 @@ impl StoreCore {
     /// gap a dragged item would land in opens by ordinary layout.
     pub fn set_layout_preview(&mut self, preview: Option<layout::Preview>) {
         if self.layout_preview != preview {
+            self.program_event();
             self.layout_preview = preview;
             if let Some(g) = self.reactive.glide.as_mut() {
                 g.floating = self.layout_preview.as_ref().and_then(|p| p.floating).map(|(n, _)| n);
@@ -6052,6 +6066,7 @@ impl StoreCore {
         if self.selection() == items {
             return Ok(());
         }
+        self.program_event();
         let mut ops = Vec::new();
         let sel = match self.live_of_type("selection") {
             Some(sel) => sel,
@@ -6069,7 +6084,7 @@ impl StoreCore {
         for ((to, data), id) in items.iter().zip(self.docs.authored.next_session_relation_ids(items.len())) {
             ops.push(Op::Link { rel: Relation { id, from: sel, to: *to, rel: RelKind::Selects, data: data.clone() } });
         }
-        self.apply_session(ops)?;
+        self.session_ops(ops)?;
         // Bindings that read the selection follow it.
         if Tree::of(&self.docs).nodes_with(facet::FacetKind::Selection).next().is_some() {
             self.settle(SettleMode::Live { clusters: true });
@@ -6790,12 +6805,7 @@ impl StoreCore {
                 input.ops = machine::record(Tree::of(&self.docs), &pin, std::mem::take(&mut input.ops)).map_err(|message| vec![ApplyError { op: 0, kind: ErrorKind::BadInstance, message }])?;
             }
         }
-        let set = input.ops.iter().flat_map(|op| match op {
-            Op::Set { id, path, .. } => vec![Leaf { node: *id, path: *path }],
-            Op::AddFacet { id, facet } => facet.field_names().into_iter().filter_map(|f| LeafPath::new(facet.kind(), f).ok()).map(|path| Leaf { node: *id, path }).collect(),
-            _ => vec![],
-        });
-        self.program_event(set.chain(edited_copy_leaves.iter().copied()));
+        self.program_event();
         // What `attachment::validate` compares against: the points attached
         // before.
         // Only in the roots the ops touch (§4.4, kind 4).
@@ -6900,6 +6910,8 @@ impl StoreCore {
             return Err(errors);
         }
         docs.authored.set_version(stamp);
+        self.edited_by(&input.ops);
+        self.edited(edited_copy_leaves.iter().copied());
         let rollback = Rollback(true);
         // Derived nodes and relations come back by re-expansion, never by
         // undo: a deleted instance's expanded children are not restored by

@@ -13,8 +13,8 @@ async function count(n) {
   await cdp.send('Profiler.startPreciseCoverage', { callCount: true, detailed: true });
   await p.evaluate(async ([code, lines]) => {
     const { LiveModels } = await import(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
-    const models = new LiveModels(); let run = 0;
-    globalThis.play = (some) => { for (const line of some) { const e = JSON.parse(line); models.run({ run: ++run, asks: e.asks, rest: e.rest ?? [], back: e.back ?? [] }); } };
+    const models = new LiveModels();
+    globalThis.play = (some) => { for (const line of some) models.run(models.read(Uint8Array.from(line.match(/../g), (x) => parseInt(x, 16)))); };
     play(lines);
   }, [code, lines.slice(0, -10)]);
   await cdp.send('Profiler.takePreciseCoverage');

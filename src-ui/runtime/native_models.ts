@@ -17,4 +17,4 @@ declare const answer: (bytes: Uint8Array) => void;
 seal();
 pulse.beat = (owner) => { beats[0] = owner; beats[1]++; };
 const live = new LiveModels();
-Object.assign(globalThis, { run: (text: string) => { const bytes = live.run(JSON.parse(text)); pulse.beat(0); answer(bytes); } });
+Object.assign(globalThis, { run: (batch: Uint8Array) => { const bytes = live.run(live.read(batch)); pulse.beat(0); answer(bytes); } });

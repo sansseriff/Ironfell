@@ -9,6 +9,8 @@ extern "C" {
     #[wasm_bindgen(js_namespace=rustBridge)]
     fn send_event_from_worker(event: String);
     #[wasm_bindgen(js_namespace=rustBridge)]
+    fn ask_live(batch: Vec<u8>);
+    #[wasm_bindgen(js_namespace=rustBridge)]
     fn take_live() -> Vec<js_sys::Uint8Array>;
     #[wasm_bindgen(js_namespace=rustBridge)]
     fn trace_input() -> Vec<f64>;
@@ -28,6 +30,10 @@ pub(crate) struct Host;
 impl Host {
     pub fn emit(&self, event: Value) {
         send_event_from_worker(event.to_string());
+    }
+    /// What programs are told next (`iron_document::tell`).
+    pub fn ask(&self, batch: Vec<u8>) {
+        ask_live(batch);
     }
     /// What the code models answered, as bytes (`query::live`), waited for a
     /// little if they are at work.

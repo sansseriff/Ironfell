@@ -13,7 +13,7 @@ use crate::graph::ProducerId;
 use crate::id::NodeId;
 use crate::query::{Action, live, live::Output};
 use crate::value::{Away, Value};
-use crate::{Actor, SettleMode, StoreCore, Tree, handle};
+use crate::{Actor, Op, SettleMode, StoreCore, Tree, handle};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
@@ -38,41 +38,6 @@ pub struct Turn {
     pub dt: Option<f64>,
     pub actions: Vec<Action>,
 }
-impl Batch {
-    /// As the hosts pass it on, and `live_models.ts` reads it.
-    pub fn to_json(&self) -> serde_json::Value {
-        use serde_json::{Map, Value as J, json};
-        let turns = self.turns.iter().map(|t| {
-            let (mut fields, mut ui, mut links) = (Map::new(), Map::new(), Map::new());
-            for (name, v) in &t.fields {
-                let v = match v {
-                    Value::Away(a) if let Away::There { node, output, .. } = &**a => {
-                        links.insert((*name).into(), json!([node, output]));
-                        continue;
-                    }
-                    v => crate::query::to_plain(v),
-                };
-                match name.strip_prefix("_ui.") {
-                    Some(k) => ui.insert(k.into(), v),
-                    None => fields.insert((*name).into(), v),
-                };
-            }
-            if !ui.is_empty() {
-                fields.insert("_ui".into(), J::Object(ui));
-            }
-            let mut out = json!({"node": t.node, "fields": fields});
-            if !links.is_empty() { out["links"] = J::Object(links); }
-            if let Some((source, owner)) = &t.source { (out["source"], out["owner"]) = (json!(&**source), json!(owner)); }
-            if let Some(w) = &t.wants { out["wants"] = json!(w); }
-            if t.undo > 0 { out["undo"] = json!(t.undo); }
-            if let Some(dt) = t.dt { out["dt"] = json!(dt); }
-            if !t.actions.is_empty() { out["actions"] = t.actions.iter().map(|a| json!({"name": a.name, "args": a.args})).collect(); }
-            out
-        });
-        json!({"ty": "programs", "run": self.run, "gone": self.gone, "turns": turns.collect::<Vec<_>>()})
-    }
-}
-
 /// How often what programs said is settled before the next are looked for.
 const ROUNDS: u32 = 8;
 
@@ -129,7 +94,7 @@ pub(crate) struct Program {
     ticked: Option<f64>,
     error: Option<String>,
     /// Why its last action came to nothing, until another is called or an
-    /// input changes for something later than this: its picture is good all the same.
+    /// input changes for this event or a later one: its picture is good all the same.
     refused: Option<(u64, String)>,
 }
 
@@ -146,9 +111,9 @@ struct Called {
 #[derive(Clone, Debug)]
 struct Out {
     run: u64,
-    turns: Vec<(NodeId, u32)>,
-    /// How many actions went with it, of one program.
-    acts: usize,
+    turns: Vec<NodeId>,
+    /// The program whose actions went with it, and how many.
+    acts: Option<(NodeId, usize)>,
     since: Since,
     /// The newest event when it went.
     at: u64,
@@ -162,7 +127,6 @@ pub(crate) struct Programs {
     pub(crate) places: crate::drawn::Places,
     /// Deleted, perhaps for a moment: their scope goes when all is done.
     leaving: BTreeMap<NodeId, Program>,
-    gone: Vec<NodeId>,
     /// The shapes of those that went had numbers below this. One that comes
     /// back begins here, so that none of its shapes is taken for an old one.
     numbered: u32,
@@ -219,7 +183,7 @@ impl Programs {
         !self.touched.is_empty() || !self.say.is_empty() || self.debounced || self.out.is_none() && !self.acts.is_empty()
     }
     fn is_out(&self, n: NodeId) -> bool {
-        self.out.as_ref().is_some_and(|o| o.turns.iter().any(|t| t.0 == n))
+        self.out.as_ref().is_some_and(|o| o.turns.contains(&n))
     }
     fn give_work(&mut self, n: NodeId, since: Since) {
         if let Some(p) = self.all.get_mut(&n) {
@@ -246,16 +210,28 @@ impl Programs {
 
 impl StoreCore {
     /// Something happens: what follows from it has the next number.
-    pub(crate) fn program_event<'a>(&mut self, edited: impl Iterator<Item = Leaf> + 'a) {
+    pub(crate) fn program_event(&mut self) {
         let p = &mut self.programs;
-        if p.writing.is_none() {
-            p.event += 1;
-            if !p.acts.is_empty() {
-                let event = p.event;
-                p.edited.extend(edited.map(|l| (event, l)));
-            }
-        }
+        p.event += p.writing.is_none() as u64;
         self.follow_now();
+    }
+    /// These were edited by the event that is on.
+    pub(crate) fn edited(&mut self, leaves: impl Iterator<Item = Leaf>) {
+        let p = &mut self.programs;
+        if p.writing.is_none() && !p.acts.is_empty() {
+            let event = p.event;
+            p.edited.extend(leaves.map(|l| (event, l)));
+        }
+    }
+    /// And by these ops, which were good.
+    pub(crate) fn edited_by(&mut self, ops: &[Op]) {
+        let all = |id: NodeId, f: &crate::facet::Facet| f.field_names().into_iter().filter_map(|n| LeafPath::new(f.kind(), n).ok()).map(|path| Leaf { node: id, path }).collect::<Vec<_>>();
+        self.edited(ops.iter().flat_map(|op| match op {
+            Op::Set { id, path, .. } => vec![Leaf { node: *id, path: *path }],
+            Op::AddFacet { id, facet } => all(*id, facet),
+            Op::Create { id, facets, .. } => facets.iter().flat_map(|f| all(*id, f)).collect(),
+            _ => vec![],
+        }));
     }
     fn follow_now(&mut self) {
         let event = self.programs.writing.unwrap_or(self.programs.event);
@@ -301,7 +277,7 @@ impl StoreCore {
             || self.programs.acts.iter().any(|a| a.node == n)
     }
     pub(crate) fn waiting_programs(&self) -> impl Iterator<Item = NodeId> + '_ {
-        let out = self.programs.out.iter().flat_map(|o| o.turns.iter().map(|t| t.0));
+        let out = self.programs.out.iter().flat_map(|o| o.turns.iter().copied());
         let all: BTreeSet<_> = out.chain(self.programs.work.iter().copied()).chain(self.programs.acts.iter().map(|a| a.node)).collect();
         all.into_iter().filter(|&n| self.programs.all.contains_key(&n) && self.program_waits(n))
     }
@@ -357,7 +333,7 @@ impl StoreCore {
             let new: Vec<&'static str> = wants.iter().filter(|(k, how)| [**k, "*"].iter().all(|k| p.wants.get(k).is_none_or(|had| had < how))).map(|(k, _)| *k).collect();
             work |= !new.is_empty();
             let unknown = new.into_iter().filter(|k| !p.wants.contains_key(k) && !p.wants.contains_key("*"));
-            p.picture.fail(unknown.map(|k| (k, if k == "*" { format!("all that {n} gives has not come yet") } else { format!("output {k:?} of {n} has not come yet") })).collect());
+            p.picture.fail(unknown.map(|output| (output, Away::Coming { node: n, output })).collect());
             self.programs.say.insert(n);
             if work {
                 self.programs.give_work(n, since);
@@ -369,7 +345,7 @@ impl StoreCore {
                 p.stopped = None;
             }
             (p.changed_at, p.changed) = (now, p.changed.max(newest));
-            p.refused.take_if(|r| newest > r.0);
+            p.refused.take_if(|r| newest >= r.0);
             self.programs.say.insert(n);
             self.programs.give_work(n, Since { oldest, newest });
         }
@@ -445,17 +421,15 @@ impl StoreCore {
                 None => ready.push((n, since)),
             }
         }
+        let mut gone = Vec::new();
         if ready.is_empty() {
             // Nothing follows from anything any more: who is still away has gone.
             self.programs.above = None;
-            let went: Vec<NodeId> = self.programs.leave().collect();
-            if !went.is_empty() {
-                self.reactive.given.retain(|(n, _), _| !went.contains(n));
-            }
-            self.programs.gone.extend(went);
-            if self.programs.gone.is_empty() {
+            gone.extend(self.programs.leave());
+            if gone.is_empty() {
                 return None;
             }
+            self.reactive.given.retain(|(n, _), _| !gone.contains(n));
         }
         let stages: Vec<u32> = ready.iter().map(|r| self.reactive.stage(r.0)).collect();
         let above = self.programs.above.and_then(|a| stages.iter().copied().filter(|s| *s > a).min());
@@ -465,8 +439,8 @@ impl StoreCore {
         let stage = above.or(stages.iter().copied().min()).unwrap_or_default();
         self.queries.number();
         let run = self.queries.seq();
-        let mut out = Out { run, turns: Vec::new(), acts: 0, since: Since { oldest: u64::MAX, newest: 0 }, at: self.programs.event, stage };
-        let mut batch = Batch { run, gone: std::mem::take(&mut self.programs.gone), turns: Vec::new() };
+        let mut out = Out { run, turns: Vec::new(), acts: None, since: Since { oldest: u64::MAX, newest: 0 }, at: self.programs.event, stage };
+        let mut batch = Batch { run, gone, turns: Vec::new() };
         let mut go: Vec<_> = ready.into_iter().zip(stages).filter(|(_, s)| *s == stage).map(|(r, _)| r).collect();
         if let Some(i) = go.iter().position(|r| self.programs.alone.contains(&r.0)) {
             go = vec![go[i]];
@@ -474,9 +448,11 @@ impl StoreCore {
         for (n, since) in go {
             out.since = since.and(Some(out.since));
             let actions = if acting.is_some_and(|a| a.0 == n) { self.act_with(n, before) } else { Vec::new() };
-            out.acts += actions.len();
+            if !actions.is_empty() {
+                out.acts = Some((n, actions.len()));
+            }
             batch.turns.push(self.turn_of(n, run, now, actions));
-            out.turns.push((n, self.programs.all[&n].owner));
+            out.turns.push(n);
         }
         self.reactive.batch = run + 1;
         self.programs.out = Some(out);
@@ -579,7 +555,7 @@ impl StoreCore {
     }
     fn refuse(&mut self, n: NodeId, why: String) {
         if let Some(p) = self.programs.all.get_mut(&n) {
-            p.refused = Some((self.programs.event, why));
+            p.refused = Some((0, why));
             self.programs.say.insert(n);
         }
     }
@@ -596,7 +572,7 @@ impl StoreCore {
             self.programs.touched.insert(model);
             self.sync_programs(self.programs.now.unwrap_or_default());
         }
-        self.program_event(std::iter::empty());
+        self.program_event();
         let (number, source) = (self.programs.event, self.program_source(model));
         if let Some(p) = self.programs.all.get_mut(&model) {
             p.refused = None;
@@ -628,31 +604,26 @@ impl StoreCore {
         self.programs.above = Some(out.stage);
         let (since, frame) = (out.since, self.programs.frame);
         self.reactive.follow(since.oldest, since.newest, frame);
-        let mut wrong = (turns.len() != out.turns.len()).then(|| "an answer without all its turns".to_owned());
-        for (t, &(node, owner)) in turns.into_iter().zip(&out.turns) {
-            if wrong.is_some() || t.node.parse() != Ok(node) {
-                wrong = wrong.or(Some("an answer of another program".to_owned()));
-                break;
-            }
+        // All of it is good before any of it is taken in.
+        if let Err(why) = self.good(&out, &turns) {
+            self.programs.out = Some(out);
+            self.worker_lost(0, &why);
+            return Err(why);
+        }
+        for t in turns {
+            let node = t.node;
             // It is not told again what it missed: should it come back, it is as new.
             if let Some(p) = self.programs.leaving.get_mut(&node) {
                 p.made = None;
             }
-            if self.programs.all.get(&node).is_none_or(|p| p.owner != owner) {
+            if !self.programs.all.contains_key(&node) {
                 continue;
             }
             let news = if t.failed.is_some() { "error" } else if t.says_nothing() { "equal" } else { "changed" };
             if let Some(trace) = &mut self.reactive.frame_trace {
                 trace.model(Tree::of(&self.docs), node, "answer", out.run, news);
             }
-            if let Err(why) = self.take_turn(node, t, out.run, out.at) {
-                wrong = Some(why);
-            }
-        }
-        if let Some(why) = wrong {
-            self.programs.out = Some(out);
-            self.worker_lost(0, &why);
-            return Err(why);
+            self.take_turn(t, out.run, out.at);
         }
         self.say_programs(false);
         self.write_shapes();
@@ -661,7 +632,25 @@ impl StoreCore {
         Ok(true)
     }
 
-    fn take_turn(&mut self, node: NodeId, mut t: live::Answer, run: u64, at: u64) -> Result<(), String> {
+    /// Whether that is an answer to what went `out`.
+    fn good(&self, out: &Out, turns: &[live::Answer]) -> Result<(), String> {
+        if !turns.iter().map(|t| t.node).eq(out.turns.iter().copied()) {
+            return Err("an answer of other programs".into());
+        }
+        for t in turns {
+            let asked = out.acts.filter(|a| a.0 == t.node).map_or(0, |a| a.1);
+            if t.acted as usize > asked || t.acted == 0 && t.action.is_some() {
+                return Err(format!("{} did an action that it was not asked", t.node));
+            }
+            if let Some(p) = self.programs.all.get(&t.node) && t.failed.is_none() && t.action.is_none() {
+                p.picture.fits(t)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn take_turn(&mut self, mut t: live::Answer, run: u64, at: u64) {
+        let node = t.node;
         let now = self.programs.now;
         let p = self.programs.all.get_mut(&node).expect("checked");
         p.answered = run;
@@ -687,7 +676,7 @@ impl StoreCore {
             self.acts_done();
             // The second half: its picture, with what the document made of it.
             self.programs.give_work(node, Since { oldest: number, newest: number });
-            return Ok(());
+            return;
         }
         self.acts_done();
         let p = self.programs.all.get_mut(&node).expect("checked");
@@ -701,15 +690,19 @@ impl StoreCore {
                 p.runs = false;
                 self.programs.ticking.remove(&node);
             }
-            return Ok(());
+            return;
         }
         let fresh = t.fresh;
         let mut said = std::mem::take(&mut t.outputs);
         // One that is new says all of it, and one nobody wants may be another by now.
         let wanted = |k: &str| !fresh && (p.wants.contains_key("*") || p.wants.contains_key(k));
-        // One that was asked for since is still to come.
-        let to_come = |k: &str, v: &Value| !p.wants.contains_key("*") && !p.wants.contains_key(k) && matches!(v, Value::Away(a) if matches!(**a, Away::Failed(_)));
-        let (stay, went): (Vec<_>, Vec<_>) = p.picture.data().map(|(k, v)| (k, v.clone())).partition(|(k, v)| *k != "*" && wanted(k) || to_come(k, v));
+        // One that was asked for since is still to come, if it is wanted yet.
+        let now = self.reactive.wanted_of(node);
+        let stays = |k: &str, v: &Value| match v {
+            Value::Away(a) if matches!(**a, Away::Coming { .. }) => now.contains_key(k) && !p.wants.contains_key("*") && !p.wants.contains_key(k),
+            _ => wanted(k),
+        };
+        let (stay, went): (Vec<_>, Vec<_>) = p.picture.data().map(|(k, v)| (k, v.clone())).partition(|(k, v)| stays(k, v));
         let mut data: BTreeMap<&'static str, Value> = stay.into_iter().collect();
         for (k, _) in went {
             self.reactive.given.remove(&(node, k));
@@ -732,7 +725,7 @@ impl StoreCore {
                 t.size = Some(prev);
             }
         }
-        p.picture.apply(&mut t, node, Value::record("record", data))?;
+        p.picture.apply(&mut t, Value::record("record", data));
         p.error = p.picture.wrong().cloned();
         if p.wants.contains_key("*") && self.programs.looks.remove(&node) {
             p.seen = run;
@@ -746,7 +739,6 @@ impl StoreCore {
             self.put_leaves([(leaf(node, "value"), value)].into(), &[]);
             self.reactive.look_again(leaf(node, "value"));
         }
-        Ok(())
     }
 
     /// The worker is gone, and all it had: `owner`'s function ran, if that is
@@ -754,16 +746,15 @@ impl StoreCore {
     fn worker_lost(&mut self, owner: u32, why: &str) {
         self.sync_programs(self.programs.now.unwrap_or_default());
         let out = self.programs.out.take();
-        self.programs.gone.clear();
         self.programs.above = None;
         let lost = out.as_ref().map(|o| o.since).filter(|s| s.oldest != u64::MAX).unwrap_or(Since { oldest: self.programs.event, newest: 0 });
         self.reactive.follow(lost.oldest, lost.newest, self.programs.frame);
         let to_blame = out.as_ref().and_then(|o| {
-            let named = o.turns.iter().find(|t| owner != 0 && t.1 == owner).map(|t| t.0);
-            named.or(if let [(n, _)] = o.turns[..] { Some(n) } else { None })
+            let named = o.turns.iter().copied().find(|n| owner != 0 && self.programs.all.get(n).is_some_and(|p| p.owner == owner));
+            named.or(if let [n] = o.turns[..] { Some(n) } else { None })
         });
         if let Some(o) = &out && to_blame.is_none() {
-            self.programs.alone.extend(o.turns.iter().map(|t| t.0));
+            self.programs.alone.extend(&o.turns);
         }
         let mut say = BTreeMap::new();
         let all: Vec<NodeId> = self.programs.all.keys().copied().collect();
@@ -785,11 +776,10 @@ impl StoreCore {
                 let at = out.as_ref().map_or(0, |o| o.at);
                 // What came while it hung may have been what it needs.
                 p.stopped = (p.changed <= at).then_some(Stopped::Blamed(at));
-                let acts = out.as_ref().map_or(0, |o| o.acts);
-                if acts > 0 && self.programs.acts.front().is_some_and(|a| a.node == n) {
+                if let Some((_, acts)) = out.as_ref().and_then(|o| o.acts).filter(|a| a.0 == n) {
                     // That was its action, and the program may be good without
                     // it. If not, it is to blame the next time.
-                    (p.stopped, p.error, p.refused) = (None, None, Some((self.programs.event, why.to_owned())));
+                    (p.stopped, p.error, p.refused) = (None, None, Some((self.programs.event + 1, why.to_owned())));
                     self.programs.acts.drain(..acts);
                     self.acts_done();
                 }

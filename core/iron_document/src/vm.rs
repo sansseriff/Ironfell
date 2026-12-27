@@ -1067,6 +1067,9 @@ fn apply_math2_f64(func: Math2, x: f64, y: f64) -> f64 {
 }
 
 fn call_math1_slow(func: Math1, a: &Value, vm: &mut Vm<'_>) -> Result<Value, EvalError> {
+    if let Value::Array(a) = a {
+        return Err(EvalError::Type(crate::array::refused(func.name(), a)));
+    }
     if matches!(a, Value::Series { .. }) {
         let (v, cost) = crate::series::broadcast_counted(func.name(), std::slice::from_ref(a), vm.work)?;
         if cost > 0 {
@@ -1078,6 +1081,9 @@ fn call_math1_slow(func: Math1, a: &Value, vm: &mut Vm<'_>) -> Result<Value, Eva
 }
 
 fn call_math2_slow(func: Math2, a: &Value, b: &Value, vm: &mut Vm<'_>) -> Result<Value, EvalError> {
+    if let (Value::Array(x), _) | (_, Value::Array(x)) = (a, b) {
+        return Err(EvalError::Type(crate::array::refused(func.name(), x)));
+    }
     if matches!(a, Value::Series { .. }) || matches!(b, Value::Series { .. }) {
         let args = [a.clone(), b.clone()];
         let (v, cost) = crate::series::broadcast_counted(func.name(), &args, vm.work)?;
@@ -1090,6 +1096,9 @@ fn call_math2_slow(func: Math2, a: &Value, b: &Value, vm: &mut Vm<'_>) -> Result
 }
 
 fn dispatch_pure(func: FuncId, args: &[Value], work_so_far: u64) -> Result<(Value, usize), EvalError> {
+    if let Some(r) = crate::array::call(func, args, work_so_far) {
+        return r;
+    }
     if let Some(r) = crate::list::call_pure(func, args, work_so_far) {
         return r;
     }

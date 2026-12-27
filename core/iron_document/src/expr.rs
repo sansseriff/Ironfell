@@ -617,6 +617,11 @@ pub(crate) fn binary_slow(op: BinOp, a: &Value, b: &Value, vm: &mut crate::vm::V
             return Ok(v);
         }
     }
+    if !matches!(op, BinOp::Eq | BinOp::Ne)
+        && let (Array(x), _) | (_, Array(x)) = (a, b)
+    {
+        return Err(EvalError::Type(crate::array::refused(op.symbol(), x)));
+    }
     if let Some(r) = quantity_op(op, a, b) {
         return r;
     }

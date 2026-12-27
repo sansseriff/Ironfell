@@ -175,17 +175,18 @@ test('any history of a page leaves what a fresh one shows', () => {
   let run = 0, owner = 0;
   // Each after those it reads, as the document hands them out.
   const rank = (n: string): number => 1 + Math.max(-1, ...wiring[n].links.map((l) => rank(l[1])));
-  const linked = (n: string) => Object.fromEntries(wiring[n].links.map(([field, node]) => [field, [node, ''] as [string, string]]));
+  // What it reads of another is all that gives, as a formula hands it on.
+  const linked = (m: LiveModels, n: string) => Object.fromEntries(wiring[n].links.map(([field, node]) => [field, Object.fromEntries([...(m as any).given.get(node)].flatMap(([k, o]: any) => (o.v === undefined ? [] : [[k, o.v]])))]));
   const give = (m: LiveModels, turns: Turn[]) => {
     const due = new Map(turns.map((t) => [t.node, t]));
     for (let r = 0; r < 8; r++) for (const n of ids.filter((n) => rank(n) === r)) {
       const t = due.get(n);
       if (!t) continue;
-      m.run({ run: ++run, gone: [], turns: [{ ...t, links: linked(n) }] });
+      m.run({ run: ++run, gone: [], turns: [{ ...t, fields: { ...t.fields, ...linked(m, n) } }] });
       for (const d of ids) if (!due.has(d) && wiring[d].links.some((l) => l[1] === n)) due.set(d, { node: d });
     }
   };
-  const all = (n: string): Turn => ({ node: n, source: read(n), owner: ++owner, fields: { ...input(n), _ui: { tokens, size: [900, 700] } }, wants: { '': 1 } });
+  const all = (n: string): Turn => ({ node: n, source: read(n), owner: ++owner, fields: { ...input(n), _ui: { tokens, size: [900, 700] } }, wants: { '*': 2 } });
   const drawn = (m: LiveModels) => new Map([...(m as any).held].flatMap(([n, h]: any) => { return [...h.model.records].map(([k, r]: any) => [`${n} ${k}`, plain(r)] as [string, any]); }));
   const page = new LiveModels();
   give(page, ids.map(all));

@@ -6,7 +6,6 @@
  */
 import { ANSWER_BYTES, canWait, drain, running, waitPast, written } from './answer_buffer';
 import type { FromWorker } from './code_model_worker';
-import type { Batch } from './live_models';
 import { LiveRunner } from './live_runner';
 
 export class CodeModels {
@@ -14,7 +13,7 @@ export class CodeModels {
   private shared: SharedArrayBuffer | null = null;
   private waiting = false;
   private runner = new LiveRunner(
-    (batch) => { try { this.spawn().postMessage(batch); } catch (e) { this.failed(e instanceof Error ? e.message : String(e)); } },
+    (batch) => { try { this.spawn().postMessage(batch, batch.length > 65_536 ? [batch.buffer] : []); } catch (e) { this.failed(e instanceof Error ? e.message : String(e)); } },
     () => (this.shared ? running(this.shared) : null),
     () => this.replace(),
     () => { if (!this.waiting) this.ready(); },
@@ -50,7 +49,7 @@ export class CodeModels {
     if (this.shared) for (const a of drain(this.shared)) this.runner.answered(a.run, a.bytes);
   }
 
-  give(batch: Batch) { this.runner.give(batch); }
+  give(batch: Uint8Array) { this.runner.give(batch); }
 
   /** What they answered, in order, waited for until `until` (`performance.now()` ms). */
   answers(until: number): Uint8Array[] {

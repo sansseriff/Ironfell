@@ -7,7 +7,6 @@
 //!
 //! **Speed needs a signature:** without the `allow-jit` entitlement macOS
 //! only interprets JavaScript, about 20 times slower. The build scripts sign.
-use serde_json::Value;
 use std::{
     cell::{Cell, RefCell},
     ffi::{CString, c_char, c_void},
@@ -32,7 +31,7 @@ pub static LATE: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Default)]
 struct Desk {
-    asks: Vec<String>,
+    asks: Vec<Vec<u8>>,
     answers: Vec<Vec<u8>>,
     /// Something asked is not answered yet.
     busy: bool,
@@ -77,10 +76,10 @@ impl Models {
     pub fn begin(&self) {
         self.until.set(Instant::now() + WAIT);
     }
-    /// The engine's `programs` event: a batch.
-    pub fn ask(&self, event: &Value) {
+    /// A batch, as `iron_document::tell` writes it.
+    pub fn ask(&self, batch: Vec<u8>) {
         let mut desk = self.shared.desk();
-        desk.asks.push(event.to_string());
+        desk.asks.push(batch);
         desk.busy = true;
         self.shared.asked.notify_one();
     }
@@ -216,7 +215,7 @@ impl Js {
     }
     /// Run a batch. If that does not end, or fails outside any program, all
     /// is lost, and the document is told whose function ran.
-    fn run(&mut self, batch: &str) {
+    fn run(&mut self, batch: &[u8]) {
         let Err(why) = self.call(self.context, "run", batch) else { return };
         let why = if self.watch.stopped.take() {
             format!("the code model ran longer than {} ms and was stopped (an endless loop, or too much work in one function)", LOOK_S * 1e3)
@@ -226,7 +225,7 @@ impl Js {
         ANSWERS.with_borrow_mut(|a| a.push(iron_document::query::live::lost(self.watch.beats[0].load(Relaxed) as u32, &why)));
         self.reset();
     }
-    fn call(&self, cx: Ref, name: &str, with: &str) -> Result<(), String> {
+    fn call(&self, cx: Ref, name: &str, with: &[u8]) -> Result<(), String> {
         for (seen, beat) in self.watch.seen.iter().zip(&self.watch.beats) {
             seen.set(beat.load(Relaxed));
         }
@@ -236,10 +235,9 @@ impl Js {
             let key = text(name);
             let f = JSObjectGetProperty(cx, JSContextGetGlobalObject(cx), key, null_mut());
             JSStringRelease(key);
-            let with = text(with);
-            let arg = JSValueMakeString(cx, with);
-            JSStringRelease(with);
             let mut threw = null();
+            // A Uint8Array over the batch, which is read before this returns.
+            let arg = JSObjectMakeTypedArrayWithBytesNoCopy(cx, 3, with.as_ptr() as *mut c_void, with.len(), None, null_mut(), &mut threw);
             JSObjectCallAsFunction(cx, f, null(), 1, &arg, &mut threw);
             if threw.is_null() { Ok(()) } else { Err(said(cx, threw)) }
         }
@@ -370,7 +368,7 @@ unsafe extern "C" {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use serde_json::json;
+    use iron_document::{NodeId, programs::{Batch, Turn}, value::{Away, Value}};
     const CHAIN: [&str; 2] = [
         "defineModel(({ a }, ui) => ({ outputs: { twice: () => { if (a() < 0) throw new Error('below zero'); return 2 * a(); } }, scene: [ui.text({ key: 'a', x: 0, y: 0, content: () => 'a is ' + a() })] }))",
         "defineModel(({ two }, ui) => ({ scene: [ui.text({ key: 'd', x: 0, y: 0, fill: 'rebeccapurple', content: () => 'twice is ' + two() + ' é€😀' }), ui.text({ key: 's', x: 0, y: 9, content: 'still' })] }))",
@@ -383,17 +381,27 @@ pub(crate) mod tests {
         m.until.set(Instant::now() + Duration::from_secs(5));
         m
     }
-    fn batch(run: u64, turns: Value) -> Value {
-        json!({"ty": "programs", "run": run, "gone": [], "turns": turns})
+    fn id(n: u64) -> NodeId {
+        format!("#{n}").parse().unwrap()
+    }
+    /// What one program is told, whose `source` is a new one's with its number.
+    fn turn(node: u64, source: Option<(&str, u32)>, fields: Vec<(&'static str, Value)>) -> Turn {
+        Turn { node: id(node), wants: source.map(|_| [("twice", 1)].into()), source: source.map(|(s, n)| (s.into(), n)), fields, undo: 0, dt: None, actions: Vec::new() }
+    }
+    fn ask(m: &Models, run: u64, turn: Turn) {
+        m.ask(Batch { run, gone: Vec::new(), turns: vec![turn] }.tell(&Default::default()));
+    }
+    fn twice() -> Vec<(&'static str, Value)> {
+        vec![("two", Value::Away(Arc::new(Away::There { node: id(1), output: "twice", nth: 0 })))]
     }
     /// The one that others read, then its reader, as `programs.rs` hands them out.
     fn chain(m: &Models, run: u64) {
-        m.ask(&batch(run, json!([{"node": "#a", "owner": 1, "source": CHAIN[0], "fields": {"a": 1}, "wants": {"twice": 1}}])));
-        m.ask(&batch(run + 1, json!([{"node": "#d", "owner": 2, "source": CHAIN[1], "fields": {}, "links": {"two": ["#a", "twice"]}, "wants": {}}])));
+        ask(m, run, turn(1, Some((CHAIN[0], 1)), vec![("a", Value::Number(1.))]));
+        ask(m, run + 1, turn(2, Some((CHAIN[1], 2)), twice()));
     }
     fn change(m: &Models, run: u64, a: f64) {
-        m.ask(&batch(run, json!([{"node": "#a", "fields": {"a": a}}])));
-        m.ask(&batch(run + 1, json!([{"node": "#d", "fields": {}, "links": {"two": ["#a", "twice"]}}])));
+        ask(m, run, turn(1, None, vec![("a", Value::Number(a))]));
+        ask(m, run + 1, turn(2, None, twice()));
     }
     fn long(m: &Models) {
         m.until.set(Instant::now() + Duration::from_secs(5));
@@ -433,7 +441,7 @@ pub(crate) mod tests {
         assert!(has(&m.take(), "below zero"));
         change(&m, 5, 4.);
         assert!(has(&m.take(), "twice is 8"));
-        m.ask(&batch(7, json!([{"node": "#x", "owner": 3, "source": "defineModel((", "fields": {}, "wants": {}}])));
+        ask(&m, 7, turn(3, Some(("defineModel((", 3)), vec![]));
         assert!(has(&m.take(), "SyntaxError"));
     }
     #[test]
@@ -443,7 +451,7 @@ pub(crate) mod tests {
         m.take();
         m.begin();
         let at = Instant::now();
-        m.ask(&batch(3, json!([{"node": "#h", "owner": 7, "source": "defineModel(({ n }, ui) => ({ scene: [ui.text({ key: 'h', x: 0, y: 0, content: () => { let x = 0; while (n()) x = (x * 1.1 + 1) % 7; return 'h' + x; } })] }))", "fields": {"n": 1}, "wants": {}}])));
+        ask(&m, 3, turn(3, Some(("defineModel(({ n }, ui) => ({ scene: [ui.text({ key: 'h', x: 0, y: 0, content: () => { let x = 0; while (n()) x = (x * 1.1 + 1) % 7; return 'h' + x; } })] }))", 7)), vec![("n", Value::Number(1.))]));
         // The app is not held up by it.
         assert!(m.take().is_empty() && at.elapsed() < Duration::from_millis(60), "{:?}", at.elapsed());
         long(&m);

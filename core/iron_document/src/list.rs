@@ -42,6 +42,7 @@ impl<'a> ListView<'a> {
         match v {
             Value::List(items) => Ok(ListView::List(items)),
             Value::Series { data, dim } => Ok(ListView::Series(data, *dim)),
+            Value::Array(a) => err(crate::array::refused(func, a)),
             _ => Err(EvalError::Type(format!("{func} takes a list or a series, got {}", v.kind().name()))),
         }
     }

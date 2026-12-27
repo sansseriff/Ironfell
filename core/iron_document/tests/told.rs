@@ -30,7 +30,7 @@ pub fn told(store: &mut Store, now: f64) -> Vec<Told> {
             match v {
                 Value::Away(a) => match &*a {
                     value::Away::There { node, output, .. } => drop(out.links.insert(k.into(), (*node, output))),
-                    value::Away::Failed(why) => panic!("{k}: {why}"),
+                    why => panic!("{k}: {why}"),
                 },
                 v => drop(out.input.insert(k.into(), query::to_plain(&v))),
             }

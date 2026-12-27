@@ -294,7 +294,6 @@ export type EngineEvent =
   | { ty: 'clipboard'; text: string }
   | { ty: 'fonts'; fonts: ({ family: string; file: string })[] }
   | { ty: 'queries'; requests: ({ node: string; seq: number; model: string; source: string; input: unknown; links: { field: string; node: string; path: string[] }[]; action?: { name: string; args: unknown; preview: boolean } })[]; reset: boolean }
-  | { ty: 'programs'; run: number; gone: (string)[]; turns: (unknown)[] }
   | { ty: 'textEdit'; active: boolean; node: string; text: string; anchor: number; focus: number; caret: [number, number, number]; seq: number }
   | { ty: 'linkDrop'; spec: string; node: string; x: number; y: number }
   | { ty: 'focus'; panel: string; palette: string; keys: string; commands: string }

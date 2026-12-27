@@ -7,19 +7,20 @@ use iron_document::*;
 use iron_engine::{Editor, Request};
 use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
 
-struct Case { e: Editor, m: Rc<Models>, asks: Rc<Cell<usize>>, ids: BTreeMap<String, NodeId> }
+struct Case { e: Editor, m: Rc<Models>, asks: Rc<Cell<usize>>, told: Rc<Cell<usize>>, ids: BTreeMap<String, NodeId> }
 impl Case {
     /// A page `$c` and what `xml` puts in the document. Every `$name` in it is one for the steps.
     fn new(xml: &str) -> Self { let mut c = Self::made(xml); c.rest(); c }
     fn made(xml: &str) -> Self {
-        let (m, asks) = (Rc::new(models()), Rc::new(Cell::new(0)));
+        let (m, asks, told) = (Rc::new(models()), Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
         m.reset();
-        let (asked, answering, count, loud) = (m.clone(), m.clone(), asks.clone(), std::env::var("SAY").is_ok());
+        let (asked, answering, count, bytes, loud) = (m.clone(), m.clone(), asks.clone(), told.clone(), std::env::var("SAY").is_ok());
         let mut e = Editor::unseen(
-            move |e| if e["ty"] == "programs" {
+            move |batch| {
                 count.set(count.get() + 1);
-                if loud { println!("  {e}"); }
-                asked.ask(&e);
+                bytes.set(bytes.get() + batch.len());
+                if loud { println!("  asks {}", batch.escape_ascii()); }
+                asked.ask(batch);
             },
             move || answering.take(),
         );
@@ -29,7 +30,7 @@ impl Case {
         let saved = e.document().save();
         e.dispatch("load", &[serde_json::json!(saved)]).unwrap();
         e.message(Request::SetPanelViewport { id: "main".into(), kind: "composition".into(), composition: "A".into(), x: 0., y: 0., w: 800., h: 600. });
-        Case { e, m, asks, ids }
+        Case { e, m, asks, told, ids }
     }
     fn tick(&mut self) { self.m.begin(); self.e.tick(); }
     fn ticks(&mut self, n: usize) { for _ in 0..n { self.tick(); std::thread::sleep(Duration::from_millis(4)); } }
@@ -657,4 +658,273 @@ fn who_reads_all_of_a_program_reads_no_part_of_it_after_a_loss() {
     c.call("b", "copy");
     c.rest();
     assert_eq!((c.num("t", "transform2d.x"), c.num("z", "let.value")), (5., 5.));
+}
+
+#[test]
+fn a_step_that_failed_and_goes_on_is_not_said_any_more() {
+    // By what a clock gives, and by a box that comes after the edit.
+    let clock = "({}, ui) => { const n = ui.state(0); ui.tick(() => n.set(n() + 1), { while: () => n() < 20 }); return { outputs: { n: () => n() } }; }";
+    let mut c = Case::made(&(program("a", "z: 1", clock)
+        + &program("b", "u: get(get($a, 'data', record()), 'n', 0)", "({ u }, ui) => { const m = ui.state(0); ui.tick(() => { if (u() === 3) throw new Error('three'); m.set(m() + 1); }, { while: () => m() < 40 }); return { outputs: { m: () => m() } }; }") + &shows("t", "b", "m")));
+    c.ticks(70);
+    c.rest();
+    assert_eq!((c.num("t", "transform2d.x"), c.text("b", "query.error")), (40., String::new()));
+    let mut c = Case::made(&(param("x", 10.)
+        + &program("b", "x: $x, _ui: record(size: list(10 + get(get($b, 'data', record()), 'w', 0), 10))", "({ x }, ui) => { const m = ui.state(0); ui.tick(() => { if (ui.size().width < x()) throw new Error('narrow'); m.set(m() + 1); }, { while: () => m() < 40 }); return { outputs: { m: () => m(), w: () => x() } }; }").replace("debounce=", "initial=\"{= record(data: record(w: 10))}\" debounce=") + &shows("t", "b", "m")));
+    c.ticks(8);
+    c.edit(r#"<set id="$x" value="200"/>"#);
+    c.ticks(50);
+    c.rest();
+    assert_eq!((c.num("t", "transform2d.x"), c.text("b", "query.error")), (40., String::new()));
+}
+
+#[test]
+fn an_answer_that_is_refused_after_its_actions_are_done_drops_no_other() {
+    let mut c = Case::new(&(program("p", "z: 1", COUNTS) + &shows("t", "p", "n")));
+    c.call("p", "add");
+    c.call("p", "add");
+    let batch = c.e.document().hand_out(20.).unwrap();
+    c.call("p", "add");
+    let id = c.ids["p"].to_string();
+    // Two actions are done, and the shapes stand where there are none.
+    let mut bytes = vec![0];
+    bytes.extend((batch.run as u32).to_le_bytes());
+    bytes.extend([1, 0, 0, 0, 0]);
+    bytes.extend((id.len() as u32).to_le_bytes());
+    bytes.extend(id.as_bytes());
+    for n in [2u32, 0, 0] { bytes.extend(n.to_le_bytes()); }
+    bytes.push(16);
+    for n in [99u32, 1, 0] { bytes.extend(n.to_le_bytes()); }
+    assert!(c.e.document().take_in(&bytes).is_err());
+    c.rest();
+}
+
+#[test]
+fn a_typed_array_after_a_list_is_told_though_a_formula_reads_it_too() {
+    let mut c = Case::new(&(param("x",1.)+&param("z",0.)+&program("p","a: $x","({a})=>({outputs:{v:()=>a()===1?[1,2]:new Float32Array([1,2])}})")+r#"<let id="$all" name="all" value="{= get($p, 'data', record())}"/>"#+ &program("b","u: get(get($p,'data',record()),'v',0), z: $z","({u})=>({outputs:{w:()=>ArrayBuffer.isView(u())?2:1},actions:{copy:()=>({set:{z:ArrayBuffer.isView(u())?2:1}})}})")+&shows("t","b","w")));
+    assert_eq!(c.num("t","transform2d.x"),1.);
+    c.edit(r#"<set id="$x" value="2"/>"#); c.rest(); c.call("b","copy"); c.rest();
+    assert_eq!((c.num("t","transform2d.x"),c.num("z","let.value")),(2.,2.));
+}
+
+#[test]
+fn a_box_that_another_program_gives_is_told() {
+    let mut c = Case::new(&(param("x",100.)+&program("p","a: $x","({a})=>({outputs:{v:()=>[a(),10]}})")+&program("b","_ui: record(size: get(get($p,'data',record()),'v',0))","({},ui)=>({outputs:{w:()=>ui.size().width}})")+&shows("t","b","w")));
+    assert_eq!((c.num("t","transform2d.x"),c.text("b","query.error")),(100.,String::new()));
+}
+
+#[test]
+fn an_answer_with_more_actions_than_were_asked_is_refused() {
+    let mut c = Case::new(&(param("x",1.)+ &program("p","a: $x",ADDS)));
+    c.call("p","add");
+    let b=c.e.document().hand_out(20.).unwrap();
+    assert_eq!(b.turns[0].actions.len(),1);
+    c.call("p","add");
+    let mut a=query::live::Answer::of(b.turns[0].node); a.acted=2;
+    a.action=Some(("add".to_string(),serde_json::json!({"a":2})));
+    let result=c.e.document().take_turns(b.run,vec![a]);
+    c.rest();
+    assert!(result.is_err(),"{result:?} x={}",c.num("x","let.value"));
+}
+
+#[test]
+fn nothing_of_an_answer_is_taken_when_a_part_of_it_is_wrong() {
+    let mut c = Case::new(&(param("x",1.)+&param("y",3.)+ &program("p","a: $x,y: $y",ADDS)+&program("q","a: $y",ADDS)));
+    c.call("p","add"); c.edit(r#"<set id="$y" value="4"/>"#);
+    let b=c.e.document().hand_out(20.).unwrap();
+    assert_eq!(b.turns[0].actions.len(),1); assert_eq!(b.turns.len(),2);
+    let mut a=query::live::Answer::of(b.turns[0].node); a.acted=1;
+    a.action=Some(("add".to_string(),serde_json::json!({"a":2})));
+    let wrong=query::live::Answer::of(b.turns[0].node);
+    let result=c.e.document().take_turns(b.run,vec![a,wrong]);
+    assert!(result.is_err());
+    assert_eq!(c.num("x","let.value"),1.);
+}
+
+#[test]
+fn an_output_with_too_many_fields_fails_alone() {
+    let mut c = Case::new(&(param("x",1.)+&program("p","a: $x","({a},ui)=>{const n=ui.state(0);return {actions:{add(){n.set(n()+1)}},outputs:{v:()=>a()+n(),huge:()=>Object.fromEntries(Array.from({length:65536},(_,i)=>[i,i]))}}}")+ &shows("t","p","v")));
+    c.call("p","add"); c.rest(); assert_eq!(c.num("t","transform2d.x"),2.);
+    let id = c.ids["p"]; c.e.document().request_models(&[id]); c.rest();
+    let e=c.text("p","query.error");
+    c.edit(r#"<set id="$x" value="2"/>"#); c.rest();
+    assert_eq!((e,c.num("t","transform2d.x")),(String::new(),3.));
+}
+
+#[test]
+fn what_comes_back_after_an_action_was_called_stands() {
+    let mut c = Case::new(&(param("x",1.)+&program("p","a: $x",ADDS)));
+    c.call("p","add");
+    c.edit(r#"<delete id="$x"/>"#);
+    c.e.document().undo(0).unwrap().unwrap();
+    c.rest();
+    assert_eq!(c.num("x","let.value"),1.);
+}
+
+#[test]
+fn session_state_that_changes_lets_a_stopped_program_run_again() {
+    let mut c = Case::new(&(String::from(r#"<let id="$x" name="x" keep="session" value="1"/>"#)+ &program("p","a: $x","({a})=>({outputs:{v:()=>{while(a()===90);return a()}}})")+ &shows("t","p","v")));
+    let leaf=expr::Leaf{node:c.ids["x"],path:"let.value".parse().unwrap()};
+    c.e.document().set_state(leaf, Value::Number(90.)).unwrap(); c.rest();
+    assert!(c.text("p","query.error").contains("ran longer"));
+    c.e.document().set_state(leaf, Value::Number(3.)).unwrap(); c.rest();
+    assert_eq!((c.num("x","let.value"),c.num("t","transform2d.x"),c.text("p","query.error")),(3.,3.,String::new()));
+}
+
+#[test]
+fn an_edit_that_was_refused_refuses_no_action() {
+    let mut c = Case::new(&(param("x",1.)+ &program("p","a: $x",ADDS)));
+    c.call("p","add");
+    let id=c.ids["x"];
+    let ops=vec![Op::Set{id,path:"let.value".parse().unwrap(),slot:Slot::Const(Value::Number(5.))},Op::RemoveFacet{id,kind:facet::FacetKind::Corners}];
+    assert!(c.e.document().apply(TransactionInput { label:"t".into(),actor:Actor::Human,ts:0,idempotency_key:None,ops,exact:false }).is_err());
+    assert_eq!(c.num("x","let.value"),1.);
+    c.rest();
+    assert_eq!((c.num("x","let.value"),c.text("p","query.error")),(2.,String::new()));
+}
+
+#[test]
+fn what_was_made_again_after_an_action_was_called_stands() {
+    let mut c = Case::new(&(param("x",1.)+ &program("p","a: $x",ADDS)));
+    c.call("p","add");
+    let id=c.ids["x"];
+    let mut v=facet::Let::default(); v.value=Slot::Const(Value::Number(17.));
+    let ops=vec![Op::Delete{id},Op::Create{id,ty:TypeId::lookup("let").unwrap(),parent:None,order:OrderKey::first(),facets:vec![facet::Facet::Let(Box::new(v))]}];
+    c.e.document().apply(TransactionInput { label:"t".into(),actor:Actor::Human,ts:0,idempotency_key:None,ops,exact:false }).unwrap();
+    assert_eq!(c.num("x","let.value"),17.);
+    c.rest();
+    assert_eq!(c.num("x","let.value"),17.);
+}
+
+#[test]
+fn an_output_that_never_came_is_forgotten() {
+    let mut c = Case::new(&(param("x",1.)+&param("z",0.)+&program("p","a: $x","({a})=>({outputs:{v:a}})")+ &shows("s","p","v")+&program("b","u: get(get($p,'data',record()),'v',0),z: $z","({u,z})=>({outputs:{w:()=>u()?.v??u()},actions:{copy:()=>({set:{z:u().v}})}})")+&shows("t","b","w")));
+    assert_eq!(c.num("t","transform2d.x"),1.);
+    c.edit(r#"<set id="$x" value="{= get(record(), 'none')}"/>"#); c.rest();
+    c.edit(r#"<set id="$b" input="{= record(u:get(get($p.query.value,'data',record()),'missing',77),z:$z.let.value)}"/>"#); c.rest();
+    c.edit(r#"<set id="$b" input="{= record(u:get($p.query.value,'data',record()),z:$z.let.value)}"/>"#);
+    c.edit(r#"<set id="$x" value="2"/>"#); c.rest(); c.call("b","copy"); c.rest();
+    assert_eq!((c.num("t","transform2d.x"),c.num("z","let.value"),c.text("b","query.error")),(2.,2.,String::new()));
+}
+
+#[test]
+fn a_typed_array_is_one_after_a_loss() {
+    let mut c = Case::new(&(param("x",1.)+&param("z",0.)+&program("p","a: $x","({a})=>({outputs:{v:()=>{while(a()===90);return new Float32Array([1,2])}}})")+r#"<let id="$all" name="all" value="{= get($p, 'data', record())}"/>"#+ &program("b","u: get(get($p,'data',record()),'v',0), z: $z","({u})=>({outputs:{w:()=>ArrayBuffer.isView(u())?2:1},actions:{copy:()=>({set:{z:ArrayBuffer.isView(u())?2:1}})}})")+&shows("t","b","w")));
+    assert_eq!(c.num("t","transform2d.x"),2.);
+    c.edit(r#"<set id="$x" value="90"/>"#); c.rest(); c.call("b","copy"); c.rest();
+    assert_eq!((c.num("t","transform2d.x"),c.num("z","let.value")),(2.,2.));
+}
+
+#[test]
+fn an_output_that_nobody_waits_for_any_more_is_forgotten() {
+    let mut c = Case::new(&(param("x",1.)+&param("z",0.)+&program("p","a: $x","({a})=>({outputs:{v:a}})")+ &shows("s","p","v")+&program("b","u: get(get($p,'data',record()),'v',0),z: $z","({u,z})=>({outputs:{w:()=>u()?.v??u()},actions:{copy:()=>({set:{z:u().v}})}})")+&shows("t","b","w")));
+    c.edit(r#"<set id="$b" input="{= record(u:get(get($p.query.value,'data',record()),'missing',77),z:$z.let.value)}"/>"#); c.rest();
+    assert_eq!(c.num("t","transform2d.x"),77.);
+    c.edit(r#"<set id="$b" input="{= record(u:get($p.query.value,'data',record()),z:$z.let.value)}"/>"#);
+    c.edit(r#"<set id="$x" value="2"/>"#); c.rest(); c.call("b","copy"); c.rest();
+    assert_eq!((c.num("t","transform2d.x"),c.num("z","let.value"),c.text("b","query.error")),(2.,2.,String::new()));
+}
+
+#[test]
+fn session_state_that_changes_lifts_what_was_refused() {
+    let mut c = Case::new(&(String::from(r#"<let id="$x" name="x" keep="session" value="1"/>"#)+ &program("p","a: $x","({a})=>({outputs:{v:a},actions:{bad(){throw Error('fail')}}})")+ &shows("t","p","v")));
+    let leaf=expr::Leaf{node:c.ids["x"],path:"let.value".parse().unwrap()};
+    c.call("p","bad"); c.rest();
+    c.e.document().set_state(leaf, Value::Number(3.)).unwrap(); c.rest();
+    assert_eq!((c.num("x","let.value"),c.num("t","transform2d.x"),c.text("p","query.error")),(3.,3.,String::new()));
+}
+
+#[test]
+fn an_action_that_sets_a_typed_array_is_refused_and_a_stroke_of_it_shows_nothing() {
+    let mut c = Case::new(&(r#"<let id="$l" name="l" value="1 2 3"/>"#.to_owned() + &program("p", "a: $l", "({ a }, ui) => { const s = ui.state(() => a().length * 0); return { outputs: { n: () => a().length ?? -1, s: () => s() }, actions: { up: () => { s.set(s() + 1); }, drag: () => ({ set: { a: new Float32Array(a()) } }), put: () => ({ set: { a: [4, 5] } }) } }; }") + &shows("t", "p", "n") + &shows("s", "p", "s")));
+    c.call("p", "up");
+    c.rest();
+    let id = c.ids["p"];
+    c.e.document().call_action(id, "drag", serde_json::json!({"phase": "move"})).unwrap();
+    c.rest();
+    assert_eq!(c.num("s", "transform2d.x"), 1.);
+    assert!(c.text("p", "query.error").contains("Float32Array"));
+    c.call("p", "put");
+    c.rest();
+    assert_eq!((c.num("t", "transform2d.x"), c.text("p", "query.error")), (2., String::new()));
+}
+
+/// Plots of parts that each read the one before, by a formula: what a change costs is the longest way through them, not how many there are.
+#[test]
+fn a_change_makes_a_trip_for_each_step_and_not_for_each_program() {
+    for plots in [1, 6] {
+        let out = |p: usize, of: &str| format!("get(get(${of}{p}, 'data', record()), 'v', 0)");
+        let xml: String = (0..plots).map(|p| {
+            let part = |name: &str, reads: String| program(&format!("{name}{p}"), &reads, "({ a, b }) => ({ outputs: { v: () => 1 + Math.max(a(), b()) } })");
+            part("data", "a: $x, b: 0".into())
+                + &part("box", format!("a: {} * 2, b: 0", out(p, "data")))
+                + &["r", "z", "t"].map(|k| part(k, format!("a: {} + 1, b: 0", out(p, "box")))).concat()
+                + &part("legend", format!("a: max({}, {}), b: {}", out(p, "r"), out(p, "z"), out(p, "t")))
+                + &shows(&format!("s{p}"), &format!("legend{p}"), "v")
+        }).collect();
+        let mut c = Case::new(&(param("x", 1.) + &xml));
+        let before = c.asks.get();
+        c.edit(r#"<set id="$x" value="5"/>"#);
+        c.rest();
+        assert_eq!((c.asks.get() - before, c.num("s0", "transform2d.x")), (4, 16.), "{plots} plots");
+    }
+}
+
+/// What `b` finds its input to be, by the way it comes.
+fn kind_by(way: &str, gives: &str) -> String {
+    let whole = way == "whole";
+    let u = match way {
+        "named" => "get(get($p, 'data', record()), 'v', 0)",
+        "chosen" => "$x > 0 ? get(get($p, 'data', record()), 'v', 0) : 0",
+        "kept" => "$l",
+        "in" => "record(v: get(get($p, 'data', record()), 'v', 0), more: list($x))",
+        _ => "get($p, 'data', record())",
+    };
+    let mut c = Case::new(&(param("x", 1.) + &program("p", "a: $x", &format!("({{ a }}) => ({{ outputs: {{ v: () => {gives} }} }})"))
+        + r#"<let id="$l" name="l" value="{= get(get($p, 'data', record()), 'v', 0)}"/>"#
+        + &program("b", &format!("u: {u}"), &format!("({{ u }}) => ({{ outputs: {{ k: () => {{ const v = u(){}; return v.constructor.name + ' ' + Array.from(v).join(); }} }} }})", if whole || way == "in" { ".v" } else { "" }))
+        + r#"<text in="$c" id="$t" name="t" y="0" content="{= get(get($b, 'data', record()), 'k', '')}"/>"#));
+    let first = c.text("t", "text.content");
+    c.edit(r#"<set id="$x" value="2"/>"#);
+    c.rest();
+    first + " | " + &c.text("t", "text.content")
+}
+#[test]
+fn a_list_is_a_list_and_a_typed_array_the_same_kind_by_every_way() {
+    for way in ["named", "chosen", "kept", "in", "whole"] {
+        assert_eq!(kind_by(way, "Float32Array.of(a(), 0.5)"), "Float32Array 1,0.5 | Float32Array 2,0.5", "{way}");
+        assert_eq!(kind_by(way, "Uint8Array.of(a(), 7)"), "Uint8Array 1,7 | Uint8Array 2,7", "{way}");
+        assert_eq!(kind_by(way, "[a(), null, NaN, Infinity]"), "Array 1,NaN,NaN,Infinity | Array 2,NaN,NaN,Infinity", "{way}");
+        assert_eq!(kind_by(way, "a() === 1 ? [1, 2] : Float64Array.of(1, 2)"), "Array 1,2 | Float64Array 1,2", "{way}");
+        assert_eq!(kind_by(way, "['x', null, a()]"), "Array x,,1 | Array x,,2", "{way}");
+    }
+}
+#[test]
+fn a_formula_passes_a_typed_array_on_and_reads_little_of_it() {
+    let get = "get(get($p, 'data', record()), 'v', 0)";
+    let shows = |name: &str, of: &str| format!(r#"<let id="${name}" name="{name}" value="{{= {of}}}"/>"#);
+    let mut c = Case::new(&(param("x", 1.) + &program("p", "a: $x", "({ a }) => ({ outputs: { v: () => Float32Array.of(a(), 5, NaN, -3) } })")
+        + &["len", "min", "max", "first"].map(|f| shows(f, &format!("{f}({get})"))).concat()
+        + &shows("at", &format!("at({get}, 1)")) + &shows("sum", &format!("sum(series({get}))")) + &shows("twice", &format!("2 * {get}")) + &shows("map", &format!("map({get}, v => v)"))
+        + r#"<path in="$c" id="$line" name="line" d="{= get(get($p, 'data', record()), 'v', 0)}"/>"#));
+    assert_eq!(["len", "min", "max", "first", "at"].map(|n| c.num(n, "let.value")), [4., -3., 5., 1., 5.]);
+    assert!(c.num("sum", "let.value").is_nan());
+    let page = c.e.document().problem_notes().iter().map(|n| format!("{n:?}")).collect::<String>();
+    assert!(page.matches("does not work on a typed array").count() >= 2, "{page}");
+    assert!(matches!(c.get("line", "path.d"), Value::Geometry(_)));
+}
+/// A typed array that goes on through formulas is named, and its numbers are not sent back.
+#[test]
+fn a_typed_array_that_only_passes_through_the_document_is_not_sent_to_the_worker() {
+    let many = "Float64Array.from({ length: 5000 }, (_, i) => i + a())";
+    for list in [false, true] {
+        let gives = if list { format!("Array.from({many})") } else { many.to_owned() };
+        let mut c = Case::new(&(param("x", 1.) + &program("p", "a: $x", &format!("({{ a }}) => ({{ outputs: {{ v: () => {gives} }} }})"))
+            + &program("b", "u: $x > 0 ? get(get($p, 'data', record()), 'v', 0) : 0", "({ u }) => ({ outputs: { n: () => u()[4999] } })") + &shows("t", "b", "n")));
+        let before = c.told.get();
+        c.edit(r#"<set id="$x" value="2"/>"#);
+        c.rest();
+        assert_eq!(c.num("t", "transform2d.x"), 5001.);
+        assert_eq!(c.told.get() - before > 40_000, list, "{} bytes", c.told.get() - before);
+    }
 }

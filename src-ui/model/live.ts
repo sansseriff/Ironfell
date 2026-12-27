@@ -129,12 +129,13 @@ export function same(a: unknown, b: unknown): boolean {
   return keys.length === Object.keys(q).length && keys.every((k) => k in q && same(p[k], q[k]));
 }
 
-/** How deep lists and records may go in each other: `query/live.rs` reads no deeper. */
-const DEEPEST = 64;
+/** How deep lists and records may go in each other, and how many fields a record has: `query/live.rs` reads no more. */
+const DEEPEST = 64, WIDEST = 0xffff;
 /**
  * A copy of what a model says as data, which does not change behind the
  * reader's back. It throws at what is not data, here where the model is
- * known, so all that is packed can be.
+ * known, so all that is packed can be. A list stays a list and a typed array
+ * the kind it is, whoever reads it (crossing.md §7); a gap among numbers is NaN.
  */
 export function data(v: unknown, deep = 0): unknown {
   switch (typeof v) {
@@ -144,14 +145,29 @@ export function data(v: unknown, deep = 0): unknown {
   }
   if (v === null) return v;
   if (deep === DEEPEST) throw new Error(`it goes deeper than ${DEEPEST} lists and records in each other, or holds itself`);
-  if (Array.isArray(v)) return v.map((x) => (typeof x === 'number' ? x : data(x, deep + 1)));
+  if (Array.isArray(v)) {
+    let numbers = 0, gaps = 0;
+    const out = v.map((x) => {
+      if (typeof x === 'number') { numbers++; return x; }
+      if (x === undefined || x === null) { gaps++; return null; }
+      return data(x, deep + 1);
+    });
+    return gaps && numbers + gaps === out.length && numbers ? out.map((x) => x ?? NaN) : out;
+  }
   if (ArrayBuffer.isView(v)) {
     if (v instanceof DataView || v instanceof BigInt64Array || v instanceof BigUint64Array) throw new Error(`a ${v.constructor.name} is not data: use a Float32Array, or another array of numbers`);
     return (v as Float32Array).slice();
   }
-  const out: Record<string, unknown> = {};
-  for (const [k, x] of Object.entries(v)) if (x !== undefined) out[k] = data(x, deep + 1);
+  const out: Record<string, unknown> = {}, all = Object.entries(v);
+  if (all.length > WIDEST) throw new Error(`a record of ${all.length} fields is too wide: use a list`);
+  for (const [k, x] of all) if (x !== undefined) out[k] = data(x, deep + 1);
   return out;
+}
+/** What an action sets is written in the document, which has lists. */
+function written(v: unknown, name: string): unknown {
+  if (ArrayBuffer.isView(v)) throw new Error(`the action sets ${name} to a ${v.constructor.name}, which no document holds: use Array.from(…), or keep it in a ui.buffer`);
+  if (typeof v === 'object' && v !== null) for (const x of Object.values(v)) if (typeof x === 'object') written(x, name);
+  return v;
 }
 
 // What a scene is made of, beside items: lists matched by key, and an item built whole.
@@ -549,12 +565,14 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, outputs: 
       // An action sees the inputs as they were before its own preview.
       unveil();
       const was = snap();
-      before = null;
       let set: Record<string, unknown> | undefined;
       try {
         turn++;
         set = data(owned(me, () => during('act', () => f(args) ?? undefined))?.set) as Record<string, unknown> | undefined;
-        for (const k of Object.keys(set ?? {})) if (!(k in cells)) throw new Error(`the action "${name}" sets "${k}", which is no input (inputs: ${names.join(', ')})`);
+        for (const [k, v] of Object.entries(set ?? {})) {
+          if (!(k in cells)) throw new Error(`the action "${name}" sets "${k}", which is no input (inputs: ${names.join(', ')})`);
+          written(v, k);
+        }
       } catch (e) { back(was); throw e; }
       if (!set || args.phase === 'cancel') return;
       if (args.phase !== 'move') { before = was; return set; }
@@ -562,7 +580,7 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, outputs: 
       for (const k in set) show(k, set[k]);
     },
     /** What the last action had written was refused: it did not happen. Nor does a stroke go on whose end was. */
-    undo(written = true) { unveil(); if (written && before) back(before); before = null; },
+    undo(written = true) { unveil(); if (written && before) back(before); },
     /** Whether the model wants time, and give it some. */
     running: () => owned(me, () => ticks.some((t) => !t.on || !!during('act', t.on))),
     tick(dt: number) {

@@ -2,7 +2,7 @@
 // side says when the worker is stuck or gone (`live_runner.ts`). Who has a turn, and when, is Rust's (`programs.rs`).
 import { expect, test } from 'bun:test';
 import { pulse } from '../src-ui/model/live';
-import { LiveModels, type Batch, type Turn } from '../src-ui/runtime/live_models';
+import { Here, LiveModels, type Batch, type Turn } from '../src-ui/runtime/live_models';
 import { LiveRunner } from '../src-ui/runtime/live_runner';
 import { Packer, Said } from '../src-ui/runtime/pack';
 
@@ -26,10 +26,10 @@ const reader = "defineModel(({ y }) => ({ outputs: { of: () => y() } }))";
 test('a program that reads another has what that gave, and only what changed is said', () => {
   const go = answers();
   go({ source: 'defineModel(({ x }) => ({ outputs: { v: () => 2 * x(), odd: () => x() % 2, no: () => { throw new Error("no") } } }))', fields: { x: 1 }, wants: { v: 1, odd: 1 } });
-  expect(go({ node: '#b', source: reader, links: { y: ['#a', 'v'] } })).toMatchObject([{ fresh: true, outputs: { of: 2 } }]);
+  expect(go({ node: '#b', source: reader, fields: { y: new Here('#a', 'v') } })).toMatchObject([{ fresh: true, outputs: { of: 2 } }]);
   // Asked only to say when one is another, it does not send it; and what nobody reads is not worked out.
   expect(go({ fields: { x: 3 } })).toMatchObject([{ fresh: false, outputs: { v: 'here' } }]);
-  expect(go({ node: '#b', links: { y: ['#a', 'v'] } })).toMatchObject([{ outputs: { of: 6 } }]);
+  expect(go({ node: '#b', fields: { y: new Here('#a', 'v') } })).toMatchObject([{ outputs: { of: 6 } }]);
   expect(go({ fields: { x: 3 } })[0].outputs).toBeUndefined();
   // From then on it is to be sent: it is, though it did not change.
   expect(go({ wants: { v: 2, no: 2 } })).toMatchObject([{ outputs: { v: 6, no: { failed: 'no' } }, fresh: false }]);
@@ -40,7 +40,7 @@ test('a program that reads another has what that gave, and only what changed is 
 
 test('what a program reads that is not there fails where it is read', () => {
   const go = answers();
-  expect(go({ node: '#b', source: `defineModel(({ y, x }) => ({ outputs: { of: () => y(), x } }))`, fields: { x: 1 }, links: { y: ['#a', 'v'] } })).toMatchObject([{ outputs: { of: { failed: 'the model it reads, #a, has no answer' }, x: 1 } }]);
+  expect(go({ node: '#b', source: `defineModel(({ y, x }) => ({ outputs: { of: () => y(), x } }))`, fields: { x: 1, y: new Here('#a', 'v') } })).toMatchObject([{ outputs: { of: { failed: 'the model it reads, #a, has no answer' }, x: 1 } }]);
 });
 
 test('a model that says only that its size changed says so, once', () => {
@@ -105,14 +105,14 @@ test('a clock: one step for all the time that passed, and it says whether it run
 test('a model that fails leaves those that read it with what it last gave, and an edited buffer is heard', () => {
   const go = answers();
   go({ source: `defineModel(({ x }, ui) => { const all = ui.buffer(Float32Array.of(1)); return { outputs: { v: x, all }, ${bar}, actions: { more() { all.edit((v) => { v[0]++; }); } } }; })`, fields: { x: 1 } });
-  go({ node: '#b', source: reader, links: { y: ['#a', 'v'] } });
-  const all = go({ node: '#c', source: reader, links: { y: ['#a', 'all'] } })[0].outputs.of;
+  go({ node: '#b', source: reader, fields: { y: new Here('#a', 'v') } });
+  const all = go({ node: '#c', source: reader, fields: { y: new Here('#a', 'all') } })[0].outputs.of;
   expect(go({ fields: { x: 0 } })).toMatchObject([{ failed: expect.stringContaining('finite'), outputs: undefined }]);
-  expect(go({ node: '#b', links: { y: ['#a', 'v'] } })[0].outputs).toBeUndefined();
+  expect(go({ node: '#b', fields: { y: new Here('#a', 'v') } })[0].outputs).toBeUndefined();
   go({ fields: { x: 3 } });
-  expect(go({ node: '#b', links: { y: ['#a', 'v'] } })[0].outputs).toEqual({ of: 3 });
+  expect(go({ node: '#b', fields: { y: new Here('#a', 'v') } })[0].outputs).toEqual({ of: 3 });
   go(act('more'));
-  expect(go({ node: '#c', links: { y: ['#a', 'all'] } })[0].outputs).toEqual({ of: Float32Array.of(2) });
+  expect(go({ node: '#c', fields: { y: new Here('#a', 'all') } })[0].outputs).toEqual({ of: Float32Array.of(2) });
   expect(all).toEqual(Float32Array.of(1));
 });
 
@@ -133,13 +133,13 @@ test('state keeps what was written of it while nobody reads it, and starts again
 test('one made anew begins again, and what it gave stands until it gives something', () => {
   const go = answers(), source = (v: string) => `defineModel(({ x }, ui) => ({ outputs: { v: () => ${v} }, ${bar} }))`;
   go({ source: source('x()'), fields: { x: 2 } });
-  go({ node: '#b', source: reader, links: { y: ['#a', 'v'] } });
+  go({ node: '#b', source: reader, fields: { y: new Here('#a', 'v') } });
   expect(go({ source: source('10 * x()'), fields: { x: 0 } })[0].failed).toContain('finite');
-  expect(Object.entries(go({ node: '#b', links: { y: ['#a', 'v'] } })[0]).filter(([k, v]) => ['outputs', 'failed'].includes(k) && v !== undefined)).toEqual([]);
+  expect(Object.entries(go({ node: '#b', fields: { y: new Here('#a', 'v') } })[0]).filter(([k, v]) => ['outputs', 'failed'].includes(k) && v !== undefined)).toEqual([]);
   expect(go({ fields: { x: 1 } })[0]).toMatchObject({ fresh: true, outputs: { v: 10 } });
-  expect(go({ node: '#b', links: { y: ['#a', 'v'] } })[0].outputs).toEqual({ of: 10 });
+  expect(go({ node: '#b', fields: { y: new Here('#a', 'v') } })[0].outputs).toEqual({ of: 10 });
   go.gone('#a');
-  expect(go({ node: '#b', links: { y: ['#a', 'v'] } })[0].outputs).toMatchObject({ of: { failed: expect.stringContaining('#a') } });
+  expect(go({ node: '#b', fields: { y: new Here('#a', 'v') } })[0].outputs).toMatchObject({ of: { failed: expect.stringContaining('#a') } });
 });
 
 test('what is not data fails the output that says it, or the program that draws it, and no other', () => {
@@ -190,12 +190,12 @@ test('no two shapes of a record are taken for each other', () => {
 
 /** The engine's side, with a worker that is looked at and never there. */
 function runner() {
-  const posted: Batch[] = [];
+  const posted: Uint8Array[] = [];
   let clock = { owner: 0, turns: 0 }, replaced = 0, woken = 0;
   const r = new LiveRunner((b) => posted.push(b), () => clock, () => replaced++, () => woken++);
   return { r, posted, at: (owner: number, turns: number) => { clock = { owner, turns }; }, beat: () => { clock = { owner: 3, turns: clock.turns + 1 }; }, counts: () => ({ replaced, woken }) };
 }
-const batch = (run: number): Batch => ({ run, gone: [], turns: [] });
+const batch = (run: number) => new Uint8Array(new Uint32Array([run, 0, 0]).buffer);
 /** A packet that says the worker is lost: whose function ran, and why. */
 const lost = (p: Uint8Array) => { const v = new DataView(p.buffer, p.byteOffset); return [p[0], v.getUint32(5, true), new TextDecoder().decode(p.subarray(17))]; };
 

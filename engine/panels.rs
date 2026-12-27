@@ -2258,13 +2258,7 @@ impl Painter<'_> {
 
     }
 
-    fn upload(&mut self, w: u32, h: u32, mut pixels: Vec<u8>, prior: Option<Raster>) -> Raster {
-        for p in pixels.chunks_exact_mut(4) {
-            let a = p[3] as u16;
-            for c in &mut p[..3] {
-                *c = ((*c as u16 * a + 127) / 255) as u8;
-            }
-        }
+    fn upload(&mut self, w: u32, h: u32, pixels: Vec<u8>, prior: Option<Raster>) -> Raster {
         let mut raster = prior
             .filter(|r| !r.pixels.is_empty() && extent(&r.view) == [w, h])
             .unwrap_or_else(|| {

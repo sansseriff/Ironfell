@@ -20,6 +20,13 @@ fn bytes(c: [f32; 4]) -> [u8; 4] {
     c.map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8)
 }
 
+const COLOURS: usize = 4096;
+
+fn premultiplied([r, g, b, a]: [u8; 4]) -> [u8; 4] {
+    let by = |c: u8| ((c as u16 * a as u16 + 127) / 255) as u8;
+    [by(r), by(g), by(b), a]
+}
+
 /// `t` (0–1) along evenly spaced stops, linearly between them.
 fn along(stops: &[[u8; 4]], t: f64) -> [u8; 4] {
     if stops.len() == 1 {
@@ -31,19 +38,23 @@ fn along(stops: &[[u8; 4]], t: f64) -> [u8; 4] {
     std::array::from_fn(|k| (stops[i][k] as f64 + (stops[i + 1][k] as f64 - stops[i][k] as f64) * f).round() as u8)
 }
 
-/// The raster's size in cells and its texels, or `None` when it has no
-/// values. At most 4096 cells a side.
+/// The raster's size in cells and its texels, premultiplied, or `None` when it
+/// has no values. At most 4096 cells a side.
 pub fn rgba(store: &dyn Reads, id: NodeId) -> Option<(u32, u32, Vec<u8>)> {
+    match &store.resolved(id, "raster.values".parse().expect("declared leaf"))? {
+        Value::Array(a) if a.kind() == 0 => texels(store, id, &a.f32s()),
+        v @ (Value::Series { .. } | Value::Array(_)) => texels(store, id, v.numbers().expect("numbers")),
+        Value::List(items) => texels(store, id, &items.iter().map(|v| v.as_f64().unwrap_or(f64::NAN)).collect::<Vec<_>>()),
+        _ => None,
+    }
+}
+
+fn texels<T: Copy + Into<f64>>(store: &dyn Reads, id: NodeId, values: &[T]) -> Option<(u32, u32, Vec<u8>)> {
     let get = |leaf: &str| store.resolved(id, leaf.parse().expect("declared leaf"));
     let num = |leaf: &str| get(leaf).and_then(|v| v.as_f64()).filter(|x| x.is_finite());
-    let values: Vec<f64> = match get("raster.values")? {
-        v @ (Value::Series { .. } | Value::Array(_)) => v.numbers().expect("numbers").to_vec(),
-        Value::List(items) => items.iter().map(|v| v.as_f64().unwrap_or(f64::NAN)).collect(),
-        _ => return None,
-    };
     let cols = num("raster.cols").unwrap_or(1.0).clamp(1.0, 4096.0) as usize;
     let rows = num("raster.rows").unwrap_or((values.len() / cols) as f64).clamp(1.0, 4096.0) as usize;
-    let finite = || values.iter().copied().filter(|x| x.is_finite());
+    let finite = || values.iter().map(|x| (*x).into()).filter(|x: &f64| x.is_finite());
     let lo = num("raster.lo").or_else(|| finite().reduce(f64::min)).unwrap_or(0.0);
     let hi = num("raster.hi").or_else(|| finite().reduce(f64::max)).unwrap_or(1.0);
     let palette: Vec<[u8; 4]> = match get("raster.palette") {
@@ -64,11 +75,15 @@ pub fn rgba(store: &dyn Reads, id: NodeId) -> Option<(u32, u32, Vec<u8>)> {
         palette
     };
     let span = if hi > lo { hi - lo } else { 1.0 };
+    // Every colour there is, so that a cell only looks its own up. A step is less than half a level of any channel.
+    let table: Vec<[u8; 4]> = (0..=COLOURS).map(|i| premultiplied(along(&palette, i as f64 / COLOURS as f64))).collect();
+    let scale = COLOURS as f64 / span;
     let mut out = vec![0u8; cols * rows * 4];
-    for (i, px) in out.chunks_exact_mut(4).enumerate() {
-        let v = values.get(i).copied().unwrap_or(f64::NAN);
+    for (px, v) in out.as_chunks_mut().0.iter_mut().zip(values) {
+        let v: f64 = (*v).into();
         if v.is_finite() {
-            px.copy_from_slice(&along(&palette, (v - lo) / span));
+            // Out of range is held at the end.
+            *px = table[(((v - lo) * scale + 0.5) as usize).min(COLOURS)];
         }
     }
     Some((cols as u32, rows as u32, out))

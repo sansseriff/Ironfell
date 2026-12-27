@@ -1950,6 +1950,7 @@ dependencies = [
 name = "iron_document"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "glam",
  "iron_layout",
  "iron_solve",

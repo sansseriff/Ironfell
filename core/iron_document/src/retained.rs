@@ -1,18 +1,51 @@
-//! Immutable source columns and their placement. A new view can share both
-//! columns. Replacing either Arc publishes a complete new sample revision.
-use crate::{Value, geometry::Geometry};
+//! Many samples and where they are drawn. A curve has a column for each axis,
+//! which a new view can share; replacing either Arc publishes a complete new
+//! revision. A cloud of points has its pairs as the program gave them, for the
+//! graphics card to take as they are.
+use crate::{Value, array::Array, geometry::Geometry};
 use kurbo::{Affine, BezPath, Point, Rect};
+use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
 
 #[derive(Debug)]
 pub struct Series {
-    pub x: Arc<[f64]>,
-    pub y: Arc<[f64]>,
-    pub dots: bool,
+    samples: Samples,
     pub placement: Affine,
     pub bounds: Rect,
     source: Summary,
     fallback: OnceLock<Geometry>,
+}
+
+#[derive(Clone, Debug)]
+enum Samples {
+    Curve(Arc<[f64]>, Arc<[f64]>),
+    /// A `Float32Array` of x, y after each other.
+    Dots(Arc<Array>),
+}
+impl Samples {
+    fn len(&self) -> usize {
+        match self {
+            Samples::Curve(x, y) => x.len().min(y.len()),
+            Samples::Dots(a) => a.len() / 2,
+        }
+    }
+    /// The same objects, whose contents need no look.
+    fn is(&self, o: &Samples) -> bool {
+        match (self, o) {
+            (Samples::Curve(a, b), Samples::Curve(x, y)) => Arc::ptr_eq(a, x) && Arc::ptr_eq(b, y),
+            (Samples::Dots(a), Samples::Dots(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+impl PartialEq for Samples {
+    fn eq(&self, o: &Samples) -> bool {
+        self.is(o) || match (self, o) {
+            (Samples::Curve(a, b), Samples::Curve(x, y)) => crate::value::same_floats(a, x) && crate::value::same_floats(b, y),
+            (Samples::Dots(a), Samples::Dots(b)) => a == b,
+            _ => false,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -23,12 +56,19 @@ struct Summary {
 }
 
 impl Summary {
-    fn new(x: &[f64], y: &[f64]) -> Self {
+    fn new(samples: &Samples) -> Self {
+        match samples {
+            Samples::Curve(x, y) => Self::of(x.iter().copied().zip(y.iter().copied())),
+            Samples::Dots(a) => Self::dots(&a.f32s()),
+        }
+    }
+    fn of(all: impl Iterator<Item = (f64, f64)>) -> Self {
         let mut origin = None;
         let mut bounds = Rect::ZERO;
-        let mut ordered = true;
-        for (i, (&a, &b)) in x.iter().zip(y.iter()).enumerate() {
-            ordered &= a.is_finite() && (i == 0 || x[i - 1] <= a);
+        let (mut ordered, mut last) = (true, f64::NEG_INFINITY);
+        for (a, b) in all {
+            ordered &= a.is_finite() && last <= a;
+            last = a;
             let p = Point::new(a, b);
             if p.is_finite() {
                 if origin.is_none() {
@@ -39,58 +79,83 @@ impl Summary {
                 }
             }
         }
-        Self {
-            origin,
-            bounds,
-            ordered,
+        Self { origin, bounds, ordered }
+    }
+    /// The same of a cloud, which has no gaps: the program refuses them.
+    fn dots(all: &[f32]) -> Self {
+        let pairs = all.as_chunks::<2>().0;
+        let Some(&first) = pairs.first() else { return Self { origin: None, bounds: Rect::ZERO, ordered: true } };
+        let (mut lo, mut hi) = (first, first);
+        for p in pairs {
+            for i in 0..2 {
+                lo[i] = if p[i] < lo[i] { p[i] } else { lo[i] };
+                hi[i] = if p[i] > hi[i] { p[i] } else { hi[i] };
+            }
         }
+        let point = |p: [f32; 2]| Point::new(p[0] as f64, p[1] as f64);
+        Self { origin: Some(first.map(f64::from)), bounds: Rect::from_points(point(lo), point(hi)), ordered: false }
     }
 }
 
 impl PartialEq for Series {
     fn eq(&self, other: &Self) -> bool {
-        self.dots == other.dots
-            && self.placement == other.placement
-            && [(&self.x, &other.x), (&self.y, &other.y)].iter().all(|(a, b)| Arc::ptr_eq(a, b) || crate::value::same_floats(a, b))
+        self.placement == other.placement && self.samples == other.samples
     }
 }
 
 impl Series {
+    /// A `path.d` that is no outline: `{ series: { xs, ys, … } }` or `{ dots }`.
     pub(crate) fn resolve(v: &Value, previous: Option<&Self>) -> Option<Self> {
+        if let Some(dots) = v.field("dots") {
+            let Value::Array(a) = dots else { return None };
+            return (a.kind() == 0 && a.len() % 2 == 0).then(|| Self::new(Samples::Dots(a.clone()), Affine::IDENTITY, previous))?;
+        }
+        let v = v.field("series")?;
         let num = |key| v.field(key)?.as_f64().filter(|n| n.is_finite());
-        let x = v.field("xs")?.numbers()?.clone();
-        let y = v.field("ys")?.numbers()?.clone();
-        let dots = v.field("dots").and_then(Value::as_bool) == Some(true);
-        let placement = if dots {
-            Affine::IDENTITY
-        } else {
-            let (x0, y0) = (num("x0")?, num("y0")?);
-            let (w, h) = (num("w")?.max(1.), num("h")?.max(1.));
-            let sx = w / (num("x1")? - x0);
-            let sy = -h / (num("y1")? - y0);
-            Affine::new([sx, 0., 0., sy, -sx * x0, h - sy * y0])
-        };
+        let samples = Samples::Curve(v.field("xs")?.numbers()?.clone(), v.field("ys")?.numbers()?.clone());
+        let (x0, y0) = (num("x0")?, num("y0")?);
+        let (w, h) = (num("w")?.max(1.), num("h")?.max(1.));
+        let sx = w / (num("x1")? - x0);
+        let sy = -h / (num("y1")? - y0);
+        Self::new(samples, Affine::new([sx, 0., 0., sy, -sx * x0, h - sy * y0]), previous)
+    }
+
+    fn new(samples: Samples, placement: Affine, previous: Option<&Self>) -> Option<Self> {
         if !placement.is_finite() {
             return None;
         }
-        let source = previous
-            .filter(|s| Arc::ptr_eq(&x, &s.x) && Arc::ptr_eq(&y, &s.y))
-            .map_or_else(|| Summary::new(&x, &y), |s| s.source);
+        let source = previous.filter(|s| s.samples.is(&samples)).map_or_else(|| Summary::new(&samples), |s| s.source);
         let bounds = placement
             .transform_rect_bbox(source.bounds)
             .inflate(0.01, 0.);
-        if !bounds.is_finite() {
-            return None;
+        bounds.is_finite().then(|| Self { samples, placement, source, bounds, fallback: OnceLock::new() })
+    }
+
+    pub fn len(&self) -> usize {
+        self.samples.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    /// The columns of a curve.
+    pub fn columns(&self) -> Option<[&Arc<[f64]>; 2]> {
+        match &self.samples {
+            Samples::Curve(x, y) => Some([x, y]),
+            Samples::Dots(_) => None,
         }
-        Some(Self {
-            x,
-            y,
-            dots,
-            placement,
-            source,
-            bounds,
-            fallback: OnceLock::new(),
-        })
+    }
+    /// The points of a cloud, x and y after each other.
+    pub fn dots(&self) -> Option<Cow<'_, [f32]>> {
+        match &self.samples {
+            Samples::Dots(a) => Some(a.f32s()),
+            Samples::Curve(..) => None,
+        }
+    }
+    fn at(&self, i: usize) -> Point {
+        match &self.samples {
+            Samples::Curve(x, y) => Point::new(x[i], y[i]),
+            Samples::Dots(a) => { let p = a.f32s(); Point::new(p[2 * i] as f64, p[2 * i + 1] as f64) }
+        }
     }
 
     pub fn origin(&self) -> Option<[f64; 2]> {
@@ -98,23 +163,23 @@ impl Series {
     }
 
     pub fn sample(&self, i: usize) -> Option<Point> {
-        let p = self.placement * Point::new(*self.x.get(i)?, *self.y.get(i)?);
+        let p = self.placement * (i < self.len()).then(|| self.at(i))?;
         p.is_finite().then_some(p)
     }
 
     /// Each finite run emits consecutive edges. Isolated samples keep the
     /// same short stroke as the plot kernel. Indices always address the input.
     pub fn edges(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
-        self.edges_in(0..self.x.len().min(self.y.len()))
+        self.edges_in(0..self.len())
     }
 
     fn edges_in(&self, range: std::ops::Range<usize>) -> impl Iterator<Item = (usize, usize)> + '_ {
-        let n = self.x.len().min(self.y.len());
-        let valid = move |i: usize| i < n && self.x[i].is_finite() && self.y[i].is_finite();
+        let (n, dots) = (self.len(), matches!(self.samples, Samples::Dots(_)));
+        let valid = move |i: usize| i < n && self.at(i).is_finite();
         range.filter_map(move |i| {
             if !valid(i) {
                 None
-            } else if self.dots {
+            } else if dots {
                 Some((i, i))
             } else if valid(i + 1) {
                 Some((i, i + 1))
@@ -140,9 +205,9 @@ impl Series {
 
     fn hits(&self, point: Point, radius: f64) -> impl Iterator<Item = (f64, usize)> + '_ {
         use kurbo::ParamCurveNearest;
-        let n = self.x.len().min(self.y.len());
-        let range = if self.source.ordered {
-            let xs = &self.x[..n];
+        let n = self.len();
+        let range = if let (true, Samples::Curve(xs, _)) = (self.source.ordered, &self.samples) {
+            let xs = &xs[..n];
             let window = self.placement.inverse().transform_rect_bbox(
                 Rect::from_points(point, point).inflate(radius + 0.01, radius),
             );
@@ -191,12 +256,8 @@ impl Series {
 
 #[test]
 fn points_have_no_connecting_stroke() {
-    let column = |v: Vec<f64>| Value::series(v, crate::Dim::NONE);
-    let value = Value::record("record", [
-        ("xs", column(vec![0., 10.])),
-        ("ys", column(vec![0., 0.])),
-        ("dots", Value::Bool(true)),
-    ]);
+    let raw: Vec<u8> = [0f32, 0., 10., 0.].iter().flat_map(|x| x.to_le_bytes()).collect();
+    let value = Value::record("record", [("dots", Value::Array(Arc::new(Array::new(0, &raw, None).unwrap())))]);
     let series = Series::resolve(&value, None).unwrap();
     assert_eq!(series.edges().collect::<Vec<_>>(), [(0, 0), (1, 1)]);
     assert_eq!(series.pick(Point::new(5., 0.), 1.), None);

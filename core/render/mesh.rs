@@ -278,7 +278,6 @@ struct PointStream {
     owner: Weak<Recorded>,
     source: Option<Arc<Series>>,
     used: bool,
-    positions: Vec<[f32; 2]>,
     buffer: Option<Buffer>,
     marker: Option<(kurbo::Stroke, f64, Arc<Mesh>)>,
 }
@@ -312,22 +311,14 @@ impl PointStream {
         q: &Queue,
         s: &Arc<Series>,
         stats: &mut PointStats,
-        scratch: &mut Vec<[f32; 2]>,
     ) -> bool {
         if self.source.as_ref() == Some(s) {
             self.used = true;
             return true;
         }
-        scratch.clear();
-        scratch.extend(
-            s.x.iter()
-                .zip(s.y.iter())
-                .map(|(&x, &y)| [x as f32, y as f32]),
-        );
-        if scratch.iter().flatten().any(|v| !v.is_finite()) {
-            return false;
-        }
-        let bytes = scratch.len() as u64 * 8;
+        let Some(next) = s.dots() else { return false };
+        let next: &[[f32; 2]] = bytemuck::cast_slice(&next);
+        let bytes = next.len() as u64 * 8;
         if self.buffer.as_ref().is_none_or(|b| b.size() < bytes) {
             self.buffer = Some(d.create_buffer(&BufferDescriptor {
                 label: Some("Iron point positions"),
@@ -335,17 +326,17 @@ impl PointStream {
                 usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }));
-            self.positions.clear();
+            self.source = None;
             stats.allocations += 1;
         }
         let buffer = self.buffer.as_ref().unwrap();
-        for range in point_ranges(&self.positions, scratch) {
-            let data = bytemuck::cast_slice(&scratch[range.clone()]);
+        let old = self.source.as_ref().and_then(|s| s.dots());
+        for range in point_ranges(old.as_deref().map_or(&[], bytemuck::cast_slice), next) {
+            let data = bytemuck::cast_slice(&next[range.clone()]);
             q.write_buffer(buffer, range.start as u64 * 8, data);
             stats.writes += 1;
             stats.uploaded_bytes += data.len() as u64;
         }
-        std::mem::swap(&mut self.positions, scratch);
         self.source = Some(s.clone());
         self.used = true;
         stats.revisions += 1;
@@ -367,7 +358,6 @@ struct Entry {
 #[derive(Default)]
 pub(super) struct Geometry {
     points: HashMap<NodeId, Vec<PointStream>>,
-    point_scratch: Vec<[f32; 2]>,
     pub point_stats: PointStats,
     /// Runs tessellated so far, to tell new geometry from kept.
     pub tessellated: u64,
@@ -1658,10 +1648,8 @@ impl Geometry {
                 style,
                 brush: Brush::Solid(color),
             } = &list.cmds()[start]
-            && s.dots
-            && !s.x.is_empty()
-            && s.x.len() == s.y.len()
-            && s.x.len() <= 100_000
+            && s.dots().is_some()
+            && !s.is_empty()
             && style.dash_pattern.is_empty()
         {
             // Never overwrite a buffer already referenced by a sibling view.
@@ -1676,7 +1664,7 @@ impl Geometry {
                     streams.len() - 1
                 });
             let stream = &mut streams[slot];
-            if stream.publish(d, q, s, &mut self.point_stats, &mut self.point_scratch) {
+            if stream.publish(d, q, s, &mut self.point_stats) {
                 stream.owner = Arc::downgrade(list);
                 let m = base * *transform;
                 let scale = (stretch(m) * scene.detail()).max(1.).log2().ceil().exp2();
@@ -1702,7 +1690,7 @@ impl Geometry {
                     stream.marker = upload((d, q, &self.pool), &t).map(|mesh| (style.clone(), scale, mesh));
                 }
                 if let Some((_, _, mesh)) = &stream.marker {
-                    let count = stream.positions.len();
+                    let count = s.len();
                     let buffer = stream.buffer.as_ref().unwrap().clone();
                     scene.ops.push(Op::Draw(Draw {
                         mesh: Some(mesh.clone()),

@@ -30,6 +30,7 @@ serde_json = { workspace = true }
 iron_solve = { path = "../iron_solve" }
 # Shape outlines (`shape`): the renderer and a shape's conversion to a path
 # share one geometry. Pure, no Bevy; the app already uses this version.
+bytemuck = "1"
 kurbo = "0.13.1"
 # Text layout for text nodes' bounds (plans/specs/text.md); Bevy-free.
 iron_text = { path = "../iron_text" }

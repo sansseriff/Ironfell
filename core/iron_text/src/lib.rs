@@ -22,6 +22,7 @@ pub mod catalog;
 pub mod metrics;
 mod color;
 mod outline;
+mod plain;
 pub mod runs;
 
 pub use color::{ColorFill, ColorOp};
@@ -238,7 +239,12 @@ pub struct TextLayout {
     pub missing: bool,
     /// The engine generation it was laid out under.
     pub generation: u64,
-    layout: Layout<u32>,
+    /// Where its first line's letters stand, from its top, and how tall its
+    /// capitals are.
+    first_line: (f64, f64),
+    layout: OnceLock<Layout<u32>>,
+    /// Of what `layout` is made when it is asked for (`plain`).
+    style: Option<Arc<TextStyle>>,
     text: String,
     text_len: usize,
 }
@@ -281,10 +287,12 @@ impl TextLayout {
     /// Where the first line's letters stand, from the layout's top, and how
     /// tall its capitals are.
     pub fn first_line(&self) -> (f64, f64) {
-        let Some(line) = self.layout.lines().next() else { return (0.0, 0.0) };
-        let base = line.metrics().baseline as f64;
-        let capitals = line.runs().next().and_then(|r| r.metrics().cap_height).unwrap_or(line.metrics().ascent * 0.75);
-        (base, capitals as f64)
+        self.first_line
+    }
+
+    /// All that parley knows of it: where each letter begins, for the caret.
+    fn parley(&self) -> &Layout<u32> {
+        self.layout.get_or_init(|| self.style.as_ref().map_or_else(Layout::new, |s| engine().lock().parley(&self.text, s, &[], None).0))
     }
 
     /// The text cut into pieces for SVG `<tspan>`s: each line, split at
@@ -297,7 +305,7 @@ impl TextLayout {
             return Vec::new();
         }
         let mut out = Vec::new();
-        for line in self.layout.lines() {
+        for line in self.parley().lines() {
             let r = line.text_range();
             let baseline = line.metrics().baseline as f64;
             let mut cuts: Vec<usize> = breaks.iter().copied().filter(|&b| b > r.start && b < r.end).collect();
@@ -318,7 +326,7 @@ impl TextLayout {
     /// Every shaped run, in visual order line by line.
     pub fn run_placements(&self) -> Vec<RunPlacement> {
         let mut out = Vec::new();
-        for line in self.layout.lines() {
+        for line in self.parley().lines() {
             for item in line.items() {
                 if let PositionedLayoutItem::GlyphRun(run) = item {
                     out.push(RunPlacement { range: run.run().text_range(), x: run.offset() as f64, baseline: run.baseline() as f64, advance: run.advance() as f64 });
@@ -330,13 +338,13 @@ impl TextLayout {
 
     /// The byte offset nearest a point in the text's local space.
     pub fn hit(&self, x: f64, y: f64) -> usize {
-        Cursor::from_point(&self.layout, x as f32, y as f32).index().min(self.text_len)
+        Cursor::from_point(self.parley(), x as f32, y as f32).index().min(self.text_len)
     }
 
     /// The caret at byte offset `index`: a thin rect the line's height.
     pub fn caret(&self, index: usize) -> Rect {
-        let c = Cursor::from_byte_index(&self.layout, index.min(self.text_len), Affinity::Downstream);
-        let b = c.geometry(&self.layout, 1.0);
+        let c = Cursor::from_byte_index(self.parley(), index.min(self.text_len), Affinity::Downstream);
+        let b = c.geometry(self.parley(), 1.0);
         let r = Rect::new(b.x0, b.y0, b.x1, b.y1);
         if r.height() <= 0.0 { Rect::new(0.0, 0.0, 1.0, self.height.max(1.0)) } else { r }
     }
@@ -346,14 +354,14 @@ impl TextLayout {
         if anchor == focus {
             return Vec::new();
         }
-        self.parley_selection(anchor, focus).geometry(&self.layout).into_iter().map(|(b, _)| Rect::new(b.x0, b.y0, b.x1, b.y1)).collect()
+        self.parley_selection(anchor, focus).geometry(self.parley()).into_iter().map(|(b, _)| Rect::new(b.x0, b.y0, b.x1, b.y1)).collect()
     }
 
     /// Move a selection (`anchor`, `focus`) by a caret motion; `extend`
     /// keeps the anchor. Returns the new pair.
     pub fn motion(&self, anchor: usize, focus: usize, motion: Motion, extend: bool) -> (usize, usize) {
         let s = self.parley_selection(anchor, focus);
-        let l = &self.layout;
+        let l = self.parley();
         let s = match motion {
             Motion::Left => s.previous_visual(l, extend),
             Motion::Right => s.next_visual(l, extend),
@@ -371,12 +379,12 @@ impl TextLayout {
 
     /// The word around a point, for a double click.
     pub fn word_at(&self, x: f64, y: f64) -> (usize, usize) {
-        let s = Selection::word_from_point(&self.layout, x as f32, y as f32);
+        let s = Selection::word_from_point(self.parley(), x as f32, y as f32);
         (s.anchor().index().min(self.text_len), s.focus().index().min(self.text_len))
     }
 
     fn parley_selection(&self, anchor: usize, focus: usize) -> Selection {
-        let at = |i: usize| Cursor::from_byte_index(&self.layout, i.min(self.text_len), Affinity::Downstream);
+        let at = |i: usize| Cursor::from_byte_index(self.parley(), i.min(self.text_len), Affinity::Downstream);
         Selection::new(at(anchor), at(focus))
     }
 }
@@ -409,6 +417,8 @@ struct Inner {
     requested: BTreeSet<String>,
     layouts: Layouts,
     outlines: outline::Cache,
+    /// By style, what its plain texts need; None for a style that has none.
+    plain: HashMap<StyleKey, Option<plain::Plain>>,
     /// Colour glyphs' ops by (font, glyph, coordinates); `None` for an
     /// outline glyph. And which fonts have colour glyphs at all.
     colors: HashMap<(u64, u32, u32, Vec<i16>), Option<Arc<Vec<ColorOp>>>>,
@@ -467,6 +477,7 @@ impl TextEngine {
                 requested: BTreeSet::new(),
                 layouts: Layouts::default(),
                 outlines: outline::Cache::default(),
+                plain: HashMap::new(),
                 colors: HashMap::new(),
                 has_colr: HashMap::new(),
                 generation: 0,
@@ -494,6 +505,7 @@ impl TextEngine {
             }
         }
         inner.layouts = Layouts::default();
+        inner.plain.clear();
         inner.generation += 1;
         names
     }
@@ -551,7 +563,9 @@ impl TextEngine {
         if let Some(l) = inner.layouts.get(&key) {
             return l;
         }
-        let built = Arc::new(inner.build(text, style, runs, width));
+        let plain = runs.is_empty() && width.is_none() && plain::is_plain(text);
+        let built = plain.then(|| inner.plain(text, style, &key.style)).flatten().unwrap_or_else(|| inner.build(text, style, runs, width));
+        let built = Arc::new(built);
         inner.layouts.insert(key, built.clone());
         built
     }
@@ -582,7 +596,6 @@ impl Inner {
         // same way: on demand, the text redrawn when they arrive.
         let mut extra: Vec<&str> = runs.iter().filter_map(|r| r.style.family.as_deref()).collect();
         let chunks = catalog::emoji::needed(text);
-        let emoji = !chunks.is_empty();
         extra.extend(chunks.into_iter().map(|f| f.name));
         for f in extra {
             self.want(f);
@@ -597,8 +610,95 @@ impl Inner {
             let widest = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as f64 * size as f64 * 0.55;
             let w = width.unwrap_or(widest).max(1.0);
             let h = lines.len() as f64 * size as f64 * 1.2;
-            return TextLayout { width: w, height: h, widest: widest.max(1.0), paints: Arc::new(Vec::new()), pending: true, missing, generation, layout: Layout::new(), text: text.to_owned(), text_len: text.len() };
+            return TextLayout { width: w, height: h, widest: widest.max(1.0), paints: Arc::new(Vec::new()), pending: true, missing, generation, first_line: (0.0, 0.0), layout: Layout::new().into(), style: None, text: text.to_owned(), text_len: text.len() };
         }
+        let (layout, colors) = self.parley(text, style, runs, width);
+        let Inner { outlines, colors: color_cache, has_colr, .. } = self;
+
+        // Outline glyphs and decorations gather by brush; colour glyphs are
+        // painted where they fall.
+        let mut fills: Vec<Ink> = colors.iter().map(|_| Ink::default()).collect();
+        let mut color_paints = Vec::new();
+        for line in layout.lines() {
+            for item in line.items() {
+                let PositionedLayoutItem::GlyphRun(run) = item else { continue };
+                let r = run.run();
+                let font = r.font();
+                let px = r.font_size() as f64;
+                let skew = r.synthesis().skew().map(|deg| (deg as f64).to_radians().tan());
+                let coords = r.normalized_coords();
+                let brush = run.style().brush as usize;
+                let colr = *has_colr.entry((font.data.id(), font.index)).or_insert_with(|| skrifa::FontRef::from_index(font.data.as_ref(), font.index).is_ok_and(|f| skrifa::raw::TableProvider::colr(&f).is_ok()));
+                for g in run.positioned_glyphs() {
+                    let place = |upem: f64| place(px / upem, skew, g.x as f64, g.y as f64);
+                    if colr {
+                        let key = (font.data.id(), font.index, g.id, coords.to_vec());
+                        let ops = match color_cache.get(&key) {
+                            Some(o) => o.clone(),
+                            None => {
+                                let o = color::ops(font, g.id, coords, outlines);
+                                color_cache.insert(key, o.clone());
+                                o
+                            }
+                        };
+                        if let Some(ops) = ops {
+                            let upem = skrifa::FontRef::from_index(font.data.as_ref(), font.index).map(|f| skrifa::MetadataProvider::metrics(&f, skrifa::instance::Size::unscaled(), skrifa::instance::LocationRef::default()).units_per_em as f64).unwrap_or(1000.0);
+                            color_paints.push(TextPaint::Color { transform: place(upem.max(1.0)), ops, foreground: colors.get(brush).copied().flatten() });
+                            continue;
+                        }
+                    }
+                    let Some((glyph, upem)) = outlines.get(font, g.id, coords) else { continue };
+                    if let Some(ink) = fills.get_mut(brush) {
+                        ink.letters.push((glyph, place(upem)));
+                    }
+                }
+                // Underline and strikethrough: rects along the run, in the
+                // decoration's brush, at the run's metrics unless set.
+                let m = r.metrics();
+                let (x0, x1, base) = (run.offset() as f64, (run.offset() + run.advance()) as f64, run.baseline() as f64);
+                let st = run.style();
+                for (d, off, thick) in [(&st.underline, m.underline_offset, m.underline_size), (&st.strikethrough, m.strikethrough_offset, m.strikethrough_size)] {
+                    let Some(d) = d else { continue };
+                    let y = base - d.offset.unwrap_or(off) as f64;
+                    let h = (d.size.unwrap_or(thick) as f64).max(0.5);
+                    if let Some(ink) = fills.get_mut(d.brush as usize) {
+                        ink.rules.push(Rect::new(x0, y, x1, y + h));
+                    }
+                }
+            }
+        }
+        let mut paints: Vec<TextPaint> = fills.into_iter().zip(colors).filter(|(ink, _)| !ink.is_empty()).map(|(ink, color)| TextPaint::Fill { color, ink: Arc::new(ink) }).collect();
+        paints.extend(color_paints);
+        // The furthest any run reaches: parley's own width under-counts a
+        // ZWJ ligature (its joined clusters measure partly as trailing
+        // space), which would leave an emoji family outside the box.
+        let reach = layout.lines().flat_map(|l| l.items().filter_map(|i| match i { PositionedLayoutItem::GlyphRun(r) => Some((r.offset() + r.advance()) as f64), _ => None }).collect::<Vec<_>>()).fold(0.0, f64::max);
+        let content_w = (layout.full_width() as f64).max(reach);
+        let first_line = layout.lines().next().map_or((0.0, 0.0), |line| {
+            let m = line.metrics();
+            let capitals = line.runs().next().and_then(|r| r.metrics().cap_height).unwrap_or(m.ascent * 0.75);
+            (m.baseline as f64, capitals as f64)
+        });
+        TextLayout {
+            width: width.unwrap_or(content_w).max(1.0),
+            widest: content_w.max(1.0),
+            height: (layout.height() as f64).max(size as f64 * 1.2),
+            paints: Arc::new(paints),
+            pending,
+            missing,
+            generation,
+            first_line,
+            layout: layout.into(),
+            style: None,
+            text: text.to_owned(),
+            text_len: text.len(),
+        }
+    }
+
+    /// `text` laid out, and the colours of its runs, by brush.
+    fn parley(&mut self, text: &str, style: &TextStyle, runs: &[StyleRun], width: Option<f64>) -> (Layout<u32>, Vec<Option<[f32; 4]>>) {
+        let emoji = !catalog::emoji::needed(text).is_empty();
+        let size = style.size.max(0.5);
         // Each family falls back to the default face, then, where there are
         // emoji, to their chunks (unloaded ones are simply absent).
         let list = |family: &str| -> FontFamily<'static> {
@@ -613,7 +713,7 @@ impl Inner {
         };
         // Brush 0 is the node's own paint; a run's colour gets an index.
         let mut colors: Vec<Option<[f32; 4]>> = vec![None];
-        let Inner { fonts, layout_cx, outlines, colors: color_cache, has_colr, .. } = self;
+        let Inner { fonts, layout_cx, .. } = self;
         let mut b = layout_cx.ranged_builder(fonts, text, 1.0, false);
         b.push_default(StyleProperty::FontFamily(list(&style.family)));
         b.push_default(StyleProperty::FontSize(size));
@@ -671,87 +771,43 @@ impl Inner {
             Align::Right => Alignment::Right,
         };
         layout.align(alignment, AlignmentOptions { align_when_overflowing: true });
+        (layout, colors)
+    }
 
-        // Outline glyphs and decorations gather by brush; colour glyphs are
-        // painted where they fall.
-        let mut fills: Vec<Ink> = colors.iter().map(|_| Ink::default()).collect();
-        let mut color_paints = Vec::new();
-        for line in layout.lines() {
-            for item in line.items() {
-                let PositionedLayoutItem::GlyphRun(run) = item else { continue };
-                let r = run.run();
-                let font = r.font();
-                let px = r.font_size() as f64;
-                let skew = r.synthesis().skew().map(|deg| (deg as f64).to_radians().tan());
-                let coords = r.normalized_coords();
-                let brush = run.style().brush as usize;
-                let colr = *has_colr.entry((font.data.id(), font.index)).or_insert_with(|| skrifa::FontRef::from_index(font.data.as_ref(), font.index).is_ok_and(|f| skrifa::raw::TableProvider::colr(&f).is_ok()));
-                for g in run.positioned_glyphs() {
-                    let place = |upem: f64| {
-                        let s = px / upem;
-                        // Font units are y-up; the canvas is y-down.
-                        let mut t = Affine::new([s, 0.0, 0.0, -s, g.x as f64, g.y as f64]);
-                        if let Some(k) = skew {
-                            t = Affine::translate((g.x as f64, g.y as f64)) * Affine::new([1.0, 0.0, -k, 1.0, 0.0, 0.0]) * Affine::translate((-(g.x as f64), -(g.y as f64))) * t;
-                        }
-                        t
-                    };
-                    if colr {
-                        let key = (font.data.id(), font.index, g.id, coords.to_vec());
-                        let ops = match color_cache.get(&key) {
-                            Some(o) => o.clone(),
-                            None => {
-                                let o = color::ops(font, g.id, coords, outlines);
-                                color_cache.insert(key, o.clone());
-                                o
-                            }
-                        };
-                        if let Some(ops) = ops {
-                            let upem = skrifa::FontRef::from_index(font.data.as_ref(), font.index).map(|f| skrifa::MetadataProvider::metrics(&f, skrifa::instance::Size::unscaled(), skrifa::instance::LocationRef::default()).units_per_em as f64).unwrap_or(1000.0);
-                            color_paints.push(TextPaint::Color { transform: place(upem.max(1.0)), ops, foreground: colors.get(brush).copied().flatten() });
-                            continue;
-                        }
-                    }
-                    let Some((glyph, upem)) = outlines.get(font, g.id, coords) else { continue };
-                    if let Some(ink) = fills.get_mut(brush) {
-                        ink.letters.push((glyph, place(upem)));
-                    }
-                }
-                // Underline and strikethrough: rects along the run, in the
-                // decoration's brush, at the run's metrics unless set.
-                let m = r.metrics();
-                let (x0, x1, base) = (run.offset() as f64, (run.offset() + run.advance()) as f64, run.baseline() as f64);
-                let st = run.style();
-                for (d, off, thick) in [(&st.underline, m.underline_offset, m.underline_size), (&st.strikethrough, m.strikethrough_offset, m.strikethrough_size)] {
-                    let Some(d) = d else { continue };
-                    let y = base - d.offset.unwrap_or(off) as f64;
-                    let h = (d.size.unwrap_or(thick) as f64).max(0.5);
-                    if let Some(ink) = fills.get_mut(d.brush as usize) {
-                        ink.rules.push(Rect::new(x0, y, x1, y + h));
-                    }
-                }
+    /// A text that `plain` can do: one style, no lines through or under it.
+    fn plain(&mut self, text: &str, style: &TextStyle, key: &StyleKey) -> Option<TextLayout> {
+        if !self.plain.contains_key(key) {
+            // In a stand-in, or before any font is here, it is `build`'s.
+            let laid = !style.underline && !style.strike && style.letter_spacing == 0.0 && self.available(&style.family);
+            let plain = laid.then(|| self.build(plain::FIRST, style, &[], None)).filter(|l| l.paints.iter().all(|p| matches!(p, TextPaint::Fill { .. })));
+            let plain = plain.and_then(|l| plain::Plain::of(style, l.parley(), l.first_line));
+            if laid || catalog::family(&style.family).is_none() {
+                self.plain.insert(key.clone(), plain);
             }
         }
-        let mut paints: Vec<TextPaint> = fills.into_iter().zip(colors).filter(|(ink, _)| !ink.is_empty()).map(|(ink, color)| TextPaint::Fill { color, ink: Arc::new(ink) }).collect();
-        paints.extend(color_paints);
-        // The furthest any run reaches: parley's own width under-counts a
-        // ZWJ ligature (its joined clusters measure partly as trailing
-        // space), which would leave an emoji family outside the box.
-        let reach = layout.lines().flat_map(|l| l.items().filter_map(|i| match i { PositionedLayoutItem::GlyphRun(r) => Some((r.offset() + r.advance()) as f64), _ => None }).collect::<Vec<_>>()).fold(0.0, f64::max);
-        let content_w = (layout.full_width() as f64).max(reach);
-        TextLayout {
-            width: width.unwrap_or(content_w).max(1.0),
-            widest: content_w.max(1.0),
-            height: (layout.height() as f64).max(size as f64 * 1.2),
+        let plain = self.plain.get_mut(key)?.as_mut()?;
+        let s = plain.shape(text, &mut self.outlines)?;
+        let paints = if s.ink.is_empty() { vec![] } else { vec![TextPaint::Fill { color: None, ink: Arc::new(s.ink) }] };
+        Some(TextLayout {
+            width: s.width.max(1.0),
+            widest: s.width.max(1.0),
+            height: s.height.max(style.size.max(0.5) as f64 * 1.2),
             paints: Arc::new(paints),
-            pending,
-            missing,
-            generation,
-            layout,
+            pending: false,
+            missing: false,
+            generation: self.generation,
+            first_line: s.first_line,
+            layout: OnceLock::new(),
+            style: Some(plain.style.clone()),
             text: text.to_owned(),
             text_len: text.len(),
-        }
+        })
     }
+}
+
+/// From a font's units, whose y goes up, to a place on a line, leaning by `skew`.
+fn place(scale: f64, skew: Option<f64>, x: f64, y: f64) -> Affine {
+    Affine::new([scale, 0.0, skew.map_or(0.0, |k| k * scale), -scale, x, y])
 }
 
 /// Whether a character asks for the emoji face: pictographs, symbols that
@@ -877,6 +933,47 @@ mod tests {
         assert!((Layouts::TURN / 2..=2 * Layouts::TURN).contains(&alive), "{alive}");
         assert!(often.strong_count() > 0);
         assert!(Arc::ptr_eq(&used, &ask("in use")));
+    }
+
+    /// A plain text is what parley makes of it, in every font we have.
+    #[test]
+    fn a_plain_text_is_laid_out_as_any_other() {
+        let mut mine = TextEngine::new().inner.into_inner().unwrap();
+        let mut count = 0;
+        for f in catalog::FAMILIES {
+            let Ok(bytes) = std::fs::read(format!("{}/../../public/fonts/{}", env!("CARGO_MANIFEST_DIR"), f.file)) else { continue };
+            mine.fonts.collection.register_fonts(parley::fontique::Blob::from(bytes), None);
+            mine.loaded.insert(f.name.to_lowercase());
+        }
+        for f in catalog::FAMILIES {
+            for (weight, italic, tabular, size) in [(400.0, false, false, 12.0), (700.0, false, true, 24.0), (300.0, true, false, 13.7)] {
+                let style = TextStyle { family: f.name.into(), weight, italic, tabular, size, ..TextStyle::default() };
+                for text in ["0", "-12.3e+4 ->", "AV To fi ffl", "x = 0.25 kHz (1/2)", "\"~{}|^ #*7", "a  b", "Wave: 1.550 um"] {
+                    let Some(a) = mine.plain(text, &style, &(&style).into()) else { continue };
+                    let b = mine.build(text, &style, &[], None);
+                    count += 1;
+                    let near = |a: f64, b: f64| (a - b).abs() < 1e-3;
+                    assert!(near(a.width, b.width) && near(a.height, b.height) && near(a.widest, b.widest) && a.first_line == b.first_line, "{} {text}: {a:?} {:?}, {b:?} {:?}", f.name, a.first_line, b.first_line);
+                    let (x, y): (Vec<_>, Vec<_>) = (a.inks().collect(), b.inks().collect());
+                    assert_eq!(x.len(), y.len(), "{} {text}", f.name);
+                    for (p, q) in x.iter().zip(&y).flat_map(|(x, y)| { assert_eq!(x.letters.len(), y.letters.len(), "{} {text}", f.name); x.letters.iter().zip(&y.letters) }) {
+                        assert!(Arc::ptr_eq(&p.0, &q.0) && p.1.as_coeffs().iter().zip(q.1.as_coeffs()).all(|(a, b)| near(*a, b)), "{} {text}: {:?} {:?}", f.name, p.1, q.1);
+                    }
+                }
+            }
+        }
+        println!("{count} texts");
+        assert!(count > 200, "{count}");
+    }
+
+    #[test]
+    #[ignore = "a timing"]
+    fn how_long_a_new_number_takes() {
+        inter();
+        let mut e = engine().lock();
+        let style = TextStyle { size: 12.0, ..TextStyle::default() };
+        let what = std::env::var("WHAT").unwrap_or_default();
+        for i in 0..100_000 { let t = format!("{:.2}", i as f64 * 0.37); match &*what { "build" => { std::hint::black_box(e.build(&t, &style, &[], None)); } "plain" => { std::hint::black_box(e.plain(&t, &style, &(&style).into())); } _ => {} } }
     }
 
     #[test]

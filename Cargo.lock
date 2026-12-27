@@ -2056,6 +2056,7 @@ dependencies = [
 name = "iron_text"
 version = "0.1.0"
 dependencies = [
+ "harfrust",
  "kurbo",
  "parley",
  "peniko",

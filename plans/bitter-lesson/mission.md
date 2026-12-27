@@ -578,6 +578,29 @@ Undo restores the previous revision and overrides offline. Demonstrate both
 **make local** (fork the definition and keep its instances linked) and
 **detach** (flatten just one placement). Repeat the handoff in C.
 
+### Asked for or found, and not finished
+
+From two days of the user's own requests on the engine, 27 December 2026. Strike a
+line when it is done or has a plan.
+
+1. **As fast as a plain page on a wide range of pages** (within 20%, then parity:
+   [one-graph.md](../specs/one-graph.md)). The tuned pages are at 1.07×, twelve
+   unseen scenes at 1.8×. Being worked on in `t3/light-pages`.
+2. **Real groups:** moving a group is one write. Approved 27 December. Overlapping
+   see-through shapes then fade as one picture: show the user before keeping it.
+3. **What Svelte and Solid found** for lists, maps and sets that react (was
+   `OG-14`): wants a plan of its own.
+4. **Which CSS-like layout Iron offers,** said clearly
+   ([layout-and-tables.md](../specs/layout-and-tables.md)): an investigation.
+5. **Feeds from elsewhere:** the native app, wasm, another process
+   ([shared-memory.md](../specs/shared-memory.md) §4).
+6. **Memory over hours** in the native app, in rooms and with images; undo has no limit.
+7. **The 3D engine's own passes,** a quarter of its time on a 3D page.
+8. **Tests:** the native drag test was not run since the edge was rewritten; the
+   random test runs in the native app and not in Chrome; `retained-images` fails now
+   and then; three `code-bench` checks miss their files; `iron_solve`'s
+   `three_link_chain_reaches_a_target` has failed since before the Bevy split.
+
 ### Native agents · integrated
 
 🟢 [PR 20](https://github.com/sansseriff/Ironfell/pull/20) merged NA-1–NA-7.

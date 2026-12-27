@@ -443,7 +443,10 @@ impl StoreCore {
         if ready.is_empty() {
             // Nothing follows from anything any more: who is still away has gone.
             self.programs.above = None;
-            let went = self.programs.leave();
+            let went: Vec<NodeId> = self.programs.leave().collect();
+            if !went.is_empty() {
+                self.reactive.given.retain(|(n, _), _| !went.contains(n));
+            }
             self.programs.gone.extend(went);
             if self.programs.gone.is_empty() {
                 return None;

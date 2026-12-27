@@ -55,26 +55,31 @@ use Step::*;
 type Said = [f64; 6];
 
 struct World {
-    e: Editor, m: Rc<Models>, late: Rc<Cell<bool>>, asks: Rc<Cell<usize>>, params: Vec<NodeId>, programs: Vec<NodeId>, scenes: Vec<NodeId>, readers: Vec<NodeId>, boxes: Vec<NodeId>,
+    e: Editor, m: Rc<Models>, late: Rc<Cell<bool>>, dead: Rc<Cell<bool>>, asks: Rc<Cell<usize>>, params: Vec<NodeId>, programs: Vec<NodeId>, scenes: Vec<NodeId>, readers: Vec<NodeId>, boxes: Vec<NodeId>,
     shown: usize, kinds: Vec<(String, Kind)>, froms: Vec<(String, From)>,
 }
 impl World {
     fn new(m: Rc<Models>) -> Self {
         let (late, asks) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(0)));
         let (asked, answering, kept, holds, counts) = (m.clone(), m.clone(), RefCell::new(Vec::new()), late.clone(), asks.clone());
+        // Whether the worker went and nobody has heard: what it is sent is lost with it.
+        let dead = Rc::new(Cell::new(false));
+        let (is_dead, heard) = (dead.clone(), dead.clone());
         let loud = std::env::var("SAY").is_ok();
         let e = Editor::unseen(
             move |e| {
                 if e["ty"] == "programs" {
                     if loud { println!("  asks {e}"); }
                     counts.set(counts.get() + 1);
-                    asked.ask(&e);
+                    if !is_dead.get() { asked.ask(&e); }
                 }
             },
             move || {
                 let mut kept = kept.borrow_mut();
                 kept.extend(answering.take());
-                if holds.get() { vec![] } else { std::mem::take(&mut *kept) }
+                if holds.get() { return vec![]; }
+                heard.set(false);
+                std::mem::take(&mut *kept)
             },
         );
         let first = Kind { wrong: 0, begins: 0, clock: false };
@@ -89,7 +94,7 @@ impl World {
             xml += &format!(r##"<code_model in="$c{page}" id="$m{k}" name="m{k}" model="code:js" debounce="0" source="{}" input="{{= record(a: $x{}, u: $x0, _ui: record(size: list($b{page}.size.w, 10)))}}"/>
               <group in="$c{page}" id="$s{k}" name="s{k}" repeat.each="{{= get($m{k}, 'scene', list())}}"><text name="t" x="0" y="0" content=""/></group><let id="$r{k}" name="r{k}" value="0"/>"##, first.source(), k % PARAMS);
         }
-        let mut w = World { e, m, late, asks, params: vec![], programs: vec![], scenes: vec![], readers: vec![], boxes: vec![], shown: 0, kinds: vec![], froms: vec![] };
+        let mut w = World { e, m, late, dead, asks, params: vec![], programs: vec![], scenes: vec![], readers: vec![], boxes: vec![], shown: 0, kinds: vec![], froms: vec![] };
         let plan = edit::plan(w.e.document(), &format!("<edit>{xml}</edit>"), None).unwrap_or_else(|f| panic!("{}", f.message()));
         let ids = |c: &str, n: usize| (0..n).map(|i| plan.aliases[&format!("${c}{i}")]).collect::<Vec<_>>();
         (w.params, w.programs, w.scenes, w.readers, w.boxes) = (ids("x", PARAMS), ids("m", PROGRAMS), ids("s", PROGRAMS), ids("r", PROGRAMS), ids("b", 2));
@@ -152,7 +157,7 @@ impl World {
             Tick(n) => (0..n).for_each(|_| self.tick()),
             Late(on) => self.late.set(on),
             Reader(k, on) => { let id = self.readers[k]; let v = if on { format!("{{= {}}}", From::Direct(k).text(&self.programs, &self.params)) } else { "0".into() }; self.edit(format!(r#"<set id="{id}" value="{v}"/>"#)) }
-            Lose => self.m.lose(),
+            Lose => { self.m.lose(); self.dead.set(true); }
             // Gone for a frame or none, and back.
             Delete(k) => {
                 let id = self.programs[k];
@@ -210,7 +215,8 @@ impl World {
         let Some(s) = self.said(j) else { return Err("has not answered yet") };
         match from {
             From::Missing(_) => Ok(if s[0] % 2. != 0. { 77. } else { s[2] }),
-            _ if self.broken(j) => Err("three"),
+            // One that cannot run has what it last gave.
+            _ if self.broken(j) && !self.stuck(j) => Err("three"),
             From::Formula(_) => Ok(1. + s[3]),
             _ => Ok(s[3]),
         }
@@ -374,7 +380,7 @@ fn check(w: &mut World, expect: &mut [Expect]) -> Result<(), String> {
         }
         // Its state is what it was last set to, unless it had a reason to begin again since.
         let began = w.begins(k).expect("it has its inputs");
-        let fits = if ss == e.is { !e.after || began == e.began || e.set.contains(&ss) } else { ss == began && e.after || e.moved && e.after && e.set.contains(&ss) };
+        let fits = ss == began && e.after || if ss == e.is { !e.after || began == e.began || e.set.contains(&ss) } else { e.moved && e.after && e.set.contains(&ss) };
         if !fits { return Err(format!("{name}: its state should be {}{}", e.is, if e.after { format!(", or {began}, or one of {:?}", e.set) } else { String::new() })); }
         // From here on it is this.
         expect[k] = Expect { is: ss, set: vec![], began, moved: false, after: false, said, shifted: false, noted: !error.is_empty() };
@@ -446,7 +452,9 @@ fn programs_and_the_document_agree_whatever_happens() {
 fn what_was_found_stays_found() {
     use self::{From, Kind};
     let m = Rc::new(models());
-    let found: [&[Step]; 3] = [
+    let found: [&[Step]; 4] = [
+        // Deleted for good, and never made again: who read it was sent to what the worker had put away.
+        &[From(1, From::Direct(0)), Param(0, 3.), Kind(0, Kind { wrong: 3, begins: 1, clock: false }), Delete(0), Show(1)],
         // Deleted for good and back: its new shapes were taken for the old ones.
         &[Delete(2), Param(2, 4.)],
         // Asked for something it does not have, then not, then again: it was not told.

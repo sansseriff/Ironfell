@@ -1964,7 +1964,8 @@ impl Reactive {
     /// Work out `field`, the `k`th of program input `c`.
     fn field(&self, doc: Tree<'_>, c: u32, k: usize) -> (Result<Value, String>, Vec<NodeId>) {
         let field = &self.input_at(c).expect("a program's").fields[k];
-        if let Some((node, output)) = field.link && let Some(&nth) = self.given.get(&(node, output)) {
+        // One that was deleted is read as any deleted node, though the worker may have it still.
+        if let Some((node, output)) = field.link && let Some(&nth) = self.given.get(&(node, output)) && doc.is_live(node) {
             return (Ok(Value::Away(std::sync::Arc::new(crate::value::Away::There { node, output, nth }))), Vec::new());
         }
         let (v, _, missing) = self.evaluate_as(doc, c, false, (&field.expr, &field.compiled), &|v, _| Ok(v));

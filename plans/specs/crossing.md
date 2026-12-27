@@ -213,12 +213,13 @@ The worker's side is a third smaller and decides nothing. The guess left out wha
 - A program is any node of type `code_model`, whatever its source.
 - An output that is newly wanted is a failure, "has not come yet", until it is given, and says so to who reads it (§2). A program that never answered and has no `initial` is the same.
 - What a host has already brought is taken in before the next batch goes. Else a loss would be held against the batch after it, and so on for ever. A program that was alone in its batch is to blame, whatever the worker says.
+- What a deleted program gave counts for nobody, though the worker may still have it.
 - A shape's number is never used twice, also not by a program that was deleted for good and brought back.
 - The inputs of a hidden program that is asked for are worked out too.
 
 **Still so:** a list of numbers through a direct link is a typed array in the program that reads it, and one through a formula in Rust is a plain list.
 
-**Checked:** the random test (§7) has losses, deletions, circles, clocks and boxes from a layout in it, and 2,700 seeds of 40 steps are clean. It found eight faults in the first build of this, all put right. The council's 18 sequences all pass; 8 of them failed before. Speed is the same: on six pages of the pair the page's thread and the programs take 5.5 to 25 million instructions a frame, within 4% of before and to both sides of it.
+**Checked:** the random test (§7) has losses, deletions, circles, clocks and boxes from a layout in it, and 20,000 seeds of 40 steps are clean. It found some ten faults in the first build of this, all put right. Each was at an event that §8 names, and none asked for another structure. The council's 18 sequences all pass; 8 of them failed before. Speed is the same: on six pages of the pair the page's thread and the programs take 5.5 to 25 million instructions a frame, within 4% of before and to both sides of it.
 
 **Not done of §7:** the checks in between (each frame, not only at rest), the random test in Chrome (it runs in the native app's JavaScript engine), and putting each old fault back to see it found.
 

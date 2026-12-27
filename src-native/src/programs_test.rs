@@ -26,8 +26,8 @@ impl Kind {
     fn source(self) -> String {
         let at = |n: usize| if self.wrong == n { "if (a() === 3) throw new Error('three'); " } else { "" };
         let begins = if self.wrong == 3 { format!("() => {{ {}return {}; }}", at(3), ["0", "a()", "U()"][self.begins]) } else { BEGINS[self.begins].into() };
-        format!("defineModel(({{ a, u }}, ui) => {{ const U = () => u()?.v ?? u(), s = ui.state({begins}), n = ui.state({}), v = () => 10 * a() + U() + s(); ui.tick(() => n.set(n() + 1), {{ while: () => n() < 3 }}); return {{ outputs: {{ v: () => {{ {}return v(); }}, w: () => a() % 2 ? undefined : s() }},
-          actions: {{ put: ({{ to }}) => {{ s.set(to); }}, write: ({{ to }}) => ({{ set: {{ a: to }} }}), bad: () => {{ s.set(-1); throw new Error('bad'); }}, hang: () => {{ while (true) ; }} }},
+        format!("defineModel(({{ a, u }}, ui) => {{ const U = () => typeof u() === 'object' ? ('v' in u() ? u().v : -1000) : u(), s = ui.state({begins}), n = ui.state({}), v = () => 10 * a() + U() + s(); ui.tick(() => n.set(n() + 1), {{ while: () => n() < 3 }}); return {{ outputs: {{ v: () => {{ {}return v(); }}, w: () => a() % 2 ? undefined : s() }},
+          actions: {{ put: ({{ to }}) => {{ s.set(to); }}, write: ({{ to }}) => ({{ set: {{ a: to }} }}), both: ({{ to }}) => {{ if (to === 9) while (true) ; s.set(100 + to); return {{ set: {{ a: to }} }}; }}, bad: () => {{ s.set(-1); throw new Error('bad'); }}, hang: () => {{ while (true) ; }} }},
           scene: [ui.text({{ key: 't', x: 0, y: 0, content: () => {{ {}while (a() === 9) ; return [a(), U(), s(), v(), n(), ui.size().width].join(' '); }} }})] }}; }})", if self.clock { 0 } else { 3 }, at(2), at(1))
     }
 }
@@ -48,7 +48,7 @@ impl From {
     fn program(self) -> Option<usize> { match self { From::Param(_) => None, From::Direct(j) | From::Missing(j) | From::Formula(j) | From::Whole(j) => Some(j) } }
 }
 #[derive(Clone, Debug, PartialEq)]
-enum Step { Param(usize, f64), Kind(usize, Kind), From(usize, From), Show(usize), Put(usize, f64), Write(usize, f64), Bad(usize), Undo, Redo, Tick(usize), Late(bool), Reader(usize, bool), Lose, Delete(usize), Move(usize, f64), Hang(usize), Motion(bool), Settle }
+enum Step { Param(usize, f64), Kind(usize, Kind), From(usize, From), Show(usize), Put(usize, f64), Write(usize, f64), Both(usize, f64), Choke(usize), Bad(usize), Undo, Redo, Tick(usize), Late(bool), Reader(usize, bool), Lose, Delete(usize), Move(usize, f64), Hang(usize), Motion(bool), Settle }
 use Step::*;
 
 /// What a program's picture says: a, u, s, v, how far its clock is, and how wide its box.
@@ -153,6 +153,9 @@ impl World {
             }
             Show(page) => self.show(page),
             Put(k, to) | Write(k, to) => { if matches!(s, Write(..)) { self.strokes.remove(&k); } let _ = self.e.document().call_action(self.programs[k], if matches!(s, Put(..)) { "put" } else { "write" }, serde_json::json!({"to": to})); }
+            Both(k, to) => { self.strokes.remove(&k); let _ = self.e.document().call_action(self.programs[k], "both", serde_json::json!({"to": to})); }
+            // A stroke through a place where the action never ends.
+            Choke(k) => { self.strokes.insert(k); for to in [4, 9, 5] { let _ = self.e.document().call_action(self.programs[k], "both", serde_json::json!({"phase": "move", "to": to})); } }
             Move(k, to) => { self.strokes.insert(k); let _ = self.e.document().call_action(self.programs[k], "write", serde_json::json!({"phase": "move", "to": to})); }
             Hang(k) => { let _ = self.e.document().call_action(self.programs[k], "hang", serde_json::json!({})); }
             Bad(k) => { let _ = self.e.document().call_action(self.programs[k], "bad", serde_json::json!({})); }
@@ -300,6 +303,19 @@ fn run(m: &Rc<Models>, steps: &[Step]) -> Result<(), String> {
                 moved(&mut w, &mut expect, &[], &[k]);
                 if able { expect[k].after = false; }
             }
+            // It sets its state, and writes: both, or neither.
+            Both(k, to) => {
+                let (p, able) = (k % PARAMS, w.able(k) && !writing);
+                if able { params[p] = vec![to]; } else { params[p].push(to); }
+                (writing, expect[k].noted) = (true, true);
+                called.push((k, expect[k].is));
+                moved(&mut w, &mut expect, &[p], &[]);
+                let e = &mut expect[k];
+                // An edit that comes before it is done refuses it.
+                e.set.extend([e.is, 100. + to]);
+                (e.moved, e.after) = (true, true);
+            }
+            Choke(k) => { shaken = true; expect[k].noted = true; expect[k].set.extend([104., 105.]); moved(&mut w, &mut expect, &[], &(0..PROGRAMS).collect::<Vec<_>>()); }
             Bad(k) => expect[k].noted = true,
             // What it shows of itself is another for a while, and nothing in the document.
             Move(k, _) => { expect[k].noted = true; moved(&mut w, &mut expect, &[], &[k]); }
@@ -415,7 +431,7 @@ fn steps(seed: u64, n: usize) -> Vec<Step> {
     let mut out = Vec::new();
     while out.len() < n {
         let k = dice(PROGRAMS);
-        out.push(match dice(36) {
+        out.push(match dice(38) {
             0..=6 => Param(dice(PARAMS), if dice(150) == 0 { 9. } else { dice(6) as f64 }),
             7..=8 => Kind(k, self::Kind { wrong: dice(4), begins: dice(3), clock: dice(3) == 0 }),
             // Now and then one that reads itself, through another or none.
@@ -432,7 +448,8 @@ fn steps(seed: u64, n: usize) -> Vec<Step> {
             25 => Reader(k, dice(2) == 0),
             26 => if dice(3) == 0 { Lose } else { Delete(k) },
             27..=29 => Move(k, dice(6) as f64),
-            30 if dice(5) == 0 => Hang(k),
+            30 if dice(5) == 0 => if dice(2) == 0 { Hang(k) } else { Choke(k) },
+            31..=32 => Both(k, dice(6) as f64),
             30 => Motion(dice(2) == 0),
             _ => Settle,
         });

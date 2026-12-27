@@ -21,7 +21,7 @@ export type Turn = {
   /** What is wanted of its outputs from now on ('*': of each): 1, to know when one has another value; 2, the value too. */
   wants?: Record<string, 1 | 2>;
   /** What its last action wrote was refused. */
-  undo?: boolean;
+  undo?: 1 | 2;
   /** The seconds that have passed for it. */
   dt?: number;
   actions?: { name: string; args: { phase?: 'move' | 'end' | 'cancel' } | null }[];
@@ -89,7 +89,7 @@ export class LiveModels {
         h.said = new Map([...h.said].filter(([k]) => k in t.wants! || '*' in t.wants!));
       }
       if (t.source === undefined) {
-        if (t.undo) h.model.undo();
+        if (t.undo) h.model.undo(t.undo === 2);
         h.model.set(this.fields(t, h.kinds));
       }
       if (t.dt === undefined) h.stands = false;

@@ -215,10 +215,10 @@ The worker's side is a third smaller and decides nothing. The guess left out wha
 - An output that is newly wanted is a failure, "has not come yet", until it is given, and says so to who reads it (§2). A program that never answered and has no `initial` is the same.
 - What a host has already brought is taken in before the next batch goes. Else a loss would be held against the batch after it, and so on for ever. A program that was alone in its batch is to blame, whatever the worker says.
 - Only a named output goes from one program to another in the worker. One that reads all of another's reads them as a formula does, through Rust. All of them as one link had rules of its own on both sides, and four faults in two rounds.
-- An action that hangs is dropped, and the program is made again without it. It is to blame only if it then hangs by itself.
+- An action that hangs is dropped with all that went in the same turn, and the program is made again without them. It is to blame only if it then hangs by itself.
 - A turn leaves nothing to do behind, also the first half of an action: the signals of all programs have one queue, and what is left would run in another's turn.
 - A step that fails is told like a refused action: all else in that turn is drawn.
-- An action that is refused before it is sent still ends its stroke (`undo`).
+- An action that is refused before it is sent ends its stroke (`undo` 1), and takes nothing back of the one before it, as one whose write is refused does (`undo` 2). While an input of the program fails it can have no turn, and until then its picture stays as the stroke left it.
 - A field fails if any part of its value is an output that failed.
 - What a deleted program gave counts for nobody, though the worker may still have it.
 - A shape's number is never used twice, also not by a program that was deleted for good and brought back.

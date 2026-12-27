@@ -597,3 +597,64 @@ fn who_reads_all_of_a_program_again_has_it_as_it_is() {
     c.edit(r#"<set id="$b" input="{= record(u: get($p.query.value, 'data', record()))}"/>"#); c.rest();
     assert_eq!((c.num("t","transform2d.x"),c.text("b","query.error")),(2.,String::new()));
 }
+
+const BOTH: &str = "({ a, u }, ui) => { const n = ui.state(0); return { outputs: { n: () => n() }, actions: { add: () => { n.set(n() + 1); return { set: { a: a() + 1 } }; } } }; }";
+#[test]
+fn a_write_that_breaks_its_own_input_stands_when_the_next_click_is_refused() {
+    let mut c = Case::new(&(param("x", 1.) + r#"<let id="$u" name="u" value="{= get(record(k: 1), $x == 2 ? 'zz' : 'k')}"/>"# + &program("p", "a: $x, u: $u", BOTH) + &shows("t", "p", "n")));
+    c.call("p", "add");
+    c.rest();
+    c.call("p", "add");
+    c.rest();
+    c.edit(r#"<set id="$x" value="3"/>"#);
+    c.rest();
+    assert_eq!(c.num("t", "transform2d.x"), 1.);
+}
+
+#[test]
+fn a_loss_drops_the_actions_that_went_and_no_other() {
+    // One was called while the program hung on its input.
+    let mut c = Case::new(&(param("x", 1.) + &param("y", 0.) + &program("p", "a: $x, y: $y", "({ a, y }) => ({ outputs: { v: () => { while (a() === 90) ; return a(); } }, actions: { add: () => ({ set: { y: y() + 1 } }) } })") + &shows("t", "p", "v")));
+    c.edit(r#"<set id="$x" value="90"/>"#);
+    c.tick();
+    c.call("p", "add");
+    c.edit(r#"<set id="$x" value="3"/>"#);
+    c.rest();
+    assert_eq!((c.num("y", "let.value"), c.num("t", "transform2d.x"), c.text("p", "query.error")), (1., 3., String::new()));
+}
+
+#[test]
+fn a_stroke_into_what_hangs_costs_a_loss_and_not_one_for_each_move() {
+    let mut c = Case::new(&(param("x", 1.) + &program("p", "a: $x", "({ a }) => ({ outputs: { a: () => a() }, actions: { drag: ({ to }) => { while (to >= 90) ; return { set: { a: to } }; } } })") + &shows("t", "p", "a")));
+    let drag = |c: &mut Case, phase: &str, to: f64| { let id = c.ids["p"]; c.e.document().call_action(id, "drag", serde_json::json!({"phase": phase, "to": to})).unwrap(); };
+    let asks = c.asks.get();
+    for i in 0..30 { drag(&mut c, "move", 80. + i as f64); c.ticks(1); }
+    drag(&mut c, "end", 5.);
+    let start = std::time::Instant::now();
+    while c.moves() && start.elapsed().as_secs() < 20 { c.ticks(1); }
+    // The end may have gone with a move that hangs, and is lost with it. That is said.
+    let x = c.num("x", "let.value");
+    assert_eq!(c.num("t", "transform2d.x"), x);
+    assert!(x == 5. || x == 1. && c.text("p", "query.error").contains("ran longer"), "{x} {:?}", c.text("p", "query.error"));
+    assert!(c.asks.get() - asks < 40, "{} batches", c.asks.get() - asks);
+}
+
+#[test]
+fn an_action_that_hangs_says_so_though_its_program_reads_another() {
+    let mut c = Case::new(&(param("x", 1.) + &program("a", "a: $x", "({ a }) => ({ outputs: { v: () => a() } })")
+        + &program("p", "u: get(get($a, 'data', record()), 'v', 0)", "({ u }) => ({ outputs: { v: () => u() }, actions: { slow: () => { while (true) ; } } })") + &shows("t", "p", "v")));
+    c.call("p", "slow");
+    c.rest();
+    assert!(c.text("p", "query.error").contains("ran longer"), "{:?}", c.text("p", "query.error"));
+}
+
+#[test]
+fn who_reads_all_of_a_program_reads_no_part_of_it_after_a_loss() {
+    let mut c = Case::new(&(param("x", 1.) + &param("z", 0.) + &program("p", "a: $x", "({ a }) => ({ outputs: { v: () => { while (a() === 90) ; return a(); }, w: () => 5 } })") + &shows("s", "p", "v")
+        + &program("b", "u: get($p, 'data', record()), z: $z", "({ u, z }) => ({ outputs: { w: () => u().w ?? 42 }, actions: { copy: () => ({ set: { z: u().w ?? 42 } }) } })") + &shows("t", "b", "w")));
+    c.edit(r#"<set id="$x" value="90"/>"#);
+    c.rest();
+    c.call("b", "copy");
+    c.rest();
+    assert_eq!((c.num("t", "transform2d.x"), c.num("z", "let.value")), (5., 5.));
+}

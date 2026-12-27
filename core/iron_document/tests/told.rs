@@ -15,7 +15,7 @@ pub struct Told {
     pub input: serde_json::Map<String, serde_json::Value>,
     pub links: BTreeMap<String, (NodeId, &'static str)>,
     pub wants: Option<BTreeMap<&'static str, u8>>,
-    pub undo: bool,
+    pub undo: u8,
     pub dt: Option<f64>,
     pub actions: Vec<Action>,
 }

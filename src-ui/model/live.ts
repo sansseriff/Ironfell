@@ -562,7 +562,7 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, outputs: 
       for (const k in set) show(k, set[k]);
     },
     /** What the last action had written was refused: it did not happen. Nor does a stroke go on whose end was. */
-    undo() { unveil(); if (before) back(before); before = null; },
+    undo(written = true) { unveil(); if (written && before) back(before); before = null; },
     /** Whether the model wants time, and give it some. */
     running: () => owned(me, () => ticks.some((t) => !t.on || !!during('act', t.on))),
     tick(dt: number) {

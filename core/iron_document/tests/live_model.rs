@@ -734,7 +734,7 @@ fn an_action_has_two_halves_and_they_go_one_at_a_time() {
     w.set("$p", 5.);
     let had = act(&mut w, "$a", &sets(r#"{"pitch":7}"#));
     let told: Vec<_> = had.iter().map(|t| (t.input.get("pitch").and_then(|p| p.as_f64()), t.actions.len(), t.undo)).collect();
-    assert_eq!(told, [(Some(5.), 0, false), (None, 1, false), (Some(7.), 0, false)], "what came before it, the action, and then what it wrote");
+    assert_eq!(told, [(Some(5.), 0, 0), (None, 1, 0), (Some(7.), 0, 0)], "what came before it, the action, and then what it wrote");
     assert_eq!((w.get("$p", "let.value"), w.stands("$a").2), (Value::Number(7.), String::new()));
     // Two in a row: the second goes when what the first wrote is there.
     w.store.call_action(a, "act", serde_json::json!({})).unwrap();
@@ -765,7 +765,7 @@ fn what_is_edited_after_an_action_was_called_stands() {
         w.store.advance(w.now);
         assert!(w.stands("$a").2.contains("changed after this was called"), "{how}: {:?}", w.stands("$a"));
         let next = w.more();
-        assert!(next[0].undo || next[0].source.is_some(), "{how}: its state is as it was before");
+        assert!(next[0].undo == 2 || next[0].source.is_some(), "{how}: its state is as it was before");
         w.answer(&next, &|t| Says { fresh: t.source.is_some(), ..Default::default() });
         w.set("$q", 14.);
         w.settle(&|t| Says { fresh: t.source.is_some(), ..Default::default() });

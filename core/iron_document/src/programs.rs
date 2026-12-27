@@ -33,8 +33,8 @@ pub struct Turn {
     pub fields: Vec<(&'static str, Value)>,
     /// What is wanted of its outputs, if that is new (`Reactive::wanted_of`).
     pub wants: Option<BTreeMap<&'static str, u8>>,
-    /// What its last action wrote was refused.
-    pub undo: bool,
+    /// A stroke of its is over (1), or what its last action wrote was refused (2).
+    pub undo: u8,
     pub dt: Option<f64>,
     pub actions: Vec<Action>,
 }
@@ -64,7 +64,7 @@ impl Batch {
             if !links.is_empty() { out["links"] = J::Object(links); }
             if let Some((source, owner)) = &t.source { (out["source"], out["owner"]) = (json!(&**source), json!(owner)); }
             if let Some(w) = &t.wants { out["wants"] = json!(w); }
-            if t.undo { out["undo"] = json!(true); }
+            if t.undo > 0 { out["undo"] = json!(t.undo); }
             if let Some(dt) = t.dt { out["dt"] = json!(dt); }
             if !t.actions.is_empty() { out["actions"] = t.actions.iter().map(|a| json!({"name": a.name, "args": a.args})).collect(); }
             out
@@ -121,7 +121,7 @@ pub(crate) struct Program {
     /// When what it reads last changed, for `debounce`.
     changed_at: f64,
     stopped: Option<Stopped>,
-    undo: bool,
+    undo: u8,
     /// The batch in which it last gave all its outputs, to who asked.
     seen: u64,
     /// Its clock runs; when it was last given time.
@@ -129,8 +129,8 @@ pub(crate) struct Program {
     ticked: Option<f64>,
     error: Option<String>,
     /// Why its last action came to nothing, until another is called or an
-    /// input changes: its picture is good all the same.
-    refused: Option<String>,
+    /// input changes for something later than this: its picture is good all the same.
+    refused: Option<(u64, String)>,
 }
 
 /// An action as it was called: when, and of which program.
@@ -147,6 +147,8 @@ struct Called {
 struct Out {
     run: u64,
     turns: Vec<(NodeId, u32)>,
+    /// How many actions went with it, of one program.
+    acts: usize,
     since: Since,
     /// The newest event when it went.
     at: u64,
@@ -366,7 +368,8 @@ impl StoreCore {
             if matches!(p.stopped, Some(Stopped::Unmade)) || matches!(p.stopped, Some(Stopped::Blamed(at)) if newest > at) {
                 p.stopped = None;
             }
-            (p.changed_at, p.changed, p.refused) = (now, p.changed.max(newest), None);
+            (p.changed_at, p.changed) = (now, p.changed.max(newest));
+            p.refused.take_if(|r| newest > r.0);
             self.programs.say.insert(n);
             self.programs.give_work(n, Since { oldest, newest });
         }
@@ -462,7 +465,7 @@ impl StoreCore {
         let stage = above.or(stages.iter().copied().min()).unwrap_or_default();
         self.queries.number();
         let run = self.queries.seq();
-        let mut out = Out { run, turns: Vec::new(), since: Since { oldest: u64::MAX, newest: 0 }, at: self.programs.event, stage };
+        let mut out = Out { run, turns: Vec::new(), acts: 0, since: Since { oldest: u64::MAX, newest: 0 }, at: self.programs.event, stage };
         let mut batch = Batch { run, gone: std::mem::take(&mut self.programs.gone), turns: Vec::new() };
         let mut go: Vec<_> = ready.into_iter().zip(stages).filter(|(_, s)| *s == stage).map(|(r, _)| r).collect();
         if let Some(i) = go.iter().position(|r| self.programs.alone.contains(&r.0)) {
@@ -471,6 +474,7 @@ impl StoreCore {
         for (n, since) in go {
             out.since = since.and(Some(out.since));
             let actions = if acting.is_some_and(|a| a.0 == n) { self.act_with(n, before) } else { Vec::new() };
+            out.acts += actions.len();
             batch.turns.push(self.turn_of(n, run, now, actions));
             out.turns.push((n, self.programs.all[&n].owner));
         }
@@ -513,7 +517,7 @@ impl StoreCore {
             self.programs.owners += 1;
             p.owner = self.programs.owners;
             p.made = Some((source.clone(), names));
-            (p.stopped, p.undo) = (None, false);
+            (p.stopped, p.undo) = (None, 0);
         }
         p.handed = run;
         p.since = None;
@@ -556,7 +560,7 @@ impl StoreCore {
             self.refuse(n, format!("{}: {}", a.action.name, why.unwrap_or_default()));
             // It never heard of it: what a stroke shows ends all the same.
             if let Some(p) = self.programs.all.get_mut(&n) {
-                p.undo = true;
+                p.undo = p.undo.max(1);
                 self.programs.give_work(n, Since { oldest: number, newest: number });
             }
             self.acts_done();
@@ -575,7 +579,7 @@ impl StoreCore {
     }
     fn refuse(&mut self, n: NodeId, why: String) {
         if let Some(p) = self.programs.all.get_mut(&n) {
-            p.refused = Some(why);
+            p.refused = Some((self.programs.event, why));
             self.programs.say.insert(n);
         }
     }
@@ -677,7 +681,7 @@ impl StoreCore {
         if let Some((_, set)) = t.action.take() && let Some(called) = wrote {
             let number = called.number;
             if let Err(why) = self.write_answered(&called, &set) {
-                self.programs.all.get_mut(&node).expect("checked").undo = true;
+                self.programs.all.get_mut(&node).expect("checked").undo = 2;
                 self.refuse(node, why);
             }
             self.acts_done();
@@ -773,7 +777,7 @@ impl StoreCore {
             if p.stopped.is_some() {
                 continue;
             }
-            (p.runs, p.ticked, p.undo) = (false, None, false);
+            (p.runs, p.ticked, p.undo) = (false, None, 0);
             if Some(n) == to_blame {
                 p.error = Some(why.to_owned());
                 self.programs.looks.remove(&n);
@@ -781,11 +785,12 @@ impl StoreCore {
                 let at = out.as_ref().map_or(0, |o| o.at);
                 // What came while it hung may have been what it needs.
                 p.stopped = (p.changed <= at).then_some(Stopped::Blamed(at));
-                if self.programs.acts.front().is_some_and(|a| a.node == n && a.number <= at) {
+                let acts = out.as_ref().map_or(0, |o| o.acts);
+                if acts > 0 && self.programs.acts.front().is_some_and(|a| a.node == n) {
                     // That was its action, and the program may be good without
                     // it. If not, it is to blame the next time.
-                    (p.stopped, p.error, p.refused) = (None, None, Some(why.to_owned()));
-                    self.programs.acts.pop_front();
+                    (p.stopped, p.error, p.refused) = (None, None, Some((self.programs.event, why.to_owned())));
+                    self.programs.acts.drain(..acts);
                     self.acts_done();
                 }
             }
@@ -827,7 +832,7 @@ impl StoreCore {
             let Some(p) = self.programs.all.get(&n) else { continue };
             let pending = self.program_waits(n);
             let blocked = self.program_blocked(n);
-            let error = blocked.or(p.error.as_ref()).or(p.refused.as_ref()).cloned();
+            let error = blocked.or(p.error.as_ref()).or(p.refused.as_ref().map(|r| &r.1)).cloned();
             let value = p.picture.value().cloned();
             let mut put = |field, v: Value| if self.programs.shown.get(&leaf(n, field)) != Some(&v) { set.insert(leaf(n, field), v); };
             put("error", Value::Str(error.clone().unwrap_or_default()));

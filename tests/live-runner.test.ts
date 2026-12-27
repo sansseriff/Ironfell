@@ -73,7 +73,7 @@ test('an action whose write was refused did not happen', () => {
   go(act('more'));
   expect(go({})[0].outputs).toEqual({ n: 1 });
   go(act('more'));
-  expect(go({ undo: true })[0].outputs).toBeUndefined();
+  expect(go({ undo: 2 })[0].outputs).toBeUndefined();
   expect(go({ fields: { x: 2 } })[0].outputs).toEqual({ x: 2 });
 });
 

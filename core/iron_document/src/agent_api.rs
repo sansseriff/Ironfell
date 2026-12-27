@@ -673,7 +673,10 @@ impl StoreCore {
         let mut changes = crate::changes::Changes::default();
         changes.note(self.tree(), &self.docs.gone, tx.ops.iter().chain(&tx.derived_ops), &tx.inverse);
         let nodes = changes.created.into_iter().chain(changes.slots.iter().map(|l| l.node)).collect();
-        self.model_targets(nodes, changes.slots, false)
+        let mut models = self.model_targets(nodes, changes.slots, false);
+        let imports = self.importers_of(tx.ops.iter().chain(&tx.inverse));
+        models.extend(self.model_targets(imports.iter().copied().collect(), Default::default(), false).into_iter().filter(|n| !models.contains(n)).collect::<Vec<_>>());
+        models
     }
 
     /// The automatic layout report follows the pending edit, including

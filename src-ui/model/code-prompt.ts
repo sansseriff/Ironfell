@@ -50,11 +50,11 @@ declare const iron: {
   pick(view: CameraView, pixel: [number, number]): Promise<MeshHit[]>; // geometric hits, not raster visibility
   raycast(comp: string, origin: Vec3, direction: Vec3): Promise<(MeshInfo & { distance: number; point: Vec3; triangle: number })[]>; // nearest triangle per mesh, sorted, two-sided
   index(): Promise<Index>;                    // the outline (also the iron_index tool)
-  library: {                                  // parts to place instead of drawing: sliders, buttons, clocks, plots, readouts…
+  library: {                                  // parts to place instead of drawing: sliders, buttons, clocks, plots, readouts… and code to import: motion between steps, data structures…
     list(): Promise<{ name: string; title: string; about: string }[]>;
     describe(name: string): Promise<string>;  // its inputs, outputs, example, AND full template/kernel source
   };
-  /** Code model, feed and component kernel sources, read from the document each time (the node owns its source).
+  /** Code model, feed, module and component kernel sources, read from the document each time (the node owns its source).
    *  Every read gives each source's rev: pass it to tx.editModel / tx.setCodeModel and the commit is refused
    *  if that source changed since (a person's edit, another script). Filter, map and regex the results here,
    *  then put all edits and other changes in ONE tx: preview, commit once. Diffs come back as sources. */
@@ -168,7 +168,7 @@ interface Index {
 }
 
 interface SourceFile {
-  id: string; name: string; kind: 'model' | 'feed' | 'kernel'; rev: string; lines: number; bytes: number; status?: string; error?: string;
+  id: string; name: string; kind: 'model' | 'feed' | 'kernel' | 'module'; rev: string; lines: number; bytes: number; status?: string; error?: string;
   // A kernel's definition: editing it changes every placed instance (an instance's own inputs: tx.set / tx.override).
   owner: { kind: 'page'; composition: string | null } | { kind: 'definition'; definition: string; name: string; imported?: string };
   editable: boolean; why?: string;          // imported std: kernels are read-only: tx.fork the definition first
@@ -242,6 +242,9 @@ interface Tx {
   createOverrides(parent: NodeRef, name?: string): Ref;
   /** Define a reusable component once (typed ports, optional kernel, child parts, slots), then place it many times with tx.place. */
   defineComponent(name: string, spec: ComponentSpec): Ref;
+  /** Code in the document's library, an ES module: export const snell = (...) => ...; Every model, kernel and feed can
+   *  import { snell } from 'optics'. It is not run or drawn by itself. Read and edit it as any source (iron.source, tx.editModel). */
+  createModule(name: string, source: string): Ref;
   /** Copy a library or placed part into the document's library under name so you can edit its template or kernel.
    *  Forking a placed instance rebinds it to the copy while keeping its ports, overrides, pan/zoom and undo. */
   fork(part: string | Ref, name: string): Ref;

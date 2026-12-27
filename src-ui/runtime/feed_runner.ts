@@ -2,6 +2,7 @@
  * What runs in the worker of a feed (plans/specs/shared-memory.md §4): for
  * each message it hears it says one thing.
  */
+import { link } from '../model/link';
 import { data } from '../model/live';
 import { Packer } from './pack';
 import { unpackValue } from './unpack';
@@ -48,7 +49,7 @@ export class FeedRunner {
 
   private setup(): Frame {
     let made: unknown;
-    new Function('defineFeed', `"use strict"; ${this.source.replace(/^\s*export\s+(default\s+)?/gm, '')}\n`)((f: unknown) => (made = f));
+    link(this.source, { defineFeed: (f: unknown) => (made = f) });
     const frame = typeof made === 'function' ? made(new Proxy({}, { get: (_, name: string) => () => this.inputs[name] })) : null;
     if (typeof frame !== 'function') throw new Error('a feed is defineFeed((inputs) => { …; return (dt) => ({ xy }) })');
     return frame as Frame;

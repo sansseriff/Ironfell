@@ -775,6 +775,21 @@ fn what_an_action_sets_does_not_undo_a_later_edit() {
     assert!(w.store.pending_queries().is_empty() || w.get("$a", "query.status") != Value::Enum("pending".into()));
 }
 
+/// Called right after an edit, before any frame: it is of what the edit made.
+#[test]
+fn an_action_called_right_after_an_edit_goes_with_it() {
+    let mut w = answered();
+    let a = w.names["$a"];
+    w.set("$p", 5.);
+    w.store.call_action(a, "setPitch", Default::default(), false).unwrap();
+    let mut due = w.store.take_action_requests();
+    let told = w.store.live_asks(&mut due, w.now).remove(0);
+    assert_eq!(told.input.field("pitch"), Some(&Value::Number(5.)));
+    w.answer_and_ask(acted(a, told.seq, r#"{"pitch":7}"#));
+    assert_eq!(w.get("$p", "let.value"), Value::Number(7.));
+    assert_eq!(w.get("$a", "query.error"), Value::Str(String::new()));
+}
+
 /// Its input reads another's output through a formula, which the worker does not run.
 #[test]
 fn a_formula_between_two_programs_stays_live() {

@@ -2064,12 +2064,6 @@ impl StoreCore {
         Ok(())
     }
 
-    /// Whether `seq` was an action called here and not answered yet. What an
-    /// action sets is the person's, however many answers have passed it.
-    pub fn take_action(&mut self, seq: u64) -> bool {
-        self.queries.take_action(seq).is_some()
-    }
-
     pub fn gesture_in_progress(&self) -> bool {
         !self.reactive.gesture_preview().is_empty()
             || (self.gesture.is_some() && !self.reactive.live_solve_preview().is_empty())
@@ -2970,7 +2964,9 @@ impl StoreCore {
     /// `preview`: a stroke's move, whose writes are not applied.
     pub fn call_action(&mut self, model: NodeId, name: &str, args: serde_json::Value, preview: bool) -> Result<(), String> {
         let binding = self.input_binding(model);
-        let request = self.queries.act(model, query::Action { name: name.to_owned(), args, preview }, binding).ok_or_else(|| format!("{model} is not a code model that has run yet"))?;
+        self.settle_input(model);
+        let (doc, reactive) = (Tree::of(&self.docs), &self.reactive);
+        let request = self.queries.act(doc, &|l| reactive.read(doc, l), model, query::Action { name: name.to_owned(), args, preview }, binding).ok_or_else(|| format!("{model} is not a code model that has run yet"))?;
         self.action_requests.push(request);
         Ok(())
     }
@@ -3964,28 +3960,30 @@ impl StoreCore {
         self.reactive.expr_of(input).cloned().or_else(|| Tree::of(&self.docs).leaf(n, input.path)?.expr().cloned())
     }
 
+    /// Model `n`'s input as it is now, whatever was edited since the last frame.
+    fn settle_input(&mut self, n: NodeId) -> Option<Value> {
+        let input = Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: "input" } };
+        if self.reactive.need(Tree::of(&self.docs), &[input].into()) {
+            self.settle(SettleMode::Live { clusters: true });
+        }
+        self.reactive.read(Tree::of(&self.docs), input)
+    }
+
     /// Write what an action set, called of `model` as `had` says. An input it
     /// sets that is another by now, or comes from elsewhere, was changed after
     /// it was called, and that stands.
     fn write_answered(&mut self, model: NodeId, set: &serde_json::Value, label: &str, had: &query::Called) -> Result<(), String> {
         let Some(fields) = set.as_object().filter(|f| !f.is_empty()) else { return Ok(()) };
-        let input = Leaf { node: model, path: LeafPath { facet: FacetKind::Query, field: "input" } };
-        let now = |s: &mut Self| {
-            if s.reactive.need(Tree::of(&s.docs), &[input].into()) {
-                s.settle(SettleMode::Live { clusters: true });
-            }
-            s.reactive.read(Tree::of(&s.docs), input)
-        };
         let source = self.reactive.read(Tree::of(&self.docs), Leaf { node: model, path: LeafPath { facet: FacetKind::Query, field: "source" } });
         if !had.is_of(source.as_ref().and_then(Value::as_str)) {
             return Err(format!("{label}: the program was changed after this was called"));
         }
-        let (before, binding) = (now(self), self.input_binding(model));
+        let (before, binding) = (self.settle_input(model), self.input_binding(model));
         if let Some(k) = fields.keys().find(|k| !before.as_ref().is_some_and(|v| had.holds(k, v, binding.as_ref()))) {
             return Err(format!("{label}: {k} was changed after this was called, so it is left as it is"));
         }
         self.apply_action_writes(model, set, label, Actor::Human, 0)?;
-        if let Some(input) = now(self) {
+        if let Some(input) = self.settle_input(model) {
             self.queries.wrote(model, fields.keys(), &input);
         }
         Ok(())
@@ -3996,12 +3994,6 @@ impl StoreCore {
     /// `advance_queries`.
     pub fn resolve_query(&mut self, node: NodeId, seq: u64, result: Result<Value, String>) -> bool {
         self.queries.resolve(node, seq, result)
-    }
-
-    /// Show `why` as query `node`'s error, its value kept (an action's write
-    /// was refused).
-    pub fn fail_query(&mut self, node: NodeId, why: String) {
-        self.queries.fail(node, why);
     }
 
     /// The webview running the models has closed, but its document lives on.

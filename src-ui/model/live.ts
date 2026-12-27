@@ -314,7 +314,7 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
     }
     const get = () => { const s = from(), o = over(); return o && o.of === s ? o.value : s.value; };
     const put = (v: T) => over({ of: during('act', from), value: ready(v) });
-    const kept = () => { const s = from(), o = over(); return o && o.of === s ? { value: o.value } : null; };
+    const kept = () => { const o = over(); try { return o && o.of === from() ? { value: o.value } : null; } catch { return null; } };
     const was = states?.[held.length];
     if (was) try { put(was.value as T); } catch { /* it cannot begin yet, and says why when it is read */ }
     held.push({ get, put: put as (v: unknown) => void, kept, stop });

@@ -1004,10 +1004,19 @@ impl Page {
             if self.motions.iter().any(|m| m.is(id, &range)) {
                 continue;
             }
-            let items = self.items[range.clone()].iter().map(|(item, _)| item);
-            if let Some(m) = motion::Motion::begin(doc, id, range.clone(), items) {
-                // The list changes frame where the group starts and ends.
-                [range.start, range.end].into_iter().filter(|&i| i < self.items.len()).for_each(|i| marks.add(i, Redraw::Play));
+            // Groups in it that move already go on by themselves.
+            let mut first = range.start;
+            while let Some(m) = self.motions.iter().find(|m| m.range.contains(&first) && range.start <= m.range.start && m.range.end <= range.end) {
+                first = m.range.end;
+            }
+            if first >= range.end {
+                continue;
+            }
+            let items = self.items[first..range.end].iter().chain(&self.items[range.start..first]).map(|(item, _)| item);
+            if let Some(m) = motion::Motion::begin(doc, id, range.clone(), items, |path| around(&self.motions, path).map_or(Affine::IDENTITY, |m| m.m)) {
+                // The list changes frame where the group starts and ends, and where one in it does.
+                let inside = self.motions.iter().map(|m| &m.range).filter(|r| range.start <= r.start && r.end <= range.end);
+                inside.chain([&range]).flat_map(|r| [r.start, r.end]).filter(|&i| i < self.items.len()).for_each(|i| marks.add(i, Redraw::Play));
                 self.motions.push(m);
             } else {
                 moved.extend(range);

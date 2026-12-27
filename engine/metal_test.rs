@@ -59,7 +59,8 @@ fn pixels(editor: &mut Editor) -> Vec<u8> {
         .dispatch("select", &[json!("[]"), json!("replace")])
         .unwrap();
     // Sharpening is scheduled by elapsed time, even in a headless host.
-    for _ in 0..120 {
+    let start = std::time::Instant::now();
+    while start.elapsed().as_secs() < 20 {
         editor.tick();
         if !editor.restless() {
             break;
@@ -343,6 +344,12 @@ impl Kept {
     fn page(shapes: &str) -> Self {
         Self::new(&format!(r##"<composition id="$page" name="page" dims="2d"><rect name="paper" x="-60" y="-60" w="400" h="300" color="#ffffff"/>{shapes}</composition>"##))
     }
+    /// The page as it is saved, opened anew and seen from where this one is.
+    fn afresh(&self, scale: u32, saved: &str) -> Editor {
+        let mut fresh = open(&self.d, &self.q, scale, saved);
+        (fresh.views[0].transform, fresh.views[0].fit) = (self.editor.views[0].transform, crate::editor::Fit::No);
+        fresh
+    }
     /// Make one edit, `$name` for a shape of the page, and give how many
     /// pixels are then further than `far` from a page opened with it.
     fn edit(&mut self, xml: &str, far: u8) -> usize {
@@ -354,7 +361,7 @@ impl Kept {
         self.editor.doc.apply(tx).unwrap();
         let kept = pixels(&mut self.editor);
         let saved = self.editor.dispatch("save", &[]).unwrap();
-        let fresh = pixels(&mut open(&self.d, &self.q, 1, &saved));
+        let fresh = pixels(&mut self.afresh(1, &saved));
         kept.chunks(4).zip(fresh.chunks(4)).filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > far)).count()
     }
 }
@@ -369,6 +376,18 @@ fn metal_a_group_starts_to_move_as_a_shape_of_it_changes() {
     for child in [0, 1, 127] {
         let mut kept = Kept::page(&format!(r#"<group id="$g" x="0" y="0">{}</group>"#, boxes(128, 16, 13, 6)));
         assert_eq!(kept.edit(&format!(r#"<set id="$g" x="5"/><set id="$n{child}" w="8"/>"#), 64), 0, "shape {child}");
+    }
+}
+
+/// A group in a group: both go, in either order, as one or with shapes of the
+/// outer group's own beside the inner one.
+#[test]
+fn metal_a_group_goes_in_a_group_that_goes() {
+    for own in ["", r##"<rect id="$own" x="0" y="100" w="9" h="9" color="#aa2200"/>"##] {
+        let mut kept = Kept::page(&format!(r#"<group id="$g" x="0" y="0"><group id="$i" x="3" y="3">{}</group>{own}</group>"#, boxes(70, 16, 9, 6)));
+        for (step, xml) in [r#"<set id="$i" x="16"/>"#, r#"<set id="$g" x="32"/>"#, r#"<set id="$i" x="48"/><set id="$n0" x="3"/>"#, r#"<set id="$g" y="16"/><set id="$i" x="0"/>"#, r#"<set id="$n69" x="9"/>"#].iter().enumerate() {
+            assert_eq!(kept.edit(xml, 64), 0, "step {step}, beside it: {own}");
+        }
     }
 }
 
@@ -449,6 +468,7 @@ fn metal_any_edits_match_a_fresh_editor() {
             xml += &match g {
                 1 => format!(r#"<group name="g{g}" opacity="0.7" x="0" y="0">{inside}</group>"#),
                 3 => inside,
+                4 => format!(r#"<group name="g{g}" x="0" y="0"><group name="in" x="3" y="3">{inside}</group></group>"#),
                 _ => format!(r#"<group name="g{g}" x="0" y="0">{inside}</group>"#),
             };
         }
@@ -457,8 +477,12 @@ fn metal_any_edits_match_a_fresh_editor() {
         let mut next = 1000;
         for step in 0..steps {
             let tree = kept.editor.doc.tree();
-            let (groups, mut all): (Vec<_>, Vec<_>) = tree.children(page)[1..].iter().partition(|n| tree.ty_of(**n).unwrap().name() == "group");
-            groups.iter().for_each(|g| all.extend(tree.children(*g).iter().copied()));
+            let (mut groups, mut all, mut rest) = (vec![], vec![], tree.children(page)[1..].to_vec());
+            while let Some(n) = rest.pop() {
+                let group = tree.ty_of(n).unwrap().name() == "group";
+                if group { rest.extend(tree.children(n).iter().copied()) }
+                if group { &mut groups } else { &mut all }.push(n);
+            }
             let mut gone = std::collections::HashSet::new();
             let mut xml = String::new();
             for _ in 0..random(2) * (1 + random(3)) {

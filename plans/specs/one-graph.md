@@ -833,6 +833,36 @@ Two reviewers read the finished change and tried to break it: Opus 5.6 gave 6 of
 
 The two small gaps of `OG-10` and `OG-12` are closed with them: a formula reads its inputs in their order, whatever their number, and what is kept of each drawing is looked through only once half of it is new.
 
+### The second round (26 December)
+
+Both read `a7b981ad`. Opus 5.6 gave 7.5 of 10, Astra 6.3 gave 6. The drawing held against far harsher random edits than before, and nearly all that was left is at the worker's edge, where the runner, the worker and the store each think they know what was said. What they reproduced is fixed, with tests.
+
+| Where | What was wrong |
+|---|---|
+| **Actions** | One could go to another program put in its place, or write where its input no longer comes from. One called right after an edit, before any frame, went with the input from before it and was refused |
+| **Rest** | Programs were put away one by one, so one could be read after what it follows was gone. State began again, or did not when it should. State that cannot begin stopped the whole run |
+| **Links** | A link to another output with the same value was not told |
+| **Failing** | What a failed step did reached those that follow it, half a change of a buffer too |
+| **Data** | A name, an action's answer or a path that is no data ended the run for every program. Each now fails by itself: what of it was written is taken back |
+| **A new worker** | Outputs sent only once were gone after a restart. All are sent again |
+| **Outputs** | One that became nothing kept its last value |
+| **3D** | A part scaled flat could pass for one that stayed |
+| **Groups in groups** | When both moved, the inner one's shapes went with the outer one, or the outer one's place was taken from a shape the inner one carried. This is older than the change |
+
+The random test of pages now has a group in a group, and sees the fresh page from where the kept one is: a page that opens fits itself, which had passed for wrong pictures.
+
+### A wider set of pages (26 December)
+
+The six pages the engine was tuned on said little about others, so there are 22 more (`benchmarks/pair`): ten written without looking at the engine, and twelve of what Iron is for, three of them walkthroughs of algorithms. Measured with the engine as it was, Iron over plain:
+
+| | Mean | From | To |
+|---|---:|---:|---:|
+| The six it was tuned on, without the handle alone and the group | 1.07 | `bars` 0.83 | `solid` 1.36 |
+| Ten more | 1.55 | `spin` 0.71 | `faded` 3.94 |
+| Twelve scenes | 1.79 | `swings` 0.95 | `replay` 3.04 |
+
+**The more a page changes, the nearer Iron is.** A light page pays for the frame itself: some 8.6 million instructions more than the plain page, of which 7 in the graphics process. Beyond that, `readouts` lays out and uploads each changed number by itself, and `faded` draws a layer for each see-through shape with a line. These are next: the frame and the layers in the drawing, the numbers in the text.
+
 ### What is left, and whose it is (26 December)
 
 | Over the handle alone, million instructions a frame | Iron | Plain |

@@ -161,8 +161,8 @@ test('a model nobody asked, whose size alone changes, says so, once', () => {
 
 /** Models whose answers are kept as they were given to the packer. */
 function answers() {
-  const live = new LiveModels(), said: any[] = [];
-  (live as unknown as { pack: unknown }).pack = { start() { said.length = 0; }, model(a: any) { said.push({ ...a, outputs: a.outputs && structuredClone(a.outputs), drawn: a.change && [...a.change.made, ...a.change.said.map((s: any) => s.it)].map((it: any) => it.values[0]), change: undefined }); }, taken() { return null; } };
+  const live = new LiveModels(), said: any[] = [], pack = new Packer();
+  (live as unknown as { pack: unknown }).pack = { start() { said.length = 0; pack.start(); }, model(a: any) { pack.model(a); said.push({ ...a, outputs: a.outputs && structuredClone(a.outputs), drawn: a.change && [...a.change.made, ...a.change.said.map((s: any) => s.it)].map((it: any) => it.values[0]), change: undefined }); }, taken() { return null; } };
   let run = 0;
   return (asks: Partial<LiveAsk>[], rest: string[] = []) => {
     live.run({ run: ++run, asks: asks.map((a) => ({ node: '#a', seq: run, input: {}, ...a })), rest, back: [] });
@@ -182,7 +182,7 @@ test('an action that throws loses nothing else: not the picture, nor the actions
   const go = answers();
   go([{ source: `defineModel(({ x }, ui) => ({ ${bar}, actions: { bad() { throw new Error('oops'); }, good: () => ({ set: { x: 8 } }) } }))`, input: { x: 1 } }]);
   const said = go([{ input: { x: 2 }, actions: [{ name: 'bad', args: null, seq: 11 }, { name: 'good', args: null, seq: 12 }] }]);
-  expect(said).toMatchObject([{ seq: 12, action: { name: 'good', set: { x: 8 } } }, { drawn: [0.125] }, { seq: 11, failed: 'Error: oops' }]);
+  expect(said).toMatchObject([{ seq: 12, action: { name: 'good', set: '{"x":8}' } }, { drawn: [0.125] }, { seq: 11, failed: 'Error: oops' }]);
 });
 
 test('a model that fails gives those that follow it what it last gave, and an edited buffer is heard', () => {
@@ -308,6 +308,24 @@ test('outputs asked for once are still wanted after a restart', () => {
   w.runner.restart();
   w.runs.shift();
   expect(has(w.all(), 'twice')).toBe(true);
+  // They were sent: a new worker's whole answer brings them again, or they would be gone.
+  w.runner.restart();
+  expect(has(w.all(), 'twice')).toBe(true);
+});
+
+test('one that draws what cannot be sent, or whose state cannot begin, fails alone and can come back', () => {
+  const go = answers(), good = { source: 'defineModel(({ x }) => ({ outputs: { x } }))', input: { x: 1 }, data: true };
+  const path = { node: '#x', source: "defineModel(({ y }, ui) => ({ scene: [ui.rect({ key: 'first', x: 0, y: 0, width: 5, height: 5 }), ui.path({ key: 'p', xy: () => y() ? new Float32Array([0, 0, 1, 1]) : new BigInt64Array(4) })] }))" };
+  const state = { node: '#y', source: "defineModel(({ y }, ui) => { const s = ui.state(() => { if (!y()) throw new Error('no'); return 1; }); return { outputs: { s }, actions: { put() { s.set(9); } } }; })", data: true };
+  const of = (said: any[], n: string) => said.find((s) => s.node === n);
+  const first = go([{ ...path, input: { y: 0 } }, good, { ...state, input: { y: 1 }, actions: [{ name: 'put', args: null, seq: 9 }] }]);
+  expect([of(first, '#x').failed, of(first, '#a').outputs]).toEqual([expect.stringContaining('unsupported view'), { x: 1 }]);
+  expect(of(go([{ ...path, input: { y: 1 } }]), '#x')).toMatchObject({ fresh: true, drawn: [expect.anything(), expect.anything()] });
+  // It draws, and then cannot: told whole again, it is whole.
+  expect(of(go([{ node: '#x', input: { y: 0 } }, { input: { x: 2 } }]), '#x')).toMatchObject({ fresh: true, failed: expect.stringContaining('unsupported view') });
+  expect(of(go([{ ...path, input: { y: 1 } }]), '#x').drawn.length).toBe(2);
+  go([{ node: '#y', input: { y: 0 } }]);
+  expect(of(go([{ input: { x: 3 } }], ['#y']), '#a').outputs).toEqual({ x: 3 });
 });
 
 test('no two shapes of a record are taken for each other', () => {

@@ -132,14 +132,14 @@ export class LiveRunner {
 
   /** A new worker: tell it everything again, with what had not been answered. */
   restart() {
-    const lost = new Map<string, boolean>();
-    for (const a of [...(this.out?.asks ?? []), ...this.asks.values()]) lost.set(a.node, a.data === 'once' || lost.get(a.node) === true);
+    const lost = new Set([...(this.out?.asks ?? []), ...this.asks.values()].map((a) => a.node));
     if (this.out) for (const [n, all] of this.ran) this.acts.set(n, [...all, ...(this.acts.get(n) ?? [])]);
     if (this.timer !== null) { clearTimeout(this.timer); this.timer = null; }
     this.out = null;
     this.asks.clear();
     this.rest.clear();
-    for (const [n, a] of this.told) this.asks.set(n, { ...a, seq: lost.has(n) ? a.seq : 0, data: a.data || (lost.get(n) ? 'once' : a.data) });
+    // With their outputs: all that was held of each goes when it is told whole.
+    for (const [n, a] of this.told) this.asks.set(n, { ...a, seq: lost.has(n) ? a.seq : 0, data: a.data || 'once' });
     this.go();
   }
 

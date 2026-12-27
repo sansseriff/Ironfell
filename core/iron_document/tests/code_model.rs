@@ -512,28 +512,6 @@ fn frame_trace_limits_rows_and_keeps_late_model_requests() {
     assert!(rows.last().unwrap().starts_with("query solver "), "{rows:?}");
 }
 
-/// A model on a clock asks again every frame, so its action's answer is
-/// always superseded: the scene it draws is stale, what it set is not.
-#[test]
-fn an_action_is_known_as_one_though_later_requests_pass_it() {
-    let mut store = Store::new();
-    edit(&mut store, SCENE).unwrap();
-    let (m, pitch) = (named(&store, "solver"), named(&store, "pitch"));
-    let due = store.advance_queries(0.0);
-    let empty = || Ok(query::from_plain(&serde_json::json!({ "scene": [] })));
-    assert!(store.resolve_query(m, due[0].seq, empty()));
-    store.advance_queries(0.1);
-    store.call_action(m, "pause", serde_json::json!({}), false).unwrap();
-    let act = store.take_action_requests()[0].seq;
-    store.apply(TransactionInput { label: "pitch".into(), actor: Actor::Human, ts: 0, idempotency_key: None, ops: vec![Op::Set { id: pitch, path: path("let.value"), slot: Slot::Const(Value::Number(2.0)) }], exact: false }).unwrap();
-    let next = store.advance_queries(0.3);
-    assert!(!store.take_action(next[0].seq), "asked by its input, not by a person");
-    assert!(store.resolve_query(m, next[0].seq, empty()));
-    assert!(store.take_action(act), "the person's action, late");
-    assert!(!store.resolve_query(m, act, empty()), "its drawing is stale");
-    assert!(!store.take_action(act), "answered once");
-}
-
 /// A solid that a code model draws in a 3D scene slides along the axis its
 /// drag names, `scale` input units to one of the scene's.
 #[test]

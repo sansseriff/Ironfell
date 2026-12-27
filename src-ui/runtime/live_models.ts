@@ -177,7 +177,7 @@ export class LiveModels {
           // Each action's answer goes with it, also that it failed: what it sets is the person's.
           const said: ModelAnswer = { node: ask.node, seq };
           (a.act ??= []).push(said);
-          try { said.action = { name, set: h.model.act(name, args ?? {}) ?? {} }; } catch (e) { said.failed = text(e); }
+          try { said.action = { name, set: JSON.stringify(h.model.act(name, args ?? {}) ?? {}) }; } catch (e) { said.failed = text(e); }
         }
         if (ask.dt) h.model.tick(ask.dt);
       } catch (e) {
@@ -217,7 +217,15 @@ export class LiveModels {
       const had = h.size;
       h.size = size;
       h.model.send(h.data);
-      if (a.seq || changed || recovered || turned) this.pack.model({ ...a, fresh: h.owed, change, outputs: sent ? outputs : undefined, size: size ?? (had ? { w: 0, h: 0 } : undefined), runs });
+      if (a.seq || changed || recovered || turned) {
+        try { this.pack.model({ ...a, fresh: h.owed, change, outputs: sent ? outputs : undefined, size: size ?? (had ? { w: 0, h: 0 } : undefined), runs }); } catch (e) {
+          // What changed is lost with it, so it is set up anew when it is next asked.
+          this.pack.model({ node, seq: a.seq, fresh: true, failed: text(e) });
+          write();
+          this.put([node]);
+          continue;
+        }
+      }
       h.owed = false;
       // Last, so that it is what is shown: the picture is good all the same.
       for (const x of acts) this.pack.model({ ...x, runs });

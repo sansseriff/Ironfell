@@ -217,6 +217,32 @@ pub(crate) struct State {
 }
 
 impl State {
+    /// Take in what query `n` asks for now, and say of which model.
+    fn see(&mut self, doc: Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, n: NodeId, now: f64, frame: u64) -> Arc<str> {
+        // The same text as before is the same one, not another copy.
+        let text = |f: &'static str, was: Option<&Arc<str>>| {
+            let v = read(leaf(n, f));
+            let now = v.as_ref().and_then(Value::as_str).unwrap_or_default();
+            was.filter(|was| ***was == *now).cloned().unwrap_or_else(|| now.into())
+        };
+        let model = text("model", self.seen.as_ref().map(|s| &s.0));
+        // A failed input asks nothing: the query keeps what it has.
+        let Some(input) = read(leaf(n, "input")) else { return model };
+        let source = text("source", self.seen.as_ref().map(|s| &s.1));
+        let was = self.seen.as_ref().map(|s| s.3.clone()).unwrap_or_default();
+        let links = if is_code(&model) { doc.leaf(n, leaf(n, "input").path).and_then(|s| s.expr()).map(links).unwrap_or_default() } else { Vec::new() };
+        let links = if *links == *was { was } else { links.into() };
+        let seen = Some((model.clone(), source, input, links));
+        if self.seen != seen {
+            self.seen = seen;
+            self.changed_at = now;
+            self.changed_frame = frame;
+            self.lag_open = is_code(&model);
+            self.refused = None;
+        }
+        model
+    }
+
     /// Keep an answer's value. A size it reports settles (`BL-17`).
     fn keep(&mut self, mut v: Value, epoch: u64) {
         if self.size_epoch != epoch {
@@ -359,32 +385,10 @@ impl Queries {
             if !doc.is_live(n) {
                 continue;
             }
-            let input = read(leaf(n, "input"));
             let st = self.states.entry(n).or_default();
-            // The same text as before is the same one, not another copy.
-            let text = |f: &'static str, was: Option<&Arc<str>>| {
-                let v = read(leaf(n, f));
-                let now = v.as_ref().and_then(Value::as_str).unwrap_or_default();
-                was.filter(|was| ***was == *now).cloned().unwrap_or_else(|| now.into())
-            };
-            let model = text("model", st.seen.as_ref().map(|s| &s.0));
-            let source = text("source", st.seen.as_ref().map(|s| &s.1));
+            let model = st.see(doc, read, n, now, self.frame);
             let explicit = self.requested.remove(&n);
             let wanted = explicit || wanted(n, is_code(&model));
-            // A failed input asks nothing: the query keeps what it has.
-            if let Some(input) = input {
-                let was = st.seen.as_ref().map(|s| s.3.clone()).unwrap_or_default();
-                let links = if is_code(&model) { doc.leaf(n, leaf(n, "input").path).and_then(|s| s.expr()).map(links).unwrap_or_default() } else { Vec::new() };
-                let links = if *links == *was { was } else { links.into() };
-                let now_seen = Some((model.clone(), source, input, links));
-                if st.seen != now_seen {
-                    st.seen = now_seen;
-                    st.changed_at = now;
-                    st.changed_frame = self.frame;
-                    st.lag_open = is_code(&model);
-                    st.refused = None;
-                }
-            }
             if explicit && let Some(live) = &mut st.live {
                 live.look = true;
             }
@@ -537,8 +541,10 @@ impl Queries {
     /// Call one of code model `n`'s actions on the input it has now (`BL-5`).
     /// `None` when it has asked nothing yet.
     /// `binding` is its input's formula, which says where each field comes from.
-    pub fn act(&mut self, n: NodeId, action: Action, binding: Option<crate::Expr>) -> Option<Request> {
+    pub(crate) fn act(&mut self, doc: Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, n: NodeId, action: Action, binding: Option<crate::Expr>) -> Option<Request> {
         let st = self.states.get_mut(&n)?;
+        // It may have been edited since the last frame.
+        st.see(doc, read, n, self.last_now.unwrap_or_default(), self.frame);
         let (model, source, input, _) = st.seen.clone().filter(|s| is_code(&s.0))?;
         self.seq += 1;
         st.pending = Some(self.seq);
@@ -943,20 +949,6 @@ impl Queries {
             Err(e) => st.error = Some(e),
         }
         true
-    }
-
-    /// Show `why` as the query's error (an action's write was refused), its
-    /// value kept.
-    pub fn fail(&mut self, node: NodeId, why: String) {
-        if let Some(st) = self.states.get_mut(&node) {
-            // Redraw from authored inputs after a refused action. Otherwise
-            // its proposed values can remain on screen indefinitely.
-            if st.pending.is_none() {
-                st.asked = None;
-            }
-            st.error = Some(why);
-            self.dirty.insert(node);
-        }
     }
 
     /// The latencies recorded since the last take (see `lags`), and how many

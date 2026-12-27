@@ -31,7 +31,7 @@ export type ModelAnswer = {
   /** Everything is here: what was held of it is forgotten. */
   fresh?: boolean;
   failed?: string;
-  action?: { name: string; set: object };
+  action?: { name: string; set: string };
   change?: Omit<Change, 'outputs'>;
   outputs?: Record<string, unknown>;
   size?: { w: number; h: number };
@@ -39,6 +39,8 @@ export type ModelAnswer = {
 };
 
 const encoder = new TextEncoder();
+/** `query/live.rs` reads no deeper than this and some. */
+const DEEP = 70;
 
 export class Packer {
   private bytes = new Uint8Array(1 << 16);
@@ -101,13 +103,14 @@ export class Packer {
     for (let i = 0; i < v.length; i++, this.at += 8) this.view.setFloat64(this.at, v[i], true);
   }
 
-  private fields(of: Record<string, unknown>, keys: string[]) {
+  private fields(of: Record<string, unknown>, keys: string[], deep: number) {
     this.u8(T.record);
     this.shape(keys);
-    for (const k of keys) this.value(of[k]);
+    for (const k of keys) this.value(of[k], deep);
   }
 
-  value(v: unknown): void {
+  value(v: unknown, deep = 0): void {
+    if (deep > DEEP) throw new Error('data nested too deeply to send, or that holds itself');
     switch (typeof v) {
       case 'number': this.u8(T.number); return this.float(v);
       case 'string': this.u8(T.text); return this.text(v);
@@ -123,7 +126,7 @@ export class Packer {
       if (numbers > 0) return this.numbers(T.series, numbers === v.length ? v : v.map((x) => x ?? NaN));
       this.u8(T.list);
       this.int(v.length);
-      for (const x of v) this.value(x);
+      for (const x of v) this.value(x, deep + 1);
       return;
     }
     if (v instanceof Float32Array) return this.numbers(T.f32, v);
@@ -134,7 +137,7 @@ export class Packer {
       return this.numbers(T.series, Array.from(v as unknown as ArrayLike<number>));
     }
     const of = v as Record<string, unknown>;
-    this.fields(of, Object.keys(of).filter((k) => of[k] !== undefined));
+    this.fields(of, Object.keys(of).filter((k) => of[k] !== undefined), deep + 1);
   }
 
   private said(it: Drawn, mask: number) {
@@ -143,7 +146,18 @@ export class Packer {
     if (mask & ABOUT) this.value(it.about);
   }
 
+  /** All of an answer, or, when it holds what cannot be sent, nothing of it and why. */
   model(m: ModelAnswer) {
+    const at = this.at, texts = this.texts.size, shaped = this.shaped;
+    try { this.answer(m); } catch (e) {
+      this.at = at;
+      this.shaped = shaped;
+      for (const [all, had] of [[this.texts, texts], [this.shapes, shaped], [this.broken, shaped]] as const) for (const [k, n] of all) if (n > had) all.delete(k);
+      throw e;
+    }
+  }
+
+  private answer(m: ModelAnswer) {
     const { made = [], gone = [], said = [], order } = m.change ?? {}, items = made.length + gone.length + said.length;
     const flags = (m.fresh ? F.FRESH : 0) | (m.failed !== undefined ? F.FAILED : 0) | (m.action ? F.WRITES : 0) | (items ? F.ITEMS : 0)
       | (order ? F.ORDER : 0) | (m.outputs ? F.OUTPUTS : 0) | (m.size ? F.SIZE : 0) | (m.runs ? F.RUNS : 0);
@@ -152,7 +166,7 @@ export class Packer {
     this.int(m.seq);
     this.u8(flags);
     if (m.failed !== undefined) this.text(m.failed);
-    if (m.action) { this.text(m.action.name); this.text(JSON.stringify(m.action.set)); }
+    if (m.action) { this.text(m.action.name); this.text(m.action.set); }
     if (items) {
       this.int(items);
       for (const n of gone) { this.int(n); this.u8(0); }

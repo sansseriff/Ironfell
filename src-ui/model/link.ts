@@ -6,7 +6,7 @@
  */
 import { parse, type Node, type Pattern } from 'acorn';
 
-const HEAD = '//@imports ';
+export const HEAD = '//@imports ';
 type Exports = Record<string, unknown>;
 /** What stands beside the source: the functions a program calls to say what it is. */
 type Given = Record<string, unknown>;

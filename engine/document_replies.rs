@@ -304,6 +304,14 @@ pub struct LibraryEntry {
 // replies: library_list
 pub type Catalogue = Vec<LibraryEntry>;
 
+// replies: trial_source
+#[derive(serde::Deserialize)]
+pub struct TrialSource {
+    pub source: String,
+    #[serde(default)]
+    pub input: Option<Value>,
+}
+
 // replies: library_describe
 #[derive(serde::Deserialize)]
 pub struct Description {

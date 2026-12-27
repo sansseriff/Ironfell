@@ -1,0 +1,201 @@
+//! What the councils found at the edge between the document and its programs
+//! (plans/specs/crossing.md §9), each as the shortest document and steps that
+//! show it: the real store, engine tick, worker thread and JavaScript. The
+//! same in any order, and more, is `programs_test.rs`.
+use crate::models::{Models, tests::models};
+use iron_document::*;
+use iron_engine::{Editor, Request};
+use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
+
+struct Case { e: Editor, m: Rc<Models>, asks: Rc<Cell<usize>>, ids: BTreeMap<String, NodeId> }
+impl Case {
+    /// A page `$c` and what `xml` puts in the document. Every `$name` in it is one for the steps.
+    fn new(xml: &str) -> Self {
+        let (m, asks) = (Rc::new(models()), Rc::new(Cell::new(0)));
+        m.reset();
+        let (asked, answering, count, loud) = (m.clone(), m.clone(), asks.clone(), std::env::var("SAY").is_ok());
+        let mut e = Editor::unseen(
+            move |e| if e["ty"] == "live" {
+                count.set(count.get() + 1);
+                if loud { println!("  {e}"); }
+                asked.ask(&e);
+            },
+            move || answering.take(),
+        );
+        let plan = edit::plan(e.document(), &format!(r#"<edit><composition id="$c" name="A" dims="2d"/>{xml}</edit>"#), None).unwrap_or_else(|f| panic!("{}", f.message()));
+        let ids = plan.aliases.iter().map(|(k, v)| (k.trim_start_matches('$').to_owned(), *v)).collect();
+        e.document().apply(TransactionInput { label: "t".into(), actor: Actor::Human, ts: 0, idempotency_key: None, ops: plan.ops, exact: plan.exact }).unwrap();
+        let saved = e.document().save();
+        e.dispatch("load", &[serde_json::json!(saved)]).unwrap();
+        e.message(Request::SetPanelViewport { id: "main".into(), kind: "composition".into(), composition: "A".into(), x: 0., y: 0., w: 800., h: 600. });
+        let mut c = Case { e, m, asks, ids };
+        c.rest();
+        c
+    }
+    fn tick(&mut self) { self.m.begin(); self.e.tick(); }
+    fn ticks(&mut self, n: usize) { for _ in 0..n { self.tick(); std::thread::sleep(Duration::from_millis(4)); } }
+    fn moves(&mut self) -> bool { !self.e.document().pending_queries().is_empty() }
+    /// Until nothing moves, or for four seconds.
+    #[track_caller]
+    fn rest(&mut self) {
+        let (start, mut quiet) = (std::time::Instant::now(), 0);
+        while quiet < 3 {
+            assert!(start.elapsed().as_secs() < 4, "it never rests; {:?} wait", self.e.document().pending_queries());
+            let before = self.asks.get();
+            self.ticks(1);
+            quiet = if self.asks.get() == before && !self.moves() { quiet + 1 } else { 0 };
+        }
+    }
+    /// `$name` stands for its node here too.
+    fn edit(&mut self, xml: &str) {
+        let xml = self.ids.iter().rev().fold(xml.to_owned(), |x, (k, id)| x.replace(&format!("${k}"), &id.to_string()));
+        let (tx, _) = edit::transaction(self.e.document(), &format!("<edit>{xml}</edit>"), "t", Actor::Human).unwrap_or_else(|e| panic!("{e}: {xml}"));
+        self.e.document().apply(tx).unwrap();
+    }
+    fn call(&mut self, name: &str, action: &str) { let id = self.ids[name]; self.e.document().call_action(id, action, serde_json::json!({}), false).unwrap(); }
+    fn get(&mut self, name: &str, leaf: &str) -> Value { let id = self.ids[name]; self.e.document().resolved(id, leaf.parse().unwrap()).unwrap_or(Value::Number(f64::NAN)) }
+    fn num(&mut self, name: &str, leaf: &str) -> f64 { self.get(name, leaf).as_f64().unwrap_or(f64::NAN) }
+    fn text(&mut self, name: &str, leaf: &str) -> String { self.get(name, leaf).as_str().unwrap_or_default().to_owned() }
+}
+fn param(name: &str, v: f64) -> String { format!(r#"<let id="${name}" name="{name}" value="{v}"/>"#) }
+fn program(name: &str, inputs: &str, source: &str) -> String {
+    format!(r##"<code_model in="$c" id="${name}" name="{name}" model="code:js" debounce="0" source="defineModel({source})" input="{{= record({inputs})}}"/>"##)
+}
+/// A text that stands where `of`'s output `out` says.
+fn shows(name: &str, of: &str, out: &str) -> String { format!(r#"<text in="$c" id="${name}" name="{name}" y="0" content="x" x="{{= get(get(${of}, 'data', record()), '{out}', 0)}}"/>"#) }
+const ADDS: &str = "({ a }) => ({ outputs: { a: () => a() }, actions: { add: () => ({ set: { a: a() + 1 } }) } })";
+const COUNTS: &str = "({}, ui) => { const n = ui.state(0); return { outputs: { n: () => n() }, actions: { add: () => { n.set(n() + 1); } } }; }";
+
+#[test]
+fn an_edit_after_an_action_stands_though_the_value_was_the_same() {
+    let mut c = Case::new(&(param("x", 1.) + &program("p", "a: $x", ADDS)));
+    c.call("p", "add");
+    c.edit(r#"<set id="$x" value="1"/>"#);
+    c.rest();
+    assert_eq!(c.num("x", "let.value"), 1.);
+}
+
+#[test]
+fn two_programs_add_to_one_param() {
+    let mut c = Case::new(&(param("x", 1.) + &program("p", "a: $x", ADDS) + &program("q", "a: $x", ADDS)));
+    for name in ["p", "q", "p"] { c.call(name, "add"); }
+    c.rest();
+    assert_eq!(c.num("x", "let.value"), 4.);
+}
+
+#[test]
+fn an_action_of_a_program_that_was_replaced_does_nothing() {
+    let mut c = Case::new(&(param("x", 1.) + &program("p", "a: $x", ADDS)));
+    c.call("p", "add");
+    c.edit(r#"<set id="$p" source="defineModel(({ a }) => ({ outputs: { a } }))"/>"#);
+    c.rest();
+    assert_eq!(c.num("x", "let.value"), 1.);
+    assert!(c.text("p", "query.error").contains("changed"), "{}", c.text("p", "query.error"));
+}
+
+#[test]
+fn an_action_writes_where_it_led_when_it_was_called() {
+    let mut c = Case::new(&(param("x", 1.) + &param("z", 1.) + r#"<let id="$via" name="via" value="{= $x}"/>"# + &program("p", "a: $via", ADDS)));
+    c.call("p", "add");
+    c.edit(r#"<set id="$via" value="{= $z}"/>"#);
+    c.rest();
+    assert_eq!([c.num("x", "let.value"), c.num("z", "let.value")], [1., 1.]);
+}
+
+#[test]
+fn a_write_that_is_limited_is_what_the_program_shows() {
+    let mut c = Case::new(&(String::from(r#"<slider in="$c" id="$s" name="s" value="4" min="0" max="4"/>"#) + &program("p", "a: $s.slider.value", ADDS) + &shows("t", "p", "a")));
+    c.call("p", "add");
+    c.rest();
+    assert_eq!([c.num("s", "slider.value"), c.num("t", "transform2d.x")], [4., 4.]);
+}
+
+#[test]
+fn an_action_of_a_program_whose_input_fails_is_refused_at_once() {
+    let mut c = Case::new(&(param("x", 1.) + r#"<let id="$bad" name="bad" value="1"/>"# + &program("p", "a: $x, u: $bad", ADDS)));
+    c.edit(r#"<set id="$bad" value="{= get(record(), 'none')}"/>"#);
+    c.rest();
+    c.call("p", "add");
+    c.rest();
+    c.edit(r#"<set id="$bad" value="2"/>"#);
+    c.rest();
+    assert_eq!(c.num("x", "let.value"), 1.);
+}
+
+#[test]
+fn a_program_that_hangs_on_what_another_gives_takes_the_worker_down_once() {
+    let mut c = Case::new(&(param("x", 1.) + &program("a", "a: $x", "({ a }) => ({ outputs: { v: () => a() } })")
+        + &program("b", "u: get(get($a, 'data', record()), 'v', 0)", "({ u }, ui) => ({ scene: [ui.text({ key: 't', x: 0, y: 0, content: () => { while (u() === 90) ; return 'u' + u(); } })] })")
+        + &program("n", "z: 1", COUNTS) + &shows("t", "n", "n")));
+    c.edit(r#"<set id="$x" value="90"/>"#);
+    c.rest();
+    assert!(c.text("b", "query.error").contains("ran longer"), "{}", c.text("b", "query.error"));
+    for _ in 0..3 { c.call("n", "add"); c.rest(); }
+    assert_eq!(c.num("t", "transform2d.x"), 3.);
+    c.edit(r#"<set id="$x" value="2"/>"#);
+    c.rest();
+    assert_eq!(c.text("b", "query.error"), "");
+}
+
+#[test]
+fn a_text_with_a_programs_output_stands_in_the_programs_row() {
+    let mut c = Case::new(&(param("x", 3.) + r#"<group in="$c" id="$row" name="row" layout.mode="stack_x" layout.gap="8" layout.sizing_w="fixed" w="600"/>"#
+        + &program("p", "a: $x, _ui: record(size: list($s.size.w, $s.size.h))", "({ a }, ui) => ({ outputs: { t: () => 'x'.repeat(a()), w: () => ui.size().width }, scene: [ui.text({ key: 't', x: 0, y: 0, content: () => 'box ' + ui.size().width })] })").replace(r#"in="$c""#, r#"in="$row""#)
+        + r#"<text in="$row" id="$t" name="t" content="{= get(get($p, 'data', record()), 't', '')}"/><group in="$row" id="$s" name="s" layout.sizing_w="fill" size.h="50" repeat.each="{= get($p, 'scene', list())}"/>"# + &shows("w", "p", "w")));
+    for v in [30, 12] {
+        c.edit(&format!(r#"<set id="$x" value="{v}"/>"#));
+        c.rest();
+        assert_eq!(c.text("p", "query.error"), "");
+        assert_eq!((c.text("t", "text.content").len(), c.num("w", "transform2d.x")), (v, c.num("s", "size.w")));
+    }
+}
+
+#[test]
+fn a_formula_does_not_wait_for_a_slow_program_that_is_not_its_own() {
+    let mut c = Case::new(&(param("x", 1.) + &param("p", 0.) + &param("q", 0.) + &program("a", "a: $x", "({ a }) => ({ outputs: { v: () => 10 * a() } })")
+        + &program("slow", "q: $q", "({ q }, ui) => ({ scene: [ui.text({ key: 't', x: 0, y: 0, content: () => { const t = Date.now(); while (Date.now() - t < 100) ; return 'q' + q(); } })] })")
+        + r#"<text in="$c" id="$y" name="y" y="0" content="y" x="{= get(get($a, 'data', record()), 'v', 0) + $p}"/>"#));
+    c.edit(r#"<set id="$q" value="1"/>"#);
+    c.tick();
+    assert!(c.moves());
+    for v in [1., 2., 3.] {
+        c.edit(&format!(r#"<set id="$p" value="{v}"/>"#));
+        assert_eq!(c.num("y", "transform2d.x"), 10. + v);
+    }
+    c.rest();
+}
+
+#[test]
+fn a_stroke_faster_than_its_program_stays_with_the_hand() {
+    let mut c = Case::new(&(program("p", "z: 1", "({}, ui) => { const n = ui.state(0); return { outputs: { n: () => n() }, actions: { go: () => { n.set(n() + 1); } }, scene: [ui.text({ key: 't', x: 0, y: 0, content: () => { const t = Date.now(); while (Date.now() - t < 20) ; return 'n' + n(); } })] }; }") + &shows("t", "p", "n")));
+    let (id, start) = (c.ids["p"], std::time::Instant::now());
+    for _ in 0..60 {
+        c.e.document().call_action(id, "go", serde_json::json!({"phase": "move"}), true).unwrap();
+        c.tick();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let hand = start.elapsed();
+    c.rest();
+    // One picture for each move would take 1.2 s.
+    assert!(start.elapsed() < hand + Duration::from_millis(250), "the hand took {hand:?}, all {:?}", start.elapsed());
+    assert_eq!(c.num("t", "transform2d.x"), 60.);
+}
+
+#[test]
+fn what_a_step_that_throws_had_done_is_not_seen() {
+    let mut c = Case::new(&(param("on", 0.) + &program("p", "on: $on", "({ on }, ui) => { const n = ui.state(0); ui.tick(() => { n.set(n() + 1); throw new Error('no'); }, { while: () => on() === 1 }); return { outputs: { n: () => n() } }; }") + &shows("t", "p", "n")));
+    c.edit(r#"<set id="$on" value="1"/>"#);
+    c.ticks(6);
+    assert!(c.text("p", "query.error").contains("no"), "{}", c.text("p", "query.error"));
+    c.edit(r#"<set id="$on" value="0"/>"#);
+    c.rest();
+    assert_eq!(c.num("t", "transform2d.x"), 0.);
+}
+
+#[test]
+fn a_broken_output_that_is_looked_at_leaves_the_picture_alone() {
+    let mut c = Case::new(&(param("x", 1.) + &program("p", "a: $x", "({ a }) => ({ outputs: { v: () => a(), w: () => { throw new Error('w'); } } })") + &shows("t", "p", "v")));
+    c.edit(r#"<set id="$x" value="2"/>"#);
+    c.rest();
+    assert_eq!((c.num("t", "transform2d.x"), c.text("p", "query.error").as_str()), (2., ""));
+}

@@ -197,7 +197,7 @@ This table is the specification. Each row and column is a kind the random test c
 | `live.ts`: rest, going on, `given` | about 40 | about 30 |
 | the hosts in `engine/` and `src-native/` | about 160 | about 130 |
 
-**It came out longer, not shorter:** 196 lines more, after the fourth round of review on the code, where this plan guessed 400 fewer. Its own rule was to stop and ask then, and the user is asked before it is merged.
+**It came out longer, not shorter:** 208 lines more, after the fifth round of review on the code, where this plan guessed 400 fewer. Its own rule was to stop and ask then, and the user is asked before it is merged.
 
 | | Before | Now |
 |---|---:|---:|

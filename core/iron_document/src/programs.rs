@@ -533,7 +533,7 @@ impl StoreCore {
                 Some(_) => return Some((n, number)),
             };
             let a = self.programs.acts.pop_front().expect("the first");
-            self.refuse(n, format!("{}: {}", a.action.name, why.unwrap_or_default()));
+            self.refuse(n, true, format!("{}: {}", a.action.name, why.unwrap_or_default()));
             // It never heard of it: what a stroke shows ends all the same.
             if let Some(p) = self.programs.all.get_mut(&n) {
                 p.undo = p.undo.max(1);
@@ -553,9 +553,12 @@ impl StoreCore {
             self.programs.edited.clear();
         }
     }
-    fn refuse(&mut self, n: NodeId, why: String) {
+    /// Say why until something changes that `n` reads: after now for an
+    /// `action`, or in what is on its way already for a clock's step.
+    fn refuse(&mut self, n: NodeId, action: bool, why: String) {
+        let from = if action { self.programs.event + 1 } else { 0 };
         if let Some(p) = self.programs.all.get_mut(&n) {
-            p.refused = Some((0, why));
+            p.refused = Some((from, why));
             self.programs.say.insert(n);
         }
     }
@@ -665,13 +668,13 @@ impl StoreCore {
             wrote = self.programs.acts.front().is_some_and(|a| a.node == node).then(|| self.programs.acts.pop_front()).flatten();
         }
         if let Some(why) = t.refused.take() {
-            self.refuse(node, why);
+            self.refuse(node, t.acted > 0, why);
         }
         if let Some((_, set)) = t.action.take() && let Some(called) = wrote {
             let number = called.number;
             if let Err(why) = self.write_answered(&called, &set) {
                 self.programs.all.get_mut(&node).expect("checked").undo = 2;
-                self.refuse(node, why);
+                self.refuse(node, true, why);
             }
             self.acts_done();
             // The second half: its picture, with what the document made of it.

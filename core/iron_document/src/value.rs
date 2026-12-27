@@ -334,6 +334,7 @@ impl Value {
         match self {
             Value::List(items) => Some(items.to_vec()),
             Value::Series { data, dim } => Some(data.iter().map(|&x| Value::quantity(x, *dim)).collect()),
+            Value::Array(a) => Some(a.numbers().iter().map(|&x| Value::Number(x)).collect()),
             _ => None,
         }
     }
@@ -343,6 +344,7 @@ impl Value {
         match self {
             Value::List(items) => Some(items.len()),
             Value::Series { data, .. } => Some(data.len()),
+            Value::Array(a) => Some(a.len()),
             _ => None,
         }
     }

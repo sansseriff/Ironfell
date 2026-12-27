@@ -166,7 +166,7 @@ fn scene_entry(doc: Tree<'_>, reactive: &Reactive, node: NodeId, axis: &str, dep
         _ => return Some(Err(format!("its drag writes {input}, which no drag can set"))),
     };
     let snap = match drag.field(&format!("snap{axis}")) {
-        Some(Value::Series { data, .. }) => data.to_vec(),
+        Some(v @ (Value::Series { .. } | Value::Array(_))) => v.numbers().expect("numbers").to_vec(),
         Some(Value::List(items)) => items.iter().filter_map(Value::as_f64).collect(),
         Some(Value::Number(x)) => vec![*x],
         _ => Vec::new(),

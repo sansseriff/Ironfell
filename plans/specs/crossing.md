@@ -101,7 +101,7 @@ back            { run, turns: [{ scope, actions done: n, set | failed: why |
 
 **Values** have one door: whatever a program says goes through `data()` where it is said, inside its turn, with the reader's own limits. Past it, packing cannot fail. A handle stands for what went through that door. What goes to the worker is written as what comes back is (`tell.rs` and `unpack.ts`, `pack.ts` and `query/live.rs`): the same tags, so a value is the same by every way. (First built as JSON, which cost 420 µs for 10,000 numbers, and had no NaN, no infinity and no typed arrays.) One thing Rust cannot tell apart: a number that is NaN by itself and `null` are both nothing, and come as `null` through a formula. In a list a gap is NaN on both ways.
 
-**Many numbers, two kinds** (the user, 27 December). Neither ever becomes the other unless the author says so.
+**Many numbers, two kinds** (the user, 27 December). Neither ever becomes the other unless the author says so, or whoever takes it asks for a list.
 
 | | A list `[1, 2, 3]` | A typed array `Float32Array` |
 |---|---|---|
@@ -109,10 +109,11 @@ back            { run, turns: [{ scope, actions done: n, set | failed: why |
 | A formula | does anything with it | passes it on whole, or reads its `len`, `min`, `max`, `first`, `last` or `at(…)`. Else it fails, and says to do it in a program or to make a list with `series(…)` |
 | An action, a file, undo | yes | no: an action that sets one is refused |
 | To another program | copied as raw numbers, if a formula stands between | stays where it is: Rust passes on which it is of what the output holds, though it went through a formula, a record or a component |
+| Into a component | as it is | a port of the type `series` or `list(…)` makes it a list, for its formulas work on all of it (so `std:plot` takes both); a port `any` passes it on whole. `repeat.each` counts its numbers |
 | Drawn | yes | yes |
 | The same | when all its numbers are | when it is of the same kind and all its numbers are |
 
-So heavy data never comes back from Rust to a program. That is a rule and no optimisation: a formula has no way to make another typed array. (After the worker is lost, what Rust still holds is sent whole.) `array.rs` has the kind in Rust, `data()` in `live.ts` the door.
+So heavy data never comes back from Rust to a program. That is a rule and no optimisation: a formula has no way to make another typed array. (Two exceptions, both rare: after the worker is lost, what Rust still holds is sent whole. So is one that came a second time with the same numbers, if a formula reads it: nothing changed, so Rust keeps the first, and that is no longer the one the worker holds.) `array.rs` has the kind in Rust, `data()` in `live.ts` the door.
 
 **What must stay open for large data and for plugins** ([shared-memory.md](shared-memory.md)): a handle names who holds the value, a program in the worker or, one day, a *feed* (a simulation in wasm or another process that hands over whole frames). Drawing may become a reader of its own kind, which needs the bytes and not the values. A feed is never in a batch: its frame comes from outside, once a tick. Sharing the graph's values themselves was looked at and is not wanted: once a program is late both sides run at once, and it would read a new `a` with an old `b`.
 
@@ -238,9 +239,11 @@ The worker's side is a third smaller and decides nothing. The guess left out wha
 - The inputs of a hidden program that is asked for are worked out too.
 
 - What is edited is noted when the edit was good, and what comes back (an undone deletion) or is made anew counts as edited. A change of session state, the theme, the fonts or the selection is an event too.
-- What an action came to is said until an input changes. That it hung is said until something later does.
+- Why an action came to nothing, or that it hung, is said until something changes after that is known. An edit that was made while the action was out does not take it away: it may be the reason. Why a clock's step failed is said until an input changes, also one on its way.
 
 **After the sixth round** (27 December): lists and typed arrays (§6), the batch in bytes, and twelve faults, each with a case by name. Some 500 lines more, of which 330 are the two new files, with the reader's side in `unpack.ts` as the third.
+
+**After the seventh round** (27 December): twelve more, nearly all where a typed array met a part of the document that knew only lists: an `on`, unbinding, a typed port, `repeat.each`, the plot. A file refuses it in one place (`op.rs`), and a type that asks for a list makes one in one place (`types.rs`).
 
 **Checked:** the random test (§7) has losses, deletions, circles, clocks, strokes, hangs, motion, links to all of a program and boxes from a layout in it, and 20,000 seeds of 40 steps are clean. It found some ten faults in the first build of this, and four more once it had what the fourth and fifth reviews of the code asked for. All are put right. Each was at an event that §8 names, and none asked for another structure. All of the council's sequences pass by name (`programs_cases.rs`). Speed is the same: on six pages of the pair the page's thread and the programs take 5.5 to 25 million instructions a frame, within 4% of before and to both sides of it.
 

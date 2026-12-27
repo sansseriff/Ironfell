@@ -16,7 +16,7 @@ import { Here, type Batch, type Turn } from './live_models';
 import { ARRAYS } from '../model/live';
 import { T } from './pack';
 
-const decoder = new TextDecoder();
+const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
 
 /** The number of the batch in `bytes`. */
 export const runOf = (bytes: Uint8Array) => new DataView(bytes.buffer, bytes.byteOffset).getUint32(0, true);

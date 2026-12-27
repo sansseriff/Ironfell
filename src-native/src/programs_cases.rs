@@ -987,3 +987,78 @@ fn a_program_with_too_many_outputs_takes_no_other_down() {
     assert_eq!(c.num("t", "transform2d.x"), 1.);
     assert!(c.text("p", "query.error").contains("outputs"));
 }
+
+// What Opus found in the seventh round.
+#[test]
+fn what_asks_for_a_list_is_given_one_of_a_typed_array() {
+    let v = "get(get($p, 'data', record()), 'v', 0)";
+    for gives in ["Float32Array.of(a(), 5, 6)", "[a(), 5, 6]"] {
+        let mut c = Case::new(&(param("x", 1.) + &program("p", "a: $x", &format!("({{ a }}) => ({{ outputs: {{ v: () => {gives} }} }})"))
+            + r#"<library name="library">"# + &["list(number)", "list(any)", "series"].iter().enumerate().map(|(i, ty)| format!(r#"<definition id="$d{i}" name="d{i}"><port_spec id="$ys{i}" name="ys" kind="value" dir="in" signal="1 2 3 4" datatype="{ty}"/><template notation="free"><rect name="a" w="{{= len($ys{i}.port.signal) + sum(series($ys{i}.port.signal))}}" h="4"/></template></definition>"#)).collect::<String>() + "</library>"
+            + &(0..3).map(|i| format!(r#"<place id="$u{i}" def="$d{i}" in="$c" x="0" y="0" ys="{{= {v}}}"/>"#)).collect::<String>()
+            + &format!(r#"<group in="$c" id="$g" name="dots" repeat.each="{{= {v}}}"><ellipse name="dot" x="{{= $g.repeat.item * 2}}" rx="2" ry="2"/></group>"#)));
+        c.rest();
+        for i in 0..3 {
+            let u = c.ids[&format!("u{i}")];
+            let d = c.e.document();
+            let wide: Vec<_> = d.tree().children(u).iter().filter_map(|k| d.resolved(*k, "size.w".parse().unwrap())?.as_f64()).collect();
+            assert_eq!(wide, [15.], "{gives} {i} {:?}", d.problem_notes().iter().map(|n| format!("{n:?}")).collect::<Vec<_>>());
+        }
+        let g = c.ids["g"];
+        assert_eq!(c.e.document().tree().children(g).iter().filter(|k| k.item_of(g).is_some()).count(), 3, "{gives}");
+    }
+}
+#[test]
+fn a_plot_draws_typed_arrays_as_it_draws_lists() {
+    let out = |k: &str| format!("get(get($p, 'data', record()), '{k}', list())");
+    for inputs in [format!(r#"xs="{{= {}}}" ys="{{= {}}}""#, out("xs"), out("ys")), r#"data="{= get($p, 'data', record())}" xKey="xs" columns="{= list('ys')}""#.into(),
+        format!(r#"xs="{{= {}}}" ys="{{= {}}}" series="{{= list(record(ys: {}))}}""#, out("xs"), out("ys"), out("ys"))] {
+        let page = |gives: &str| {
+            let mut c = Case::new(&(param("x", 1.) + &program("p", "a: $x", &format!("({{ a }}) => ({{ outputs: {{ xs: () => {gives}.from([0, 1, 2, 3]), ys: () => {gives}.from([a(), 5, 6, 2]) }} }})"))
+                + &format!(r#"<place id="$u" def="std:plot" in="$c" name="pl" x="40" y="110" w="360" h="240" {inputs}/>"#)
+                + r#"<place def="std:plot_line" in="$c" name="line" w="360" h="240" frame="{= $u.frame}" dataKey="ys" xKey="xs"/><place def="std:plot_area" in="$c" name="area" w="360" h="240" frame="{= $u.frame}" high="ys" xKey="xs"/>"#));
+            c.rest();
+            let d = c.e.document();
+            (d.problem_notes().iter().map(|n| format!("{n:?}\n")).collect::<String>(), all_drawn(d))
+        };
+        let (typed, list) = (page("Float32Array"), page("Array"));
+        assert_eq!(typed.0, list.0, "{inputs}");
+        assert!(typed.1.len() > 3 && typed.1 == list.1, "{inputs}\n{:?}\n{:?}", typed.1, list.1);
+    }
+}
+/// What every path on the page is, copies too.
+fn all_drawn(d: &iron_document::Store) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut left: Vec<_> = d.tree().roots().to_vec();
+    while let Some(n) = left.pop() {
+        left.extend(d.tree().children(n).iter().copied());
+        if let Some(v) = d.resolved(n, "path.d".parse().unwrap()) { out.push(format!("{v:?}")); }
+    }
+    out
+}
+#[test]
+fn why_a_click_came_to_nothing_is_said_until_something_changes() {
+    let mut c = Case::new(&(param("x", 1.) + &program("p", "a: $x", ADDS) + &shows("t", "p", "a")));
+    c.call("p", "add");
+    let b = c.e.document().hand_out(20.).unwrap();
+    // This comes after the click and before its answer, which writes to the same.
+    c.edit(r#"<set id="$x" value="9"/>"#);
+    let id = b.turns[0].node.to_string();
+    let mut raw = vec![0u8];
+    raw.extend((b.run as u32).to_le_bytes());
+    raw.push(1);
+    let text = |raw: &mut Vec<u8>, t: &str| { raw.extend(0u32.to_le_bytes()); raw.extend((t.len() as u32).to_le_bytes()); raw.extend(t.as_bytes()); };
+    text(&mut raw, &id);
+    raw.extend(1u32.to_le_bytes());
+    text(&mut raw, "");
+    raw.push(4);
+    text(&mut raw, "add");
+    text(&mut raw, "{\"a\":2}");
+    c.e.document().take_in(&raw).unwrap();
+    c.rest();
+    assert_eq!(c.num("x", "let.value"), 9.);
+    assert_ne!(c.text("p", "query.error"), "");
+    c.edit(r#"<set id="$x" value="10"/>"#);
+    c.rest();
+    assert_eq!(c.text("p", "query.error"), "");
+}

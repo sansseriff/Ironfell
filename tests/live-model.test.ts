@@ -6,6 +6,7 @@ import { LEAVES } from '../src-ui/model/drawn';
 import { LIVE_EXAMPLES } from '../src-ui/model/live-prompt';
 import { ABOUT, compile, same, wire, type Change, type Setup } from '../src-ui/model/live';
 import { LiveModels, type Turn } from '../src-ui/runtime/live_models';
+import { unpack } from '../src-ui/runtime/unpack';
 import demo from '../src-ui/demo/demo.json';
 
 type Inputs = Record<string, any>;
@@ -225,4 +226,11 @@ test('any history of a page leaves what a fresh one shows', () => {
     const now = drawn(page);
     for (const [k, r] of drawn(fresh)) if (!same(now.get(k), r)) throw new Error(`step ${i}: ${k} is ${JSON.stringify(now.get(k))?.slice(0, 200)}, afresh ${JSON.stringify(r).slice(0, 200)}`);
   }
+});
+
+test('a text that begins with a byte order mark keeps it on its way to a program', () => {
+  const text = new TextEncoder().encode('\ufeffab'), n = text.length;
+  // run 1, none gone, one turn: node '#1', no undo, nothing there, one field `s`, no actions.
+  const batch = Uint8Array.of(1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 35, 49, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 115, 4, 0, 0, 0, 0, n, 0, 0, 0, ...text, 0, 0, 0, 0);
+  expect(unpack(batch, () => null).turns[0].fields).toEqual({ s: '\ufeffab' });
 });

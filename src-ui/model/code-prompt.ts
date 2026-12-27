@@ -71,6 +71,10 @@ declare const iron: {
   get(id: string): Promise<any>;              // one node: facets; a code model's source, status, error, data
   query(q: { in?: string; type?: string; name?: string; key?: string; hasMeta?: Record<string, unknown> }): Promise<any[]>;
                                               // nodes, and code models' scene items (type 'scene': id, model, key, meta, bounds)
+  /** Run a program beside the document and ask what it does, at any inputs, with nothing committed: a node's (its inputs as they are, and
+   *  what you give), or a text. Test every step of a walkthrough in one script: const t = await iron.trial(id);
+   *  for (let at = 0; at <= t.outputs.last; at++) { t.set({ at }); if (t.shapes['box' + id].fill !== t.color('@series-1')) ... } */
+  trial(what: NodeRef | { source: string }, o?: { inputs?: Record<string, any>; modules?: Record<string, string> }): Promise<Trial>;  // modules: library code to try with it, by name
   sceneItems(model?: string): Promise<{ id: string; group: string; composition: string; model: string | null; models: string[]; key: string; kind: string; meta?: any; bounds: [number, number, number, number] | null; drag: boolean }[]>;
   humanDelta(): Promise<HumanDelta>;          // what the person did since your last turn (also iron_human_delta)
   tree(scope?: string, o?: ReadOptions): Promise<TreeNode & { truncated: boolean; total: number }>;  // a subtree; at most 500 nodes
@@ -165,6 +169,15 @@ interface Index {
   codeModels: { id: string; name: string; composition: string; inputs: ModelInput[]; status: 'ready' | 'error' | 'pending' | 'idle'; error?: string; dataKeys: string[]; sceneItems: number }[];
   otherNodes: { id: string; type: string; name?: string; parent: string }[];   // text, shapes, buttons, annotations…
   selection: string[];
+}
+
+interface Trial {                // it throws what the program throws
+  outputs: Record<string, any>;
+  shapes: Record<string, { kind: string; opacity: number; [property: string]: any }>;  // by key, in the program's own words: x, y (a circle's is its middle), width, r, fill '#rrggbbaa', content, d
+  set(inputs: Record<string, any>): Trial;
+  act(action: string, args?: Record<string, any>): Record<string, any>;   // what it writes, which its inputs then have
+  tick(seconds?: number): Trial;   // time for ui.tick, 1/60 s
+  color(c: string): string;        // '@series-1' as shapes have it
 }
 
 interface SourceFile {

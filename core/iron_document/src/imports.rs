@@ -6,7 +6,7 @@
 
 use crate::facet::{FacetKind, Name, Query};
 use crate::op::Op;
-use crate::{NodeId, StoreCore, Tree};
+use crate::{LeafPath, NodeId, StoreCore, Tree};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -56,6 +56,14 @@ fn another_library<'a>(doc: Tree<'_>, mut ops: impl Iterator<Item = &'a Op>) -> 
 }
 
 impl StoreCore {
+    /// `source` with what it imports, for a host to run by itself.
+    pub fn linked(&self, source: &str) -> Arc<str> { self.with_imports(source, None).text }
+    /// The same of program `n`, wherever it is.
+    pub fn code_of(&self, n: NodeId) -> Option<Arc<str>> {
+        let read = |field| self.resolved(n, LeafPath { facet: FacetKind::Query, field });
+        if read("model")?.as_str() != Some("code:js") { return None; }
+        read("source")?.as_str().map(|s| self.linked(s))
+    }
     /// `raw`, the source of a program or a feed, as it is to run. `had` was that until now.
     pub(crate) fn with_imports(&self, raw: &str, had: Option<&Linked>) -> Linked {
         if let Some(had) = had.filter(|had| *had.raw == *raw && had.at.is_none_or(|at| at == self.library)) {

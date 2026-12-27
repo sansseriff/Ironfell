@@ -339,6 +339,18 @@ impl Editor {
             "entities" => entities(store),
             "library_list" => json!(library::catalogue(store.tree())).to_string(),
             "library_describe" => library::describe(store, s(0)?).map(|text| json!({"ok":true,"text":text}).to_string()).unwrap_or_else(fail),
+            // What `iron.trial` runs: a program that is there, with its inputs as they are, or a text; with what it imports.
+            "trial_source" => match (s(0)?, s(1)?) {
+                ("", text) => json!({"ok": true, "source": &*store.linked(text)}).to_string(),
+                (node, _) => match node.parse::<NodeId>().ok().filter(|n| store.tree().is_live(*n)).and_then(|n| Some((n, store.code_of(n)?))) {
+                    Some((n, source)) => {
+                        store.pull_nodes(&[n]);
+                        let input = store.resolved(n, iron_document::LeafPath { facet: iron_document::FacetKind::Query, field: "input" });
+                        json!({"ok": true, "source": &*source, "input": input.as_ref().map(iron_document::query::to_plain)}).to_string()
+                    }
+                    None => fail(format!("{node} is no program")),
+                },
+            },
             "contexts" => json!({"ok":true,"markup":contexts::Library::builtin().print(),"catalog":contexts::describe(store.contexts())}).to_string(),
             "workspace_strip" => {
                 let r = contexts::Resolver::new(store.tree(), store.contexts());

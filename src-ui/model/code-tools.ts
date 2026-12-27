@@ -46,7 +46,7 @@ export interface CodeHost {
 type Box = [number, number, number, number];
 export type LayoutReport = import('../runtime/protocol.generated').LayoutReport;
 export type ApplyReply = DocumentReplies['tx_apply'];
-type CodeCommand = Extract<DocumentCommand, { op: 'version' | 'doc_tree' | 'doc_find' | 'scene_views' | 'doc_changes' | 'leaf_json' | 'settled' | 'model_status' | 'settled_page' | 'library_list' | 'library_describe' | 'tokens' | 'contexts' | 'connections' | 'counterparts' | 'spatial_query' | 'tx_apply' | 'tx_plan' | 'agent_undo' }>;
+type CodeCommand = Extract<DocumentCommand, { op: 'version' | 'doc_tree' | 'doc_find' | 'scene_views' | 'doc_changes' | 'leaf_json' | 'settled' | 'model_status' | 'settled_page' | 'library_list' | 'library_describe' | 'trial_source' | 'tokens' | 'contexts' | 'connections' | 'counterparts' | 'spatial_query' | 'tx_apply' | 'tx_plan' | 'agent_undo' }>;
 /** The person's view of a page at 1:1, px: the presentation frame (capture-frame.ts). */
 const VIEW = PRESENTATION_SIZE;
 type LeafFilter = boolean | string[];
@@ -1588,6 +1588,17 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
     },
     /** The scene items of the code models, with bounds (composition px). */
     sceneItems,
+    /** Run a program beside the document (`trial.ts`): one that is there, with its inputs as they are, or a text. */
+    async trial(what: NodeRef | { source: string }, o: { inputs?: Record<string, unknown>; modules?: Record<string, string> } = {}) {
+      const own = typeof what === 'object' && 'source' in what, unknown = Object.keys(o).filter((k) => !['inputs', 'modules'].includes(k));
+      if (unknown.length) throw new Error(`trial: unknown option ${unknown.join(', ')}; expected inputs or modules`);
+      const node = own ? '' : typeof what === 'string' ? what : what.id;
+      if (!node && !own) throw new Error('trial: commit it first, or give its source: iron.trial({ source }, { inputs })');
+      const [r, theme, { trial, withModules }] = await Promise.all([rpc({ op: 'trial_source', node: node ?? '', source: own ? what.source : '' }), rpc({ op: 'tokens' }), import('./trial')]);
+      const { _ui, ...inputs } = (r.input ?? {}) as Record<string, unknown> & { _ui?: { size?: unknown } };
+      const tokens = (theme.tokens ?? []).map((t) => [t.name, theme.dark ? t.dark : t.light] as [string, string]);
+      return trial(withModules(r.source, o.modules), { ...inputs, ...o.inputs }, { tokens, size: _ui?.size });
+    },
     /** Bound before its first read (`txMeta`): it writes only the instance it read. */
     async tx() {
       const { instance } = await bound();

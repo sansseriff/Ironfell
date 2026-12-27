@@ -17,6 +17,35 @@ import { focal } from 'Lens';                // what the program of that compone
 - **Each program has its own copy** of what it imports, as it has its own state. Two that should share a value read one output.
 - **For agents:** `tx.createModule(name, source)`; `iron.library.list()` and `describe('std:motion')`; `iron.source` and `tx.editModel` as for any source, kind `module`.
 
+## The trial: 18 programs
+
+**27 December 2026.** Six agents (Opus 5.6, medium effort, apart from each other) each wrote [three walkthroughs](../notes/walkthroughs/trial/task.md)
+that they had not seen: a red-black tree, a hash table that grows, a cache with a linked list. Three had `std:motion` and a
+`std:structures` (rows, trees, graphs, lists drawn from data), three had neither. The rule set before it: the part that is not the
+algorithm shrinks by a quarter, or the library goes. All 18 ran without a fault, and the pictures are as good with as without.
+
+Tokens below the algorithm, the median of three:
+
+| | Without | With `std:motion` as it was | With it as it is now, by its author |
+|---|---:|---:|---:|
+| Red-black tree | 2,883 | 1,432 | 791 |
+| Hash table | 3,020 | 1,926 | 865 |
+| Cache | 3,224 | 2,194 | 958 |
+| All nine | 3,020 | 1,926 (36% less) | |
+
+- **Motion stays.** Eight of nine used `steps`, and all nine `trace`.
+- **`std:structures` is gone.** Three programs took one helper for a centred word from it, and nobody a tree, a row or a list: how a
+  structure is laid out is what an author wants to say. It is code, and short.
+- **What everybody did by hand** is what `steps` does now: colours and words that go over instead of switching; lines that stay at the shapes they
+  join while those move, and the bookkeeping of which line became which when a tree turns; shapes that keep their place in the pile.
+- **The last column is no fair test.** I wrote those three, having seen the nine. It says what is possible, not what a new agent will do.
+
+## Trying a program
+
+`iron.trial(node or { source }, { inputs, modules })` runs a program beside the document, for a script to ask: its outputs, its shapes by key in
+the program's own words, after any inputs, action or time. Nothing is written or drawn. So a walkthrough is tested as software is, at every
+step, and library code (`modules`) before it is written. It runs where the script does: one that never ends holds up the page, as a script's own loop would.
+
 ## Not yet
 
 - **Iron's modules are not copied into the document,** as its components are. A document would then keep the version it was made with. With M3 and M6 (packages, pins).

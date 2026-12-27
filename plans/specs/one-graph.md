@@ -841,6 +841,29 @@ On another two pairs the graphics counts were 8.43 and 8.46 opaque, 7.63 and 7.9
 
 In the first run unnamed graphics threads accounted for 6.06 million instructions per update, against 0.15 for SVG and 0.29 for the private texture. In separate three-second `sample` windows 107 of 109 samples on Metal's command queue were in IOGPUCommandQueueSubmitCommandBuffers → iokit_user_client_trap for the visible tiny engine, 60 of 61 in iron_engine, 8 of 9 in SVG and 13 of 13 for the private texture. Sampling identifies where that thread spends time. It cannot attribute instructions inside the kernel. The backing-size and private-target controls implicate submission of the presentable surface. WebGPU gives no guarantee the next canvas texture keeps the previous pixels. Keep the full-size final composition and optimize what goes into it.
 
+### OG-12 · Fewer writes and draws for a changed page (26 December)
+
+iron_engine keeps a selection drawing when its commands and bounds match, skips an unchanged frame transform when there are no moving groups and copies resolved boxes directly when there is no downsampling and the destination allows copies. A moving outline still needs painting. A small item remains at most 64 KiB, but consecutive items can share a 512 KiB buffer. Adjacent edited vertices go together. Changed indices go together independently. Neither upload crosses untouched items. On a sliding list, keep a reused slice that accounts for over half the bytes when compacting the rest.
+
+Chrome 159, M5, iron_engine WebGPU, fast build, `benchmarks/pair/run.mjs`, 2×. Millions of CPU instructions per frame as **total / graphics**. Single runs on a shared computer include compiler work and variable presentation overhead. Small differences are inconclusive. In a separate trace `quicksort` went from 28.1 to 21.1 indexed draws and 11.0 to 7.7 writes per frame. `readouts` went from 58.0 to 18.1 indexed draws and 103.4 to 15.1 writes. `still` went from four writes to three with the same four passes.
+
+| Page | Starting revision | Changed boxes, overlays and uploads |
+|---|---:|---:|
+| `still` | 19.7 / 11.1 | 18.0 / 8.9 |
+| `quicksort` | 23.9 / 11.5 | 23.2 / 10.6 |
+| `day` | 28.5 / 11.7 | 26.4 / 10.1 |
+| `faded` | 107.5 / 48.4 | 107.2 / 47.4 |
+| `flat` | 31.5 / 10.9 | 27.2 / 8.9 |
+| `both` | 39.5 / 10.7 | 37.0 / 9.6 |
+| `solid` | 31.9 / 12.3 | 27.1 / 9.9 |
+| `sparse` | 18.6 / 9.6 | 18.2 / 9.4 |
+| `heat` | 40.8 / 10.7 | 40.1 / 10.2 |
+| `spin` | 33.2 / 11.5 | 30.4 / 10.3 |
+| `scatter` | 44.8 / 10.2 | 44.8 / 9.6 |
+| `readouts` | 54.6 / 12.7 | 51.4 / 10.4 |
+
+The first compaction change failed the rolling upload budget. Keeping the dominant slice restored it. One parallel Metal run timed out waiting for an editor to settle. The full iron_engine suite passed with two test threads. The smoke and retained overlay, box and large-page checks passed at their requested densities. Next tackle the 123 passes per frame on `faded`.
+
 ### What was left of `OG-11`: `OG-11e` (26 December)
 
 **Text placed by a point is built** ([text.md](text.md) §9.1). A program gives the place, and the engine measures.

@@ -130,7 +130,7 @@ pub fn tile(d: &Device, [width, height]: [u32; 2], format: TextureFormat) -> Tar
         sample_count: 1,
         dimension: TextureDimension::D2,
         format,
-        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC,
         view_formats: &[],
     })
     .into()

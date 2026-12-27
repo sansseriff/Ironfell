@@ -58,6 +58,10 @@ fn pixels(editor: &mut Editor) -> Vec<u8> {
     editor
         .dispatch("select", &[json!("[]"), json!("replace")])
         .unwrap();
+    settled_pixels(editor)
+}
+
+fn settled_pixels(editor: &mut Editor) -> Vec<u8> {
     // Sharpening is scheduled by elapsed time, even in a headless host.
     for _ in 0..120 {
         editor.tick();
@@ -95,6 +99,43 @@ fn pixels(editor: &mut Editor) -> Vec<u8> {
     back.slice(..).map_async(MapMode::Read, |r| r.unwrap());
     gpu.d.poll(PollType::wait_indefinitely()).unwrap();
     back.slice(..).get_mapped_range().unwrap().to_vec()
+}
+
+#[test]
+fn metal_keeps_the_selection_until_its_outline_changes() {
+    let k = Kept::page(r##"<rect id="$a" x="20" y="20" w="40" h="30" color="#3366aa"/>
+                           <rect id="$b" x="80" y="20" w="150" h="100" color="#998833"/>"##);
+    let a = k.names["$a"];
+    let select = |e: &mut Editor| {
+        e.dispatch("select", &[json!(json!([{"node": a.to_string()}]).to_string()), json!("replace")]).unwrap();
+    };
+    let painted = |e: &mut Editor| {
+        let stats: serde_json::Value = serde_json::from_str(&e.dispatch("frame_stats", &[]).unwrap()).unwrap();
+        stats["work"]["overlay_pixels"].as_u64().unwrap()
+    };
+    for scale in [1, 2] {
+        let mut e = open(&k.d, &k.q, scale, &k.editor.doc.save());
+        select(&mut e);
+        settled_pixels(&mut e);
+        let mut previous = painted(&mut e);
+        assert!(previous > 0);
+        for (id, change, redraw) in [
+            (k.names["$b"], r##"color="#33aa66""##, false),
+            (a, r##"color="#cc2244""##, false),
+            (a, r#"x="20.25""#, true),
+        ] {
+            let xml = format!(r#"<edit><set id="{id}" {change}/></edit>"#);
+            let (tx, _) = iron_document::edit::transaction(&e.doc, &xml, "test", Actor::Human).unwrap();
+            e.doc.apply(tx).unwrap();
+            let kept = settled_pixels(&mut e);
+            let mut fresh = open(&k.d, &k.q, scale, &e.doc.save());
+            select(&mut fresh);
+            assert!(kept == settled_pixels(&mut fresh), "{scale}x: {xml}");
+            let next = painted(&mut e);
+            assert_eq!(next > previous, redraw, "{scale}x: {xml}");
+            previous = next;
+        }
+    }
 }
 
 #[test]

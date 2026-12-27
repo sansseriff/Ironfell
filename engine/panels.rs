@@ -159,6 +159,7 @@ struct Finer {
 
 struct Chrome {
     bounds: Rect,
+    outline: Arc<Recorded>,
     image: Target,
     binding: BindGroup,
 }
@@ -1817,7 +1818,7 @@ impl Panels {
             let mut stacked = redraw || refine && panel.coarse.is_none();
             if chrome_dirty {
                 let old = panel.chrome.take();
-                let had = old.is_some();
+                let previous = old.as_ref().map(|c| c.outline.clone());
                 if (page.is_some() || !panel.marks.is_empty())
                     && (selecting
                         || !panel.hover.is_empty()
@@ -1829,7 +1830,7 @@ impl Panels {
                     panel.chrome = gpu.chrome(&panel, view, size, page, old, &self.chrome);
                     gpu.work.compose_ms += now_ms() - start;
                 }
-                if had || panel.chrome.is_some() {
+                if previous.as_ref().map(Arc::as_ptr) != panel.chrome.as_ref().map(|c| Arc::as_ptr(&c.outline)) {
                     stacked = true;
                     trim = true;
                     changed = true;
@@ -2487,6 +2488,12 @@ impl Painter<'_> {
             return None;
         }
         let bounds = steady(bounds, size);
+        // Page edits also invalidate selection and hover geometry. Often the
+        // interaction drawing itself did not change (e.g. dragging a drive).
+        if old.as_ref().is_some_and(|c| c.bounds == bounds && *c.outline == outline) {
+            return old;
+        }
+        let list = Arc::new(outline);
         let pixels = [bounds.width() as u32, bounds.height() as u32];
         let mut layer = old
             .filter(|c| extent(&c.image) == pixels)
@@ -2502,17 +2509,18 @@ impl Painter<'_> {
                 });
                 Chrome {
                     bounds,
+                    outline: list.clone(),
                     image,
                     binding,
                 }
             });
         layer.bounds = bounds;
-        let list = Arc::new(outline);
+        layer.outline = list;
         let mut scene = mesh::Scene::default();
         let mut geometry = mesh::Geometry::default();
         geometry.pool = self.geometry.pool.clone();
         let m = Affine::translate(-bounds.origin().to_vec2());
-        replay((self.d, self.q), &mut geometry, &mut scene, &list, None, m, None);
+        replay((self.d, self.q), &mut geometry, &mut scene, &layer.outline, None, m, None);
         scene.pack((self.d, self.q, &geometry.pool), kurbo::Vec2::ZERO);
         self.work.overlay_pixels += u64::from(pixels[0]) * u64::from(pixels[1]);
         self.renderer.fine = 1;

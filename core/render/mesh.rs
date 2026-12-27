@@ -965,12 +965,15 @@ fn pieces(sources: &mut [Source], old: &mut Locations) -> Vec<Piece> {
     // Repeated insertions or interleaved animation can fragment a solid run.
     // Compact that run in paint order, allowing a few splits for sparse edits.
     // Greedy packing uses at most twice the byte lower bound.
-    if out.len() > 3 * total.div_ceil(BATCH_BYTES) + 8 {
-        // Leave intact pieces alone when they cannot absorb a neighbor.
+    if out.len() > 2 * total.div_ceil(BATCH_BYTES) + 4 {
+        // Keep a dominant slice intact. Sliding a window by one item
+        // should compact its short tail without re-uploading the prefix.
         let mut compact = Vec::<Piece>::new();
         for piece in out {
             if let Some(last) = compact.last_mut()
                 && last.bytes + piece.bytes <= BATCH_BYTES
+                && !(last.reuse.is_some() && last.bytes > total / 2)
+                && !(piece.reuse.is_some() && piece.bytes > total / 2)
             {
                 last.len += piece.len;
                 last.bytes += piece.bytes;
@@ -1421,24 +1424,29 @@ impl Scene {
             }
             touched.entry(batch + p.batch).or_default().push((p, joins));
         }
+        let (mut vertices, mut indices) = (Vec::new(), Vec::new());
         for (batch, mut sources) in touched {
             sources.sort_unstable_by_key(|s| s.0.source);
             let b = &self.batches[batch];
-            let mut rest = &sources[..];
-            // Those near each other go together, with what is between them.
-            while let Some(&(first, _)) = rest.first() {
-                let n = rest.windows(2).take_while(|w| w[1].0.source - w[0].0.source <= 4).count();
-                let (mut vertices, mut indices) = (vec![], vec![]);
-                let joins = rest[..=n].iter().any(|s| s.1);
-                for s in &b.sources[first.source..=rest[n].0.source] {
-                    s.fill(first.vertex + vertices.len() as u32, &mut vertices, joins.then_some(&mut indices));
+            // Join only adjacent edits. Positions can change together even
+            // when only some of their triangle indices need replacing.
+            for run in sources.chunk_by(|a, b| b.0.source == a.0.source + 1) {
+                vertices.clear();
+                let mut index = 0;
+                for (i, &(p, joins)) in run.iter().enumerate() {
+                    if indices.is_empty() {
+                        index = p.index;
+                    }
+                    b.sources[p.source].fill(p.vertex, &mut vertices, joins.then_some(&mut indices));
+                    if joins && !run.get(i + 1).is_some_and(|s| s.1) {
+                        q.write_buffer(&b.mesh.buffer, b.mesh.split + index as u64 * 4, bytemuck::cast_slice(&indices));
+                        sent += size_of_val(&indices[..]);
+                        indices.clear();
+                    }
                 }
-                q.write_buffer(&b.mesh.buffer, first.vertex as u64 * size_of::<Vertex>() as u64, bytemuck::cast_slice(&vertices));
-                if joins {
-                    q.write_buffer(&b.mesh.buffer, b.mesh.split + first.index as u64 * 4, bytemuck::cast_slice(&indices));
-                }
-                sent += size_of_val(&vertices[..]) + size_of_val(&indices[..]);
-                rest = &rest[n + 1..];
+                let offset = run[0].0.vertex as u64 * size_of::<Vertex>() as u64;
+                q.write_buffer(&b.mesh.buffer, offset, bytemuck::cast_slice(&vertices));
+                sent += size_of_val(&vertices[..]);
             }
         }
         (left, sent)
@@ -1482,6 +1490,10 @@ impl Scene {
     pub fn place(&mut self, q: &Queue, view: Affine, rough: bool) -> Option<Placed> {
         let shift = shift(self.anchor?, view)?;
         if shift.as_coeffs()[..4] == [1., 0., 0., 1.] {
+            // With no moving groups, only a camera move changes these words.
+            if self.groups.is_empty() && self.shift == shift {
+                return Some(Placed::Exact);
+            }
             self.shift = shift;
             self.write_frames(q);
             return Some(Placed::Exact);
@@ -1616,7 +1628,7 @@ impl Geometry {
             };
             fill(&mut t, &mut self.tess, &mut self.letters, shape, style, rule, transform, color, scale);
         }
-        (!t.indices.is_empty() && source_bytes(&t) <= BATCH_BYTES).then(|| Arc::new(tight(t)))
+        (!t.indices.is_empty() && source_bytes(&t) <= ITEM_BYTES).then(|| Arc::new(tight(t)))
     }
 
     pub fn run_item(
@@ -1828,7 +1840,7 @@ impl Geometry {
                 && !is_clip
                 && matches!(paint, Paint::Solid)
                 && !t.indices.is_empty()
-                && source_bytes(&t) <= BATCH_BYTES;
+                && source_bytes(&t) <= ITEM_BYTES;
             Run {
                 mesh: if pack { None } else { upload((d, q, &self.pool), &t) },
                 local: pack.then(|| Arc::new(tight(t))),
@@ -1945,7 +1957,10 @@ fn ramp(d: &Device, q: &Queue, g: &peniko::Gradient, ramps: &mut Ramps) -> Paint
     Paint::Ramp(view, [kind, g.extend as u8 as f32, dr[0], dr[1]], p)
 }
 
-const BATCH_BYTES: usize = 64 * 1024;
+// Keep large paths independent, but give a run of changing numbers enough
+// room that its vertices and indices go in a few writes.
+const ITEM_BYTES: usize = 64 * 1024;
+const BATCH_BYTES: usize = 512 * 1024;
 const COLOR: TextureFormat = TextureFormat::Rgba8Unorm;
 // No 2D operation reads depth. Backends may internally widen Stencil8.
 const STENCIL: TextureFormat = TextureFormat::Stencil8;
@@ -2783,7 +2798,8 @@ impl Renderer {
             placements.write(q, &mut self.words);
             placements.buffer()
         });
-        if tiles.is_some() {
+        let copy = parts && fine == 1 && dst.texture().usage().contains(TextureUsages::COPY_DST);
+        if tiles.is_some() && !copy {
             self.gather.entry(fine).or_insert_with(|| gather::pipeline(d, COLOR, fine));
         }
         let mut pan = pan;
@@ -2933,7 +2949,18 @@ impl Renderer {
         drop(pass);
         if let Some(tiles) = &tiles {
             let put: Vec<_> = if parts { boxes.iter().copied().zip(places.iter().copied()).collect() } else { vec![(tiles.part(at), [0; 2])] };
-            tiles.put(d, encoder, &self.gather[&fine], dst, &put, at == 0 && (!parts || boxes == [[0, 0, size.width, size.height]]));
+            if copy {
+                // The resolve already produced one texel per destination pixel.
+                for ([x, y, width, height], [sx, sy]) in put {
+                    encoder.copy_texture_to_texture(
+                        TexelCopyTextureInfo { origin: Origin3d { x: sx, y: sy, z: 0 }, ..tiles.tile.texture().as_image_copy() },
+                        TexelCopyTextureInfo { origin: Origin3d { x, y, z: 0 }, ..dst.texture().as_image_copy() },
+                        Extent3d { width, height, depth_or_array_layers: 1 },
+                    );
+                }
+            } else {
+                tiles.put(d, encoder, &self.gather[&fine], dst, &put, at == 0 && (!parts || boxes == [[0, 0, size.width, size.height]]));
+            }
         }
         }
     }
@@ -3009,6 +3036,18 @@ mod tests {
                 reuse: None
             }]
         );
+    }
+
+    #[test]
+    fn a_run_of_large_numbers_shares_buffers() {
+        let mut run = batch_sources(100);
+        for source in &mut run {
+            source.room = [640, 1800];
+        }
+        let plan = pieces(&mut run, &mut Locations::default());
+        assert!(plan.len() <= 6);
+        assert_eq!(plan.iter().map(|p| p.len).sum::<usize>(), run.len());
+        assert!(plan.iter().all(|p| p.bytes <= BATCH_BYTES));
     }
 
     #[test]

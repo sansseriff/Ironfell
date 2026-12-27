@@ -4,7 +4,7 @@
  * `query/live.rs` read it and apply it to what they hold.
  *
  *     packet  = 0, run: u32, turn*  |  1, run: u32, owner: u32 (whose function ran; 0: not known), why: text
- *     turn    = 1, node: text, acted: u32 (how many of its actions are done, and 2^31 when what failed is its clock's step), refused: text (why that, or the last action that failed, did; or ''), flags: u8, then by flag
+ *     turn    = 1, node: text, acted: u32 (how many of its actions are done, and 2^31 when what failed is its clock's step), refused: text (why that did, or the last of the actions; '' if the last worked), flags: u8, then by flag
  *               FAILED  why: text   (with FRESH: it could not be made)
  *               WRITES  action: text, set: text (JSON)   (the last of those done; nothing is drawn yet)
  *               ITEMS   u32, item*

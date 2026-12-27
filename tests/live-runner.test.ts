@@ -60,7 +60,7 @@ test('actions are done until one sets something, which the document writes first
   const go = answers();
   go({ source: `defineModel(({ x }, ui) => { const n = ui.state(0); return { ${bar}, outputs: { n }, actions: { bad() { n.set(9); throw new Error('oops'); }, more() { n.update((v) => v + 1); }, good: () => ({ set: { x: 8 } }) } }; })`, fields: { x: 1 } });
   const said = go({ fields: { x: 2 }, ...act('more', 'bad', 'good', 'more') });
-  expect(said).toMatchObject([{ acted: 3, refused: 'Error: oops', action: { name: 'good', set: '{"x":8}' } }]);
+  expect(said).toMatchObject([{ acted: 3, refused: undefined, action: { name: 'good', set: '{"x":8}' } }]);
   expect(said[0].drawn).toBeUndefined();
   // Its second half: what the document made of it. Till then its input was as before.
   expect(go({ fields: { x: 4 } })).toMatchObject([{ drawn: [0.25], outputs: { n: 1 } }]);
@@ -72,6 +72,7 @@ test('it is said whether a step of its clock failed or an action', () => {
   go({ source: `defineModel(({ x }, ui) => { ui.tick(() => { throw new Error('step'); }, { while: () => x() === 1 }); return { ${bar}, actions: { mend: () => ({ set: { x: 2 } }), bad() { throw new Error('click'); } } }; })`, fields: { x: 1 } });
   expect(go({ dt: 0.1, ...act('mend') })).toMatchObject([{ ...oops('step'), action: { name: 'mend' } }]);
   expect(go({ dt: 0.1, ...act('bad') })).toMatchObject([oops('click')]);
+  expect(go({ dt: 0.1, ...act('bad', 'mend') })).toMatchObject([{ ...oops('step'), acted: 2 }]);
 });
 
 test('an action whose write was refused did not happen', () => {

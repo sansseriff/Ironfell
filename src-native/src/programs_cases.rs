@@ -1081,14 +1081,22 @@ fn wrote(c: &mut Case, b: &programs::Batch, acted: u32, why: &str) {
 #[test]
 fn what_failed_before_a_click_that_works_is_said_no_more() {
     // Its clock's step failed in the turn in which the click was done (`live-runner.test.ts` has the worker's side).
-    // Or it was a click before it that failed.
-    for step in [true, false] {
-        let mut c = Case::new(&(param("x", 1.) + &program("p", "a: $x", ADDS) + &shows("t", "p", "a")));
-        c.call("p", "add");
-        let b = c.e.document().hand_out(20.).unwrap();
-        wrote(&mut c, &b, 1 | (step as u32) << 31, "bad step");
+    let mut c = Case::new(&(param("x", 1.) + &program("p", "a: $x", ADDS) + &shows("t", "p", "a")));
+    c.call("p", "add");
+    let b = c.e.document().hand_out(20.).unwrap();
+    wrote(&mut c, &b, 1 | 1 << 31, "bad step");
+    c.rest();
+    assert_eq!((c.num("t", "transform2d.x"), c.text("p", "query.error")), (2., String::new()));
+    // Or it was a click that failed, in the same turn or the one before; what works writes to the document or not.
+    let src = "({ a }, ui) => { const n = ui.state(0); return { outputs: { n: () => a() + n() }, actions: { bad() { throw new Error('oops'); }, up() { n.set(n() + 1); }, add: () => ({ set: { a: a() + 1 } }) } }; }";
+    for clicks in [&["bad", "up"][..], &["bad", "add"], &["add", "bad", "up"], &["add", "bad", "add"]] {
+        let mut c = Case::new(&(param("x", 1.) + &program("p", "a: $x", src) + &shows("t", "p", "n")));
+        clicks.iter().for_each(|k| c.call("p", k));
         c.rest();
-        assert_eq!((c.num("t", "transform2d.x"), c.text("p", "query.error").is_empty()), (2., true), "{step}");
+        assert_eq!((c.num("t", "transform2d.x"), c.text("p", "query.error")), (clicks.len() as f64, String::new()), "{clicks:?}");
+        c.call("p", "bad");
+        c.rest();
+        assert!(c.text("p", "query.error").contains("oops"));
     }
 }
 #[test]
@@ -1106,14 +1114,20 @@ fn a_typed_array_gets_into_a_document_by_no_op() {
 }
 #[test]
 fn as_many_outputs_as_are_read_fit_an_answer() {
-    let src = "() => ({ outputs: Object.fromEntries(Array.from({ length: 65535 }, (_, i) => ['k' + i, i])) })";
-    let mut c = Case::new(&(program("q", "z: 1", COUNTS) + &shows("t", "q", "n") + &program("p", "z: 1", src)
+    let src = "({}, ui) => ({ outputs: Object.fromEntries(Array.from({ length: 65535 }, (_, i) => ['k' + i, i])), scene: [ui.rect({ key: 'r', x: 0, y: 0, width: 5, height: 5 })] })";
+    let mut c = Case::new(&(program("q", "z: 1", COUNTS) + &shows("t", "q", "n") + &param("z", 1.) + &program("p", "z: $z", src)
         + r#"<let id="$all" name="all" value="{= get(get($p, 'data', record()), 'k7', 0)}"/>"# + &program("b", "u: get(get($p, 'data', record()), 'none', 0), v: get($p, 'data', record())", "({ u, v }) => ({ outputs: { n: () => v().k7 } })") + &shows("s", "b", "n")));
     // It is said of the one that has too many, and the others go on.
     assert!(c.text("p", "query.error").contains("65535"), "{:?}", c.text("p", "query.error"));
     c.call("q", "add");
     c.rest();
     assert_eq!(c.num("t", "transform2d.x"), 1.);
+    // Once fewer are read, and it runs again, all of it is there, what it draws too.
+    c.edit(r#"<set id="$b" input="{= record(u: get(get($p.query.value, 'data', record()), 'k7', 0), v: 0)}" source="defineModel(({ u }) => ({ outputs: { n: () => u() } }))"/><delete id="$all"/>"#.replace("=>", "=&gt;").as_str());
+    c.edit(r#"<set id="$z" value="2"/>"#);
+    c.rest();
+    assert_eq!((c.num("s", "transform2d.x"), c.text("p", "query.error")), (7., String::new()));
+    assert_eq!(c.get("p", "query.value").field("scene").and_then(|s| s.len()), Some(1));
 }
 #[test]
 fn a_typed_array_is_the_same_for_both_sides() {

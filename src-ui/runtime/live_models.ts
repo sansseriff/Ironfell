@@ -103,13 +103,17 @@ export class LiveModels {
         if (t.undo) h.model.undo(t.undo === 2);
         h.model.set(this.fields(t, h.kinds));
       }
+      let step: string | undefined;
       if (t.dt === undefined) h.stands = false;
       // A step that fails did not happen. All else that is new did.
-      else try { h.model.tick(t.dt); } catch (e) { h.stands = a.step = true; a.refused = text(e); }
+      else try { h.model.tick(t.dt); } catch (e) { h.stands = a.step = true; a.refused = step = text(e); }
       for (const { name, args } of t.actions ?? []) {
         a.acted = (a.acted ?? 0) + 1;
         let set: Record<string, unknown> | undefined;
         try { set = h.model.act(name, args ?? {}); } catch (e) { a.refused = text(e); a.step = false; continue; }
+        // What came to nothing before one that works is over, but for the step: its clock stands.
+        a.refused = step;
+        a.step = step !== undefined;
         // The document writes it first. Its picture comes with what that made of it.
         // Nothing is left to do of this turn: it would be done in another's, who would be to blame for it.
         if (set && Object.keys(set).length) {
@@ -117,9 +121,9 @@ export class LiveModels {
           return { ...a, action: { name, set: JSON.stringify(set) }, runs: this.runs(h) };
         }
       }
-      const f = h.model.flush();
+      const wants = this.wanted(h), f = h.model.flush();
       if (f.errors) return { ...a, failed: f.errors.join('\n'), runs: this.runs(h) };
-      const outputs = this.outputs(h), size = sizeOf(h.model.size.value), had = h.size, fresh = h.owed;
+      const outputs = this.outputs(h, wants), size = sizeOf(h.model.size.value), had = h.size, fresh = h.owed;
       h.size = size;
       h.owed = false;
       return { ...a, fresh, change: f, outputs, size: size ?? (had ? { w: 0, h: 0 } : undefined), runs: this.runs(h) };
@@ -131,12 +135,17 @@ export class LiveModels {
 
   private runs(h: Held) { try { return !h.stands && h.model.running(); } catch { return false; } }
 
-  /** What is new of the outputs that are wanted. One that fails is its own failure. */
-  private outputs(h: Held): Record<string, unknown> | undefined {
-    const out: Record<string, unknown> = {}, { '*': each = 0, ...named } = h.wants, outs = h.model.outs;
+  /** The outputs that are wanted, and how. */
+  private wanted(h: Held): Map<string, number> {
+    const { '*': each = 0, ...named } = h.wants, outs = h.model.outs;
     const wants = new Map(Object.entries<number>(named));
     if (each) for (const k of Object.keys(outs)) wants.set(k, Math.max(each, wants.get(k) ?? 0));
     if (wants.size > WIDEST) throw new Error(`more than ${WIDEST} outputs are read: give a list`);
+    return wants;
+  }
+  /** What is new of them. One that fails is its own failure. */
+  private outputs(h: Held, wants: Map<string, number>): Record<string, unknown> | undefined {
+    const out: Record<string, unknown> = {}, outs = h.model.outs;
     // What others read stays as it is until this is packed.
     h.said = new Map(h.said);
     for (const [k, want] of wants) {

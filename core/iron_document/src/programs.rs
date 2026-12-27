@@ -669,15 +669,15 @@ impl StoreCore {
         }
         if let Some(why) = t.refused.take() {
             self.refuse(node, !t.step, why);
+        } else if t.acted > 0 {
+            // The last of them worked: what came to nothing before is over.
+            self.programs.all.get_mut(&node).expect("checked").refused = None;
         }
         if let Some((_, set)) = t.action.take() && let Some(called) = wrote {
             let number = called.number;
             if let Err(why) = self.write_answered(&called, &set) {
                 self.programs.all.get_mut(&node).expect("checked").undo = 2;
                 self.refuse(node, true, why);
-            } else if !t.step {
-                // What came to nothing before it is over.
-                self.programs.all.get_mut(&node).expect("checked").refused = None;
             }
             self.acts_done();
             // The second half: its picture, with what the document made of it.

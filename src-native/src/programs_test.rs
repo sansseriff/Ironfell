@@ -364,7 +364,8 @@ fn run(m: &Rc<Models>, steps: &[Step]) -> Result<(), String> {
             Choke(k) => { shaken = true; expect[k].noted = true; expect[k].set.extend([104., 105.]); moved(&mut w, &mut expect, &[], &(0..PROGRAMS).collect::<Vec<_>>()); }
             Bad(k) => expect[k].noted = true,
             // It undid what came last, which may be what an action wrote.
-            Drop => if writing { for p in 0..PARAMS { let v = w.param(p); params[p].extend([v, was[p]]); } moved(&mut w, &mut expect, &[0, 1, 2], &[]); },
+            // The feed was gone for a moment, and who reads it could do nothing then.
+            Drop => { shaken = true; if writing { for p in 0..PARAMS { let v = w.param(p); params[p].extend([v, was[p]]); } moved(&mut w, &mut expect, &[0, 1, 2], &[]); } }
             // What it shows of itself is another for a while, and nothing in the document.
             Move(k, _) => { expect[k].noted = true; moved(&mut w, &mut expect, &[], &[k]); }
             Hang(k) => { shaken = true; expect[k].noted = true; moved(&mut w, &mut expect, &[], &(0..PROGRAMS).collect::<Vec<_>>()); }

@@ -2,7 +2,7 @@
 
 **Status:** an exploration (Opus 5.6, 26 December 2026), asked for by the user while the edge was designed (`OG-13`, [crossing.md](crossing.md)). Nothing of it is built. Its probes imitate the steps of iron_engine and did not run in it. They are not kept.
 
-**What was taken from it:** three sentences in `crossing.md` (§6). **Next, each by itself:** keep arrays of numbers as 32-bit floats from the program to the GPU, points and fields first; then one feed in the page, with the particle example; then a process beside the native app.
+**What was taken from it:** three sentences in `crossing.md` (§6), and the first step (27 December, `t3/f32-to-gpu`): points go to the GPU as the program gave them, up to a million, and a field looks its colours up in a table (§3). **Next, each by itself:** one feed in the page, with the particle example; then a process beside the native app.
 
 ## The answer
 
@@ -59,8 +59,21 @@ Today a cloud of points is copied or converted seven times before the GPU call.
 | Today's route, kept as 32-bit floats | 0.04 ms | 0.3 ms | 1.7 ms |
 | One copy into a shared frame | 0.02 ms | 0.2 ms | 0.35 ms |
 
+**Built** (iron_engine web, Chrome 159, Apple M5, 27 December), the engine's work in a frame in which every number changes. The program's own time is in it, since the engine waits for that:
+
+| | Before | Now |
+|---|---:|---:|
+| 10,000 points | 0.70 ms | 0.49 ms |
+| 100,000 points | 2.8 ms | 1.5 ms |
+| 1,000,000 points | refused | 10.4 ms |
+| A field of 10,000 cells | 0.6 ms | 0.5 ms |
+| 100,000 cells | 2.5 ms | 1.2 ms |
+| 1,000,000 cells | every other frame | 9.8 ms, each frame |
+
+The pictures of points are the same to the byte. In a field three of a thousand channels differ by one level of 255. The shared buffer for answers is 16 MB, from 4, so that a million points fit.
+
 - The last row leaves out finding the bounds, about 0.5 ms for a million points.
-- Iron refuses more than 100,000 points today, so the last column shows what lifting that limit would cost.
+- Iron refused more than 100,000 points then.
 - A field has a similar problem. Colouring a million cells in Rust takes 12.5 ms, and the GPU could do it.
 
 ## 4. Plugins

@@ -47,8 +47,8 @@ const brief = (e: unknown) => (e instanceof Error ? e.message : text(e));
 
 export class LiveModels {
   private held = new Map<string, Held>();
-  /** The outputs others read here, by whose they are. One that is made anew has given nothing yet, and what the last one gave stands. */
-  private given = new Map<string, Map<string, unknown>>();
+  /** What others read here, by whose it is: what Rust was last told. Of one that is made anew, what the last one gave stands until it gives. */
+  private given = new Map<string, Held['said']>();
   private setups = new Map<string, Setup>();
   private pack = new Packer();
 
@@ -56,8 +56,8 @@ export class LiveModels {
     const { _ui, ...own } = t.fields ?? {}, out: Record<string, unknown> = inputsOf(own, kinds);
     if (_ui) out._ui = _ui;
     for (const [field, [node, name]] of Object.entries(t.links ?? {})) {
-      const of = this.given.get(node);
-      out[field] = of?.has(name) ? of.get(name) : new Failed(new Error(`the model it reads, ${node}, has no answer`));
+      const of = this.given.get(node)?.get(name);
+      out[field] = of && of.v !== undefined ? of.v : new Failed(new Error(`the model it reads, ${node}, has no answer`));
     }
     return out;
   }
@@ -86,7 +86,7 @@ export class LiveModels {
       if (t.wants) {
         h.wants = t.wants;
         // What is not wanted any more is told whole when it is again.
-        for (const k of h.said.keys()) if (!(k in t.wants) && !(k && '*' in t.wants)) { h.said.delete(k); this.given.get(t.node)?.delete(k); }
+        h.said = new Map([...h.said].filter(([k]) => k in t.wants! || (k && '*' in t.wants!)));
       }
       if (t.source === undefined) {
         if (t.undo) h.model.undo();
@@ -101,10 +101,9 @@ export class LiveModels {
         // The document writes it first. Its picture comes with what that made of it.
         if (set && Object.keys(set).length) return { ...a, action: { name, set: JSON.stringify(set) }, runs: this.runs(h) };
       }
-      settle();
       const f = h.model.flush();
       if (f.errors) return { ...a, failed: f.errors.join('\n'), runs: this.runs(h) };
-      const outputs = this.outputs(t.node, h), size = sizeOf(h.model.size.value), had = h.size, fresh = h.owed;
+      const outputs = this.outputs(h), size = sizeOf(h.model.size.value), had = h.size, fresh = h.owed;
       h.size = size;
       h.owed = false;
       return { ...a, fresh, change: f, outputs, size: size ?? (had ? { w: 0, h: 0 } : undefined), runs: this.runs(h) };
@@ -117,11 +116,12 @@ export class LiveModels {
   private runs(h: Held) { try { return !h.stands && h.model.running(); } catch { return false; } }
 
   /** What is new of the outputs that are wanted. One that fails is its own failure. */
-  private outputs(node: string, h: Held): Record<string, unknown> | undefined {
-    const out: Record<string, unknown> = {}, { '*': each, ...named } = h.wants, outs = h.model.outs;
-    const wants = new Map(Object.entries(each ? { ...Object.fromEntries(Object.keys(outs).map((k) => [k, each])), ...named } : named));
-    let given = this.given.get(node);
-    if (h.owed || !given) this.given.set(node, (given = new Map()));
+  private outputs(h: Held): Record<string, unknown> | undefined {
+    const out: Record<string, unknown> = {}, { '*': each = 0, ...named } = h.wants, outs = h.model.outs;
+    const wants = new Map(Object.entries<number>(named));
+    if (each) for (const k of Object.keys(outs)) wants.set(k, Math.max(each, wants.get(k) ?? 0));
+    // What others read stays as it is until this is packed.
+    h.said = new Map(h.said);
     for (const [k, want] of wants) {
       const was = h.said.get(k), send = want === 2;
       try {
@@ -129,11 +129,9 @@ export class LiveModels {
         const v = was && raw === was.raw && was.failed === undefined ? was.v : data(raw), other = !was || was.failed !== undefined || !same(was.v, v);
         if (!other && (!send || was!.sent)) { was!.raw = raw; was!.sent = send; continue; }
         h.said.set(k, { raw, v: other ? v : was!.v, sent: send });
-        if (v === undefined) given.delete(k); else given.set(k, other ? v : was!.v);
         out[k] = v === undefined ? undefined : send ? v : new Said('here');
       } catch (e) {
         const failed = brief(e);
-        given.delete(k);
         if (was?.failed === failed) continue;
         h.said.set(k, { failed, sent: true });
         out[k] = new Said('failed', failed);
@@ -148,7 +146,10 @@ export class LiveModels {
     this.pack.start(run);
     for (const t of turns) {
       const a = this.turn(t);
-      try { this.pack.turn(a); } catch (e) {
+      try {
+        this.pack.turn(a);
+        if (a.change) this.given.set(t.node, this.held.get(t.node)!.said);
+      } catch (e) {
         // What changed is lost with it, so it is made anew.
         this.held.get(t.node)?.model.stop();
         this.held.delete(t.node);

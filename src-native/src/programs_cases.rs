@@ -52,7 +52,7 @@ impl Case {
         let (tx, _) = edit::transaction(self.e.document(), &format!("<edit>{xml}</edit>"), "t", Actor::Human).unwrap_or_else(|e| panic!("{e}: {xml}"));
         self.e.document().apply(tx).unwrap();
     }
-    fn call(&mut self, name: &str, action: &str) { let id = self.ids[name]; self.e.document().call_action(id, action, serde_json::json!({}), false).unwrap(); }
+    fn call(&mut self, name: &str, action: &str) { let id = self.ids[name]; self.e.document().call_action(id, action, serde_json::json!({})).unwrap(); }
     fn get(&mut self, name: &str, leaf: &str) -> Value { let id = self.ids[name]; self.e.document().resolved(id, leaf.parse().unwrap()).unwrap_or(Value::Number(f64::NAN)) }
     fn num(&mut self, name: &str, leaf: &str) -> f64 { self.get(name, leaf).as_f64().unwrap_or(f64::NAN) }
     fn text(&mut self, name: &str, leaf: &str) -> String { self.get(name, leaf).as_str().unwrap_or_default().to_owned() }
@@ -170,7 +170,7 @@ fn a_stroke_faster_than_its_program_stays_with_the_hand() {
     let mut c = Case::new(&(program("p", "z: 1", "({}, ui) => { const n = ui.state(0); return { outputs: { n: () => n() }, actions: { go: () => { n.set(n() + 1); } }, scene: [ui.text({ key: 't', x: 0, y: 0, content: () => { const t = Date.now(); while (Date.now() - t < 20) ; return 'n' + n(); } })] }; }") + &shows("t", "p", "n")));
     let (id, start) = (c.ids["p"], std::time::Instant::now());
     for _ in 0..60 {
-        c.e.document().call_action(id, "go", serde_json::json!({"phase": "move"}), true).unwrap();
+        c.e.document().call_action(id, "go", serde_json::json!({"phase": "move"})).unwrap();
         c.tick();
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -281,14 +281,132 @@ fn a_program_that_is_gone_for_a_moment_keeps_its_state() {
     let counts = |c: &mut Case, ps: &[NodeId]| ps.iter().map(|p| c.e.document().resolved(*p, "query.value".parse().unwrap()).and_then(|v| v.field("data")?.field("n")?.as_f64())).collect::<Vec<_>>();
     let ps = all(&mut c);
     assert_eq!(ps.len(), 3);
-    for p in &ps { c.e.document().call_action(*p, "add", serde_json::json!({}), false).unwrap(); }
+    for p in &ps { c.e.document().call_action(*p, "add", serde_json::json!({})).unwrap(); }
     c.rest();
     c.edit(r#"<set id="$k" value="0"/>"#);
     c.rest();
-    for p in &ps { c.e.document().call_action(*p, "add", serde_json::json!({}), false).unwrap(); }
+    for p in &ps { c.e.document().call_action(*p, "add", serde_json::json!({})).unwrap(); }
     c.rest();
     let shows = c.e.document().request_models(&ps);
     assert!(!shows.is_empty() && all(&mut c) == ps);
     c.rest();
     assert_eq!(counts(&mut c, &ps), [Some(2.); 3]);
+}
+
+#[test]
+fn a_program_put_right_while_the_old_one_hangs_runs() {
+    let mut c = Case::new(&(param("x",1.)+ &program("p","a: $x","({ a }) => ({ outputs: { v: () => { while (a() === 90) ; return a(); } } })")+&shows("t","p","v")));
+    c.edit(r#"<set id="$x" value="90"/>"#);
+    c.tick();
+    assert!(c.moves());
+    c.edit(r#"<set id="$p" source="defineModel(({ a }) => ({ outputs: { v: () => a() + 1 } }))"/>"#);
+    c.rest();
+    assert_eq!((c.num("t","transform2d.x"),c.text("p","query.error")),(91.,String::new()));
+}
+
+#[test]
+fn a_look_sees_what_only_a_program_reads() {
+    let mut c = Case::new(&(param("x",1.)+ &program("p","a: $x","({ a }) => ({ outputs: { v: () => a(), w: () => 55 } })")+ &program("b","u: get(get($p, 'data', record()), 'v', 0)","({ u }) => ({ outputs: { w: () => u() } })")+&shows("t","b","w")));
+    let id = c.ids["p"]; c.e.document().request_models(&[id]); c.rest();
+    let v = c.get("p","query.value");
+    assert_eq!(v.field("data").unwrap().field("v").unwrap().as_f64(),Some(1.));
+}
+
+#[test]
+fn all_of_a_program_fails_with_one_of_its_outputs() {
+    let mut c = Case::new(&(param("x",1.)+&param("z",0.)+ &program("p","a: $x","({ a }) => ({ outputs: { v: () => { if (a() === 2) throw new Error('bad'); return a(); } } })")+ &program("b","u: get($p, 'data', record()), z: $z","({ u, z }) => ({ outputs: { w: () => u().v ?? 42 }, actions: { copy: () => ({set:{z: u().v ?? 42}}) } })")+&shows("t","b","w")));
+    assert_eq!(c.num("t","transform2d.x"),1.);
+    c.edit(r#"<set id="$x" value="2"/>"#);
+    c.rest();
+    c.call("b","copy"); c.rest();
+    assert_eq!((c.num("t","transform2d.x"),c.num("z","let.value")),(1.,0.));
+}
+
+#[test]
+fn an_edit_of_another_input_refuses_no_action() {
+    let mut c = Case::new(&(param("x",1.)+&param("z",1.)+r#"<let id="$via" name="via" value="{= $z+1}"/>"#+ &program("p","a: $x, u: $via",ADDS)));
+    c.call("p","add");
+    c.edit(r#"<set id="$via" value="{= $z.let.value+2}"/>"#);
+    c.rest();
+    assert_eq!(c.num("x","let.value"),2.);
+}
+
+#[test]
+fn the_order_of_inputs_is_no_other_program() {
+    let mut c = Case::new(&(param("x",1.)+ &program("p","a: $x, z: 1",COUNTS)+ &shows("t","p","n")));
+    c.call("p","add"); c.rest();
+    assert_eq!(c.num("t","transform2d.x"),1.);
+    c.edit(r#"<set id="$p" input="{= record(z: 1, a: $x.let.value)}"/>"#);
+    c.rest();
+    assert_eq!(c.num("t","transform2d.x"),1.);
+}
+
+#[test]
+fn an_action_that_fails_leaves_state_that_follows_state() {
+    let mut c = Case::new(&(param("x",1.)+ &program("p","a: $x","({ a }, ui) => {const n=ui.state(1), t=ui.state(()=>n());return {outputs:{t},actions:{save(){t.set(55)}, bad(){n.set(3); throw Error('bad') }}}}")+ &shows("t","p","t")));
+    c.call("p","save"); c.rest();
+    assert_eq!(c.num("t","transform2d.x"),55.);
+    c.call("p","bad"); c.rest();
+    assert_eq!(c.num("t","transform2d.x"),55.);
+}
+
+#[test]
+fn what_a_program_reads_a_formula_reads_too() {
+    let mut c = Case::new(&(param("x",1.)+ &program("p","a: $x","({ a }) => ({ outputs: { v: () => a() } })")+ &program("b","u: get(get($p, 'data', record()), 'v', 0)","({ u }) => ({ outputs: { w: () => u() } })")+&shows("t","b","w")));
+    c.edit(r#"<let id="$all" name="all" value="{= get($p.query.value,'data',record())}"/>"#);
+    c.rest();
+    let v = c.get("p","query.value");
+    assert_eq!(v.field("data").unwrap().field("v").unwrap().as_f64(),Some(1.));
+}
+
+#[test]
+fn what_could_not_be_sent_was_not_given() {
+    let mut c = Case::new(&(param("x",1.)+ &program("p","a: $x","({ a }, ui) => ({ outputs: { v: () => a() }, scene: [ui.path({key:'l',xy:()=> a() === 1 ? new Float32Array([0,0,1,1]) : new BigInt64Array(4)})] })")+&shows("t","p","v")+&program("b","u: get(get($p,'data',record()),'v',0)","({u})=>({outputs:{w:u}})")+&shows("s","b","w")));
+    c.edit(r#"<set id="$x" value="2"/>"#);
+    c.rest();
+    c.edit(r#"<set id="$b" source="defineModel(({ u }) => ({ outputs: { w: () => u()+10 } }))"/>"#); c.rest();
+    assert_eq!(c.num("t","transform2d.x")+10.,c.num("s","transform2d.x"));
+}
+
+#[test]
+fn a_program_put_right_while_the_old_one_is_made_runs() {
+    let mut c = Case::new(&(param("x",1.)+ &program("p","a: $x","({ a }) => ({ outputs: { v: () => a() } })")+&shows("t","p","v")));
+    c.edit(r#"<set id="$p" source="defineModel(()=>{const t=Date.now();while(Date.now()-t &lt; 120);throw Error('bad setup')})"/>"#);
+    c.tick(); assert!(c.moves());
+    c.edit(r#"<set id="$p" source="defineModel(({ a }) => ({ outputs: { v: () => a() + 1 } }))"/>"#);
+    c.rest();
+    assert_eq!((c.num("t","transform2d.x"),c.text("p","query.error")),(2.,String::new()));
+}
+
+#[test]
+fn an_answer_without_its_turns_is_refused() {
+    let mut c = Case::new(&(param("x",1.)+ &program("p","a: $x","({ a }) => ({ outputs: { v: () => a() } })")+&shows("t","p","v")));
+    c.edit(r#"<set id="$x" value="2"/>"#);
+    let batch = c.e.document().hand_out(20.).unwrap();
+    let mut bytes = vec![0]; bytes.extend((batch.run as u32).to_le_bytes());
+    assert!(c.e.document().take_in(&bytes).is_err());
+    c.rest();
+    assert!(c.num("t","transform2d.x")==2. || !c.text("p","query.error").is_empty(), "silently stale {:?}",c.text("p","query.status"));
+}
+
+#[test]
+fn a_hidden_clock_lets_the_page_rest() {
+    let mut c = Case::new(&(param("x",0.)+r#"<composition id="$d" name="B" dims="2d"/>"#+ &program("p","a: $x","({a},ui)=>{ui.tick(()=>{}, {while:()=>a()===1});return {outputs:{v:a}}}")+ &shows("t","p","v")));
+    c.edit(r#"<set id="$x" value="1"/>"#);
+    c.ticks(5);
+    c.e.message(Request::SetPanelViewport {id:"main".into(),kind:"composition".into(),composition:"B".into(),x:0.,y:0.,w:800.,h:600.});
+    c.rest();
+    let wake = c.e.document().advance(100.).wake;
+    assert!(!wake.continuous);
+}
+
+#[test]
+fn all_of_a_program_that_cannot_run_is_not_a_part_of_it() {
+    let mut c = Case::new(&(param("x", 1.) + &param("z", 0.) + &program("p", "a: $x", "({ a }) => ({ outputs: { v: () => a(), w: () => 5 } })") + &shows("s", "p", "v")
+        + &program("b", "u: $z", "({ u }) => ({ outputs: { w: () => u().v ?? 42 } })") + &shows("t", "b", "w")));
+    // It hangs on nothing, and has no input any more.
+    c.edit(r#"<set id="$p" input="{= record(a: fail($x))}"/>"#);
+    c.edit(r#"<set id="$b" input="{= record(u: get($p.query.value, 'data', record()))}"/>"#);
+    c.rest();
+    assert!(c.text("b", "query.error").contains("come yet"), "{} {}", c.num("t", "transform2d.x"), c.text("b", "query.error"));
 }

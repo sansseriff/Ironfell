@@ -150,8 +150,8 @@ impl World {
                 self.remember(k, from);
             }
             Show(page) => self.show(page),
-            Put(k, to) | Write(k, to) => { let _ = self.e.document().call_action(self.programs[k], if matches!(s, Put(..)) { "put" } else { "write" }, serde_json::json!({"to": to}), false); }
-            Bad(k) => { let _ = self.e.document().call_action(self.programs[k], "bad", serde_json::json!({}), false); }
+            Put(k, to) | Write(k, to) => { let _ = self.e.document().call_action(self.programs[k], if matches!(s, Put(..)) { "put" } else { "write" }, serde_json::json!({"to": to})); }
+            Bad(k) => { let _ = self.e.document().call_action(self.programs[k], "bad", serde_json::json!({})); }
             Undo => { let _ = self.e.document().undo(0); self.all_there(); }
             Redo => { let _ = self.e.document().redo(0); self.all_there(); }
             Tick(n) => (0..n).for_each(|_| self.tick()),

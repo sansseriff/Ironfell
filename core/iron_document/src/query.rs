@@ -49,8 +49,6 @@ pub struct Request {
 pub struct Action {
     pub name: String,
     pub args: serde_json::Value,
-    /// A stroke's move: what it sets is not written (its end is).
-    pub preview: bool,
 }
 
 /// The output of another program that `field` of an input is, no more and no

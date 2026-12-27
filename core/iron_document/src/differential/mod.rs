@@ -467,8 +467,8 @@ impl Store {
         self.call("take_turns", |s| s.take_turns(run, turns.clone()))
     }
 
-    pub fn call_action(&mut self, model: NodeId, name: &str, args: serde_json::Value, preview: bool) -> Result<(), String> {
-        self.call("call_action", |s| s.call_action(model, name, args.clone(), preview))
+    pub fn call_action(&mut self, model: NodeId, name: &str, args: serde_json::Value) -> Result<(), String> {
+        self.call("call_action", |s| s.call_action(model, name, args.clone()))
     }
 
     pub fn apply_action_writes(&mut self, model: NodeId, writes: &serde_json::Value, label: &str, actor: Actor, ts: u64) -> Result<Option<Applied>, String> {

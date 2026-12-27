@@ -264,7 +264,7 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, outputs: 
   let made: Drawn[] = [], gone: number[] = [], said: Drawn[] = [], moved = true, stood: number[] = [], last = 0, outDirty = new Set<string>();
   const outputs: Record<string, unknown> = {};
   let placing = false;
-  const held: { get(): unknown; put(v: unknown): void; over: { (): unknown; (v: unknown): void }; stop?(): void }[] = [], ticks: { f: (dt: number) => void; on?: () => unknown }[] = [];
+  const held: { get(): unknown; set(): object | null; back(was: object | null): void; stop?(): void }[] = [], ticks: { f: (dt: number) => void; on?: () => unknown }[] = [];
 
   // Inputs: `authored` is what the document holds, which a stroke's preview covers while it lasts.
   let { _ui, ...first } = start as { _ui?: { tokens?: unknown; size?: number[] } } & Record<string, unknown>;
@@ -309,7 +309,10 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, outputs: 
     const put = (v: T) => over({ of: during('act', from), value: ready(v) });
     const was = states?.[held.length];
     if (was) try { put(was.value as T); } catch { /* it cannot begin yet, and says why when it is read */ }
-    held.push({ get, put: put as (v: unknown) => void, over: over as { (): unknown; (v: unknown): void }, stop });
+    // What it was set to, if it has not begun again since. Its beginning may have been worked out anew when that is put back.
+    const set = () => { try { const o = peek(() => over() as { of: object; value: T } | null); return o && o.of === peek(from) ? o : null; } catch { return null; } };
+    const back = (was: object | null) => { if (set() !== was) { write(); if (was) put((was as { value: T }).value); else over(null); } };
+    held.push({ get, set, back, stop });
     return { get, put };
   }
 
@@ -339,9 +342,9 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, outputs: 
   };
 
   /** The state as it was before a step, and that put back: a step that failed, or was refused, did not happen. */
-  const snap = () => held.map((s) => peek(s.over));
-  const back = (was: unknown[]) => held.forEach((s, i) => { if (peek(s.over) !== was[i]) { write(); s.over(was[i]); } });
-  let before: unknown[] = [];
+  const snap = () => held.map((s) => s.set());
+  const back = (was: (object | null)[]) => held.forEach((s, i) => s.back(was[i]));
+  let before: (object | null)[] = [];
 
   const def = during('setup', () => setup(inputs, ui));
   if (!def || typeof def !== 'object') throw new Error('the setup returns { outputs, actions, scene }');
@@ -534,8 +537,6 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, outputs: 
         if (!(k in preview)) show(k, v);
       }
     },
-    /** Whether anything is wrong, and the last picture stands. */
-    failed: () => failing.size > 0 || (moved && clash(items(root)) !== undefined),
     /** Run an action: what it would have the document write. Until that is told, its inputs are as they were; only a stroke's move shows what it sets, here alone. */
     act(name: string, args: Args = {}): Record<string, unknown> | undefined {
       const f = Object.hasOwn(actions, name) ? actions[name] : undefined;

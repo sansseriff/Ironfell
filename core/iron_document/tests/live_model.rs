@@ -718,7 +718,7 @@ fn an_answer_from_before_a_new_program_is_its_last() {
 
 /// `n`'s actions are called; the turns that follow, answered as `says` has it.
 fn act(w: &mut World, n: &str, says: &dyn Fn(&Told) -> Says) -> Vec<Told> {
-    w.store.call_action(w.names[n], "act", serde_json::json!({}), false).unwrap();
+    w.store.call_action(w.names[n], "act", serde_json::json!({})).unwrap();
     w.settle(says)
 }
 /// It does what it is called for, which sets `sets`.
@@ -737,7 +737,7 @@ fn an_action_has_two_halves_and_they_go_one_at_a_time() {
     assert_eq!(told, [(Some(5.), 0, false), (None, 1, false), (Some(7.), 0, false)], "what came before it, the action, and then what it wrote");
     assert_eq!((w.get("$p", "let.value"), w.stands("$a").2), (Value::Number(7.), String::new()));
     // Two in a row: the second goes when what the first wrote is there.
-    w.store.call_action(a, "act", serde_json::json!({}), false).unwrap();
+    w.store.call_action(a, "act", serde_json::json!({})).unwrap();
     let had = act(&mut w, "$a", &sets(r#"{"pitch":8}"#));
     assert_eq!(had.iter().map(|t| t.actions.len()).collect::<Vec<_>>(), [2, 0, 1, 0], "the worker stops at the first that writes, and the next goes when that is drawn");
     assert_eq!(w.store.history().past().last().unwrap().label, "act");
@@ -750,7 +750,7 @@ fn what_is_edited_after_an_action_was_called_stands() {
         let (a, p, q) = (w.names["$a"], w.names["$p"], w.names["$q"]);
         w.set("$p", 2.);
         w.settle(&|_| Says::default());
-        w.store.call_action(a, "act", serde_json::json!({}), false).unwrap();
+        w.store.call_action(a, "act", serde_json::json!({})).unwrap();
         let ask = w.frame();
         assert_eq!(ask[0].actions.len(), 1);
         match how {
@@ -793,7 +793,7 @@ fn a_stroke_s_moves_share_a_turn() {
     let mut w = answered();
     let b = w.names["$b"];
     for k in 0..3 {
-        w.store.call_action(b, "drag", serde_json::json!({"at": k}), k < 2).unwrap();
+        w.store.call_action(b, "drag", serde_json::json!({"at": k})).unwrap();
     }
     let ask = w.frame();
     assert_eq!((who(&ask), ask[0].actions.len(), ask[0].input.len()), (vec![b], 3, 0));

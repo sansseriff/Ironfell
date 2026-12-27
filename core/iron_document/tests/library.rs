@@ -209,7 +209,7 @@ fn a_button_calls_a_code_model_action_whose_writes_are_one_undo_step() {
     assert!(store.hand_out(1e6).is_none());
     store.fire_at(a["$b"], "click", Actor::Human, 0).unwrap();
     let calls = crate::told::told(&mut store, 1e6);
-    assert_eq!((calls.len(), calls[0].node, calls[0].actions[0].name.as_str(), calls[0].actions[0].preview), (1, a["$m"], "quench", false));
+    assert_eq!((calls.len(), calls[0].node, calls[0].actions[0].name.as_str()), (1, a["$m"], "quench"));
     // What it sets is written through the input.
     store.apply_action_writes(a["$m"], &json!({ "T": 1.5 }), "quench", Actor::Human, 0).unwrap().expect("a write");
     assert_eq!(num(&store, a["$t"], "let.value"), Value::Number(1.5));

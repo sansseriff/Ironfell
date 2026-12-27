@@ -106,7 +106,7 @@ pub(crate) struct Program {
     pub(crate) picture: live::Picture,
     source: Arc<str>,
     /// What the worker has was made of this, with fields of these names.
-    made: Option<(Arc<str>, Vec<&'static str>)>,
+    made: Option<(Arc<str>, BTreeSet<&'static str>)>,
     /// The number of its making.
     owner: u32,
     /// The batch it was last handed, and the one it last answered.
@@ -279,7 +279,7 @@ impl StoreCore {
         crate::query::is_code(Tree::of(&self.docs), n)
     }
 
-    fn program_shown(&self, n: NodeId) -> bool {
+    pub(crate) fn program_shown(&self, n: NodeId) -> bool {
         self.owner_index.query_owner.get(&n).is_some_and(|u| self.demand.as_ref().is_none_or(|d| d.contains(u)))
     }
     /// Whether anybody needs program `n` to have its turn.
@@ -344,7 +344,7 @@ impl StoreCore {
             let mut work = p.source != source;
             if work {
                 // One that could not be made, or took the worker down, is another program now.
-                (p.source, p.stopped) = (source, None);
+                (p.source, p.stopped, p.changed) = (source, None, event);
             }
             if p.plain.1 != plain {
                 (p.plain, p.changed, p.stopped, work) = ((batch, plain), event, None, true);
@@ -352,6 +352,10 @@ impl StoreCore {
             // What nobody has asked for yet is worked out now, and is not known until then.
             let new: Vec<&'static str> = wants.iter().filter(|(k, how)| [**k, "*"].iter().all(|k| p.wants.get(k).is_none_or(|had| had < how))).map(|(k, _)| *k).collect();
             work |= !new.is_empty();
+            if new.contains(&"") && !self.reactive.given.contains_key(&(n, "")) {
+                self.reactive.given.insert((n, ""), Err(format!("not all of {n} has come yet")));
+                self.reactive.look_again(leaf(n, "value"));
+            }
             let unknown = new.into_iter().filter(|k| !["", "*"].contains(k) && !p.wants.contains_key(k) && !p.wants.contains_key("*"));
             p.picture.fail(unknown.map(|k| (k, format!("output {k:?} of {n} has not come yet"))).collect());
             self.programs.say.insert(n);
@@ -497,7 +501,8 @@ impl StoreCore {
         if let [("", Value::Record { shape, vals }, new)] = fields[..] {
             fields = shape.keys().iter().zip(vals.iter()).map(|(k, v)| (*k, v, new)).collect();
         }
-        let names: Vec<_> = fields.iter().map(|f| f.0).collect();
+        // In whatever order they are written.
+        let names: BTreeSet<_> = fields.iter().map(|f| f.0).collect();
         let anew = p.made.as_ref().is_none_or(|m| m.0 != source || m.1 != names);
         let fields: Vec<_> = fields.into_iter().filter(|f| anew || f.2).map(|(k, v, _)| (k, v.clone())).collect();
         if self.programs.looks.contains(&n) {
@@ -573,8 +578,8 @@ impl StoreCore {
 
     /// Call code model `model`'s action `name` with `args` (bitter-lesson
     /// `BL-5`). It is done once all that came before is; what it sets is
-    /// written then as one undo step. `preview`: a stroke's move.
-    pub fn call_action(&mut self, model: NodeId, name: &str, args: serde_json::Value, preview: bool) -> Result<(), String> {
+    /// written then as one undo step.
+    pub fn call_action(&mut self, model: NodeId, name: &str, args: serde_json::Value) -> Result<(), String> {
         self.sync_owner_makers();
         if !self.is_live_code_model(model) || !self.is_program(model) {
             return Err(format!("{model} is not a code model"));
@@ -588,7 +593,7 @@ impl StoreCore {
         if let Some(p) = self.programs.all.get_mut(&model) {
             p.refused = None;
         }
-        self.programs.acts.push_back(Called { node: model, source, number, action: Action { name: name.to_owned(), args, preview } });
+        self.programs.acts.push_back(Called { node: model, source, number, action: Action { name: name.to_owned(), args } });
         self.programs.say.insert(model);
         self.sync_asked();
         Ok(())
@@ -615,7 +620,7 @@ impl StoreCore {
         self.programs.above = Some(out.stage);
         let (since, frame) = (out.since, self.programs.frame);
         self.reactive.follow(since.oldest, since.newest, frame);
-        let mut wrong = None;
+        let mut wrong = (turns.len() != out.turns.len()).then(|| "an answer without all its turns".to_owned());
         for t in turns {
             let Ok(node) = t.node.parse::<NodeId>() else { continue };
             // It is not told again what it missed: should it come back, it is as new.
@@ -629,7 +634,7 @@ impl StoreCore {
             if let Some(trace) = &mut self.reactive.frame_trace {
                 trace.model(Tree::of(&self.docs), node, "answer", out.run, news);
             }
-            if let Err(why) = self.take_turn(node, t, out.run) {
+            if let Err(why) = self.take_turn(node, t, out.run, out.at) {
                 wrong = Some(why);
             }
         }
@@ -645,7 +650,7 @@ impl StoreCore {
         Ok(true)
     }
 
-    fn take_turn(&mut self, node: NodeId, mut t: live::Answer, run: u64) -> Result<(), String> {
+    fn take_turn(&mut self, node: NodeId, mut t: live::Answer, run: u64, at: u64) -> Result<(), String> {
         let now = self.programs.now;
         let p = self.programs.all.get_mut(&node).expect("checked");
         p.answered = run;
@@ -681,7 +686,8 @@ impl StoreCore {
             p.seen = run;
             self.programs.looks.remove(&node);
             if t.fresh {
-                (p.made, p.stopped) = (None, Some(Stopped::Unmade));
+                // What came while it was made may have been what it needs.
+                (p.made, p.stopped) = (None, (p.changed <= at).then_some(Stopped::Unmade));
                 p.runs = false;
                 self.programs.ticking.remove(&node);
             }
@@ -701,8 +707,9 @@ impl StoreCore {
         }
         for (k, o) in said.drain(..) {
             match &o {
-                Output::Value(_) | Output::There => { self.reactive.given.insert((node, k), run); }
-                Output::Gone | Output::Failed(_) => { self.reactive.given.remove(&(node, k)); }
+                Output::Value(_) | Output::There => drop(self.reactive.given.insert((node, k), Ok(run))),
+                Output::Failed(why) if k.is_empty() => drop(self.reactive.given.insert((node, k), Err(format!("an output of {node}: {why}")))),
+                Output::Gone | Output::Failed(_) => drop(self.reactive.given.remove(&(node, k))),
             }
             match o {
                 _ if k.is_empty() => {}
@@ -910,7 +917,7 @@ impl StoreCore {
             };
         }
         // A binding between that only passes a value on.
-        for l in way.clone() {
+        for l in way[1..].to_vec() {
             way.extend(self.reactive.transitive_deps(l).into_iter().filter(|d| self.reactive.is_bound(*d)));
         }
         way

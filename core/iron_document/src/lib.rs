@@ -2952,7 +2952,7 @@ impl StoreCore {
             })
             .collect();
         for (model, name, args) in calls {
-            self.call_action(model, &name, args, false)?;
+            self.call_action(model, &name, args)?;
         }
         Ok(())
     }
@@ -5108,7 +5108,7 @@ impl StoreCore {
         }
         let waiting = self.pending_queries();
         self.programs.playing = playing || !moving.is_empty() || !running.is_empty() || !stepping.is_empty() || !entering.is_empty();
-        let ticking: Vec<_> = self.programs.ticking().collect();
+        let ticking: Vec<_> = self.programs.ticking().filter(|n| self.program_shown(*n)).collect();
         let doc = Tree::of(&self.docs);
         let comp = |n: NodeId| composition::composition_of(doc, n);
         let mut live: BTreeSet<NodeId> = moving.iter().chain(&stepping).chain(&waiting).chain(&entering).chain(&ticking).filter_map(|&n| comp(n)).collect();

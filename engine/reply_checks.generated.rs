@@ -27,6 +27,7 @@ pub fn validate(name: &str, text: &str) -> Result<(), String> {
         "doc_changes" => check::<crate::document_replies::Changes>(text),
         "leaf_json" => check::<crate::document_replies::Leaves>(text),
         "library_list" => check::<crate::document_replies::Catalogue>(text),
+        "trial_source" => check::<crate::document_replies::TrialSource>(text),
         "library_describe" => check::<crate::document_replies::Description>(text),
         "connections" => check::<crate::document_replies::Links>(text),
         "counterparts" => check::<crate::document_replies::Counterparts>(text),

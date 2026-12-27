@@ -116,6 +116,7 @@ commands! {
     inspect_list(node: String, input: String, edit: String);
     library_list();
     library_describe(name: String);
+    trial_source(node: String, source: String);
     leaf_json(nodes: Vec<String>, leaf: String);
     inspect(node: String);
     inspect_nodes(nodes: Vec<String>);

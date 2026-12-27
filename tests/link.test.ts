@@ -1,0 +1,42 @@
+// A program that imports (src-ui/model/link.ts): what every form of import and export gives, and what is said when it cannot.
+import { expect, test } from 'bun:test';
+import { link } from '../src-ui/model/link';
+import { compile, wire } from '../src-ui/model/live';
+
+const bundle = (source: string, found: Record<string, string> = {}) => `//@imports ${JSON.stringify(found)}\n${source}`;
+const run = (source: string, found = {}) => link(bundle(source, found), {});
+
+test('each form of export, and of import', () => {
+  const lib = `export const a = 1, { b, c: [d, ...e], f = 6 } = { b: 2, c: [4, 5] };
+export let g = 0; export function up() { g++; return h; } export async function later() {} export class K {}
+const h = 8, long = 9; export { h, long as 'a name' };
+export default (x) => x + a;`;
+  expect(run(`import plus, { a, b as two, d, e, f, g, up, later, K, h, 'a name' as n } from 'lib';
+import * as all from "lib"; import { default as again } from 'lib'; import 'lib';
+export const out = [plus(1), a, two, d, e, f, up(), all.g, typeof later, new K() instanceof all.K, h, n, again === plus];`, { lib }).out).toEqual([2, 1, 2, 4, [5], 6, 8, 1, 'function', true, 8, 9, true]);
+  const over = { lib, more: `export * from 'lib'; export * as inner from 'lib'; export { a as one, default } from 'lib'; export const b = 'mine';` };
+  expect(run(`import plus, { one, inner, h, b } from 'more'; export const out = [plus(1), one, inner.b, h, b];`, over).out).toEqual([2, 1, 2, 8, 'mine']);
+});
+
+test('a module runs once in a program, before it, wherever the import stands', () => {
+  const found = { count: 'let n = 0; export const next = () => ++n;', one: `import { next } from 'count'; export const x = next();`, two: `import { next } from 'count'; export const y = next();` };
+  expect(run(`export const out = [x, y, next()]; import { x } from 'one'; import { y } from 'two'; import { next } from 'count';`, found).out).toEqual([1, 2, 3]);
+  expect(run(`import { next } from 'count'; export const out = next();`, found).out).toBe(1);
+});
+
+test('what cannot be is said, and by whom', () => {
+  expect(() => run(`import { a } from 'nowhere'`)).toThrow("there is no 'nowhere' in the library to import");
+  expect(() => run(`import { sqare } from 'lib'`, { lib: 'export const square = 1, cube = 2;' })).toThrow("'lib' exports no sqare; it has square, cube");
+  expect(() => run(`import 'a'`, { a: `import 'b'`, b: `import 'a'` })).toThrow("'a' imports 'b' imports 'a': a circle");
+  expect(() => run(`import 'a'`, { a: '\nexport const x = ;' })).toThrow("'a': Unexpected token (2:17)");
+  expect(() => run(`import { a } from 'b';\n\nlet c = )`, { b: 'export const a = 1' })).toThrow('(3:8)');
+});
+
+test('a component\'s program can be imported, and is not that program', () => {
+  const lens = 'export const focal = (r) => r / 2; defineModel(() => ({ outputs: { f: 1 } }));';
+  const m = wire(compile(bundle(`import { focal } from 'Lens'; export default defineModel(({ r }) => ({ outputs: { f: () => focal(r()) } }))`, { Lens: lens })), { r: 10 });
+  m.flush();
+  expect((m.outputs as { f: number }).f).toBe(5);
+  // A word in a comment or a text is no import.
+  expect(compile(`// import what you need from 'nowhere'\nconst t = "export const x from 'nowhere'"; defineModel(() => ({ outputs: { t } }))`)).toBeFunction();
+});

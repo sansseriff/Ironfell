@@ -23,6 +23,12 @@ fn text(doc: Tree<'_>, id: NodeId) -> Option<String> {
 /// The standard components, then the document's own definitions.
 pub fn catalogue(doc: Tree<'_>) -> Vec<Item> {
     let mut out: Vec<Item> = crate::standard::ENTRIES.iter().map(|e| Item { name: format!("std:{}", e.key), title: e.name.to_owned(), about: e.about.to_owned() }).collect();
+    out.extend(crate::standard::MODULES.iter().map(|m| Item { name: format!("std:{}", m.0), title: m.0.to_owned(), about: format!("code to import: {}", m.2.lines().filter_map(|l| l.strip_prefix("export const ")?.split([' ', '=']).next()).collect::<Vec<_>>().join(", ") + "; " + m.1) }));
+    if let Some(library) = crate::standard::root_of(doc, crate::standard::LIBRARY) {
+        for &m in doc.children(library).iter().filter(|m| doc.ty_of(**m).is_some_and(|t| t.name() == "code_model")) {
+            out.push(Item { name: m.to_string(), title: text(doc, m).unwrap_or_default(), about: "this document's own code to import".into() });
+        }
+    }
     let imported = |d: NodeId| doc.get::<crate::facet::Import>(d).and_then(|i| i.source.constant()).and_then(|v| v.as_str()).is_some_and(|s| s.starts_with("std:"));
     if let Some(def) = crate::TypeId::lookup("definition") {
         for d in doc.nodes_of_type(def).filter(|d| !d.is_expanded() && !d.is_session() && !imported(*d)) {
@@ -92,6 +98,9 @@ fn resolve(store: &StoreCore, name: &str) -> Result<(Option<StoreCore>, NodeId),
 /// first, `show="settings"` ones under advanced), its outputs, and an
 /// example placement.
 pub fn describe(store: &StoreCore, name: &str) -> Result<String, String> {
+    if let Some(source) = crate::imports::exported(store.tree(), name).filter(|_| !crate::standard::ENTRIES.iter().any(|e| name.strip_prefix("std:") == Some(e.key))) && resolve(store, name).is_err() {
+        return Ok(format!("// import {{ … }} from '{name}'\n{source}"));
+    }
     let (scratch, def) = resolve(store, name)?;
     let doc = scratch.as_ref().map_or_else(|| store.tree(), |s| s.tree());
     let title = text(doc, def).unwrap_or_else(|| name.to_owned());

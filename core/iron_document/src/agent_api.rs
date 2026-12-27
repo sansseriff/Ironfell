@@ -639,7 +639,9 @@ impl StoreCore {
     pub fn query_busy(&self, n: NodeId) -> bool {
         if self.is_feed(n) {
             let field = |field| self.resolved(n, LeafPath { facet: FacetKind::Query, field });
-            return field("input").is_some() && !self.queries.told(n, field("source").as_ref().and_then(crate::Value::as_str).unwrap_or_default());
+            let source = field("source");
+            let source = self.with_imports(source.as_ref().and_then(crate::Value::as_str).unwrap_or_default(), self.queries.linked(n));
+            return field("input").is_some() && !self.queries.told(n, &source.text);
         }
         self.queries.busy(n) || self.program_busy(n) || self.reactive.is_woken(n, FacetKind::Query)
     }
@@ -680,6 +682,8 @@ impl StoreCore {
         changes.note(self.tree(), &self.docs.gone, tx.ops.iter().chain(&tx.derived_ops), &tx.inverse);
         let nodes = changes.created.into_iter().chain(changes.slots.iter().map(|l| l.node)).collect();
         let mut models = self.model_targets(nodes, changes.slots, false);
+        let imports = self.importers_of(tx.ops.iter().chain(&tx.inverse));
+        models.extend(self.model_targets(imports.iter().copied().collect(), Default::default(), false).into_iter().filter(|n| !models.contains(n)).collect::<Vec<_>>());
         models.retain(|&n| !self.is_feed(n) || self.query_busy(n));
         models
     }

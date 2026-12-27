@@ -1171,3 +1171,48 @@ fn a_feed_begins_with_what_a_program_said_and_not_before() {
     c.ticks(20);
     assert_eq!(c.fed.borrow().len(), 1);
 }
+
+/// The library's code: an edit of it reaches who imports it, by way of another too, and nobody else (plans/specs/library-code.md).
+#[test]
+fn a_program_imports_what_the_library_has() {
+    let module = |id: &str, name: &str, source: &str| format!(r#"<code_model id="${id}" name="{name}" model="code:js" source="{}"/>"#, source.replace('"', "&quot;"));
+    let library = format!(r#"<library id="$lib" name="library">{}{}<definition id="$d" name="Lens">{}<template notation="free"><text name="n" content="x"/></template></definition></library>"#,
+        module("a", "base", "export const base = 1;"), module("b", "sum", "import { base } from 'base'; export const sum = (x) => x + base;"),
+        module("k", "kernel", "export const focal = (r) => r / 2; defineModel(() => ({ outputs: { f: 7 } }));"));
+    // Each says how often it was made, by a param that it is not told of again.
+    let uses = |name: &str, import: &str, value: &str| program(name, "x: $x", &format!("({{ x }}) => ({{ outputs: {{ v: () => {value} }} }})")).replace("source=\"", &format!("source=\"{import} "));
+    let mut c = Case::new(&(param("x", 10.) + &library
+        + &uses("p", "import { sum } from 'sum';", "sum(x())") + &uses("q", "import { focal } from 'Lens'; import { trace } from 'std:motion';", "focal(x()) + typeof trace")
+        + &uses("r", "import { late } from 'later';", "late") + &uses("s", "", "x()")
+        + &["p", "q", "r", "s"].map(|n| shows(&format!("t{n}"), n, "v")).concat()));
+    let v = |c: &mut Case, name: &str| match c.get(name, "query.value") { Value::Record { .. } => c.get(name, "query.value").field("data").and_then(|d| d.field("v")).cloned().map_or("nothing".into(), |v| v.to_string()), _ => "nothing".into() };
+    let all = |c: &mut Case| ["p", "q", "r", "s"].map(|n| v(c, n));
+    assert_eq!(all(&mut c), ["11", "5function", "nothing", "10"]);
+    assert!(c.text("r", "query.error").contains("there is no 'later' in the library to import"), "{}", c.text("r", "query.error"));
+    // By way of another; and what has nothing to do with it is not asked.
+    let told = c.told.get();
+    c.edit(r#"<set id="$a" source="export const base = 5;"/>"#);
+    let waits = { let d = c.e.document(); d.committed_models(d.authored().version()) };
+    assert!(waits.contains(&c.ids["p"]) && !waits.contains(&c.ids["s"]), "{waits:?}");
+    c.rest();
+    assert_eq!((v(&mut c, "p"), c.text("p", "query.error")), ("15".into(), "".into()));
+    assert!(c.told.get() - told < 700, "only p is told: {}", c.told.get() - told);
+    // One that comes, that goes by another name, and undone.
+    c.edit(&module("l", "later", "export const late = 3;").replace("<code_model ", r#"<code_model in="$lib" "#));
+    c.rest();
+    assert_eq!((v(&mut c, "r"), c.text("r", "query.error")), ("3".into(), "".into()));
+    c.edit(r#"<set id="$b" name="other"/>"#);
+    c.rest();
+    assert!(c.text("p", "query.error").contains("no 'sum'"));
+    c.e.document().undo(0).unwrap().unwrap();
+    c.rest();
+    assert_eq!((v(&mut c, "p"), c.text("p", "query.error")), ("15".into(), "".into()));
+    c.edit(r#"<set id="$k" source="export const focal = (r) =&gt; r * 3;"/>"#);
+    c.rest();
+    assert_eq!(v(&mut c, "q"), "30function");
+    // Saved and opened again it is the same.
+    let saved = c.e.document().save();
+    c.e.dispatch("load", &[serde_json::json!(saved)]).unwrap();
+    c.rest();
+    assert_eq!(v(&mut c, "p"), "15");
+}

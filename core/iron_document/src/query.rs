@@ -115,19 +115,25 @@ struct State {
     told: Option<Arc<str>>,
     /// Someone asked for its answer, whoever sees it: until it has one.
     looked: bool,
+    /// A feed's source.
+    linked: crate::imports::Linked,
 }
+
+/// A source with what it imports (`StoreCore::with_imports`).
+type Link<'a> = dyn Fn(&str, Option<&crate::imports::Linked>) -> crate::imports::Linked + 'a;
 
 impl State {
     /// Take in what query `n` asks for now.
-    fn see(&mut self, read: &dyn Fn(Leaf) -> Option<Value>, n: NodeId, now: f64) {
+    fn see(&mut self, read: &dyn Fn(Leaf) -> Option<Value>, link: &Link<'_>, n: NodeId, now: f64) {
         // A failed input asks nothing: the query keeps what it has.
         let Some(input) = read(leaf(n, "input")) else { return };
         let v = read(leaf(n, "model"));
         let model = v.as_ref().and_then(Value::as_str).unwrap_or_default();
         let v = read(leaf(n, "source")).filter(|_| model == FEED);
-        let source = v.as_ref().and_then(Value::as_str).unwrap_or_default();
-        if self.seen.as_ref().is_none_or(|s| *s.0 != *model || *s.1 != *source || s.2 != input) {
-            self.seen = Some((model.into(), source.into(), input));
+        self.linked = link(v.as_ref().and_then(Value::as_str).unwrap_or_default(), Some(&self.linked));
+        let source = &self.linked.text;
+        if self.seen.as_ref().is_none_or(|s| *s.0 != *model || s.1 != *source || s.2 != input) {
+            self.seen = Some((model.into(), source.clone(), input));
             self.changed_at = now;
         }
     }
@@ -166,7 +172,7 @@ impl Queries {
     /// What changed to publish at `now` (seconds on the host's clock), and
     /// the requests that became due. A request in flight has no work
     /// until an input changes or its host responds.
-    pub(crate) fn advance(&mut self, doc: crate::Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, wanted: &dyn Fn(NodeId) -> bool, early: &dyn Fn(NodeId) -> bool, now: f64, mut trace: Option<&mut crate::graph::frame_trace::FrameTrace>) -> (Published, Vec<Request>) {
+    pub(crate) fn advance(&mut self, doc: crate::Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, link: &Link<'_>, wanted: &dyn Fn(NodeId) -> bool, early: &dyn Fn(NodeId) -> bool, now: f64, mut trace: Option<&mut crate::graph::frame_trace::FrameTrace>) -> (Published, Vec<Request>) {
         let (mut out, mut gone) = (BTreeMap::new(), Vec::new());
         let mut due = Vec::new();
         self.streams = false;
@@ -175,7 +181,7 @@ impl Queries {
                 continue;
             }
             let st = self.states.entry(n).or_default();
-            st.see(read, n, now);
+            st.see(read, link, n, now);
             // It is a feed no more: the host ends it, and it is asked anew if it is one again.
             if st.since.is_some() && st.seen.as_ref().is_none_or(|s| *s.0 != *FEED) {
                 (st.since, st.pending, st.asked, st.told) = (None, None, None, None);
@@ -268,6 +274,12 @@ impl Queries {
             self.touch([n]);
         }
     }
+
+    pub(crate) fn sources(&self) -> impl Iterator<Item = (NodeId, &crate::imports::Linked)> {
+        self.states.iter().map(|(n, s)| (*n, &s.linked))
+    }
+
+    pub(crate) fn linked(&self, n: NodeId) -> Option<&crate::imports::Linked> { self.states.get(&n).map(|s| &s.linked) }
 
     /// Whether an answer to what it was last asked is still to come.
     pub(crate) fn owed(&self, n: NodeId) -> bool {

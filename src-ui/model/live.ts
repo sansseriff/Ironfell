@@ -10,6 +10,7 @@
 import { computed, effect, endBatch, setActiveSub, signal, startBatch } from 'alien-signals';
 import { arrow, lathe, tube, tubeColors } from './revolve';
 import { camel, checked, dragFrom, dragOf, LEAVES, type Kind, type Now, type Props, type Within } from './drawn';
+import { link } from './link';
 import { itemId, tokensOf, ui as base, type DragTarget, type SceneItem, type Tokens } from './scene';
 
 /** What is going on: a model being set up reads no signal, a function that draws writes none. */
@@ -632,7 +633,7 @@ function peek<T>(read: () => T): T { return during('act', read); }
 export function compile(text: string, who = 0): Setup {
   let made: unknown;
   // What stands beside `defineModel` runs here, and is the model's too.
-  owned(who, () => new Function('defineModel', `"use strict"; ${text.replace(/^\s*export\s+(default\s+)?/gm, '')}\n`)((m: unknown) => (made = m)));
+  owned(who, () => link(text, { defineModel: (m: unknown) => (made = m) }));
   if (!isFn(made)) throw new Error('a model is defineModel((inputs, ui) => { …; return { outputs, actions, scene } })');
   return made as unknown as Setup;
 }

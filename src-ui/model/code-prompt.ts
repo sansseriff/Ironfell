@@ -272,7 +272,8 @@ interface Tx {
    *  the last was shown (dt in seconds, 0.1 at most); return nothing to rest until an input changes. Its outputs are read as feed.out('xy'):
    *  by a model's input, or drawn straight by createPoints.
    *  Undo brings back inputs, never frames, and a recording cannot repeat it: what must replay, or can be computed from a clock,
-   *  is a model with ui.tick. Not drawn by itself. Its source is read and edited as a code model's (iron.source, tx.editModel,
+   *  is a model with ui.tick. Not drawn by itself. A commit and a picture wait for its first frame, or why there is none, and for no later one:
+   *  how it stands after another edit, iron.get(id) says. Its source is read and edited as a code model's (iron.source, tx.editModel,
    *  tx.setCodeModel), which starts it anew. Web app only. */
   createFeed(parent: NodeRef, o: { name: string; inputs?: Record<string, NodeRef | Out>; source: string }): Ref;
   /** Up to 1,000,000 dots from an output that is a Float32Array of XY pairs (a feed's, or a model's), with no program in between. */

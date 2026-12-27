@@ -751,7 +751,7 @@ fn a_feed_s_frames_are_taken_as_they_come() {
     assert_eq!((first.len(), &*first[0].source), (1, "one"));
     for x in [5., 6.] {
         assert!(store.take_frame(f, first[0].seq, &frame(x)));
-        assert_eq!(store.query_busy(f), x == 5., "one that has answered goes on, and is not waited for");
+        assert_eq!(store.query_busy(f), x == 5., "only its first frame is waited for");
         assert!(store.advance(0.1).wake.continuous);
         assert_eq!(text(&store), format!("ready {x}"));
     }
@@ -762,9 +762,8 @@ fn a_feed_s_frames_are_taken_as_they_come() {
     assert!(store.take_frame(f, first[0].seq, &frame(7.)));
     store.advance_queries(0.4);
     assert_eq!(text(&store), "pending 7 (old)");
-    // What an edit of its input waits for is it, and any answer to a later request will do, though the next is asked meanwhile.
-    assert_eq!(store.committed_models(store.authored().version()), [f]);
-    assert_eq!(store.query_published(f), Some(first[0].seq));
+    // Nobody waits for what it says of an edit of its input.
+    assert_eq!((store.committed_models(store.authored().version()), store.query_busy(f)), (vec![], false));
     // Nothing is an answer too: the last frame stands.
     assert!(store.take_frame(f, second[0].seq, &[]));
     store.advance_queries(0.5);
@@ -837,11 +836,11 @@ fn a_definition_asks_nothing_and_a_hidden_feed_neither() {
         store.apply(tx("g", vec![Op::Set { id: n["g"], path: path("let.value"), slot: Slot::Const(Value::Number(2.)) }])).unwrap();
         // An agent asks for its answer all the same: once for each input, and it is over when that came.
         if feed {
-            for (k, expect) in [(2., true), (2., false), (3., true)] {
+            for (k, asks, first) in [(2., true, true), (2., false, false), (3., true, false)] {
                 store.apply(tx("g", vec![Op::Set { id: n["g"], path: path("let.value"), slot: Slot::Const(Value::Number(k)) }])).unwrap();
-                assert_eq!((store.request_models(&[n["f"]]), store.query_busy(n["f"])), (vec![n["f"]], expect));
+                assert_eq!(store.request_models(&[n["f"]]), [n["f"]]);
                 let due = store.advance(0.5).queries;
-                assert_eq!((due.len(), store.query_busy(n["f"])), (expect as usize, expect), "{k}");
+                assert_eq!((due.len(), store.query_busy(n["f"])), (asks as usize, first), "{k}");
                 due.iter().for_each(|r| assert!(store.take_frame(r.node, r.seq, &[])));
                 store.advance(0.6);
                 assert!(!store.query_busy(n["f"]));

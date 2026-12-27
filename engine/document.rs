@@ -652,7 +652,7 @@ fn model_status(store: &Store, ids: Vec<NodeId>) -> String {
             let value = leaf(*id, "query.value");
             let error = leaf(*id, "query.error").as_ref().map(iron_document::query::to_plain).unwrap_or_default();
             let st = status.as_str().unwrap_or("");
-            let busy = store.query_busy(*id) || st == "pending";
+            let busy = store.query_busy(*id) || st == "pending" && !store.is_feed(*id);
             done &= !busy;
             let field = |key| value.as_ref().and_then(|v| v.field(key));
             let data_keys = match field("data") {

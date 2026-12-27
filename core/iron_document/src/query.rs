@@ -146,9 +146,6 @@ pub struct Queries {
     shown: BTreeMap<Leaf, Value>,
     /// Whether a feed's frame was published at the last advance.
     pub(crate) streams: bool,
-    /// The feeds that are dirty for one more frame and nothing else: they
-    /// have answered, and nobody waits for them.
-    going: BTreeSet<NodeId>,
     /// Those that are feeds no more since the host was told.
     ended: Vec<NodeId>,
 }
@@ -171,7 +168,6 @@ impl Queries {
         let (mut out, mut gone) = (BTreeMap::new(), Vec::new());
         let mut due = Vec::new();
         self.streams = false;
-        self.going.clear();
         for n in std::mem::take(&mut self.dirty) {
             if !doc.is_live(n) {
                 continue;
@@ -274,15 +270,16 @@ impl Queries {
     }
 
     pub(crate) fn busy(&self, n: NodeId) -> bool {
-        self.dirty.contains(&n) && !self.going.contains(&n) || self.waiting.contains(&n)
+        match self.states.get(&n).and_then(|s| Some((s.published_seq, s.since?))) {
+            // A feed goes on by itself: only what a source gives first is waited for.
+            Some((published, first)) => published < first,
+            None => self.dirty.contains(&n) || self.waiting.contains(&n),
+        }
     }
 
     /// Visit `nodes` at the next advance.
     pub fn touch(&mut self, nodes: impl IntoIterator<Item = NodeId>) {
-        for n in nodes {
-            self.going.remove(&n);
-            self.dirty.insert(n);
-        }
+        self.dirty.extend(nodes);
     }
 
     /// The queries the next advance visits.
@@ -316,8 +313,7 @@ impl Queries {
     /// is dropped. A feed answers as often as it likes, also to older ones.
     pub fn resolve(&mut self, node: NodeId, seq: u64, result: Result<Option<Value>, String>) -> bool {
         let Some(st) = self.states.get_mut(&node).filter(|s| s.pending == Some(seq) || s.since.is_some_and(|first| (first..=s.newest).contains(&seq))) else { return false };
-        let goes_on = st.pending.is_none() && result.is_ok();
-        if self.dirty.insert(node) && goes_on { self.going.insert(node); }
+        self.dirty.insert(node);
         let newest = seq == st.newest;
         st.answered_seq = st.answered_seq.max(seq);
         if newest { st.pending = None; }

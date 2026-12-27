@@ -16,7 +16,6 @@ def ts_type(t):
     if t == 'Live': return '{ all: boolean; expressions: boolean; nodes: string[] }'
     if t == 'FontRequest': return '{ family: string; file: string }'
     if t == 'MenuItem': return '{ id: string; label: string; icon: string; chord: string; enabled: boolean; reason: string; clip: string; runs: string }'
-    if t == 'QueryRequest': return '{ node: string; seq: number; model: string; source: string; input: unknown; links: { field: string; node: string; path: string[] }[]; action?: { name: string; args: unknown; preview: boolean } }'
     if re.fullmatch(r'\[f32;\s*3\]',t): return '[number, number, number]'
     if t.startswith('Option<'): return ts_type(t[7:-1])+' | null'
     if t.startswith('Vec<'): return '('+ts_type(t[4:-1])+')[]'
@@ -25,9 +24,9 @@ def ts_type(t):
     record=re.search(r'\bstruct '+re.escape(name)+r' \{([^{}]*)\}',api)
     if record:
         fields=[f.strip().split(':',1) for f in re.sub(r'//.*','',record.group(1)).split(',') if f.strip()]
-        return '{ '+'; '.join(key+': '+ts_type(typ) for key,typ in fields)+' }'
+        return '{ '+'; '.join(key.removeprefix('pub ')+': '+ts_type(typ) for key,typ in fields)+' }'
     raise ValueError('Unsupported protocol type: '+t)
-api=read('engine/document.rs')+'\n'+read('engine/rooms.rs')
+api=read('engine/document.rs')+'\n'+read('engine/rooms.rs')+'\n'+read('engine/host_events.rs')
 table=read('engine/protocol.rs').split('commands! {',1)[1].split('\n}',1)[0]
 commands=[]
 for line in table.strip().splitlines():

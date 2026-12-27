@@ -727,6 +727,78 @@ fn a_query_asks_when_read_debounces_and_drops_a_late_answer() {
     assert_eq!(store.history().past().len(), history + 3, "answers are never transactions");
 }
 
+/// A feed goes on answering (shared-memory.md §4): a frame of older inputs is
+/// shown and marked, one of another source or of a deleted feed is not.
+#[test]
+fn a_feed_s_frames_are_taken_as_they_come() {
+    let (mut store, comp, n) = sheet(
+        r##"<let id="$g" name="g" value="1"/>
+        <query id="$f" name="f" model="feed:js" source="one" debounce="0" input="{= record(g: $g)}" initial="{= record(data: record())}"/>
+        <text id="$t" name="t" content="{= $f.query.status + ' ' + fmt(get(get($f, 'data', record()), 'x', 0)) + ($f.query.stale ? ' (old)' : '')}"/>"##,
+    );
+    // As `pack.ts` writes `{ x }`: a record, its shape new, of one name.
+    let frame = |x: f64| {
+        let mut b = vec![6];
+        [0u32, 1, 0, 1].iter().for_each(|i| b.extend(i.to_le_bytes()));
+        b.extend(*b"x\x03");
+        b.extend(x.to_le_bytes());
+        b
+    };
+    let f = n["f"];
+    let text = |s: &Store| text_of(s, n["t"]);
+    let set = |s: &mut Store, node: NodeId, leaf: &str, v: Value| s.apply(tx("set", vec![Op::Set { id: node, path: path(leaf), slot: Slot::Const(v) }])).unwrap();
+    let first = store.advance_queries(0.);
+    assert_eq!((first.len(), &*first[0].source), (1, "one"));
+    for x in [5., 6.] {
+        assert!(store.take_frame(f, first[0].seq, &frame(x)));
+        assert!(store.advance(0.1).wake.continuous);
+        assert_eq!(text(&store), format!("ready {x}"));
+    }
+    assert!(!store.advance(0.2).wake.continuous, "none came");
+    // It answers what it was told last, until it is told the next.
+    set(&mut store, n["g"], "let.value", Value::Number(2.));
+    let second = store.advance_queries(0.3);
+    assert!(store.take_frame(f, first[0].seq, &frame(7.)));
+    store.advance_queries(0.4);
+    assert_eq!(text(&store), "pending 7 (old)");
+    // Nothing is an answer too: the last frame stands.
+    assert!(store.take_frame(f, second[0].seq, &[]));
+    store.advance_queries(0.5);
+    assert_eq!(text(&store), "ready 7");
+    // It may fail long after it answered.
+    assert!(store.resolve_query(f, second[0].seq, Err("it broke".into())));
+    store.advance_queries(0.6);
+    assert_eq!(text(&store), "error 7 (old)");
+    assert!(store.take_frame(f, second[0].seq, &frame(8.)[..9]));
+    store.advance_queries(0.7);
+    assert!(store.resolved(f, path("query.error")).unwrap().as_str().unwrap().contains("malformed"));
+    // Another source: what the old one had under way is dropped.
+    set(&mut store, f, "query.source", Value::Str("two".into()));
+    let third = store.advance_queries(0.8);
+    assert_eq!(&*third[0].source, "two");
+    assert!(store.take_frame(f, second[0].seq, &frame(9.)));
+    store.advance_queries(0.9);
+    assert_eq!(text(&store), "pending 7 (old)");
+    assert!(store.take_frame(f, third[0].seq, &frame(10.)));
+    store.advance_queries(1.);
+    assert_eq!(text(&store), "ready 10");
+    // Nobody sees it: it is not taken, and the host keeps it.
+    store.set_observe_all(false);
+    store.advance(1.1);
+    assert!(!store.take_frame(f, third[0].seq, &frame(11.)));
+    store.observe(Interest::Region { composition: comp, rect: [0.0, 0.0, 100.0, 100.0], zoom: 1.0 });
+    store.advance(1.2);
+    assert!(store.take_frame(f, third[0].seq, &frame(11.)));
+    // Deleted, the host is told once, and what still comes goes nowhere.
+    let history = store.history().past().len();
+    assert!(store.ended_feeds().is_empty());
+    store.apply(tx("delete", vec![Op::Delete { id: n["t"] }, Op::Delete { id: f }])).unwrap();
+    store.advance(1.3);
+    assert_eq!((store.ended_feeds(), store.ended_feeds()), (vec![f], vec![]));
+    assert!(store.take_frame(f, third[0].seq, &frame(12.)));
+    assert_eq!(store.history().past().len(), history + 1, "a frame is never a transaction");
+}
+
 /// A query's constant input set by a transaction asks again: the edit
 /// wakes the query as a value a cell wrote would (council review of DS-2).
 #[test]

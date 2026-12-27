@@ -33,7 +33,8 @@ pub enum EngineEvent {
     /// document was replaced; the host drops everything still in flight
     /// before taking `requests` (sent at the replacement, ahead of the new
     /// store's requests and of `StateChanged.reset`).
-    Queries { requests: Vec<QueryRequest>, reset: bool },
+    /// `gone`: feeds that were deleted.
+    Queries { requests: Vec<QueryRequest>, gone: Vec<String>, reset: bool },
     /// Text editing on the canvas (`text`): the draft and
     /// its selection (UTF-16 offsets) for the host's hidden textarea, and
     /// the caret's top-left and height in window px, where the textarea
@@ -103,5 +104,6 @@ pub struct QueryRequest {
     pub seq: u64,
     /// Which Model: to the web host, a URL to POST `input` to.
     pub model: String,
+    pub source: String,
     pub input: serde_json::Value,
 }

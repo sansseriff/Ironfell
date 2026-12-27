@@ -147,6 +147,12 @@ pub fn document_call(id: u64, name: &str, args_json: &str) -> Result<String, JsV
     Ok(with(id, |e| e.dispatch(name, &args))?)
 }
 
+/// A feed's next frame, before the tick that shows it. False: it is not taken.
+#[wasm_bindgen]
+pub fn take_frame(id: u64, node: &str, seq: f64, bytes: &[u8]) -> bool {
+    with(id, |e| e.take_frame(node, seq as u64, bytes))
+}
+
 #[wasm_bindgen]
 pub fn needs_frame(id: u64) -> bool {
     with(id, |e| e.restless())

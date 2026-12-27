@@ -6,6 +6,7 @@ import { FrameHoldWriter } from './frame_hold';
 import { CadenceProbe } from './cadence_probe';
 import { dispatchEngineMessage, type Glue } from './engine_messages';
 import { FontLoader } from './font_loader';
+import { Feeds } from './feeds';
 import { ModelLoader } from './model_loader';
 import type { UiEvent, UiRequest } from './protocol';
 import { installWasmEvents } from './wasm_events';
@@ -48,12 +49,8 @@ export class BrowserRuntime {
   private motionSeq = 0;
   private sampled: typeof this.pointer = null;
   private trigger = 0;
-  private models = new ModelLoader((node, seq, ok, payload) => {
-    if (this.disposed || this.appHandle === 0n) return;
-    const { fn, args } = documentArguments({ op: 'query_result', node, seq, ok, payload });
-    this.engine.document_call(this.appHandle, fn, JSON.stringify(args));
-    this.scheduleFrame();
-  });
+  private feeds = new Feeds(() => { if (!this.disposed) this.scheduleFrame(); }, (node, seq, why) => this.answered(node, seq, false, why));
+  private models = new ModelLoader((node, seq, ok, payload) => this.answered(node, seq, ok, payload), this.feeds);
   private code = new CodeModels(() => { if (!this.disposed) this.scheduleFrame(); });
 
   constructor(private readonly mode: BrowserMode) {
@@ -341,6 +338,7 @@ export class BrowserRuntime {
       this.sampled = this.pointer;
       this.trigger = input ? 1 : this.ahead ? 2 : 0;
       this.hold?.begin();
+      this.feeds.give((node, seq, bytes) => this.engine.take_frame(this.appHandle, node, seq, bytes));
       if (this.tickBusy > 0) while (performance.now() < start + this.tickBusy) { /* a heavier tick */ }
       if (this.mode === 'worker') {
         // Only the latest motion is sampled at a worker tick. Main-thread
@@ -364,6 +362,14 @@ export class BrowserRuntime {
       this.stop();
       this.emit({ ty: 'runtimeError', error: String(error) });
     }
+  }
+
+  /** What a Model answered, or why it did not. */
+  private answered(node: string, seq: number, ok: boolean, payload: unknown): void {
+    if (this.disposed || this.appHandle === 0n) return;
+    const { fn, args } = documentArguments({ op: 'query_result', node, seq, ok, payload });
+    this.engine.document_call(this.appHandle, fn, JSON.stringify(args));
+    this.scheduleFrame();
   }
 
   private stop(): void {

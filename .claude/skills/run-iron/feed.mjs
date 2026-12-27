@@ -1,0 +1,89 @@
+// A feed (plans/specs/shared-memory.md §4): 100,000 particles that run beside the page. They move and answer an input, undo brings back
+// the input and not them, a hidden page has none worked out, an error or a loop without end leaves the last frame and the page alive,
+// a program reads them, and a deleted one is gone. BASE.
+import { createRequire } from 'node:module';
+const { chromium } = createRequire(import.meta.url)('playwright-core');
+const BASE = process.env.IRON_URL || process.env.BASE || 'http://localhost:5185/Ironfell/', N = +(process.env.N || 100_000);
+const b = await chromium.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const problems = [], sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const say = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) problems.push(what); };
+const p = await b.newPage({ viewport: { width: 1200, height: 900 } });
+p.on('pageerror', (e) => problems.push(`page error: ${e.message}`));
+p.on('console', (m) => { if (/panicked|GPUValidation/.test(m.text())) problems.push(m.text().slice(0, 300)); });
+await p.goto(BASE + '?new=empty');
+await p.waitForFunction(() => window.__documentOpened && window.__iron?.scope().current, null, { timeout: 12_000 });
+const run = (code) => p.evaluate(async (c) => { const r = await __iron.code.run(c); if (!r.ok) throw Error(JSON.stringify(r).slice(0, 900)); return r.returned; }, code);
+const edit = (xml) => p.evaluate(async (x) => { const r = await __iron.edit(`<edit>${x}</edit>`); if (!r.ok) throw Error(JSON.stringify(r)); }, xml);
+
+// Falls, bounces, and says how many frames it made and what it was told.
+const source = `defineFeed(({ gravity }) => {
+  const n = ${N}, xy = new Float32Array(2 * n), vy = new Float32Array(n); let made = 0;
+  for (let i = 0; i < n; i++) { xy[2 * i] = 600 * ((i * 0.618034) % 1); xy[2 * i + 1] = 300 * ((i * 0.754878) % 1); }
+  return (dt) => {
+    const g = gravity(); if (g === 13) throw new Error('unlucky'); while (g === 14);
+    if (g === 15) return;
+    for (let i = 0; i < n; i++) { vy[i] += g * dt; xy[2 * i + 1] += vy[i] * dt; if (xy[2 * i + 1] > 600) { xy[2 * i + 1] = 600; vy[i] *= -0.5; } }
+    return { xy, made: ++made, g };
+  };
+})`;
+const ids = await run(`const page = (await iron.index()).compositions.find((c) => c.dims === '2d').id, tx = await iron.tx();
+  const gravity = tx.createParam(page, 'gravity', 100), feed = tx.createFeed(page, { name: 'particles', inputs: { gravity }, source: ${JSON.stringify(source)} });
+  const dots = tx.createPoints(page, { name: 'dots', xy: feed.out('xy'), diameter: 1.5, color: '#1c7ed6' });
+  tx.createNode(page, 'text', { name: 'made', x: 0, y: 640, content: tx.out(feed, 'made') });
+  const m = tx.createCodeModel(page, { name: 'low', inputs: { xy: feed.out('xy') }, source: 'defineModel(({ xy }) => ({ outputs: { n: () => xy()?.length ?? 0 } }))' });
+  const other = tx.createComposition('Other');
+  tx.createNode(page, 'text', { name: 'n', x: 0, y: 660, content: m.out('n') });
+  const r = await tx.commit('feed'); if (!r.ok) throw Error(JSON.stringify(r.errors));
+  return { page: String(page), gravity: gravity.id, feed: feed.id, model: m.id, dots: dots.id, other: other.id };`);
+const leaf = (id, leaf) => p.evaluate(async ([id, leaf]) => (await __iron.command({ op: 'leaf_json', nodes: [id], leaf }))[id], [id, leaf]);
+const now = async () => ({ made: +(await leaf(ids.feed, 'query.value.data.made')), g: +(await leaf(ids.feed, 'query.value.data.g')), stale: await leaf(ids.feed, 'query.stale'), status: await leaf(ids.feed, 'query.status'), error: await leaf(ids.feed, 'query.error') });
+const set = (g) => edit(`<set id="${ids.gravity}" value="${g}"/>`);
+const shot = async () => (await p.screenshot({ clip: { x: 300, y: 100, width: 600, height: 700 } })).toString('base64');
+const stats = () => p.evaluate(() => __iron.command({ op: 'frame_stats' }));
+await p.waitForTimeout(800);
+
+const a = await now(), sa = await stats(), pa = await shot(); await sleep(2000); const z = await now(), sz = await stats(), pz = await shot();
+say(z.made - a.made > 60 && z.status === 'ready' && z.stale === false && pa !== pz, `${N} particles move: ${(z.made - a.made) / 2} frames a second, ${sz.ticks - sa.ticks} ticks`);
+const per = (k) => +((sz.work[k] - sa.work[k]) / (sz.ticks - sa.ticks)).toFixed(2);
+console.log('     a tick, ms:', Object.keys(sz.work).filter((k) => /_ms$/.test(k) && per(k) > 0.02).map((k) => `${k} ${per(k)}`).join(', '), '| point bytes', per('point_bytes'));
+const low = await leaf(ids.model, 'query.value.data');
+say(low.n === 2 * N, `a program reads the frame: ${low.n} numbers`);
+
+await set(-300); await sleep(400); const up = await now();
+say(up.g === -300 && up.made > z.made && !up.stale, `a new gravity shows in frame ${up.made}, of the same run`);
+await p.evaluate(() => __iron.undo()); await sleep(300); const un = await now();
+say(un.g === 100 && un.made > up.made, `undo brings back the gravity (${un.g}) and not the particles (frame ${un.made})`);
+const saved = await p.evaluate(() => __iron.save());
+say(saved.length < 30_000, `no frame is in the file: ${saved.length} characters`);
+
+await set(15); await sleep(300); const r0 = await now(), s0 = await stats(); await sleep(700); const r1 = await now(), s1 = await stats();
+say(r1.made === r0.made && s1.ticks - s0.ticks < 3 && r1.status === 'ready' && !r1.stale, `it rests when it gives nothing: ${s1.ticks - s0.ticks} ticks in 0.7 s`);
+await set(13); await sleep(300); const e = await now();
+say(e.status === 'error' && e.error === 'unlucky' && e.stale === true && e.made === r1.made, `an error leaves the last frame, marked stale: "${e.error}"`);
+await set(100); await sleep(400); const back = await now();
+say(back.status === 'ready' && back.error === '' && back.made > e.made && !back.stale, 'and it goes on when an input changes');
+
+await set(14); await sleep(300); const h0 = await now(), t0 = await stats(); await edit(`<set id="${ids.dots}" x="5"/>`); await sleep(500); const h1 = await now(), t1 = await stats();
+say(h1.made - h0.made < 2 && h1.status === 'pending' && h1.stale === true && t1.ticks > t0.ticks && +(await leaf(ids.dots, 'transform2d.x')) === 5, 'one that never ends holds up nothing');
+await run(`const tx = await iron.tx(); tx.set('${ids.feed}', { 'query.source': ${JSON.stringify(source.replace('g === 14', 'false'))} }); const r = await tx.commit('mend'); if (!r.ok) throw Error(JSON.stringify(r.errors));`); await sleep(500);
+const mended = await now();
+say(mended.status === 'ready' && mended.made < h1.made && mended.made > 5, `another source begins again: frame ${mended.made}`);
+
+// Another page in front: the particles wait where they are.
+await p.evaluate(([page, other]) => { const at = __dock.panels.find((x) => x.params?.spec?.source === page || x.id === 'viewer'); __dock.addPanel({ id: 'other', component: 'view', title: 'other', params: { spec: { source: other, notation: 'composition' } }, position: { referencePanel: at.id, direction: 'within' } }); window.__front = at.id; }, [ids.page, ids.other]);
+await sleep(500);
+// Asked for by name, a value is worked out; so the count of what was sent to the card tells it, and then the frame it goes on from.
+const q0 = await stats(); await sleep(700); const q1 = await stats();
+say(q1.work.point_bytes === q0.work.point_bytes && q1.ticks - q0.ticks < 3, `hidden, it rests: ${q1.ticks - q0.ticks} ticks in 0.7 s`);
+const m0 = await now(); await sleep(700); const m1 = await now();
+await p.evaluate(() => __dock.getPanel(window.__front).api.setActive()); await sleep(500); const m2 = await now();
+say(m1.made - m0.made < 3 && m2.made > m1.made + 10, `none was worked out meanwhile (${m1.made - m0.made}), and it goes on: ${m2.made - m1.made}`);
+
+const count = () => p.workers().filter((w) => w.url().includes('feed_worker')).length, had = count();
+await edit(`<delete id="${ids.dots}"/><delete id="${ids.model}"/><delete id="${ids.feed}"/>`); await sleep(300);
+say(count() < had || had === 0, `deleted, its worker is ended: ${had} and then ${count()}`);
+await p.evaluate(() => __iron.undo()); await sleep(600); const re = await now();
+say(re.status === 'ready' && re.made > 5 && re.made < m2.made, `undeleted, it begins again: frame ${re.made}`);
+await b.close();
+console.log(problems.length ? `FAIL ${problems.join('; ')}` : 'PASS a feed');
+process.exit(problems.length ? 1 : 0);

@@ -3801,7 +3801,26 @@ impl StoreCore {
     /// replaced it: the answer is dropped. Shown at the next
     /// `advance_queries`.
     pub fn resolve_query(&mut self, node: NodeId, seq: u64, result: Result<Value, String>) -> bool {
-        self.queries.resolve(node, seq, result)
+        self.queries.resolve(node, seq, result.map(Some))
+    }
+
+    /// The next frame of feed `node`, with the inputs of request `seq`: its
+    /// outputs as `pack.ts` writes a value, or nothing, for it rests until they
+    /// change. False when it was not taken, since nobody sees it now: the host
+    /// keeps it, and the feed rests too. Shown at the next `advance_queries`.
+    pub fn take_frame(&mut self, node: NodeId, seq: u64, bytes: &[u8]) -> bool {
+        let path = LeafPath { facet: FacetKind::Query, field: "value" };
+        if self.tree().is_live(node) && (self.model_asleep(node) || !self.reactive.is_read(Leaf { node, path })) {
+            return false;
+        }
+        let frame = if bytes.is_empty() { Ok(None) } else { query::live::read_value(bytes).map(|data| Some(Value::record("record", [("data", data)]))) };
+        self.queries.resolve(node, seq, frame);
+        true
+    }
+
+    /// The feeds that were deleted since this was last asked: the host ends them.
+    pub fn ended_feeds(&mut self) -> Vec<NodeId> {
+        self.queries.take_ended()
     }
 
     /// The webview running the models has closed, but its document lives on.
@@ -5141,6 +5160,9 @@ impl StoreCore {
         // observed or pulled, tracked via epoch version stamps (`EN-8a`).
         let continuous = !moving.is_empty() || !running.is_empty() || !stepping.is_empty() || !entering.is_empty() || !ticking.is_empty() || playing;
         let active = continuous || !waiting.is_empty();
+        // While frames come, all that is shown is in motion; when the next
+        // one does, the host says.
+        let continuous = continuous || self.queries.streams;
         let changed = active || read || !was_live.is_empty() || waiting != was_waiting;
         let next = active.then_some(now);
         self.advanced = (live.clone(), waiting);

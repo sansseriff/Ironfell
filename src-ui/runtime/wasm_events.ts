@@ -17,7 +17,7 @@ export function installWasmEvents(scope: object, emit: (event: UiEvent) => void,
       if (event.ty === 'fonts') fonts(event.fonts);
       else if (event.ty === 'queries') {
         if (event.reset) code().reset();
-        models().request(event.requests, event.reset);
+        models().request(event.requests, event.gone, event.reset);
       } else emit(event as UiEvent);
     },
   } });

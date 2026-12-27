@@ -266,6 +266,16 @@ interface Tx {
   /** A reactive JavaScript model drawn in parent's composition (see CODE MODELS). Inputs: params, sliders, overrides, or other code models (their data).
    *  In a stack it is a box like any other: width / height fix it, flexGrow / alignSelf size it, else the size it returns; ui.size() is what it got. */
   createCodeModel(parent: NodeRef, o: BoxOpts & { name: string; inputs?: Record<string, NodeRef | Out>; source: string }): Ref;
+  /** A simulation of many numbers that runs by itself, beside the page and never waited for: 100,000 particles, a live field.
+   *  source: defineFeed((inputs) => { const xy = new Float32Array(200000); return (dt) => { step(xy, dt, inputs.gravity()); return { xy }; }; })
+   *  The setup runs once and keeps its state in plain variables; inputs are signals. The inner function makes the next frame each time
+   *  the last was shown (dt in seconds, 0.1 at most); return nothing to rest until an input changes. Its outputs are read as feed.out('xy'):
+   *  by a model's input, or drawn straight by createPoints.
+   *  Undo brings back inputs, never frames, and a recording cannot repeat it: what must replay, or can be computed from a clock,
+   *  is a model with ui.tick. Not drawn by itself. To replace the source: tx.set(id, { 'query.source': text }), which starts it anew. Web app only. */
+  createFeed(parent: NodeRef, o: { name: string; inputs?: Record<string, NodeRef | Out>; source: string }): Ref;
+  /** Up to 1,000,000 dots from an output that is a Float32Array of XY pairs (a feed's, or a model's), with no program in between. */
+  createPoints(parent: NodeRef, o: { name: string; xy: Out; diameter?: number; color?: string; opacity?: number; x?: number; y?: number }): Ref;
   setCodeModel(id: NodeRef, o: { source?: string; inputs?: Record<string, NodeRef | Out>; rev?: string }): void;   // replacing a source: pass its rev
   editModel(id: string, old: string, replacement: string, o?: { rev?: string }): void; // unique literal match at commit, sequential edits; don't mix with source replacement
   setParam(id: NodeRef, value: number | string | boolean): void;   // a param, or a placed std:slider's level

@@ -17,6 +17,7 @@ import type { ModelImage } from './images';
 import type { Picture } from './api';
 import { fromPixel, toPixel, presentationOf, PRESENTATION, PRESENTATION_SIZE, type CaptureFrame, type CaptureOptions } from './capture-frame';
 import { discovery } from './discovery';
+import { FEED } from '../runtime/feeds';
 import { lookAt } from './look-at';
 
 import type { CameraView } from './discovery.generated';
@@ -912,10 +913,10 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       switch (ty) {
         case 'let': return `${s}${s.startsWith('$') ? '' : '.let.value'}`;
         case 'slider': return `${s}.slider.value`;
-        case 'code_model': return `get(${s}${s.startsWith('$') ? '' : '.query.value'}, 'data', 0)`;
+        case 'code_model': case 'query': return `get(${s}${s.startsWith('$') ? '' : '.query.value'}, 'data', 0)`;
         case 'accumulate': return `${s}.accumulate.value`;
         case 'token': return `${s}.token.color`;
-        default: throw new Error(`input ${s} is a ${ty ?? 'missing node'}; inputs are params, overrides, sliders, clocks, tokens or other code models`);
+        default: throw new Error(`input ${s} is a ${ty ?? 'missing node'}; inputs are params, overrides, sliders, clocks, tokens, feeds or other code models`);
       }
     }
     /** A code model's input record, with Iron's `_ui` (`uiInput`) when `ui` is given. */
@@ -953,7 +954,8 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
     out(node: NodeRef, name?: string): Out {
       const s = this.id(node);
       switch (this.typeOf(node)) {
-        case 'code_model': {
+        // A feed's frame is read as a model's outputs are.
+        case 'code_model': case 'query': {
           const data = `get(${s}${s.startsWith('$') ? '' : '.query.value'}, 'data', record())`;
           return new Out(name ? `get(${data}, '${name}', 0)` : data);
         }
@@ -964,7 +966,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
         case 'slider': return new Out(`${s}.slider.value`);
         case 'accumulate': return new Out(`${s}.accumulate.value`);
         case 'token': return new Out(`${s}.token.color`);
-        default: throw new Error(`${s} is a ${this.typeOf(node) ?? 'missing node'}: out() reads placed components, code models, params and tokens`);
+        default: throw new Error(`${s} is a ${this.typeOf(node) ?? 'missing node'}: out() reads placed components, code models, feeds, params and tokens`);
       }
     }
     /** Place a library component (`iron.library.list()`; its inputs from
@@ -1191,6 +1193,23 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
         ...(flat ? { 'size.w': opts.width ?? 0, 'size.h': opts.height ?? 0, ...layoutItemProps(opts, this.layoutOf(parent)) } : {}),
       }, drawn(flat ? '2d' : '3d'));
       return m;
+    }
+    /** A Model that goes on giving frames (feeds.ts): `source` calls defineFeed. Never drawn: something reads its outputs. */
+    createFeed(parent: NodeRef, o: { name: string; inputs?: Record<string, NodeRef | Out>; source: string }) {
+      this.begin(`createFeed ${JSON.stringify(o.name)}`);
+      const m = this.ref('query');
+      this.create(parent, 'query', m, { name: o.name, model: FEED, debounce: 0, source: o.source, initial: bind('record(data: record())'), input: this.inputs(o.inputs ?? {}) });
+      return m;
+    }
+    /** Points drawn straight from an output that is a Float32Array of XY pairs, which the graphics card gets as it is. */
+    createPoints(parent: NodeRef, o: { name: string; xy: Out; diameter?: number; color?: string; opacity?: number; x?: number; y?: number }) {
+      if (!(o.xy instanceof Out)) throw new Error("createPoints: xy is a feed's or a model's output: feed.out('xy')");
+      const xy = o.xy.formula;
+      // Nothing is there before the first frame.
+      return this.createNode(parent, 'path', {
+        name: o.name, x: o.x ?? 0, y: o.y ?? 0, d: new Out(`kind(${xy}) == 'typed_array' && len(${xy}) > 0 ? record(dots: ${xy}) : ''`),
+        'fill.opacity': 0, 'stroke.color': o.color ?? '@ink', 'stroke.width': o.diameter ?? 3, 'appearance.opacity': o.opacity ?? 1,
+      });
     }
     setCodeModel(id: NodeRef, o: { source?: string; inputs?: Record<string, NodeRef | Out>; rev?: string }) {
       this.begin(`setCodeModel ${id}`);
@@ -1472,7 +1491,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
   async function txMeta() {
     const out = new Map<string, { type: string; dims: '2d' | '3d'; layout?: 'row' | 'column' | 'grid'; parent?: string | null }>();
     const [data, theme] = await Promise.all([
-      inventory({ types: ['composition', 'group', 'mesh', 'line3', 'camera', 'light', 'empty', 'embed', 'library', 'definition', 'port_spec', 'let', 'slider', 'code_model', 'accumulate', 'use', 'entity', 'token'],
+      inventory({ types: ['composition', 'group', 'mesh', 'line3', 'camera', 'light', 'empty', 'embed', 'library', 'definition', 'port_spec', 'let', 'slider', 'query', 'code_model', 'accumulate', 'use', 'entity', 'token'],
         // Identifying a model's group needs its binding. Resolving repeat.each
         // would copy all live point coordinates across the bridge on every tx.
         leaves: ['composition.dims', 'layout.mode', 'port.dir', 'port.signal', 'repeat.each'],

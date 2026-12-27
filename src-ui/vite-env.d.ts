@@ -25,6 +25,7 @@ declare module 'iron-wasm/ironfell.js' {
     export default function init(input: { module_or_path: ArrayBuffer | WebAssembly.Module }): Promise<unknown>;
     export const init_retained_app_with_canvas: Init;
     export function is_preparation_completed(handle: bigint): number;
+    export function take_frame(handle: bigint, node: string, seq: number, bytes: Uint8Array): boolean;
     export function needs_frame(handle: bigint): boolean;
     export function set_scale_factor(handle: bigint, dpr: number): void;
     export function resize(handle: bigint, width: number, height: number): void;

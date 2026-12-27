@@ -103,12 +103,15 @@ impl PartialEq for Series {
     }
 }
 
+/// The most dots in one shape (`DOTS` in `drawn.ts`).
+const DOTS: usize = 1_000_000;
+
 impl Series {
     /// A `path.d` that is no outline: `{ series: { xs, ys, … } }` or `{ dots }`.
     pub(crate) fn resolve(v: &Value, previous: Option<&Self>) -> Option<Self> {
         if let Some(dots) = v.field("dots") {
             let Value::Array(a) = dots else { return None };
-            return (a.kind() == 0 && a.len() % 2 == 0).then(|| Self::new(Samples::Dots(a.clone()), Affine::IDENTITY, previous))?;
+            return (a.kind() == 0 && a.len() % 2 == 0 && a.len() <= 2 * DOTS).then(|| Self::new(Samples::Dots(a.clone()), Affine::IDENTITY, previous))?;
         }
         let v = v.field("series")?;
         let num = |key| v.field(key)?.as_f64().filter(|n| n.is_finite());

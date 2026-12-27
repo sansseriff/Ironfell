@@ -123,12 +123,15 @@ impl Picture {
         for (n, t) in &a.items {
             let kind = match t {
                 Told::Gone => {
+                    made.remove(n);
                     went.insert(*n);
                     continue;
                 }
                 _ if went.contains(n) => return Err(format!("shape {n} had gone")),
                 Told::Made(k, id, _) => {
-                    made.insert(*n, ());
+                    if made.insert(*n, ()).is_some() || !a.fresh && self.items.contains_key(&(self.base + n)) {
+                        return Err(format!("shape {n} was there"));
+                    }
                     if *k >= drawn::kinds().len() {
                         return Err(format!("{id} is of no kind there is"));
                     }
@@ -141,12 +144,16 @@ impl Picture {
                 return Err(format!("shape {n} has no such leaf"));
             }
         }
-        let len = if a.fresh { 0 } else { self.order.len() };
-        if a.order.as_ref().is_some_and(|o| o.at.saturating_add(o.gone) > len) {
-            return Err("the shapes do not stand as was said".into());
+        // Every shape that is there stands somewhere, once, and no other does.
+        let (at, gone, came) = a.order.as_ref().map_or((0, 0, &[][..]), |o| (o.at, o.gone, &o.came));
+        let old: &[u32] = if a.fresh { &[] } else { &self.order };
+        let left: crate::tables::HashSet<u32> = at.checked_add(gone).and_then(|end| old.get(at..end)).ok_or("the shapes do not stand as was said")?.iter().map(|n| n - self.base).collect();
+        let mut new = crate::tables::HashSet::default();
+        if let Some(n) = came.iter().find(|n| !new.insert(**n) || !made.contains_key(*n) && !left.contains(*n)) {
+            return Err(format!("shape {n} was never sent, or stands twice"));
         }
-        if let Some(n) = a.order.iter().flat_map(|o| &o.came).find(|n| !made.contains_key(n) && (a.fresh || went.contains(*n) || !self.items.contains_key(&(self.base + **n)))) {
-            return Err(format!("shape {n} was never sent"));
+        if made.keys().any(|n| !new.contains(n)) || went.iter().any(|n| new.contains(n)) || left.iter().filter(|n| !new.contains(*n)).count() != went.len() || went.iter().any(|n| !left.contains(n)) {
+            return Err("a shape went and stands, or came and does not".into());
         }
         Ok(())
     }
@@ -382,7 +389,8 @@ impl<'a> Reader<'a> {
         if known > 0 {
             return (known <= self.shapes.len()).then(|| known - 1);
         }
-        let n = self.int()?;
+        // Places of fields are 16 bits.
+        let n = self.int().filter(|n| *n <= u16::MAX as usize)?;
         let keys = self.many(n, Self::text)?;
         let (shape, order) = RecordShape::from_names("record", &keys);
         self.shapes.push((shape, order, n));
@@ -422,7 +430,7 @@ impl<'a> Reader<'a> {
         Some(Said { leaves, about: if mask & (1 << ABOUT) != 0 { Some(self.value()?) } else { None } })
     }
     fn item(&mut self) -> Option<(u32, Told)> {
-        let n = self.int()? as u32;
+        let n = self.int().filter(|n| *n < 1 << 30)? as u32;
         Some((n, match self.u8()? {
             0 => Told::Gone,
             1 => Told::Made(self.u8()? as usize, self.text()?.to_owned(), self.said()?),
@@ -508,5 +516,46 @@ mod tests {
             }
         }
         assert_eq!(shown.len(), want.len());
+    }
+
+    /// Whatever the bytes are, reading them ends in an answer or a refusal,
+    /// and a refusal leaves the picture as it was.
+    #[test]
+    fn damaged_packets_are_refused_and_nothing_else_happens() {
+        let packets: Vec<String> = serde_json::from_str(include_str!("../../../../tests/fixtures/live/packets.json")).unwrap();
+        let good: Vec<Vec<u8>> = packets[..packets.len() - 1].iter().map(|h| unhex(h)).collect();
+        let node = NodeId::from_raw(7);
+        let mut dice = 0x9E37_79B9_7F4A_7C15u64;
+        let mut roll = |n: usize| { dice ^= dice << 13; dice ^= dice >> 7; dice ^= dice << 17; (dice >> 33) as usize % n };
+        let (mut read_well, mut applied) = (0, 0);
+        for _ in 0..20_000 {
+            let mut p = Picture::default();
+            for raw in &good {
+                let mut raw = raw.clone();
+                for _ in 0..[0, 0, 1, 2, 4][roll(5)] {
+                    let (at, n) = (roll(raw.len()), raw.len());
+                    match roll(4) {
+                        0 => raw[at] = roll(256) as u8,
+                        // Numbers are mostly small: one a little off is one of something else.
+                        1 => raw[at] = raw[at].wrapping_add(roll(5) as u8).wrapping_sub(2),
+                        2 => { let to = at + roll((n - at).min(24)); let piece = raw[at..to].to_vec(); raw.splice(at..at, piece); }
+                        _ => { raw.drain(at..(at + roll(24)).min(n)); }
+                    }
+                    if raw.is_empty() { break; }
+                }
+                let Ok(all) = read(&raw) else { continue };
+                for mut a in all {
+                    read_well += 1;
+                    let before = (p.order.clone(), p.value.clone());
+                    match p.apply(&mut a, node) {
+                        Ok(()) => applied += 1,
+                        Err(_) => assert!(p.order == before.0 && p.value == before.1),
+                    }
+                    let stand: crate::tables::HashSet<u32> = p.order.iter().copied().collect();
+                    assert!(stand.len() == p.order.len() && stand.len() == p.items.len() && stand.iter().all(|n| p.items.contains_key(n)), "a shape stands that is not there, or twice, or is there and does not stand");
+                }
+            }
+        }
+        assert!(applied > 10_000 && read_well > applied, "{applied} of {read_well}");
     }
 }

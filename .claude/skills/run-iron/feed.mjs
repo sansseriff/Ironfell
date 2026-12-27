@@ -43,7 +43,7 @@ const stats = () => p.evaluate(() => __iron.command({ op: 'frame_stats' }));
 await p.waitForTimeout(800);
 
 const a = await now(), sa = await stats(), pa = await shot(); await sleep(2000); const z = await now(), sz = await stats(), pz = await shot();
-say(z.made - a.made > 60 && z.status === 'ready' && z.stale === false && pa !== pz, `${N} particles move: ${(z.made - a.made) / 2} frames a second, ${sz.ticks - sa.ticks} ticks`);
+say(z.made - a.made > 60 && z.status === 'ready' && z.stale === false && pa !== pz, `${N} particles move: ${(z.made - a.made) / 2} frames a second, ${sz.ticks - sa.ticks} ticks, ${z.status}${z.stale ? ' and stale' : ''}${pa === pz ? ', and the picture stands' : ''}`);
 const per = (k) => +((sz.work[k] - sa.work[k]) / (sz.ticks - sa.ticks)).toFixed(2);
 console.log('     a tick, ms:', Object.keys(sz.work).filter((k) => /_ms$/.test(k) && per(k) > 0.02).map((k) => `${k} ${per(k)}`).join(', '), '| point bytes', per('point_bytes'));
 const low = await leaf(ids.model, 'query.value.data');
@@ -117,6 +117,19 @@ const part = await p.evaluate(async (page) => {
 await sleep(800);
 const three = count(), says = async (id) => leaf(id, 'query.value.data.n');
 say(three === 4 && !(await says(part.$f)), `in a part placed three times each has its own, and its definition none: ${three} feeds`);
+// What an agent is told, on a page that nobody sees: why a feed failed, its first frame, though its setup is slow, and what is not points.
+const agent = await run(`const slow = "const xy = new Float32Array(4000).fill(9), till = performance.now() + 400; while (performance.now() < till);";
+  const tx = await iron.tx(), page = '${ids.other}', f = tx.createFeed(page, { name: 'mine', source: 'defineFeed(() => { ' + slow + ' return () => ({ xy ) }); })' });
+  const d = tx.createPoints(page, { name: 'mine drawn', xy: f.out('xy') }), bad = await tx.commit('wrong');
+  const { rev } = await iron.source.read(f.id), [listed] = (await iron.source.list({ name: 'mine' })).sources;
+  const fix = await iron.tx(); fix.editModel(f.id, '({ xy ) })', '({ xy })', { rev }); const good = await fix.commit('right');
+  const index = (await iron.index()).codeModels.find((m) => m.id === f.id);
+  const list = await iron.tx(); list.setCodeModel(f.id, { source: 'defineFeed(() => () => ({ xy: [1, 2] }))' }); await list.commit('a list');
+  return { bad, listed, good, index, points: await iron.get(d.id) };`);
+const told = (r) => r.codeModels.find((m) => m.id === agent.index.id) ?? {};
+say(agent.bad.ok && told(agent.bad).status === 'error' && !!told(agent.bad).error && agent.listed.kind === 'feed', `a commit says why a feed failed: ${told(agent.bad).error}`);
+say(told(agent.good).status === 'ready' && told(agent.good).dataKeys[0] === 'xy' && agent.index.dataKeys[0] === 'xy', 'mended by a guarded edit, a commit waits for its first frame');
+say(/points are a Float32Array/.test(JSON.stringify(agent.points)), `a list is not points: ${agent.points.leaves['path.d'].error}`);
 await b.close();
 console.log(problems.length ? `FAIL ${problems.join('; ')}` : 'PASS a feed');
 process.exit(problems.length ? 1 : 0);

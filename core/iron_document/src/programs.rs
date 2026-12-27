@@ -255,6 +255,10 @@ impl StoreCore {
         crate::query::is_code(Tree::of(&self.docs), n)
     }
 
+    pub(crate) fn is_feed(&self, n: NodeId) -> bool {
+        !self.is_program(n) && self.read_query(n, "model").is_some_and(|m| m.as_str() == Some(crate::query::FEED))
+    }
+
     fn program_shown(&self, n: NodeId) -> bool {
         self.owner_index.query_owner.get(&n).is_some_and(|u| self.demand.as_ref().is_none_or(|d| d.contains(u)))
     }

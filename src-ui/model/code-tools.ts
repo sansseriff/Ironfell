@@ -609,17 +609,19 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
 
   const isOverrides = (v: unknown) => v === '{}' || (v !== null && typeof v === 'object' && !Array.isArray(v));
 
+  /** A code model or a feed, whose source is JavaScript of the document. */
+  const runsCode = (n: NodeDto) => ({ code_model: 'code:js', query: FEED } as Record<string, string>)[n.type] === n.leaves?.['query.model']?.resolved;
+
   // ---- Sources (AF-48): code models and kernels, read from the document each time ----
 
   /** Every authored code model's source, with who owns it, read in one document version. */
   async function sourceEntries(): Promise<{ version: number; entries: SourceEntry[] }> {
-    const data = await inventory({ types: ['code_model', 'definition', 'template'], leaves: ['query.source', 'query.model', 'import.source'] });
+    const data = await inventory({ types: ['code_model', 'query', 'definition', 'template'], leaves: ['query.source', 'query.model', 'import.source'] });
     const byId = new Map(data.nodes.map((n) => [n.id, n]));
     const entries: SourceEntry[] = [];
     for (const n of data.nodes) {
-      if (n.type !== 'code_model') continue;
       const source = n.leaves?.['query.source']?.authored;
-      if (typeof source !== 'string' || n.leaves?.['query.model']?.resolved !== 'code:js') continue;
+      if (typeof source !== 'string' || !runsCode(n)) continue;
       // A kernel sits in its definition, or in the definition's template.
       let up = n.parent ? byId.get(n.parent) : undefined;
       if (up?.type === 'template') up = up.parent ? byId.get(up.parent) : undefined;
@@ -629,7 +631,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
         : { kind: 'page', composition: n.page ?? null };
       const locked = owner.kind === 'definition' && owner.imported;
       entries.push({
-        id: n.id, name: n.name ?? '', kind: owner.kind === 'definition' ? 'kernel' : 'model', owner, source,
+        id: n.id, name: n.name ?? '', kind: owner.kind === 'definition' ? 'kernel' : n.type === 'query' ? 'feed' : 'model', owner, source,
         editable: !locked,
         ...(locked ? { why: `${n.id} is the kernel of imported ${owner.imported}: tx.fork(${JSON.stringify(owner.definition)}, name) makes a local copy to edit` } : {}),
       });
@@ -645,7 +647,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       const limit = Math.max(1, Math.min(200, Math.floor(o.limit ?? 50)));
       if (!Number.isFinite(offset) || !Number.isFinite(limit)) throw new Error('source.list: invalid offset or limit');
       const shown = filtered.slice(offset, offset + limit);
-      const live = shown.filter((e) => e.kind === 'model').map((e) => e.id);
+      const live = shown.filter((e) => e.kind !== 'kernel').map((e) => e.id);
       const st = new Map((await status(live).catch(() => [])).map((m) => [m.id, m]));
       return { version, total: filtered.length, ...(offset + limit < filtered.length ? { next: offset + limit } : {}), sources: shown.map((e) => {
         const s = st.get(e.id);
@@ -657,8 +659,8 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       const { version, nodes } = await readTree({ scope: String(id), depth: 0, leaves: ['query.source', 'query.model'] });
       const node = nodes[0];
       const text = node?.leaves?.['query.source']?.authored;
-      if (node?.type !== 'code_model' || node.leaves?.['query.model']?.resolved !== 'code:js' || typeof text !== 'string')
-        throw new Error(`${id} is not a code model or kernel with a literal source; iron.source.list() lists them`);
+      if (!node || !runsCode(node) || typeof text !== 'string')
+        throw new Error(`${id} is not a code model, feed or kernel with a literal source; iron.source.list() lists them`);
       return { id: node.id, name: node.name ?? '', rev: sourceRev(text), version, bytes: new TextEncoder().encode(text).length, ...readLines(text, range) };
     },
     async search(pattern: string | RegExp, o: SearchOptions = {}) {
@@ -669,12 +671,13 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
 
   async function index() {
     const [data, groups] = await Promise.all([
-      inventory({ types: ['composition', 'let', 'slider', 'code_model', 'accumulate', 'use', 'entity'], pageChildren: true,
-        leaves: ['composition.dims', 'let.value', 'slider.value', 'slider.min', 'slider.max', 'query.source', 'accumulate.value', 'args'] }),
+      inventory({ types: ['composition', 'let', 'slider', 'code_model', 'query', 'accumulate', 'use', 'entity'], pageChildren: true,
+        leaves: ['composition.dims', 'let.value', 'slider.value', 'slider.min', 'slider.max', 'query.source', 'query.model', 'accumulate.value', 'args'] }),
       sceneViews(),
     ]);
-    const [comps, lets, sliders, models, clocks, uses, entities] = ['composition', 'let', 'slider', 'code_model', 'accumulate', 'use', 'entity']
+    const [comps, lets, sliders, clocks, uses, entities] = ['composition', 'let', 'slider', 'accumulate', 'use', 'entity']
       .map(type => ({ nodes: data.nodes.filter(n => n.type === type) }));
+    const models = { nodes: data.nodes.filter(runsCode) };
     const argsOf = new Map(entities.nodes.map((e) => [e.id, Object.fromEntries(Object.entries(e.leaves ?? {}).map(([k, l]) => [k.replace(/^args\./, ''), l.resolved]))]));
     const placed = uses.nodes.filter((u) => u.def).map((u) => ({ id: u.id, def: u.def!, name: u.name ?? '', composition: u.page ?? null, entity: u.entity ?? null, inputs: (u.entity && argsOf.get(u.entity)) || {} }));
     const scene = new Set(groups.map(v => v.group));
@@ -685,7 +688,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
     const pages = new Map(comps.nodes.map(c => [c.id, c.childCount]));
     const other = data.nodes.filter(n => {
       if (!n.parent || !pages.has(n.parent)) return false;
-      if (!scene.has(n.id)) return !known.has(n.type);
+      if (!scene.has(n.id)) return !known.has(n.type) && !runsCode(n);
       pages.set(n.parent, pages.get(n.parent)! - 1);
       return false;
     })
@@ -720,7 +723,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       if (hit) return hit;
     }
     const out: Record<string, unknown> = { id, type: n.type, name: n.name ?? '', parent: n.parent, composition: n.page ?? null, children: n.children ?? [], leaves: n.leaves ?? {} };
-    if (n.type === 'code_model') {
+    if (runsCode(n)) {
       const result = await waitForModels(host, [id], 10_000, ctx.signal);
       const s = result.codeModels.find(m => m.id === id);
       const v = result.timedOut ? {} : await leaves([id], 'query.value.data');
@@ -1205,9 +1208,9 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
     createPoints(parent: NodeRef, o: { name: string; xy: Out; diameter?: number; color?: string; opacity?: number; x?: number; y?: number }) {
       if (!(o.xy instanceof Out)) throw new Error("createPoints: xy is a feed's or a model's output: feed.out('xy')");
       const xy = o.xy.formula;
-      // Nothing is there before the first frame.
+      // Nothing is there before the first frame, and what is no Float32Array is an error of the shape's.
       return this.createNode(parent, 'path', {
-        name: o.name, x: o.x ?? 0, y: o.y ?? 0, d: new Out(`kind(${xy}) == 'typed_array' && len(${xy}) > 0 ? record(dots: ${xy}) : ''`),
+        name: o.name, x: o.x ?? 0, y: o.y ?? 0, d: new Out(`kind(${xy}) == 'number' ? '' : len(${xy}) == 0 ? '' : record(dots: ${xy})`),
         'fill.opacity': 0, 'stroke.color': o.color ?? '@ink', 'stroke.width': o.diameter ?? 3, 'appearance.opacity': o.opacity ?? 1,
       });
     }
@@ -1219,7 +1222,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
         this.edits.push({ kind: 'replace', id: this.id(id), source: o.source, rev: o.rev, call: this.call });
       }
       const scene = this.scenes.get(id.toString());
-      this.push({ op: 'set', id: this.id(id), props: { source: o.source, ...(o.inputs ? { input: this.inputs(o.inputs, this.uiInput(scene)) } : {}) } });
+      this.push({ op: 'set', id: this.id(id), props: { source: o.source, ...(o.inputs ? { input: this.inputs(o.inputs, this.typeOf(id) === 'query' ? undefined : this.uiInput(scene)) } : {}) } });
     }
     /** Splice one unique literal match of a model's or kernel's source. With `rev` (from iron.source),
      *  the whole commit is refused if that source changed since it was read. */

@@ -54,7 +54,7 @@ declare const iron: {
     list(): Promise<{ name: string; title: string; about: string }[]>;
     describe(name: string): Promise<string>;  // its inputs, outputs, example, AND full template/kernel source
   };
-  /** Code model and component kernel sources, read from the document each time (the node owns its source).
+  /** Code model, feed and component kernel sources, read from the document each time (the node owns its source).
    *  Every read gives each source's rev: pass it to tx.editModel / tx.setCodeModel and the commit is refused
    *  if that source changed since (a person's edit, another script). Filter, map and regex the results here,
    *  then put all edits and other changes in ONE tx: preview, commit once. Diffs come back as sources. */
@@ -147,7 +147,7 @@ interface TreeNode {
   owners: NodeOwner[]; inputs: ModelInput[]; sceneModels: string[]; sceneOf?: string; // innermost owner first; only source names an editable input
 
   id: string; type: string; name: string; page: string | null; childCount: number;
-  leaves: Record<string, { authored: unknown; resolved: unknown }>;   // authored is { bind } for a formula
+  leaves: Record<string, { authored: unknown; resolved: unknown; error?: string }>;   // authored is { bind } for a formula, error why it has no value
   bounds: [number, number, number, number] | null;
   parent: TreeNode | null; children: TreeNode[];
   value(leaf: string): unknown; findAll(pred: (n: TreeNode) => boolean): TreeNode[]; find(pred: (n: TreeNode) => boolean): TreeNode | null;
@@ -168,7 +168,7 @@ interface Index {
 }
 
 interface SourceFile {
-  id: string; name: string; kind: 'model' | 'kernel'; rev: string; lines: number; bytes: number; status?: string; error?: string;
+  id: string; name: string; kind: 'model' | 'feed' | 'kernel'; rev: string; lines: number; bytes: number; status?: string; error?: string;
   // A kernel's definition: editing it changes every placed instance (an instance's own inputs: tx.set / tx.override).
   owner: { kind: 'page'; composition: string | null } | { kind: 'definition'; definition: string; name: string; imported?: string };
   editable: boolean; why?: string;          // imported std: kernels are read-only: tx.fork the definition first
@@ -272,7 +272,8 @@ interface Tx {
    *  the last was shown (dt in seconds, 0.1 at most); return nothing to rest until an input changes. Its outputs are read as feed.out('xy'):
    *  by a model's input, or drawn straight by createPoints.
    *  Undo brings back inputs, never frames, and a recording cannot repeat it: what must replay, or can be computed from a clock,
-   *  is a model with ui.tick. Not drawn by itself. To replace the source: tx.set(id, { 'query.source': text }), which starts it anew. Web app only. */
+   *  is a model with ui.tick. Not drawn by itself. Its source is read and edited as a code model's (iron.source, tx.editModel,
+   *  tx.setCodeModel), which starts it anew. Web app only. */
   createFeed(parent: NodeRef, o: { name: string; inputs?: Record<string, NodeRef | Out>; source: string }): Ref;
   /** Up to 1,000,000 dots from an output that is a Float32Array of XY pairs (a feed's, or a model's), with no program in between. */
   createPoints(parent: NodeRef, o: { name: string; xy: Out; diameter?: number; color?: string; opacity?: number; x?: number; y?: number }): Ref;

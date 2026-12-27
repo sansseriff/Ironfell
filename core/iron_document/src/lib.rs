@@ -3752,8 +3752,7 @@ impl StoreCore {
         let reactive = &self.reactive;
         let doc = Tree::of(&self.docs);
         // What a definition holds is a blueprint and asks nothing. A feed runs for who sees it: on a hidden page it is not begun.
-        let feed = |n: NodeId| reactive.read(doc, Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: "model" } }).is_some_and(|m| m.as_str() == Some(query::FEED));
-        let runs = |n: NodeId| self.owner_index.query_owner.get(&n).is_some_and(|u| self.demand.as_ref().is_none_or(|d| d.contains(u)) || !feed(n));
+        let runs = |n: NodeId| self.owner_index.query_owner.get(&n).is_some_and(|u| self.demand.as_ref().is_none_or(|d| d.contains(u)) || !self.is_feed(n));
         let wanted = |n: NodeId| runs(n) && query::OUTPUTS.iter().any(|f| reactive.is_read(Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: f } }));
         let ((values, gone), due) = queries.advance(doc, &|l| reactive.read(doc, l), &wanted, &|n| self.reads_a_placeholder(n), now, trace.as_mut());
         if let Some(t) = &mut trace {
@@ -4472,7 +4471,8 @@ impl StoreCore {
                     if self.is_live_code_model(n) {
                         if let Some(ids) = &mut waiting { ids.insert(n); }
                         // Awake it works by itself, but not on outputs nobody follows.
-                        if self.model_asleep(n) || waiting.is_some() { self.look_at_program(n); }
+                        if !self.model_asleep(n) && waiting.is_none() { continue }
+                        if self.is_program(n) { self.look_at_program(n) } else if self.can_request_model(n) { self.queries.look(n, self.reactive.is_woken(n, FacetKind::Query)) }
                     }
                 }
                 return round != 0;

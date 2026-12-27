@@ -199,6 +199,8 @@ pub type Scenes = Vec<SceneView>;
 pub struct Leaf {
     pub authored: Value,
     pub resolved: Value,
+    #[serde(default)]
+    pub error: Option<String>,
 }
 
 // ts: import('../model/discovery.generated').ModelInput

@@ -111,6 +111,8 @@ struct State {
     /// in: a frame of an older source is dropped.
     newest: u64,
     since: Option<u64>,
+    /// Someone asked for its answer, whoever sees it: until it has one.
+    looked: bool,
 }
 
 impl State {
@@ -144,6 +146,9 @@ pub struct Queries {
     shown: BTreeMap<Leaf, Value>,
     /// Whether a feed's frame was published at the last advance.
     pub(crate) streams: bool,
+    /// The feeds that are dirty for one more frame and nothing else: they
+    /// have answered, and nobody waits for them.
+    going: BTreeSet<NodeId>,
     /// Those that are feeds no more since the host was told.
     ended: Vec<NodeId>,
 }
@@ -166,6 +171,7 @@ impl Queries {
         let (mut out, mut gone) = (BTreeMap::new(), Vec::new());
         let mut due = Vec::new();
         self.streams = false;
+        self.going.clear();
         for n in std::mem::take(&mut self.dirty) {
             if !doc.is_live(n) {
                 continue;
@@ -178,7 +184,8 @@ impl Queries {
                 self.ended.push(n);
             }
             let debounce = read(leaf(n, "debounce")).and_then(|v| v.as_f64()).filter(|d| d.is_finite()).unwrap_or(0.0).max(0.0);
-            let asks = st.asked != st.seen && st.seen.as_ref().is_some_and(|(m, ..)| !m.is_empty()) && wanted(n);
+            let looked = std::mem::take(&mut st.looked);
+            let asks = st.asked != st.seen && st.seen.as_ref().is_some_and(|(m, ..)| !m.is_empty()) && (looked || wanted(n));
             // Asked too early, it would begin with the placeholder of a program that has not answered yet.
             let rested = (st.asked.is_none() || now - st.changed_at >= debounce) && !(asks && early(n));
             if asks && rested {
@@ -190,7 +197,10 @@ impl Queries {
                 st.asked = st.seen.clone();
                 due.push(Request { node: n, seq: self.seq, model, source, input });
             }
-            if asks && !rested { self.dirty.insert(n); }
+            if asks && !rested {
+                st.looked = looked;
+                self.dirty.insert(n);
+            }
             if st.pending.is_some() || asks && !rested {
                 self.waiting.insert(n);
             } else {
@@ -248,18 +258,31 @@ impl Queries {
         }
     }
 
+    /// Someone asks for `n`'s answer to its input as it is, if it is not the one it has or waits for;
+    /// `woken`, its input is another than was last seen.
+    pub(crate) fn look(&mut self, n: NodeId, woken: bool) {
+        let st = self.states.entry(n).or_default();
+        if !st.looked && (woken || st.asked.is_none() || st.asked != st.seen) {
+            st.looked = true;
+            self.touch([n]);
+        }
+    }
+
     /// Whether an answer to what it was last asked is still to come.
     pub(crate) fn owed(&self, n: NodeId) -> bool {
         self.states.get(&n).is_some_and(|s| s.pending.is_some())
     }
 
     pub(crate) fn busy(&self, n: NodeId) -> bool {
-        self.dirty.contains(&n) || self.waiting.contains(&n)
+        self.dirty.contains(&n) && !self.going.contains(&n) || self.waiting.contains(&n)
     }
 
     /// Visit `nodes` at the next advance.
     pub fn touch(&mut self, nodes: impl IntoIterator<Item = NodeId>) {
-        self.dirty.extend(nodes);
+        for n in nodes {
+            self.going.remove(&n);
+            self.dirty.insert(n);
+        }
     }
 
     /// The queries the next advance visits.
@@ -293,7 +316,8 @@ impl Queries {
     /// is dropped. A feed answers as often as it likes, also to older ones.
     pub fn resolve(&mut self, node: NodeId, seq: u64, result: Result<Option<Value>, String>) -> bool {
         let Some(st) = self.states.get_mut(&node).filter(|s| s.pending == Some(seq) || s.since.is_some_and(|first| (first..=s.newest).contains(&seq))) else { return false };
-        self.dirty.insert(node);
+        let goes_on = st.pending.is_none() && result.is_ok();
+        if self.dirty.insert(node) && goes_on { self.going.insert(node); }
         let newest = seq == st.newest;
         if newest {
             st.pending = None;

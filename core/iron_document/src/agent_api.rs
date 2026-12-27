@@ -22,6 +22,9 @@ pub const LIMIT: usize = 500;
 pub struct LeafDto {
     pub authored: serde_json::Value,
     pub resolved: serde_json::Value,
+    /// Why its formula has no value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 /// One node of a read.
@@ -616,7 +619,7 @@ fn node_dto(store: &StoreCore, id: NodeId, go_in: bool, include_derived: bool, l
                 let Ok(path) = LeafPath::new(kind, field) else { continue };
                 let key = format!("{}.{field}", kind.name());
                 let resolved = if authored_only || authored_fields.contains(&key) { serde_json::Value::Null } else { store.resolved(id, path).map_or(serde_json::Value::Null, |v| crate::query::to_plain(&v)) };
-                out.leaves.insert(key, LeafDto { authored: slot_json(slot), resolved });
+                out.leaves.insert(key, LeafDto { authored: slot_json(slot), resolved, error: store.reactive().errors.get(&crate::expr::Leaf { node: id, path }).cloned() });
             }
         }
     }
@@ -642,7 +645,7 @@ impl StoreCore {
             && field("input").is_some()
     }
 
-    /// Whether `n` is a runtime `code_model` the engine steps (in
+    /// Whether `n` is a runtime `code_model` or feed the engine steps (in
     /// `owner_index.query_owner`, live, non-session, and not inside a repeat
     /// template — so never a `library` definition blueprint).
     pub fn is_live_code_model(&self, n: NodeId) -> bool {
@@ -651,7 +654,7 @@ impl StoreCore {
             && doc.is_live(n)
             && !n.is_session()
             && !crate::expand::in_repeat_template(doc, n)
-            && doc.ty_of(n).is_some_and(|t| t.name() == "code_model")
+            && (self.is_program(n) || self.is_feed(n))
     }
 
     /// Every runtime `code_model` the engine steps (authored and derived

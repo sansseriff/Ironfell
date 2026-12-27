@@ -751,6 +751,7 @@ fn a_feed_s_frames_are_taken_as_they_come() {
     assert_eq!((first.len(), &*first[0].source), (1, "one"));
     for x in [5., 6.] {
         assert!(store.take_frame(f, first[0].seq, &frame(x)));
+        assert_eq!(store.query_busy(f), x == 5., "one that has answered goes on, and is not waited for");
         assert!(store.advance(0.1).wake.continuous);
         assert_eq!(text(&store), format!("ready {x}"));
     }
@@ -831,6 +832,19 @@ fn a_definition_asks_nothing_and_a_hidden_feed_neither() {
         let first = asked(&mut store, 0.);
         assert!(!first.contains(&n["q"]) && first.contains(&n["f"]) != feed, "{model}: {first:?}");
         store.apply(tx("g", vec![Op::Set { id: n["g"], path: path("let.value"), slot: Slot::Const(Value::Number(2.)) }])).unwrap();
+        // An agent asks for its answer all the same: once for each input, and it is over when that came.
+        if feed {
+            for (k, expect) in [(2., true), (2., false), (3., true)] {
+                store.apply(tx("g", vec![Op::Set { id: n["g"], path: path("let.value"), slot: Slot::Const(Value::Number(k)) }])).unwrap();
+                assert_eq!((store.request_models(&[n["f"]]), store.query_busy(n["f"])), (vec![n["f"]], expect));
+                let due = store.advance(0.5).queries;
+                assert_eq!((due.len(), store.query_busy(n["f"])), (expect as usize, expect), "{k}");
+                due.iter().for_each(|r| assert!(store.take_frame(r.node, r.seq, &[])));
+                store.advance(0.6);
+                assert!(!store.query_busy(n["f"]));
+            }
+            store.apply(tx("g", vec![Op::Set { id: n["g"], path: path("let.value"), slot: Slot::Const(Value::Number(4.)) }])).unwrap();
+        }
         see(&mut store, n["c"]);
         let then = asked(&mut store, 1.);
         assert!(!then.contains(&n["q"]) && then.contains(&n["f"]), "{model}: {then:?}");

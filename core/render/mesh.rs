@@ -566,6 +566,8 @@ pub(super) struct Scene {
     // space, and the scale its curves were flattened for.
     groups: Vec<Affine>,
     details: Vec<f64>,
+    /// How many of them its segments are in the frames of (`regroup`).
+    grouped: usize,
     frame: Option<u32>,
     // Finished outermost layers, by the op that begins them.
     kept: std::collections::BTreeMap<usize, Kept>,
@@ -784,13 +786,15 @@ struct Cover {
     layers: bool,
     /// Something in it changes pixels it does not cover.
     all: bool,
-    /// The frames its start and its end are in. The next segment goes on in
-    /// the last.
+    /// The frame it starts in. It is its own: no segment goes on in the one
+    /// before it, which an edit may take away or put in another.
     first: u32,
-    last: u32,
 }
 impl Cover {
     fn of(ops: &[Op], mut frame: u32) -> Self {
+        if let Some(Op::Frame(f)) = ops.first() {
+            frame = *f;
+        }
         let mut out = Self { first: frame, ..Self::default() };
         let mut depth = 0;
         for op in ops {
@@ -815,7 +819,6 @@ impl Cover {
                 Op::Draw(_) | Op::Local(..) => {}
             }
         }
-        out.last = frame;
         out
     }
     fn meets(&self, frames: &[Affine], area: Rect) -> bool {
@@ -1130,11 +1133,12 @@ impl Scene {
     /// How far the effects round anything on the page can spread it, in all.
     pub(super) fn reach(&self) -> f64 {
         let frames = self.frames();
-        let (mut frame, mut open, mut most) = (PAGE, vec![0.], 0f64);
+        let (mut open, mut most) = (vec![0.], 0f64);
         let mut start = 0;
         for s in &self.segments {
             let ops = &self.ops[start..start + s.ops];
             start += s.ops;
+            let mut frame = s.cover.first;
             for op in if s.cover.layers { ops } else { &[] } {
                 match op {
                     Op::Frame(f) => frame = *f,
@@ -1147,7 +1151,6 @@ impl Scene {
                     _ => {}
                 }
             }
-            frame = s.cover.last;
         }
         most
     }
@@ -1211,7 +1214,8 @@ impl Scene {
             segment.ops = packed.len();
             segment.batches = batches.len();
             segment.cover = Cover::of(&packed, frame);
-            frame = segment.cover.last;
+            // A page recorded in one go names a frame only where it changes.
+            frame = packed.iter().rev().find_map(|op| if let Op::Frame(f) = op { Some(*f) } else { None }).unwrap_or(frame);
             self.ops.extend(packed);
             self.batches.extend(batches);
             uploads += bytes;
@@ -1280,7 +1284,6 @@ impl Scene {
         let before = &self.segments[..index];
         let first = before.iter().map(|s| s.ops).sum::<usize>();
         let batch = before.iter().map(|s| s.batches).sum::<usize>();
-        let frame = before.last().map_or(PAGE, |s| s.cover.last);
         let segment = &mut self.segments[index];
         let old: Vec<_> = self
             .batches
@@ -1303,23 +1306,41 @@ impl Scene {
         }
         segment.ops = ops.len();
         segment.batches = batches.len();
-        segment.cover = Cover::of(&ops, frame);
+        segment.cover = Cover::of(&ops, PAGE);
         segment.places = None;
         segment.edits = Some(vec![]);
-        // Those after it that go on in the frame it ends in may be in another now.
-        let (mut at, mut frame) = (first + ops.len(), segment.cover.last);
         self.ops.splice(range, ops);
         self.batches.splice(batch..batch, batches);
-        for s in &mut self.segments[index + 1..] {
-            if s.cover.first == frame {
-                break;
-            }
-            s.cover = Cover::of(&self.ops[at..at + s.ops], frame);
-            s.places = None;
-            at += s.ops;
-            frame = s.cover.last;
-        }
         bytes
+    }
+    /// `count` groups move, and `frame` says which an item is in. A segment
+    /// that is drawn in one frame goes on in the one its items are in now, as
+    /// it is. One in which a group starts or ends is drawn again by the caller.
+    pub fn regroup(&mut self, count: usize, frame: impl Fn(usize) -> u32) {
+        if std::mem::replace(&mut self.grouped, count) == count {
+            return;
+        }
+        let mut end = 0;
+        for s in &mut self.segments {
+            let range = end..end + s.ops;
+            end = range.end;
+            let ops = &mut self.ops[range.clone()];
+            if s.items.is_empty() || ops.iter().skip(1).any(|op| matches!(op, Op::Frame(_))) {
+                continue;
+            }
+            let new = frame(s.items.start);
+            if new == s.cover.first {
+                continue;
+            }
+            if let Some(Op::Frame(f)) = ops.first_mut() {
+                *f = new;
+            }
+            s.cover = Cover::of(ops, new);
+            s.places = None;
+            for layers in [&mut self.kept, &mut self.held] {
+                layers.retain(|at, _| !range.contains(at));
+            }
+        }
     }
     /// Where the items of segment `index` that have one run of triangles have
     /// them. Its first op and batch are `op` and `batch`.
@@ -1327,7 +1348,7 @@ impl Scene {
         let s = &self.segments[index];
         let mut out: Vec<Option<Place>> = vec![None; s.items.len()];
         let mut twice = vec![];
-        let mut frame = index.checked_sub(1).map_or(PAGE, |i| self.segments[i].cover.last);
+        let mut frame = s.cover.first;
         let mut batches = self.batches[batch..batch + s.batches].iter().enumerate().peekable();
         // The layers it is in, and how many of them do more than let through.
         let mut layers: Vec<bool> = vec![];
@@ -1501,6 +1522,7 @@ impl Scene {
         self.shift = Affine::IDENTITY;
         self.groups.clear();
         self.details.clear();
+        self.grouped = 0;
         self.frame = None;
         self.kept.clear();
         // A finer picture may have been under way, tile by tile.
@@ -2392,10 +2414,10 @@ impl Renderer {
                 && let Some(s) = segments.next()
             {
                 next += s.ops;
+                frame = s.cover.first;
                 // The first is the background. A bundle holds everything.
                 if s.ops > 0 && start > 0 && !bundled && !areas.iter().any(|a| s.cover.meets(&frames, *a)) {
                     ops.nth(s.ops - 1);
-                    frame = s.cover.last;
                     background = false;
                     self.passed += 1;
                     continue;

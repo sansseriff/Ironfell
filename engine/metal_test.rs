@@ -393,6 +393,25 @@ fn metal_a_group_goes_in_a_group_that_goes() {
     }
 }
 
+/// What is drawn again of a group or after one, once another moves, is in its own frame, whatever stands before it.
+#[test]
+fn metal_a_group_goes_after_its_middle_changed() {
+    let first = boxes(70, 16, 9, 6);
+    let many = |n: usize| boxes(n, 32, 5, 4).replace("$n", "$i").replace("3366aa", "aa6633").replacen(r#"<rect id="$i50""#, r##"<path id="$l" x="60" y="80" d="M 0 0 L 9 9 L 9 0 Z" color="#118811"/><rect id="$i50""##, 1);
+    for (count, change) in [(70, r#"<set id="$i69" opacity="0"/>"#), (200, r#"<set id="$i150" opacity="0"/>"#), (200, r#"<set id="$l" d="M 0 0 L 9 9 L 9 0 L 5 0 Z"/>"#)] {
+        let mut kept = Kept::page(&format!(r#"<group id="$g0" x="0" y="100">{first}</group><group id="$g1" x="2" y="1">{}</group>"#, many(count)));
+        for xml in [r#"<set id="$g0" x="16"/>"#, change, r#"<set id="$g1" x="66" y="20"/>"#] {
+            assert_eq!(kept.edit(xml, 64), 0, "{xml}, {count} shapes, after {change}");
+        }
+    }
+    // What stood between the group and what comes after it goes.
+    let mut kept = Kept::page(&format!(r#"<group id="$g0" x="0" y="100">{first}</group>{}"#, many(200)));
+    let gone: String = (0..57).map(|i| format!(r#"<delete id="$i{i}"/>"#)).collect();
+    for xml in [r#"<set id="$g0" x="16"/>"#, &gone, r#"<set id="$g0" x="48"/>"#] {
+        assert_eq!(kept.edit(xml, 64), 0, "{xml}");
+    }
+}
+
 /// All of a group goes with it, however far: also what is in none of the
 /// segments that were drawn again when it started.
 #[test]
@@ -446,7 +465,8 @@ fn metal_a_copy_leaves_the_place_of_another() {
 #[test]
 fn metal_any_edits_match_a_fresh_editor() {
     let steps: usize = std::env::var("STEPS").ok().and_then(|s| s.parse().ok()).unwrap_or(20);
-    for seed in 1..=4u64 {
+    let first: u64 = std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
+    for seed in first..first + 4 {
         let mut s = seed.wrapping_mul(0x9E3779B97F4A7C15) | 1;
         let mut random = move |n: usize| {
             s ^= s << 13;
@@ -470,7 +490,7 @@ fn metal_any_edits_match_a_fresh_editor() {
             xml += &match g {
                 1 => format!(r#"<group name="g{g}" opacity="0.7" x="0" y="0">{inside}</group>"#),
                 3 => inside,
-                4 => format!(r#"<group name="g{g}" x="0" y="0"><group name="in" x="3" y="3">{inside}</group></group>"#),
+                4 => format!(r#"<group name="g{g}" x="0" y="0"><group name="in" x="3" y="3"><group name="deep" x="1" y="1">{inside}</group></group></group>"#),
                 _ => format!(r#"<group name="g{g}" x="0" y="0">{inside}</group>"#),
             };
         }
@@ -512,8 +532,12 @@ fn metal_any_edits_match_a_fresh_editor() {
                     };
                 }
             }
-            if random(3) == 0 {
-                xml += &format!(r#"<set id="{}" x="{}" y="{}"/>"#, groups[random(groups.len())], random(6) * 16, random(6) * 16);
+            let mut moved = std::collections::HashSet::new();
+            for _ in 0..[0, 0, 1, 3][random(4)] {
+                let g = groups[random(groups.len())];
+                if moved.insert(g) {
+                    xml += &format!(r#"<set id="{g}" x="{}" y="{}"/>"#, random(6) * 16, random(6) * 16);
+                }
             }
             // The edge of a carried letter may cross a sample of a pixel.
             let far = kept.edit(&xml, 70);

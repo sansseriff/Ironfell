@@ -847,30 +847,46 @@ iron_engine keeps a selection drawing when its commands and bounds match, skips 
 
 Chrome 159, M5, iron_engine WebGPU, fast build, `benchmarks/pair/run.mjs`, 2×. Millions of CPU instructions per frame as **total / graphics**. Single runs on a shared computer include compiler work and variable presentation overhead. Small differences are inconclusive. In a separate trace `quicksort` went from 28.1 to 21.1 indexed draws and 11.0 to 7.7 writes per frame. `readouts` went from 58.0 to 18.1 indexed draws and 103.4 to 15.1 writes. `still` went from four writes to three with the same four passes.
 
-| Page | Starting revision | Changed boxes, overlays and uploads | + opacity sheets |
-|---|---:|---:|---:|
-| `still` | 19.7 / 11.1 | 18.0 / 8.9 | 16.7 / 8.8 |
-| `quicksort` | 23.9 / 11.5 | 23.2 / 10.6 | 23.0 / 10.7 |
-| `day` | 28.5 / 11.7 | 26.4 / 10.1 | 26.8 / 10.5 |
-| `faded` | 107.5 / 48.4 | 107.2 / 47.4 | 38.8 / 21.5 |
-| `flat` | 31.5 / 10.9 | 27.2 / 8.9 | 28.2 / 9.5 |
-| `both` | 39.5 / 10.7 | 37.0 / 9.6 | 37.9 / 9.9 |
-| `solid` | 31.9 / 12.3 | 27.1 / 9.9 | 27.3 / 10.0 |
-| `sparse` | 18.6 / 9.6 | 18.2 / 9.4 | 18.4 / 9.6 |
-| `heat` | 40.8 / 10.7 | 40.1 / 10.2 | 42.2 / 11.1 |
-| `spin` | 33.2 / 11.5 | 30.4 / 10.3 | 30.5 / 10.2 |
-| `scatter` | 44.8 / 10.2 | 44.8 / 9.6 | 45.0 / 10.1 |
-| `readouts` | 54.6 / 12.7 | 51.4 / 10.4 | 50.7 / 10.6 |
+| Page | Starting revision `4e88ac3a` | Changed boxes, overlays and uploads | + opacity sheets (trial) | + shared overlay (trial) | Final, four color targets |
+|---|---:|---:|---:|---:|---:|
+| `still` | 19.7 / 11.1 | 18.0 / 8.9 | 16.7 / 8.8 | 16.2 / 8.4 | 16.4 / 8.5 |
+| `quicksort` | 23.9 / 11.5 | 23.2 / 10.6 | 23.0 / 10.7 | 23.4 / 10.6 | 23.5 / 11.1 |
+| `day` | 28.5 / 11.7 | 26.4 / 10.1 | 26.8 / 10.5 | 26.5 / 10.4 | 26.7 / 10.6 |
+| `faded` | 107.5 / 48.4 | 107.2 / 47.4 | 38.8 / 21.5 | 38.7 / 21.5 | 52.7 / 33.0 |
+| `flat` | 31.5 / 10.9 | 27.2 / 8.9 | 28.2 / 9.5 | 27.7 / 9.4 | 28.2 / 9.6 |
+| `both` | 39.5 / 10.7 | 37.0 / 9.6 | 37.9 / 9.9 | 37.5 / 9.3 | 37.2 / 9.5 |
+| `solid` | 31.9 / 12.3 | 27.1 / 9.9 | 27.3 / 10.0 | 26.7 / 9.6 | 28.0 / 10.5 |
+| `sparse` | 18.6 / 9.6 | 18.2 / 9.4 | 18.4 / 9.6 | 17.2 / 8.7 | 17.3 / 8.5 |
+| `heat` | 40.8 / 10.7 | 40.1 / 10.2 | 42.2 / 11.1 | 39.9 / 10.3 | 40.4 / 10.8 |
+| `spin` | 33.2 / 11.5 | 30.4 / 10.3 | 30.5 / 10.2 | 31.8 / 10.3 | 31.5 / 10.0 |
+| `scatter` | 44.8 / 10.2 | 44.8 / 9.6 | 45.0 / 10.1 | 44.2 / 9.3 | 43.8 / 10.2 |
+| `readouts` | 54.6 / 12.7 | 51.4 / 10.4 | 50.7 / 10.6 | 57.2 / 11.4 | 51.2 / 11.3 |
 
 The first compaction change failed the rolling upload budget. Keeping the dominant slice restored it. One parallel Metal run timed out waiting for an editor to settle. The full iron_engine suite passed with two test threads. The smoke and retained overlay, box and large-page checks passed at their requested densities. Next tackle the 123 passes per frame on `faded`.
 
-### OG-12 · Fading a fill and its outline together (26 December)
+### OG-12 · Fading a fill and its outline together (26 December, first trial)
 
-iron_engine draws outer opacity layers with one solid mesh side by side, in sheets of at most 2048² enlarged pixels. Each cell keeps the local viewport, scissor, four samples and downsampling of a separate layer. The page reads the finished pixels in painter order, applying opacity once. A single cell takes the ordinary layer path. The sheet lives across refinement tiles but no single shape pins it afterwards. Nested effects keep their individual passes.
+This iron_engine trial drew outer opacity layers with one solid mesh side by side, in sheets of at most 2048² enlarged pixels in area. **Superseded below** after comparing the result with the starting revision. Each cell keeps the local viewport, scissor, four samples and downsampling of a separate layer. The page reads the finished pixels in painter order, applying opacity once. A single cell takes the ordinary layer path. The sheet lives across refinement tiles but no single shape pins it afterwards. Nested effects keep their individual passes.
 
 A change of opacity can update the layer immediately around an item's triangles. A moving shape keeps those triangles. The new Metal comparison caught a three-byte difference after moving 60 shapes. The previous bounds had enlarged a layer's viewport, changing sample rounding. Use tight bounds for a lone faded shape. The test compares a shared cell with the isolated shape, then edits 60, one and nine shapes against fresh pages at both densities.
 
 On `faded` WebGPU passes fell from 122.7 to 8.0, textures created from 60.1 to 2.0, writes from 114.6 to 66.0, measured separately from the instruction counts above. The full iron_engine suite (160 tests), smoke and both densities of retained overlays, edges, boxes, parts, motion, large pages and editor passed. Next try sharing a box sheet with a moving selection.
+
+### OG-12 · Share the box pass with a moving outline (26 December)
+
+iron_engine prepares changed selection and hover drawings before painting a page. If a solid draw fits in the free bottom right of a box sheet no larger than 1024 × 1024, draw it there at its own scale with four samples. The final pass reads only that corner. A panel can keep showing the corner while another drawing uses scratch space of the same size. The next resolve takes a different target until the panel releases its reference. Complex overlays, those on 3D planes and those without a suitable box pass keep their own target.
+
+In the WebGPU trace `still` went from four passes to three. The corner rarely fits on `quicksort` (3.95 passes) or `readouts` (4). No reliable instruction saving beyond earlier changes. The overlay trial column uses a new `quicksort` run after a Vite reload invalidated the first (five frames). Two low-frame runs during Fourier verification, `sparse` 19.4 / 9.8 and `heat` 43.5 / 11.1, were repeated at 181 frames. Other launches gave `still` 17.5 / 8.8 and `readouts` 55.8 / 10.4. Running the saved iron_engine builds in both orders gave `readouts` 59.9 / 13.3 and 56.8 / 13.8 initially, 51.6 / 11.2 and 51.7 / 10.5 on the first opacity trial, and 51.4 / 10.8 and 57.0 / 10.5 with shared overlays. Graphics work consistently fell. The dedicated workers varied from 34 to 40 even on the same revision.
+
+### OG-12 · Resolve four opacity layers at their original origins (26 December)
+
+**The two trial columns above include a rejected optimization. Use the final column for the verified result.** The first iron_engine sheets matched fresh pages but changed 13–17 pixels by up to three channel levels when compared with `4e88ac3a` in Chrome on `faded` at 1× and 2×. Switching texture sampling methods made no difference. Explicitly rounding vertex positions still missed pixels. Rendering one cell at the origin restored exact matches.
+
+The final version keeps **four color attachments** in one multisample pass. Each gets one fill and outline at the original viewport origin. The fragment shader writes transparent black to the other three, preserving what they hold under source-over blending. Copy the resolved rectangles onto a sheet, downsample once, then composite each in order with its opacity. Only solid outer layers up to 512 enlarged pixels on each side share the pass. Scratch for four attachments and their resolves is bounded at 20 MiB. For `faded` this takes 21.9 passes, 60 copies, four new textures and 66 writes per frame. Compare 122.7 passes, 60 textures and 114.6 writes initially. For `scatter` the first final run overlapped the screenshot checks and measured 47.4 / 10.5 at 156 frames. The table uses the repeat alone at 181 frames. There is no clear change on that page. Next reduce the remaining one mesh upload per moving layer. The visible 3200 × 2000 WebGPU canvas still costs about 7–8 million graphics-process instructions even in the tiny engine.
+
+Compared Chrome RGB screenshots of `still` and `faded` on iron_engine with the starting WebAssembly binary at the same two drag positions (180 and 353 document pixels), at 1× and 2×. All eight matched exactly. All 161 iron_engine tests passed with two test threads. Metal compared each color attachment to an isolated render, a shared outline to a fresh page after moving and recoloring, and two separated edits to the same number of adjacent edits. The two pairs each sent exactly twice the bytes of one edit. In a separate stress run a selected ellipse at 48 fractional positions per density matched a fresh page all 96 times, including 94 uses of a shared corner.
+
+Smoke passed all six checks. Across the changes the retained editor, overlays, boxes, edges, parts, motion, large pages, planes and images passed at both densities. Images required a retry after the Vite reload. The other available retained scripts passed except `retained-trace.mjs`. Its first four modes passed, then its burst test clicked the inspector covering the slider. The starting binary reproduced the timeout. Moving the inspector aside in a temporary copy made the burst and archive checks pass. The pan check used 32, 512 and 2048 shapes. The private Coax fixture for cost and Coax pan and the scaled LG setup for pass controls were unavailable.
 
 ### What was left of `OG-11`: `OG-11e` (26 December)
 

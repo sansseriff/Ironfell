@@ -30,6 +30,10 @@ impl From<Texture> for Target {
     }
 }
 impl Target {
+    pub fn shared(&self) -> bool {
+        Arc::strong_count(&self.whole) > 1
+    }
+
     /// The same texture, read as another format.
     pub fn read_as(&self, format: TextureFormat) -> Self {
         let view = self.whole.0.create_view(&TextureViewDescriptor { format: Some(format), ..Default::default() });

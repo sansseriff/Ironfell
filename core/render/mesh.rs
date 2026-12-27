@@ -2007,7 +2007,9 @@ const COLOR: TextureFormat = TextureFormat::Rgba8Unorm;
 const STENCIL: TextureFormat = TextureFormat::Stencil8;
 const DIRECT: usize = Mode::Mask as usize + 1;
 const COLOR_ONLY: usize = DIRECT + 1;
-const PIPELINES: usize = COLOR_ONLY + 1;
+const FADES: usize = COLOR_ONLY + 1;
+const PIPELINES: usize = FADES + 1;
+const LANES: usize = 4;
 /// Texels of multisampled targets kept besides the largest one.
 const SCRATCH_TEXELS: u64 = 8 << 20;
 /// How long a side a layer may have, enlarged, to be drawn whole.
@@ -2033,7 +2035,7 @@ fn surplus(texels: &[u64]) -> Vec<usize> {
 fn surface(d: &Device, size: Extent3d, format: TextureFormat, sample_count: u32) -> Target {
     let mut usage = TextureUsages::RENDER_ATTACHMENT;
     if sample_count == 1 {
-        usage |= TextureUsages::TEXTURE_BINDING;
+        usage |= TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
     } else if !cfg!(target_arch = "wasm32") {
         // These attachments always clear and discard. Native Metal can
         // keep them in tile memory. Browser support for this flag varies.
@@ -2063,6 +2065,14 @@ struct Scratch {
 /// Trims a target outlives its last use. What is redrawn of a page in a drag
 /// comes in a few sizes that change places.
 const SCRATCH_IDLE: u32 = 20;
+/// A panel's pending interaction drawing. When it fits in the spare corner
+/// of a sheet, the panel can present the resolved pixels from there.
+pub(super) struct Overlay {
+    pub scene: Scene,
+    pub size: [u32; 2],
+    pub region: Option<(Target, [u32; 2])>,
+}
+
 pub(super) struct Renderer {
     /// Times larger each way to draw, then average (`gather.rs`).
     pub fine: u32,
@@ -2082,6 +2092,9 @@ pub(super) struct Renderer {
     linear: Sampler,
     nearest: Sampler,
     scratch: Vec<Scratch>,
+    // Four independent attachments keep each local viewport at the origin.
+    // Translating a viewport can change the rounding of edge samples.
+    fades: Vec<(Target, Target)>,
     words: Vec<f32>,
     styles: Vec<f32>,
     offsets: Vec<(u64, u64)>,
@@ -2207,9 +2220,9 @@ impl Renderer {
             },
             fragment: Some(FragmentState {
                 module,
-                entry_point: Some("fs"),
+                entry_point: Some(if i == FADES { "fs_fades" } else { "fs" }),
                 compilation_options: Default::default(),
-                targets: &[Some(ColorTargetState {
+                targets: &vec![Some(ColorTargetState {
                     format: COLOR,
                     blend: Some(blend),
                     write_mask: if matches!(mode, Mode::Enter | Mode::Leave) {
@@ -2217,7 +2230,7 @@ impl Renderer {
                     } else {
                         ColorWrites::ALL
                     },
-                })],
+                }); if i == FADES { LANES } else { 1 }],
             }),
             primitive: Default::default(),
             depth_stencil: (i < DIRECT).then_some(DepthStencilState {
@@ -2251,6 +2264,7 @@ impl Renderer {
             Mode::Mask,
             Mode::Over, // DIRECT
             Mode::Over, // COLOR_ONLY
+            Mode::Over, // FADES
         ]
         .into_iter()
         .enumerate()
@@ -2291,6 +2305,7 @@ impl Renderer {
             }),
             nearest,
             scratch: Vec::new(),
+            fades: Vec::new(),
             words: Vec::new(),
             styles: Vec::new(),
             offsets: Vec::new(),
@@ -2300,6 +2315,9 @@ impl Renderer {
     /// and those of parts of one a little later, or `now`.
     /// Submitted commands retain their own references through WebGPU.
     pub fn trim_scratch(&mut self, active: &[[u32; 2]], now: bool) {
+        if now {
+            self.fades.clear();
+        }
         self.scratch.retain_mut(|s| {
             s.idle += 1;
             s.tile.take_if(|_| now);
@@ -2331,6 +2349,7 @@ impl Renderer {
                 scene.pan.as_mut(),
                 &[],
                 &[],
+                None,
             );
             return;
         }
@@ -2342,7 +2361,7 @@ impl Renderer {
         let own = |s: &mut Scene, v| std::mem::replace(if seen { &mut s.placements } else { &mut s.loose }, v);
         let mut placements = own(scene, vec![]);
         let mut used = 0;
-        self.compose(scene, d, q, encoder, dst, textures, &mut placements, &mut used, seen, &[]);
+        self.compose(scene, d, q, encoder, dst, textures, &mut placements, &mut used, seen, &[], None);
         placements.truncate(used);
         own(scene, placements);
         if only.is_none_or(|i| i + 1 == tiles(d, [size.width, size.height], self.fine)) {
@@ -2365,6 +2384,21 @@ impl Renderer {
         boxes: &[Part],
         fine: u32,
     ) {
+        self.render_parts_with_overlay(scene, d, q, encoder, dst, textures, boxes, fine, None);
+    }
+
+    pub fn render_parts_with_overlay(
+        &mut self,
+        scene: &mut Scene,
+        d: &Device,
+        q: &Queue,
+        encoder: &mut CommandEncoder,
+        dst: &TextureView,
+        textures: &TextureBindings,
+        boxes: &[Part],
+        fine: u32,
+        mut overlay: Option<&mut Overlay>,
+    ) {
         let (before, only) = (std::mem::replace(&mut self.fine, fine), self.only.take());
         let mut placements = std::mem::take(&mut scene.parts);
         let mut used = 0;
@@ -2375,7 +2409,7 @@ impl Renderer {
                 let (a, b) = boxes.split_at(boxes.len() / 2);
                 sheets.extend([a, b]);
             } else if !boxes.is_empty() {
-                self.compose(scene, d, q, encoder, dst, textures, &mut placements, &mut used, false, boxes);
+                self.compose(scene, d, q, encoder, dst, textures, &mut placements, &mut used, false, boxes, overlay.as_deref_mut());
             }
         }
         placements.truncate(used);
@@ -2395,6 +2429,7 @@ impl Renderer {
         used: &mut usize,
         bundle: bool,
         boxes: &[Part],
+        mut overlay: Option<&mut Overlay>,
     ) {
         let size = dst.texture().size();
         let only = self.only.take();
@@ -2435,6 +2470,7 @@ impl Renderer {
                 scene.pan.as_mut().filter(|_| bundled),
                 boxes,
                 cells,
+                overlay.as_deref_mut().filter(|_| dst.texture() == page.texture()),
             );
             *used += 1;
         };
@@ -2570,7 +2606,7 @@ impl Renderer {
                     if outer && let Effect::Opacity(alpha) = effect
                         && let [draw] = &draws[n..]
                         && draw.mode == Mode::Over && draw.mesh.is_some() && matches!(draw.paint, Paint::Solid)
-                        && extent.width.max(extent.height) * self.fine <= LAYER_SIDE
+                        && extent.width.max(extent.height) * self.fine <= 512
                     {
                         fades.push(Fade { index: n, rect: r, alpha, begin: outermost, end: at, frames: seen(&mut inside, &frames) });
                         continue;
@@ -2639,8 +2675,8 @@ impl Renderer {
                 }
             }
         }
-        // Give each fade its old local viewport and scissor. They share the
-        // multisample resolve and, at fine scale, one downsampling pass.
+        // Draw four fades at a time, then pack their resolved pixels into
+        // a sheet. At fine scale the whole sheet is downsampled at once.
         let fine = self.fine;
         let mut rest = &fades[..];
         while !rest.is_empty() {
@@ -2705,11 +2741,15 @@ impl Renderer {
         boxes: &[Part],
         // Separate local viewports, one per draw, for isolated layers.
         cells: &[Part],
+        overlay: Option<&mut Overlay>,
     ) {
         let parts = !boxes.is_empty();
         let size = dst.texture().size();
         let moving = pan.is_some();
-        let common = if let Some(plan) = &pan {
+        let layers = !cells.is_empty();
+        let common = if layers {
+            Some(FADES)
+        } else if let Some(plan) = &pan {
             (!plan.stencil).then_some(COLOR_ONLY)
         } else {
             // A box goes over a picture, so it needs a target of its own.
@@ -2735,7 +2775,16 @@ impl Renderer {
             [width, height] = [size.width, size.height];
         }
         let area = Extent3d { width, height, depth_or_array_layers: 1 };
-        let attachments = if direct {
+        if layers {
+            let side = cells.iter().map(|c| c[2].max(c[3]) * fine).max().unwrap().next_multiple_of(256);
+            if self.fades.first().is_none_or(|(t, _)| t.texture().width() < side) {
+                self.fades = (0..LANES).map(|_| (
+                    surface(d, Extent3d { width: side, height: side, ..size }, COLOR, 4),
+                    gather::tile(d, [side; 2], COLOR),
+                )).collect();
+            }
+        }
+        let attachments = if direct || layers {
             None
         } else {
             let mut targets = slot
@@ -2746,6 +2795,8 @@ impl Renderer {
                 targets.stencil.get_or_insert_with(|| surface(d, area, STENCIL, 4));
             }
             if fine > 1 || parts {
+                // A previously painted panel may still show this corner.
+                targets.tile.take_if(|tile| tile.shared());
                 targets.tile.get_or_insert_with(|| gather::tile(d, [width, height], COLOR));
             }
             self.scratch.push(targets);
@@ -2762,7 +2813,7 @@ impl Renderer {
             let kept = attachments.and_then(|s| s.tile.clone());
             Gather::new([size.width, size.height], fine, kept.unwrap_or_else(|| gather::tile(d, [width, height], COLOR)))
         });
-        let count = if parts || !cells.is_empty() { 1 } else { fine * fine };
+        let count = if layers { cells.len().div_ceil(LANES) as u32 } else if parts { 1 } else { fine * fine };
         let stencil = attachments
             .and_then(|s| s.stencil.as_ref())
             .filter(|_| common.is_none());
@@ -2772,8 +2823,25 @@ impl Renderer {
         let mut groups = Vec::new();
         let mut bound = HashMap::default();
         let point_slot = usize::from(moving) * 2 + usize::from(stencil.is_some());
-        for (i, draw) in draws.iter().enumerate() {
-            let [_, _, w, h] = cells.get(i).copied().unwrap_or([0, 0, size.width, size.height]);
+        // Keep page placement exactly as it was. Only use padding that is
+        // free at the bottom right. A small sheet bounds what the panel pins.
+        let extra = overlay.and_then(|o| {
+            let [Op::Draw(draw)] = &o.scene.ops[..] else { return None };
+            let [w, h] = o.size;
+            if o.region.is_some() || !parts || width.max(height) > 1024 || w > width || h > height
+                || draw.mode != Mode::Over || !matches!(draw.paint, Paint::Solid) {
+                return None;
+            }
+            let (x, y) = (width - w, height - h);
+            if boxes.iter().zip(&places).any(|(b, at)| at[0] + b[2] * fine > x && at[1] + b[3] * fine > y) {
+                return None;
+            }
+            o.region = Some((tiles.as_ref()?.tile.clone(), [x, y]));
+            Some((draw, [x, y, w, h]))
+        });
+        for (i, draw) in draws.iter().chain(extra.map(|e| e.0)).enumerate() {
+            let [_, _, w, h] = if i == draws.len() { extra.unwrap().1 }
+                else { cells.get(i).copied().unwrap_or([0, 0, size.width, size.height]) };
             let [a, b, c, e, x, y] = draw.m.as_coeffs().map(|v| v as f32);
             let mut attrs = [
                 a,
@@ -2795,6 +2863,9 @@ impl Renderer {
                 0.,
                 0.,
             ];
+            if layers {
+                attrs[7] = (i % LANES) as f32;
+            }
             let mut sampler = &self.linear;
             let mut backdrop: Option<&TextureView> = None;
             let view: Option<&TextureView> = match &draw.paint {
@@ -2908,11 +2979,8 @@ impl Renderer {
         }
         let mut pan = pan;
         for at in self.only.map_or(0..count, |i| i..i + 1) {
-        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-            label: Some("Iron retained 2D"),
-            color_attachments: &[Some(RenderPassColorAttachment {
-                view: attachments.map_or(dst, |s| &s.color),
-                resolve_target: attachments.map(|_| tiles.as_ref().map_or(dst, |t| &t.tile)),
+        let attachment = |view, resolve_target| Some(RenderPassColorAttachment {
+                view, resolve_target,
                 depth_slice: None,
                 ops: Operations {
                     load: LoadOp::Clear(wgpu::Color::TRANSPARENT),
@@ -2922,7 +2990,21 @@ impl Renderer {
                         StoreOp::Discard
                     },
                 },
-            })],
+            });
+        let single = [attachment(attachments.map_or(dst, |s| &s.color), attachments.map(|_| tiles.as_ref().map_or(dst, |t| &t.tile)))];
+        let multiple;
+        let colors: &[_] = if layers {
+            multiple = std::array::from_fn::<_, LANES, _>(|i| {
+                let (color, resolve) = &self.fades[i];
+                attachment(color, Some(resolve))
+            });
+            &multiple
+        } else {
+            &single
+        };
+        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+            label: Some("Iron retained 2D"),
+            color_attachments: colors,
             depth_stencil_attachment: stencil.map(|stencil| RenderPassDepthStencilAttachment {
                 view: stencil,
                 depth_ops: None,
@@ -2942,7 +3024,7 @@ impl Renderer {
                 let mut previous = None;
                 let mut last = (u64::MAX, u64::MAX);
                 for i in $range {
-                    let draw = &draws[i];
+                    let draw = if i == draws.len() { extra.unwrap().0 } else { &draws[i] };
                     $before!(i, draw);
                     let mesh = draw.mesh.as_ref().unwrap_or(&self.unit);
                     if previous != Some((index(draw), &groups[i])) {
@@ -3045,12 +3127,13 @@ impl Renderer {
             if !cells.is_empty() {
                 macro_rules! cell {
                     ($i:ident,$draw:ident) => {{
-                        let [x, y, w, h] = cells[$i].map(|v| v * fine);
-                        pass.set_viewport(x as f32, y as f32, w as f32, h as f32, 0., 1.);
-                        pass.set_scissor_rect(x, y, w, h);
+                        let [_, _, w, h] = cells[$i].map(|v| v * fine);
+                        pass.set_viewport(0., 0., w as f32, h as f32, 0., 1.);
+                        pass.set_scissor_rect(0, 0, w, h);
                     }};
                 }
-                encode!(pass, cell, 0..draws.len());
+                let first = at as usize * LANES;
+                encode!(pass, cell, first..(first + LANES).min(draws.len()));
             } else if !parts {
                 encode!(pass, clip, 0..draws.len());
             }
@@ -3058,8 +3141,27 @@ impl Renderer {
                 tiles.as_ref().unwrap().look(&mut pass, *part, *place);
                 encode!(pass, clip, (0..draws.len()).filter(|i| shows(&draws[*i], part)));
             }
+            if let Some((_, [x, y, w, h])) = extra {
+                pass.set_viewport(x as f32, y as f32, w as f32, h as f32, 0., 1.);
+                pass.set_scissor_rect(x, y, w, h);
+                encode!(pass, clip, std::iter::once(draws.len()));
+            }
         }
         drop(pass);
+        if layers {
+            let sheet = tiles.as_ref().map_or(dst, |t| &t.tile);
+            for ((_, src), cell) in self.fades.iter().zip(&cells[at as usize * LANES..]) {
+                let [x, y, width, height] = cell.map(|n| n * fine);
+                encoder.copy_texture_to_texture(
+                    src.texture().as_image_copy(),
+                    TexelCopyTextureInfo { origin: Origin3d { x, y, z: 0 }, ..sheet.texture().as_image_copy() },
+                    Extent3d { width, height, depth_or_array_layers: 1 },
+                );
+            }
+            if at + 1 < count {
+                continue;
+            }
+        }
         if let Some(tiles) = &tiles {
             let put: Vec<_> = if parts {
                 boxes.iter().copied().zip(places.iter().copied()).collect()
@@ -3078,7 +3180,7 @@ impl Renderer {
                     );
                 }
             } else {
-                tiles.put(d, encoder, &self.gather[&fine], dst, &put, at == 0 && (!parts || boxes == [[0, 0, size.width, size.height]]));
+                tiles.put(d, encoder, &self.gather[&fine], dst, &put, (layers || at == 0) && (!parts || boxes == [[0, 0, size.width, size.height]]));
             }
         }
         }

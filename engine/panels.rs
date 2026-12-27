@@ -160,6 +160,8 @@ struct Finer {
 struct Chrome {
     bounds: Rect,
     outline: Arc<Recorded>,
+    // Origin in a shared sheet, or a texture of the overlay's own.
+    at: Option<[u32; 2]>,
     image: Target,
     binding: BindGroup,
 }
@@ -1452,7 +1454,7 @@ impl Panels {
             view.fit(gpu.planes.regions[&embed], 2.);
             let size = [view.rect[2], view.rect[3]];
             let page = Page::project(doc, source, None, &mut gpu);
-            let picture = gpu.paint(&mut Panel::default(), &view, size, true, None, Some(&page), How::PICTURE);
+            let picture = gpu.paint(&mut Panel::default(), &view, size, true, None, Some(&page), How::PICTURE, None);
             gpu.planes.pictures.insert(embed, Rc::new(picture));
         }
         let mut panel = Panel::default();
@@ -1460,7 +1462,7 @@ impl Panels {
             gpu.spatial(&mut panel.cameras, 0, size, view.page, camera, None, view)
         } else {
             let page = Page::project(doc, view.page, None, &mut gpu);
-            gpu.paint(&mut panel, view, size, true, None, Some(&page), How::PICTURE)
+            gpu.paint(&mut panel, view, size, true, None, Some(&page), How::PICTURE, None)
         };
         let stride = (size[0] * 4).next_multiple_of(256);
         let buffer = self.d.create_buffer(&BufferDescriptor {
@@ -1799,9 +1801,43 @@ impl Panels {
                     )
                 });
             }
+            let mut stacked = redraw;
+            let mut pending = None;
+            if chrome_dirty {
+                let start = now_ms();
+                let visible = (page.is_some() || !panel.marks.is_empty())
+                    && (selecting || !panel.hover.is_empty() || preview.is_some()
+                        || !panel.marks.is_empty() || !panel.guides.elements().is_empty());
+                let next = visible.then(|| gpu.outline(&panel, view, size, page)).flatten();
+                let same = match (&panel.chrome, &next) {
+                    (Some(old), Some((bounds, list))) => old.bounds == *bounds && *old.outline == *list
+                        && (old.at.is_none() || view.plane.is_none()),
+                    (None, None) => true,
+                    _ => false,
+                };
+                if !same {
+                    // Release the old corner before painting the next frame.
+                    panel.chrome.take_if(|c| next.is_none() || c.at.is_some());
+                    pending = next.map(|(bounds, list)| {
+                        let list = Arc::new(list);
+                        let scene = gpu.overlay(bounds, &list);
+                        (bounds, list, scene)
+                    });
+                    stacked = true;
+                    trim = true;
+                    changed = true;
+                    gpu.work.overlay_updates += 1;
+                    gpu.work.note(|| format!("Interaction overlay {} · {}", view.id, if pending.is_some() { "paint" } else { "clear" }));
+                }
+                gpu.work.compose_ms += now_ms() - start;
+            }
             if redraw || refine {
                 let how = How { kept: by.filter(|_| kept), redraw, refine, all: false };
-                let image = gpu.paint(&mut panel, view, size, rebuild, patch, page, how);
+                let over = pending.as_mut().filter(|_| view.plane.is_none()).map(|p| &mut p.2);
+                let image = gpu.paint(&mut panel, view, size, rebuild, patch, page, how, over);
+                // Painting advances refinement. Only its last tile replaces
+                // the image that a 3D plane stacks with the overlay.
+                stacked |= refine && panel.coarse.is_none();
                 changed |= refine && panel.coarse.is_none();
                 if panel.binding.as_ref().is_none_or(|(old, _)| old != &image) {
                     let group = self.d.create_bind_group(&BindGroupDescriptor {
@@ -1821,40 +1857,11 @@ impl Panels {
                     rect,
                     panel.binding.as_ref().unwrap().1.clone(),
                     &self.present,
+                    None,
                 ));
             }
-            let mut stacked = redraw || refine && panel.coarse.is_none();
-            if chrome_dirty {
-                let old = panel.chrome.take();
-                let previous = old.as_ref().map(|c| c.outline.clone());
-                if (page.is_some() || !panel.marks.is_empty())
-                    && (selecting
-                        || !panel.hover.is_empty()
-                        || preview.is_some()
-                        || !panel.marks.is_empty()
-                        || !panel.guides.elements().is_empty())
-                {
-                    let start = now_ms();
-                    panel.chrome = gpu.chrome(&panel, view, size, page, old, &self.chrome);
-                    gpu.work.compose_ms += now_ms() - start;
-                }
-                if previous.as_ref().map(Arc::as_ptr) != panel.chrome.as_ref().map(|c| Arc::as_ptr(&c.outline)) {
-                    stacked = true;
-                    trim = true;
-                    changed = true;
-                    gpu.work.overlay_updates += 1;
-                    gpu.work.note(|| {
-                        format!(
-                            "Interaction overlay {} · {}",
-                            view.id,
-                            if panel.chrome.is_some() {
-                                "paint"
-                            } else {
-                                "clear"
-                            }
-                        )
-                    });
-                }
+            if let Some((bounds, outline, over)) = pending {
+                panel.chrome = Some(gpu.finish_chrome(bounds, outline, over, panel.chrome.take(), &self.chrome));
             }
             if let Some(embed) = paper {
                 if stacked || !gpu.planes.pictures.contains_key(embed) {
@@ -1865,11 +1872,12 @@ impl Panels {
                     }
                 }
             } else if let Some(c) = &panel.chrome {
-                let [cw, ch] = extent(&c.image);
+                let [cw, ch] = [c.bounds.width() as u32, c.bounds.height() as u32];
                 outputs.push((
                     [x + c.bounds.x0 as u32, y + c.bounds.y0 as u32, cw, ch],
                     c.binding.clone(),
                     &self.chrome,
+                    c.at.map(|at| (at, extent(&c.image))),
                 ));
             }
             self.panels.insert(view.id.clone(), panel);
@@ -1943,12 +1951,13 @@ impl Panels {
                 ..Default::default()
             });
             let (target_w, target_h) = (w, h);
-            for ([x, y, w, h], group, pipeline) in &outputs {
+            for ([x, y, w, h], group, pipeline, region) in &outputs {
                 // A window resize can reach the surface before the DOM sends
                 // its new panel bounds. Clip the old viewport to the drawable.
                 if *x >= target_w || *y >= target_h { continue; }
                 pass.set_pipeline(pipeline);
-                pass.set_viewport(*x as f32, *y as f32, *w as f32, *h as f32, 0., 1.);
+                let ([sx, sy], [tw, th]) = region.unwrap_or(([0, 0], [*w, *h]));
+                pass.set_viewport(*x as f32 - sx as f32, *y as f32 - sy as f32, tw as f32, th as f32, 0., 1.);
                 pass.set_scissor_rect(*x, *y, (*w).min(target_w - *x), (*h).min(target_h - *y));
                 pass.set_bind_group(0, group, &[]);
                 pass.draw(0..3, 0..1);
@@ -2308,15 +2317,13 @@ impl Painter<'_> {
 
     // Chrome has its own lifetime. Resolve only occurrences of the affected
     // identities and keep its transparent target clipped to the panel.
-    fn chrome(
+    fn outline(
         &mut self,
         panel: &Panel,
         view: &super::View,
         size: [u32; 2],
         page: Option<&Page>,
-        old: Option<Chrome>,
-        pipeline: &RenderPipeline,
-    ) -> Option<Chrome> {
+    ) -> Option<(Rect, Recorded)> {
         let doc = self.doc;
         let selected = &panel.mark;
         use iron_document::contexts::{self, Field};
@@ -2495,52 +2502,50 @@ impl Painter<'_> {
         if bounds.is_zero_area() {
             return None;
         }
-        let bounds = steady(bounds, size);
-        // Page edits also invalidate selection and hover geometry. Often the
-        // interaction drawing itself did not change (e.g. dragging a drive).
-        if old.as_ref().is_some_and(|c| c.bounds == bounds && *c.outline == outline) {
-            return old;
-        }
-        let list = Arc::new(outline);
-        let pixels = [bounds.width() as u32, bounds.height() as u32];
-        let mut layer = old
-            .filter(|c| extent(&c.image) == pixels)
-            .unwrap_or_else(|| {
-                let image = Target::from(texture(self.d, pixels, TextureFormat::Rgba8Unorm));
-                let binding = self.d.create_bind_group(&BindGroupDescriptor {
-                    label: Some("Interaction overlay"),
-                    layout: &pipeline.get_bind_group_layout(0),
-                    entries: &[BindGroupEntry {
-                        binding: 0,
-                        resource: BindingResource::TextureView(&image),
-                    }],
-                });
-                Chrome {
-                    bounds,
-                    outline: list.clone(),
-                    image,
-                    binding,
-                }
-            });
-        layer.bounds = bounds;
-        layer.outline = list;
+        Some((steady(bounds, size), outline))
+    }
+
+    fn overlay(&mut self, bounds: Rect, list: &Arc<Recorded>) -> mesh::Overlay {
+        let size = [bounds.width() as u32, bounds.height() as u32];
         let mut scene = mesh::Scene::default();
         let mut geometry = mesh::Geometry::default();
         geometry.pool = self.geometry.pool.clone();
         let m = Affine::translate(-bounds.origin().to_vec2());
-        replay((self.d, self.q), &mut geometry, &mut scene, &layer.outline, None, m, None);
+        replay((self.d, self.q), &mut geometry, &mut scene, list, None, m, None);
         scene.pack((self.d, self.q, &geometry.pool), kurbo::Vec2::ZERO);
-        self.work.overlay_pixels += u64::from(pixels[0]) * u64::from(pixels[1]);
-        self.renderer.fine = 1;
-        self.renderer.render(
-            &mut scene,
-            self.d,
-            self.q,
-            self.enc,
-            &layer.image,
-            &mesh::TextureBindings::default(),
-        );
-        Some(layer)
+        self.work.overlay_pixels += u64::from(size[0]) * u64::from(size[1]);
+        mesh::Overlay { scene, size, region: None }
+    }
+
+    fn finish_chrome(
+        &mut self,
+        bounds: Rect,
+        outline: Arc<Recorded>,
+        mut over: mesh::Overlay,
+        old: Option<Chrome>,
+        pipeline: &RenderPipeline,
+    ) -> Chrome {
+        let start = now_ms();
+        let (image, at) = match over.region {
+            Some((tile, at)) => (tile, Some(at)),
+            None => {
+                let image = old.as_ref().filter(|c| extent(&c.image) == over.size)
+                    .map(|c| c.image.clone())
+                    .unwrap_or_else(|| texture(self.d, over.size, TextureFormat::Rgba8Unorm).into());
+                self.renderer.fine = 1;
+                self.renderer.render(&mut over.scene, self.d, self.q, self.enc, &image, &mesh::TextureBindings::default());
+                (image, None)
+            }
+        };
+        let binding = old.filter(|c| c.image == image).map(|c| c.binding).unwrap_or_else(|| {
+            self.d.create_bind_group(&BindGroupDescriptor {
+                label: Some("Interaction overlay"),
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &[BindGroupEntry { binding: 0, resource: BindingResource::TextureView(&image) }],
+            })
+        });
+        self.work.compose_ms += now_ms() - start;
+        Chrome { bounds, outline, image, binding, at }
     }
 
     fn paint(
@@ -2552,6 +2557,7 @@ impl Painter<'_> {
         patch: Option<Vec<(usize, std::ops::Range<usize>)>>,
         page: Option<&Page>,
         how: How,
+        overlay: Option<&mut mesh::Overlay>,
     ) -> Target {
         let doc = self.doc;
         let Panel {
@@ -2715,7 +2721,7 @@ impl Painter<'_> {
             let last = how.refine && finer.as_ref().map_or(0, |f| f.tiles) + 1 == tiles;
             let boxes = if last { vec![] } else { boxes };
             let dst = output.as_ref().unwrap();
-            self.renderer.render_parts(scene, self.d, self.q, self.enc, dst, &textures, &boxes, n);
+            self.renderer.render_parts_with_overlay(scene, self.d, self.q, self.enc, dst, &textures, &boxes, n, overlay);
             self.work.boxes += boxes.len() as u64;
             if !boxes.is_empty() && (n < FINE || views) {
                 *patchy = now;

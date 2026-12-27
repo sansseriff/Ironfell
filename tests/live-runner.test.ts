@@ -34,8 +34,8 @@ test('a program that reads another has what that gave, and only what changed is 
   // From then on it is to be sent: it is, though it did not change.
   expect(go({ wants: { v: 2, no: 2 } })).toMatchObject([{ outputs: { v: 6, no: { failed: 'no' } }, fresh: false }]);
   expect(go({ wants: { v: 2, no: 2 } })[0].outputs).toBeUndefined();
-  // All of them together, for one that reads them so.
-  expect(go({ wants: { '': 1 }, fields: { x: 3 } })[0].outputs).toEqual({ '': { failed: 'no' } });
+  // Each of them, for one that reads them all: those that are not known yet.
+  expect(go({ wants: { '*': 2 }, fields: { x: 3 } })[0].outputs).toEqual({ odd: 1 });
 });
 
 test('what a program reads that is not there fails where it is read', () => {

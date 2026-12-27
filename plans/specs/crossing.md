@@ -214,6 +214,7 @@ The worker's side is a third smaller and decides nothing. The guess left out wha
 - A program is any node of type `code_model`, whatever its source.
 - An output that is newly wanted is a failure, "has not come yet", until it is given, and says so to who reads it (§2). A program that never answered and has no `initial` is the same.
 - What a host has already brought is taken in before the next batch goes. Else a loss would be held against the batch after it, and so on for ever. A program that was alone in its batch is to blame, whatever the worker says.
+- Only a named output goes from one program to another in the worker. One that reads all of another's reads them as a formula does, through Rust. All of them as one link had rules of its own on both sides, and four faults in two rounds.
 - An action that hangs is dropped, and the program is made again without it. It is to blame only if it then hangs by itself.
 - A turn leaves nothing to do behind, also the first half of an action: the signals of all programs have one queue, and what is left would run in another's turn.
 - A step that fails is told like a refused action: all else in that turn is drawn.

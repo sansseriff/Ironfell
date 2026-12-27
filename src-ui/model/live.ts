@@ -117,6 +117,8 @@ function now(v: unknown, callbacks?: Set<string>): unknown {
 export function same(a: unknown, b: unknown): boolean {
   if (a === b || (a !== a && b !== b)) return true;
   if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) return false;
+  // Who reads an array may ask what kind it is.
+  if (a.constructor !== b.constructor && (Array.isArray(a) || ArrayBuffer.isView(a) || Array.isArray(b) || ArrayBuffer.isView(b))) return false;
   if (Array.isArray(a) || ArrayBuffer.isView(a)) {
     const p = a as ArrayLike<unknown>, q = b as ArrayLike<unknown>;
     if (p.length !== q.length) return false;
@@ -530,6 +532,8 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, outputs: 
     outs,
     /** The document's inputs, some or all. */
     set(change: Record<string, unknown>) {
+      // What the last action wrote was taken.
+      before = null;
       const { _ui: own, ...rest } = change as Record<string, unknown> & { _ui?: typeof _ui };
       if (own) { _ui = { ..._ui, ...own }; write(); if (own.tokens) tokens(tokensOf(own.tokens)); if (own.size && !same(sizeOf(own.size), peek(box))) box(sizeOf(own.size)); }
       for (const [k, v] of Object.entries(rest)) {

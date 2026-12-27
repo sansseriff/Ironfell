@@ -277,7 +277,7 @@ impl StoreCore {
         crate::query::is_code(Tree::of(&self.docs), n)
     }
 
-    pub(crate) fn program_shown(&self, n: NodeId) -> bool {
+    fn program_shown(&self, n: NodeId) -> bool {
         self.owner_index.query_owner.get(&n).is_some_and(|u| self.demand.as_ref().is_none_or(|d| d.contains(u)))
     }
     /// Whether anybody needs program `n` to have its turn.
@@ -287,6 +287,10 @@ impl StoreCore {
     /// Why program `n` can have no turn: an input of it fails, or it stands in a circle.
     fn program_blocked(&self, n: NodeId) -> Option<&String> {
         self.reactive.errors.get(&leaf(n, "input"))
+    }
+    /// Whether it is given time, if its clock runs.
+    pub(crate) fn program_ticks(&self, n: NodeId) -> bool {
+        self.program_shown(n) && self.program_blocked(n).is_none() && self.programs.all.get(&n).is_some_and(|p| p.stopped.is_none())
     }
     /// Whether it has work that will be done.
     fn program_waits(&self, n: NodeId) -> bool {
@@ -350,12 +354,8 @@ impl StoreCore {
             // What nobody has asked for yet is worked out now, and is not known until then.
             let new: Vec<&'static str> = wants.iter().filter(|(k, how)| [**k, "*"].iter().all(|k| p.wants.get(k).is_none_or(|had| had < how))).map(|(k, _)| *k).collect();
             work |= !new.is_empty();
-            if new.contains(&"") && !self.reactive.given.contains_key(&(n, "")) {
-                self.reactive.given.insert((n, ""), Err(format!("all that {n} gives has not come yet")));
-                self.reactive.look_again(leaf(n, "value"));
-            }
-            let unknown = new.into_iter().filter(|k| !["", "*"].contains(k) && !p.wants.contains_key(k) && !p.wants.contains_key("*"));
-            p.picture.fail(unknown.map(|k| (k, format!("output {k:?} of {n} has not come yet"))).collect());
+            let unknown = new.into_iter().filter(|k| !p.wants.contains_key(k) && !p.wants.contains_key("*"));
+            p.picture.fail(unknown.map(|k| (k, if k == "*" { format!("all that {n} gives has not come yet") } else { format!("output {k:?} of {n} has not come yet") })).collect());
             self.programs.say.insert(n);
             if work {
                 self.programs.give_work(n, since);
@@ -431,7 +431,7 @@ impl StoreCore {
         let before = ready.iter().filter(|r| acting.is_some_and(|a| a.0 != r.0)).map(|r| r.1.oldest).min().unwrap_or(u64::MAX);
         for &n in &self.programs.ticking {
             let p = &self.programs.all[&n];
-            if p.ticked != Some(now) && p.since.is_none() && p.stopped.is_none() && self.program_blocked(n).is_none() && self.program_shown(n) {
+            if p.ticked != Some(now) && p.since.is_none() && self.program_ticks(n) {
                 ready.push((n, Since { oldest: u64::MAX, newest: 0 }));
             }
         }
@@ -566,7 +566,7 @@ impl StoreCore {
     /// The actions of `n` that go with this turn, called no later than
     /// `before`: the worker does them until one writes.
     fn act_with(&self, n: NodeId, before: u64) -> Vec<Action> {
-        self.programs.acts.iter().take_while(|a| a.node == n && a.number <= before).map(|a| a.action.clone()).collect()
+        self.programs.acts.iter().take_while(|a| a.node == n && a.number <= before && a.source == self.programs.acts[0].source).map(|a| a.action.clone()).collect()
     }
     fn acts_done(&mut self) {
         if self.programs.acts.is_empty() {
@@ -625,13 +625,16 @@ impl StoreCore {
         let (since, frame) = (out.since, self.programs.frame);
         self.reactive.follow(since.oldest, since.newest, frame);
         let mut wrong = (turns.len() != out.turns.len()).then(|| "an answer without all its turns".to_owned());
-        for t in turns {
-            let Ok(node) = t.node.parse::<NodeId>() else { continue };
+        for (t, &(node, owner)) in turns.into_iter().zip(&out.turns) {
+            if wrong.is_some() || t.node.parse() != Ok(node) {
+                wrong = wrong.or(Some("an answer of another program".to_owned()));
+                break;
+            }
             // It is not told again what it missed: should it come back, it is as new.
             if let Some(p) = self.programs.leaving.get_mut(&node) {
                 p.made = None;
             }
-            if !out.turns.iter().any(|(n, owner)| *n == node && self.programs.all.get(&node).is_some_and(|p| p.owner == *owner)) {
+            if self.programs.all.get(&node).is_none_or(|p| p.owner != owner) {
                 continue;
             }
             let news = if t.failed.is_some() { "error" } else if t.says_nothing() { "equal" } else { "changed" };
@@ -698,24 +701,21 @@ impl StoreCore {
         }
         let fresh = t.fresh;
         let mut said = std::mem::take(&mut t.outputs);
-        let all_of_it = said.iter().any(|(k, _)| k.is_empty());
         // One that is new says all of it, and one nobody wants may be another by now.
         let wanted = |k: &str| !fresh && (p.wants.contains_key("*") || p.wants.contains_key(k));
         // One that was asked for since is still to come.
         let to_come = |k: &str, v: &Value| !p.wants.contains_key("*") && !p.wants.contains_key(k) && matches!(v, Value::Away(a) if matches!(**a, Away::Failed(_)));
-        let (stay, went): (Vec<_>, Vec<_>) = p.picture.data().map(|(k, v)| (k, v.clone())).partition(|(k, v)| wanted(k) || to_come(k, v));
+        let (stay, went): (Vec<_>, Vec<_>) = p.picture.data().map(|(k, v)| (k, v.clone())).partition(|(k, v)| *k != "*" && wanted(k) || to_come(k, v));
         let mut data: BTreeMap<&'static str, Value> = stay.into_iter().collect();
-        for k in went.into_iter().map(|(k, _)| k).chain((!wanted("")).then_some("")) {
+        for (k, _) in went {
             self.reactive.given.remove(&(node, k));
         }
         for (k, o) in said.drain(..) {
             match &o {
-                Output::Value(_) | Output::There => drop(self.reactive.given.insert((node, k), Ok(run))),
-                Output::Failed(why) if k.is_empty() => drop(self.reactive.given.insert((node, k), Err(format!("an output of {node}: {why}")))),
+                Output::Value(_) | Output::There => drop(self.reactive.given.insert((node, k), run)),
                 Output::Gone | Output::Failed(_) => drop(self.reactive.given.remove(&(node, k))),
             }
             match o {
-                _ if k.is_empty() => {}
                 Output::Value(v) => drop(data.insert(k, v)),
                 Output::There => drop(data.insert(k, Value::Away(Arc::new(Away::There { node, output: k, nth: run })))),
                 Output::Failed(why) => drop(data.insert(k, Value::Away(Arc::new(Away::Failed(format!("output {k:?} of {node}: {why}")))))),
@@ -736,7 +736,7 @@ impl StoreCore {
         if p.picture.has_said() {
             self.programs.places.said(node);
         }
-        if fresh || all_of_it {
+        if fresh {
             // What a handle stands for is another, though all that is shown of it is the same.
             let value = p.picture.value().cloned().expect("applied");
             self.put_leaves([(leaf(node, "value"), value)].into(), &[]);

@@ -55,7 +55,7 @@ pub struct Answer {
     pub action: Option<(String, serde_json::Value)>,
     items: Vec<(u32, Told)>,
     order: Option<Moved>,
-    /// Those that are said; one named "" stands for all of them together.
+    /// Those that are said.
     pub outputs: Vec<(&'static str, Output)>,
     /// If it is another: what it is, nothing by nothing for none.
     pub size: Option<[f64; 2]>,

@@ -5108,7 +5108,7 @@ impl StoreCore {
         }
         let waiting = self.pending_queries();
         self.programs.playing = playing || !moving.is_empty() || !running.is_empty() || !stepping.is_empty() || !entering.is_empty();
-        let ticking: Vec<_> = self.programs.ticking().filter(|n| self.program_shown(*n)).collect();
+        let ticking: Vec<_> = self.programs.ticking().filter(|n| self.program_ticks(*n)).collect();
         let doc = Tree::of(&self.docs);
         let comp = |n: NodeId| composition::composition_of(doc, n);
         let mut live: BTreeSet<NodeId> = moving.iter().chain(&stepping).chain(&waiting).chain(&entering).chain(&ticking).filter_map(|&n| comp(n)).collect();
@@ -6788,7 +6788,11 @@ impl StoreCore {
                 input.ops = machine::record(Tree::of(&self.docs), &pin, std::mem::take(&mut input.ops)).map_err(|message| vec![ApplyError { op: 0, kind: ErrorKind::BadInstance, message }])?;
             }
         }
-        let set = input.ops.iter().filter_map(|op| match op { Op::Set { id, path, .. } => Some(Leaf { node: *id, path: *path }), _ => None });
+        let set = input.ops.iter().flat_map(|op| match op {
+            Op::Set { id, path, .. } => vec![Leaf { node: *id, path: *path }],
+            Op::AddFacet { id, facet } => facet.field_names().into_iter().filter_map(|f| LeafPath::new(facet.kind(), f).ok()).map(|path| Leaf { node: *id, path }).collect(),
+            _ => vec![],
+        });
         self.program_event(set.chain(edited_copy_leaves.iter().copied()));
         // What `attachment::validate` compares against: the points attached
         // before.

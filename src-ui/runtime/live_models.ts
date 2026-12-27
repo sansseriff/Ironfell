@@ -86,7 +86,7 @@ export class LiveModels {
       if (t.wants) {
         h.wants = t.wants;
         // What is not wanted any more is told whole when it is again.
-        h.said = new Map([...h.said].filter(([k]) => k in t.wants! || (k && '*' in t.wants!)));
+        h.said = new Map([...h.said].filter(([k]) => k in t.wants! || '*' in t.wants!));
       }
       if (t.source === undefined) {
         if (t.undo) h.model.undo();
@@ -130,7 +130,7 @@ export class LiveModels {
     for (const [k, want] of wants) {
       const was = h.said.get(k), send = want === 2;
       try {
-        const raw = k ? outs[k]?.() : Object.fromEntries(Object.entries(outs).map(([n, f]) => [n, f()]));
+        const raw = outs[k]?.();
         const v = was && raw === was.raw && was.failed === undefined ? was.v : data(raw), other = !was || was.failed !== undefined || !same(was.v, v);
         if (!other && (!send || was!.sent)) { was!.raw = raw; was!.sent = send; continue; }
         h.said.set(k, { raw, v: other ? v : was!.v, sent: send });

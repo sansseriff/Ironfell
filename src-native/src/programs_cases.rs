@@ -482,7 +482,7 @@ fn an_edit_in_the_turn_of_a_step_that_fails_is_drawn() {
 
 #[test]
 fn an_action_that_hangs_is_dropped_and_the_program_goes_on() {
-    let mut c = Case::new(&(program("p", "kind: 'counter'", "({}, ui) => { const n = ui.state(0); return { outputs: { n: () => n() }, actions: { add: () => { n.set(n() + 1); }, slow: () => { const t = Date.now(); while (Date.now() - t < 700) ; } } }; }") + &shows("t", "p", "n")));
+    let mut c = Case::new(&(program("p", "kind: 'counter'", "({}, ui) => { const n = ui.state(0); return { outputs: { n: () => n() }, actions: { add: () => { n.set(n() + 1); }, slow: () => { while (true) ; } } }; }") + &shows("t", "p", "n")));
     c.call("p", "slow");
     c.rest();
     assert!(c.text("p", "query.error").contains("ran longer"), "{}", c.text("p", "query.error"));
@@ -504,4 +504,96 @@ fn a_stroke_whose_end_is_refused_is_over() {
     c.edit(r#"<set id="$bad" value="2"/>"#);
     c.rest();
     assert_eq!((c.num("t", "transform2d.x"), c.num("x", "let.value")), (1., 1.));
+}
+
+#[test]
+fn a_refused_click_takes_nothing_back_of_the_one_before() {
+    let mut c = Case::new(&(param("x", 1.) + &param("bad", 1.) + &program("p", "a: $x, u: $bad", "({a},ui)=>{const n=ui.state(0);return {outputs:{n},actions:{bump(){n.set(n()+1);return {set:{a:a()+1}}}}}}") + &shows("t","p","n")));
+    c.call("p","bump"); c.rest();
+    assert_eq!((c.num("x","let.value"),c.num("t","transform2d.x")),(2.,1.));
+    c.edit(r#"<set id="$bad" value="{= get(record(), 'none')}"/>"#);
+    c.rest(); c.call("p","bump"); c.rest();
+    c.edit(r#"<set id="$bad" value="2"/>"#); c.rest();
+    assert_eq!((c.num("x","let.value"),c.num("t","transform2d.x")),(2.,1.));
+}
+
+#[test]
+fn who_reads_all_of_a_program_keeps_it_when_that_hangs() {
+    let mut c = Case::new(&(param("x",1.)+&param("z",0.)+ &program("p","a: $x","({ a }) => ({ outputs: { v: () => { while (a() === 2); return a(); } } })")+ &program("b","u: get($p, 'data', record()), z: $z","({ u, z }) => ({ outputs: { w: () => u().v ?? 42 }, actions: { copy: () => ({set:{z: u().v ?? 42}}) } })")+&shows("t","b","w")));
+    assert_eq!(c.num("t","transform2d.x"),1.);
+    c.edit(r#"<set id="$x" value="2"/>"#); c.rest();
+    c.call("b","copy"); c.rest();
+    assert_eq!((c.num("t","transform2d.x"),c.num("z","let.value")),(1.,1.));
+}
+
+#[test]
+fn a_blocked_clock_lets_the_page_rest() {
+    let mut c = Case::made(&(param("x",1.)+ &program("p","a: $x","({a},ui)=>{ui.tick(()=>{});return {outputs:{v:a}}}")+ &shows("t","p","v")));
+    c.ticks(5);
+    c.edit(r#"<set id="$x" value="{= get(record(), 'none')}"/>"#); c.rest();
+    assert!(!c.text("p","query.error").is_empty());
+    assert!(!c.e.document().advance(100.).wake.continuous);
+}
+
+#[test]
+fn an_answer_of_another_program_is_refused() {
+    let mut c = Case::new(&(param("x",1.)+ &program("p","a: $x","({ a }) => ({ outputs: { v: () => a() } })")+&shows("t","p","v")));
+    c.edit(r#"<set id="$x" value="2"/>"#);
+    let batch = c.e.document().hand_out(20.).unwrap();
+    let mut bytes = vec![0]; bytes.extend((batch.run as u32).to_le_bytes());
+    let other=c.ids["t"].to_string();
+    bytes.push(1);bytes.extend([0;4]);bytes.extend((other.len() as u32).to_le_bytes());bytes.extend(other.as_bytes());bytes.extend([0;13]);
+    let r=c.e.document().take_in(&bytes);
+    c.rest();
+    assert!(r.is_err() || c.num("t","transform2d.x")==2. || !c.text("p","query.error").is_empty(), "{r:?} silently stale {:?} {:?}",c.text("p","query.status"),c.num("t","transform2d.x"));
+}
+
+#[test]
+fn actions_of_two_sources_do_not_go_together() {
+    let mut c = Case::new(&(program("p","z: 1",COUNTS)+ &shows("t","p","n")));
+    c.call("p","add");
+    c.edit(r#"<set id="$p" source="defineModel(()=>({ actions:{add(){}} }))"/>"#);
+    c.call("p","add");
+    c.edit(&format!(r#"<set id="$p" source="defineModel({COUNTS})"/>"#));
+    c.rest();
+    assert_eq!(c.num("t","transform2d.x"),1.);
+}
+
+#[test]
+fn an_array_of_another_kind_is_another() {
+    let mut c = Case::new(&(param("x",1.)+ &program("p","a: $x","({a})=>({outputs:{v:()=>a()===1?[1,2]:new Float32Array([1,2])}})")+ &program("b","u: get(get($p,'data',record()),'v',0)","({u})=>({outputs:{w:()=>ArrayBuffer.isView(u())?2:1}})")+&shows("t","b","w")));
+    assert_eq!(c.num("t","transform2d.x"),1.);
+    c.edit(r#"<set id="$x" value="2"/>"#); c.rest();
+    assert_eq!(c.num("t","transform2d.x"),2.);
+}
+
+#[test]
+fn an_edit_by_facet_stands() {
+    let mut c = Case::new(&(String::from(r#"<rect id="$r" name="r" in="$c" w="100" h="100" corners.tl="1"/>"#)+ &program("p","a: $r.corners.tl",ADDS)));
+    c.call("p","add");
+    let id=c.ids["r"];
+    let ops=vec![Op::RemoveFacet{id,kind:facet::FacetKind::Corners},Op::AddFacet{id,facet:facet::Facet::Corners(Box::new(facet::Corners{tl:Slot::Const(Value::Number(10.)),..Default::default()}))}];
+    c.e.document().apply(TransactionInput { label:"t".into(),actor:Actor::Human,ts:0,idempotency_key:None,ops,exact:false }).unwrap();
+    assert_eq!(c.num("r","corners.tl"),10.);
+    c.rest();
+    assert_eq!(c.num("r","corners.tl"),10.);
+}
+
+#[test]
+fn a_failure_in_a_list_is_seen() {
+    let mut c = Case::new(&(param("x",1.)+&param("z",0.)+ &program("p","a: $x","({ a }) => ({ outputs: { v: () => { if (a() === 2) throw Error('bad'); return a(); } } })")+ &program("b","u: list(get($p, 'data', record())), z: $z","({ u, z }) => ({ outputs: { w: () => u()[0].v ?? 42 }, actions: { copy: () => ({set:{z: u()[0].v ?? 42}}) } })")+&shows("t","b","w")));
+    assert_eq!(c.num("t","transform2d.x"),1.);
+    c.edit(r#"<set id="$x" value="2"/>"#); c.rest();
+    c.call("b","copy"); c.rest();
+    assert_eq!((c.num("t","transform2d.x"),c.num("z","let.value")),(1.,0.));
+}
+
+#[test]
+fn who_reads_all_of_a_program_again_has_it_as_it_is() {
+    let mut c = Case::new(&(param("x",1.)+ &program("p","a: $x","({a})=>({outputs:{v:a}})")+r#"<let id="$all" name="all" value="{= get($p, 'data', record())}"/>"#+ &program("b","u: get($p,'data',record())","({u})=>({outputs:{w:()=>u().v??42}})")+&shows("t","b","w")));
+    assert_eq!(c.num("t","transform2d.x"),1.);
+    c.edit(r#"<set id="$b" input="{= record(u: record(v: 7))}"/>"#); c.rest();
+    c.edit(r#"<set id="$x" value="2"/>"#); c.rest();
+    c.edit(r#"<set id="$b" input="{= record(u: get($p.query.value, 'data', record()))}"/>"#); c.rest();
+    assert_eq!((c.num("t","transform2d.x"),c.text("b","query.error")),(2.,String::new()));
 }

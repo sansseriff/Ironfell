@@ -820,6 +820,7 @@ fn away(v: &Value, there: bool) -> Option<String> {
         Value::Away(a) if there && matches!(**a, crate::value::Away::There { .. }) => None,
         Value::Away(a) => Some(a.to_string()),
         Value::Record { vals, .. } => vals.iter().find_map(|v| away(v, false)),
+        Value::List(vals) => vals.iter().find_map(|v| away(v, false)),
         _ => None,
     }
 }
@@ -993,8 +994,7 @@ pub struct Reactive {
     /// Glides, while the host runs transitions (`None`: it does not).
     pub(crate) glide: Option<Glide>,
     /// What programs have given, by output: the how-manieth value it is.
-    /// Of all of a program's as one, also why that fails.
-    pub(crate) given: HashMap<(NodeId, &'static str), Result<u64, String>>,
+    pub(crate) given: HashMap<(NodeId, &'static str), u64>,
     /// The next batch for the programs, and the event what is worked out now
     /// follows from; none of a clock's step has a number (`u64::MAX`). With
     /// the frame, so that what a clock moves is told in each.
@@ -1980,9 +1980,8 @@ impl Reactive {
     fn field(&self, doc: Tree<'_>, c: u32, k: usize) -> (Result<Value, String>, Vec<NodeId>) {
         let field = &self.input_at(c).expect("a program's").fields[k];
         // One that was deleted is read as any deleted node, though the worker may have it still.
-        if let Some((node, output)) = field.link && let Some(nth) = self.given.get(&(node, output)) && doc.is_live(node) {
-            let there = |nth: &u64| Value::Away(std::sync::Arc::new(crate::value::Away::There { node, output, nth: *nth }));
-            return (nth.as_ref().map(there).map_err(|why| format!("{}: {why}", field.name)), Vec::new());
+        if let Some((node, output)) = field.link && let Some(&nth) = self.given.get(&(node, output)) && doc.is_live(node) {
+            return (Ok(Value::Away(std::sync::Arc::new(crate::value::Away::There { node, output, nth }))), Vec::new());
         }
         let (v, _, missing) = self.evaluate_as(doc, c, false, (&field.expr, &field.compiled), &|v, _| Ok(v));
         // Nothing of it may be away: it would be nothing at all where it is told.

@@ -17,10 +17,9 @@ use std::{cell::{Cell, RefCell}, rc::Rc, time::Duration};
 const PROGRAMS: usize = 4;
 const PARAMS: usize = 3;
 
-/// A program that is wrong at `a` 3, in one place or another, and never ends at 9. With a clock, it counts to three.
+/// A program that is wrong at `a` 3, nowhere, in its picture, an output or its beginning, and never ends at 9. With a clock, it counts to three.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Kind { wrong: usize, begins: usize, clock: bool }
-const WRONG: [&str; 4] = ["nowhere", "its picture", "an output", "its beginning"];
 const BEGINS: [&str; 3] = ["0", "() => a()", "() => U()"];
 impl Kind {
     fn all() -> impl Iterator<Item = Kind> { (0..24).map(|i| Kind { wrong: i % 4, begins: i / 4 % 3, clock: i >= 12 }) }

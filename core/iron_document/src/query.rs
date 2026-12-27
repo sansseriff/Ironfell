@@ -53,7 +53,6 @@ pub struct Action {
 
 /// The output of another program that `field` of an input is, no more and no
 /// less, as the SDK writes it: `get(get(#a.query.value, 'data', …), 'x', 0)`.
-/// Without a name, all of them.
 pub(crate) fn link(field: &crate::expr::Expr) -> Option<(NodeId, &'static str)> {
     use crate::expr::Expr;
     let of = |e: &Expr| match e {
@@ -63,9 +62,6 @@ pub(crate) fn link(field: &crate::expr::Expr) -> Option<(NodeId, &'static str)> 
         },
         _ => None,
     };
-    if let Some(node) = of(field) {
-        return Some((node, ""));
-    }
     match field {
         Expr::Call(f, args) if f == "get" => match &args[..] {
             [data, Expr::Lit(Value::Str(k)), or @ ..] if or.iter().all(|e| matches!(e, Expr::Lit(_))) => Some((of(data)?, crate::sym::intern(k))),

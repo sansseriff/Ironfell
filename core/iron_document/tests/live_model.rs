@@ -11,7 +11,7 @@ const PAGE: &str = r##"<edit>
   <composition id="$other" name="other" dims="2d"/>
   <let id="$p" name="pitch" value="1"/><let id="$q" name="gap" value="5"/>
   <code_model in="$c" id="$a" name="up" model="code:js" source="up" debounce="0" initial="{= record(scene: list())}" input="{= record(pitch: $p, gap: $q)}"/>
-  <code_model in="$c" id="$b" name="down" model="code:js" source="down" debounce="0" initial="{= record(scene: list())}" input="{= record(of: get($a, 'data', 0), gap: $q)}"/>
+  <code_model in="$c" id="$b" name="down" model="code:js" source="down" debounce="0" initial="{= record(scene: list())}" input="{= record(of: get(get($a, 'data', 0), 'v', 0), gap: $q)}"/>
   <group in="$c" id="$s" name="scene" repeat.each="{= get($b, 'scene', list())}"><rect id="$r" name="r" x="0" y="0" w="5" h="5"/><ellipse name="e" x="0" y="0" rx="5" ry="5"/></group>
 </edit>"##;
 
@@ -194,7 +194,7 @@ fn data(outputs: &[(&'static str, Out)]) -> Says {
 fn answered() -> World {
     let mut w = World::new(PAGE);
     let a = w.names["$a"];
-    let had = w.settle(&|t| if t.node == a { Says { outputs: vec![("", Out::There)], ..new() } } else { two() });
+    let had = w.settle(&|t| if t.node == a { Says { outputs: vec![("v", Out::There)], ..new() } } else { two() });
     assert_eq!(had.len(), 2);
     assert_eq!(w.drawn(), [(1., 2.), (3., 4.)]);
     w
@@ -210,11 +210,11 @@ fn a_program_is_told_all_of_it_once_and_then_what_changed() {
     let first = w.frame();
     assert_eq!((who(&first), first[0].source.as_deref()), (vec![a], Some("up")), "the one it reads goes first");
     assert_eq!(serde_json::json!(first[0].input), serde_json::json!({"pitch": 1.0, "gap": 5.0}));
-    assert_eq!(first[0].wants, Some([("", 1)].into()), "to say when it has changed, and not what it is");
-    w.answer(&first, &|_| Says { outputs: vec![("", Out::There)], ..new() });
+    assert_eq!(first[0].wants, Some([("v", 1)].into()), "to say when it has changed, and not what it is");
+    w.answer(&first, &|_| Says { outputs: vec![("v", Out::There)], ..new() });
     let second = w.more();
     assert_eq!((who(&second), second[0].source.as_deref()), (vec![b], Some("down")));
-    assert_eq!((serde_json::json!(second[0].input), &second[0].links), (serde_json::json!({"gap": 5.0}), &[("of".to_owned(), (a, ""))].into()));
+    assert_eq!((serde_json::json!(second[0].input), &second[0].links), (serde_json::json!({"gap": 5.0}), &[("of".to_owned(), (a, "v"))].into()));
     w.answer(&second, &|_| two());
     // Only what changed, to who reads it. `b` is not told what gave the same.
     w.set("$p", 2.);
@@ -225,7 +225,7 @@ fn a_program_is_told_all_of_it_once_and_then_what_changed() {
     assert!(w.more().is_empty());
     w.set("$p", 3.);
     let ask = w.frame();
-    w.answer(&ask, &|_| data(&[("", Out::There)]));
+    w.answer(&ask, &|_| data(&[("v", Out::There)]));
     let then = w.more();
     assert_eq!((who(&then), then[0].input.len(), then[0].links.len()), (vec![b], 0, 1));
     w.answer(&then, &|_| Says { shapes: vec![Said(1, [None, Some(9.)])], ..Default::default() });
@@ -290,7 +290,7 @@ fn what_takes_the_worker_down_is_not_made_again_until_something_changes() {
     assert_eq!(who(&w.more()), [b]);
     assert!(w.store.take_in(&query::live::lost(0, "never ends")).unwrap());
     // Nobody but `b` was out, so it was `b`. `a` is made again, and gives what it gave.
-    let had = w.settle(&|_| Says { outputs: vec![("", Out::There)], ..new() });
+    let had = w.settle(&|_| Says { outputs: vec![("v", Out::There)], ..new() });
     assert_eq!((who(&had), had[0].source.is_some()), (vec![a], true));
     assert_eq!((w.stands("$b"), w.drawn()), (is("error", true, "never ends"), vec![(1., 2.), (3., 4.)]));
     assert!(w.frame().is_empty());
@@ -304,7 +304,7 @@ fn what_takes_the_worker_down_is_not_made_again_until_something_changes() {
     assert_eq!(who(&w.more()), [b]);
     w.set("$q", 10.);
     w.store.take_in(&query::live::lost(0, "never ends")).unwrap();
-    let had = w.settle(&|t| if t.node == b { two() } else { Says { outputs: vec![("", Out::There)], ..new() } });
+    let had = w.settle(&|t| if t.node == b { two() } else { Says { outputs: vec![("v", Out::There)], ..new() } });
     assert_eq!((who(&had), w.stands("$b")), (vec![a, b], is("ready", false, "")));
 }
 
@@ -354,7 +354,7 @@ fn an_output_is_sent_to_who_needs_it_here_and_fails_for_who_reads_it() {
     let named = |w: &World, name: &str| w.store.tree().live_nodes().find(|n| w.store.resolved(n.id, "name.text".parse().unwrap()) == Some(Value::Str(name.into()))).unwrap().id;
     let (n, m) = (named(&w, "n"), named(&w, "m"));
     let ask = w.frame();
-    assert_eq!((who(&ask), &ask[0].wants), (vec![a], &Some([("", 1), ("n", 2), ("m", 2)].into())), "though none of its fields changed");
+    assert_eq!((who(&ask), &ask[0].wants), (vec![a], &Some([("v", 1), ("n", 2), ("m", 2)].into())), "though none of its fields changed");
     w.answer(&ask, &|_| data(&[("n", Out::Is(4.)), ("m", Out::Gone)]));
     let read = |w: &World, n: NodeId| w.store.resolved(n, "let.value".parse().unwrap());
     assert_eq!((read(&w, n), read(&w, m)), (Some(Value::Number(8.)), Some(Value::Number(7.))));

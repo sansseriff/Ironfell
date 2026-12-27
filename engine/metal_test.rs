@@ -403,6 +403,42 @@ fn boxes(count: usize, across: usize, step: usize, side: usize) -> String {
     (0..count).map(|i| format!(r##"<rect id="$n{i}" x="{}" y="{}" w="{side}" h="{side}" color="#3366aa"/>"##, i % across * step, i / across * step)).collect()
 }
 
+#[test]
+fn metal_fills_and_outlines_fade_together_on_a_sheet() {
+    let shape = |i: usize, x: f64, y: f64| format!(
+        r##"<ellipse id="$e{i}" x="{x}" y="{y}" rx="{}" ry="{}" color="#f59e0b" stroke.color="#92400e" stroke.width="3" opacity="0.4"/>"##,
+        8 + i % 9, 7 + i % 8,
+    );
+    // The first circle is alone on the left. The others overlap, extend
+    // offscreen, and are packed ahead of it in order of decreasing height.
+    let first = shape(0, 30.25, 36.125);
+    let alone = Kept::page(&first);
+    let mut all = first;
+    for i in 1..60 {
+        all.push_str(&shape(i, 83.5 + (i * 47 % 180) as f64, (i * 31 % 160) as f64));
+    }
+    let k = Kept::page(&all);
+    for scale in [1, 2] {
+        let open_page = |s: &str| open(&k.d, &k.q, scale, s);
+        let mut e = open_page(&k.editor.doc.save());
+        let crop = |bytes: Vec<u8>| bytes.chunks_exact(256 * scale as usize * 4)
+            .flat_map(|row| row[..60 * scale as usize * 4].iter().copied()).collect::<Vec<_>>();
+        assert!(crop(pixels(&mut e)) == crop(pixels(&mut open_page(&alone.editor.doc.save()))));
+        for count in [60, 1, 9] {
+            let edits: String = (0..count).map(|i| format!(
+                r#"<set id="{}" x="{}" opacity="{}"/>"#,
+                k.names[&format!("$e{i}")], 2.25 + ((i * 73 + count) % 250) as f64, 0.15 + i as f64 / 100.,
+            )).collect();
+            let (tx, _) = iron_document::edit::transaction(&e.doc, &format!("<edit>{edits}</edit>"), "test", Actor::Human).unwrap();
+            e.doc.apply(tx).unwrap();
+            let kept = pixels(&mut e);
+            let fresh = pixels(&mut open_page(&e.doc.save()));
+            let off = kept.iter().zip(&fresh).filter(|(a, b)| a != b).count();
+            assert_eq!(off, 0, "{scale}x after changing {count} fades");
+        }
+    }
+}
+
 /// A group large enough to be carried whole starts to move in the edit that
 /// changes its first shape, whose segment its start is in.
 #[test]

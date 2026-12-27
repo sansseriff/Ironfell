@@ -1066,8 +1066,16 @@ impl Page {
             // What drew nothing and draws nothing is not drawn again.
             if !(item.hidden && old.hidden) {
                 let was = self.items[i].1.cmds();
-                let plain = !item.hidden && !old.hidden && item.same_clips(old) && mesh::plain(&cmds).is_some_and(|new| mesh::plain(was).is_some_and(|old| new.0 == old.0));
-                marks.add(i, if !plain { Redraw::Play } else if was == cmds { Redraw::Place } else { Redraw::Write });
+                let how = match (mesh::plain(was), mesh::plain(&cmds)) {
+                    (Some((a, before)), Some((b, after)))
+                        if !item.hidden && !old.hidden && item.same_clips(old)
+                            && a.is_some() == b.is_some() =>
+                    {
+                        if before == after { Redraw::Place } else { Redraw::Write }
+                    }
+                    _ => Redraw::Play,
+                };
+                marks.add(i, how);
             }
             if let Some(prior) = roots.pixels.get_mut(&item.id) {
                 self.picture(doc, item.id, &cmds, prior.take(), gpu);
@@ -2885,9 +2893,14 @@ impl Painter<'_> {
         let new = items.iter().map(|&(i, how)| {
             let (item, list) = &page.items[i];
             let m = anchor * item.world;
+            let opacity = match list.cmds().first() {
+                Some(DrawCmd::PushOpacity { opacity, .. }) => Some(*opacity),
+                _ => None,
+            };
             (i, match how {
-                Redraw::Place => Some((m, None)),
-                Redraw::Write => self.geometry.plain(scene, page.frame(i), list, m).map(|t| (m, Some(t))),
+                Redraw::Place => Some(mesh::Overwrite { transform: m, triangles: None, opacity }),
+                Redraw::Write => self.geometry.plain(scene, page.frame(i), list, m)
+                    .map(|t| mesh::Overwrite { transform: m, triangles: Some(t), opacity }),
                 Redraw::Play => None,
             })
         });

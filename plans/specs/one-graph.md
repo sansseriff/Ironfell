@@ -847,22 +847,30 @@ iron_engine keeps a selection drawing when its commands and bounds match, skips 
 
 Chrome 159, M5, iron_engine WebGPU, fast build, `benchmarks/pair/run.mjs`, 2×. Millions of CPU instructions per frame as **total / graphics**. Single runs on a shared computer include compiler work and variable presentation overhead. Small differences are inconclusive. In a separate trace `quicksort` went from 28.1 to 21.1 indexed draws and 11.0 to 7.7 writes per frame. `readouts` went from 58.0 to 18.1 indexed draws and 103.4 to 15.1 writes. `still` went from four writes to three with the same four passes.
 
-| Page | Starting revision | Changed boxes, overlays and uploads |
-|---|---:|---:|
-| `still` | 19.7 / 11.1 | 18.0 / 8.9 |
-| `quicksort` | 23.9 / 11.5 | 23.2 / 10.6 |
-| `day` | 28.5 / 11.7 | 26.4 / 10.1 |
-| `faded` | 107.5 / 48.4 | 107.2 / 47.4 |
-| `flat` | 31.5 / 10.9 | 27.2 / 8.9 |
-| `both` | 39.5 / 10.7 | 37.0 / 9.6 |
-| `solid` | 31.9 / 12.3 | 27.1 / 9.9 |
-| `sparse` | 18.6 / 9.6 | 18.2 / 9.4 |
-| `heat` | 40.8 / 10.7 | 40.1 / 10.2 |
-| `spin` | 33.2 / 11.5 | 30.4 / 10.3 |
-| `scatter` | 44.8 / 10.2 | 44.8 / 9.6 |
-| `readouts` | 54.6 / 12.7 | 51.4 / 10.4 |
+| Page | Starting revision | Changed boxes, overlays and uploads | + opacity sheets |
+|---|---:|---:|---:|
+| `still` | 19.7 / 11.1 | 18.0 / 8.9 | 16.7 / 8.8 |
+| `quicksort` | 23.9 / 11.5 | 23.2 / 10.6 | 23.0 / 10.7 |
+| `day` | 28.5 / 11.7 | 26.4 / 10.1 | 26.8 / 10.5 |
+| `faded` | 107.5 / 48.4 | 107.2 / 47.4 | 38.8 / 21.5 |
+| `flat` | 31.5 / 10.9 | 27.2 / 8.9 | 28.2 / 9.5 |
+| `both` | 39.5 / 10.7 | 37.0 / 9.6 | 37.9 / 9.9 |
+| `solid` | 31.9 / 12.3 | 27.1 / 9.9 | 27.3 / 10.0 |
+| `sparse` | 18.6 / 9.6 | 18.2 / 9.4 | 18.4 / 9.6 |
+| `heat` | 40.8 / 10.7 | 40.1 / 10.2 | 42.2 / 11.1 |
+| `spin` | 33.2 / 11.5 | 30.4 / 10.3 | 30.5 / 10.2 |
+| `scatter` | 44.8 / 10.2 | 44.8 / 9.6 | 45.0 / 10.1 |
+| `readouts` | 54.6 / 12.7 | 51.4 / 10.4 | 50.7 / 10.6 |
 
 The first compaction change failed the rolling upload budget. Keeping the dominant slice restored it. One parallel Metal run timed out waiting for an editor to settle. The full iron_engine suite passed with two test threads. The smoke and retained overlay, box and large-page checks passed at their requested densities. Next tackle the 123 passes per frame on `faded`.
+
+### OG-12 · Fading a fill and its outline together (26 December)
+
+iron_engine draws outer opacity layers with one solid mesh side by side, in sheets of at most 2048² enlarged pixels. Each cell keeps the local viewport, scissor, four samples and downsampling of a separate layer. The page reads the finished pixels in painter order, applying opacity once. A single cell takes the ordinary layer path. The sheet lives across refinement tiles but no single shape pins it afterwards. Nested effects keep their individual passes.
+
+A change of opacity can update the layer immediately around an item's triangles. A moving shape keeps those triangles. The new Metal comparison caught a three-byte difference after moving 60 shapes. The previous bounds had enlarged a layer's viewport, changing sample rounding. Use tight bounds for a lone faded shape. The test compares a shared cell with the isolated shape, then edits 60, one and nine shapes against fresh pages at both densities.
+
+On `faded` WebGPU passes fell from 122.7 to 8.0, textures created from 60.1 to 2.0, writes from 114.6 to 66.0, measured separately from the instruction counts above. The full iron_engine suite (160 tests), smoke and both densities of retained overlays, edges, boxes, parts, motion, large pages and editor passed. Next try sharing a box sheet with a moving selection.
 
 ### What was left of `OG-11`: `OG-11e` (26 December)
 

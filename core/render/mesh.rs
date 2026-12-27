@@ -618,6 +618,17 @@ struct Kept {
     texels: u64,
     fine: u32,
 }
+/// An outer opacity layer drawn by one mesh (typically a fill and its
+/// outline). Its draw stays in painter order until the sheet is ready.
+struct Fade {
+    index: usize,
+    rect: Rect,
+    alpha: f32,
+    begin: usize,
+    end: usize,
+    frames: Vec<(u32, Affine)>,
+}
+
 /// Texels one scene keeps in finished layers, 64 MB.
 const KEPT_TEXELS: u64 = 16 << 20;
 impl Kept {
@@ -680,7 +691,7 @@ fn keep_layer(
         .map(|d| if matches!(d.paint, Paint::Composite(..)) { 2 } else { 1 })
         .sum();
     let texels = size.width as u64 * size.height as u64 * textures;
-    if kept.values().map(|k| k.texels).sum::<u64>() + texels <= most {
+    if most == u64::MAX || kept.values().map(|k| k.texels).sum::<u64>() + texels <= most {
         let draws = draws.to_vec();
         kept.insert(
             begin,
@@ -874,6 +885,14 @@ impl Source {
         }
     }
 }
+/// A change in place. A missing mesh keeps its triangles, and opacity
+/// belongs to the layer immediately around this mesh, if any.
+pub(super) struct Overwrite {
+    pub transform: Affine,
+    pub triangles: Option<Arc<Triangles>>,
+    pub opacity: Option<f32>,
+}
+
 struct Batch {
     sources: Vec<Source>,
     mesh: Arc<Mesh>,
@@ -1369,7 +1388,7 @@ impl Scene {
     /// them: nothing else is packed, uploaded or recorded again. What could
     /// not be is returned, and how much was sent. Without triangles, an item
     /// has those it had, elsewhere.
-    pub fn overwrite(&mut self, q: &Queue, items: Vec<(usize, Option<(Affine, Option<Arc<Triangles>>)>)>) -> (Vec<usize>, usize) {
+    pub fn overwrite(&mut self, q: &Queue, items: Vec<(usize, Option<Overwrite>)>) -> (Vec<usize>, usize) {
         let failed = |items: &[(usize, _)]| items.iter().map(|i: &(usize, _)| i.0).collect();
         let Some(local) = self.anchor.map(|a| Affine::translate(-a.translation())) else { return (failed(&items), 0) };
         let (mut left, mut sent) = (vec![], 0);
@@ -1381,7 +1400,7 @@ impl Scene {
                 at = (at.0 + 1, at.1 + self.segments[at.0].ops, at.2 + self.segments[at.0].batches);
             }
             let (index, op, batch) = at;
-            let Some((m, t)) = new.filter(|_| index < self.segments.len()) else {
+            let Some(Overwrite { transform: m, triangles: t, opacity }) = new.filter(|_| index < self.segments.len()) else {
                 left.push(item);
                 continue;
             };
@@ -1404,18 +1423,40 @@ impl Scene {
                 left.push(item);
                 continue;
             };
+            // Only change a layer around this draw alone. An enclosing group
+            // has its own opacity, even when it happens to have one child.
+            if let Some(alpha) = opacity {
+                let at = op + p.op;
+                let Some([Op::Begin(Effect::Opacity(a)), Op::Draw(_), Op::End]) =
+                    self.ops.get_mut(at.saturating_sub(1)..at + 2)
+                else {
+                    left.push(item);
+                    continue;
+                };
+                *a = alpha;
+            }
             if p.faded {
                 // The pixels of its layer are to be made again.
-                let of = |at: &usize, k: &mut Kept| !(*at <= op + p.op && op + p.op <= k.end);
-                self.kept.retain(of);
-                self.held.retain(of);
+                // Only outer layers are kept, so at most one encloses it.
+                let at = op + p.op;
+                for layers in [&mut self.kept, &mut self.held] {
+                    if let Some((&start, k)) = layers.range(..=at).next_back() && at <= k.end {
+                        layers.remove(&start);
+                    }
+                }
+            }
+            if old.m == m && Arc::ptr_eq(&old.t, &new.t) {
+                continue;
             }
             let joins = !Arc::ptr_eq(&old.t, &new.t) && old.t.indices != new.t.indices;
             *old = new;
             let r = vertex_bounds(old.vertices());
-            if b.mesh.bounds.union(r) != b.mesh.bounds {
+            // A layer's viewport sets the rounding of its sample positions.
+            // Keep a single faded shape as tight as a fresh one after a move.
+            let bounds = if p.faded && b.sources.len() == 1 { r } else { b.mesh.bounds.union(r) };
+            if bounds != b.mesh.bounds {
                 let old = &b.mesh;
-                b.mesh = Arc::new(Mesh { buffer: old.buffer.clone(), split: old.split, range: old.range.clone(), bounds: old.bounds.union(r) });
+                b.mesh = Arc::new(Mesh { buffer: old.buffer.clone(), split: old.split, range: old.range.clone(), bounds });
                 if let Op::Draw(d) = &mut self.ops[op + p.op] {
                     d.mesh = Some(b.mesh.clone());
                     let r = extent(d);
@@ -1578,11 +1619,11 @@ impl Scene {
 
 /// What an item draws, when it is of plain colours alone, and how much a layer
 /// round all of it lets through.
-pub(super) fn plain(cmds: &[DrawCmd]) -> Option<(f32, &[DrawCmd])> {
+pub(super) fn plain(cmds: &[DrawCmd]) -> Option<(Option<f32>, &[DrawCmd])> {
     let solid = |c: &DrawCmd| matches!(c, DrawCmd::Fill { brush: Brush::Solid(_), .. } | DrawCmd::Stroke { brush: Brush::Solid(_), .. });
     let (seen, inside) = match cmds {
-        [DrawCmd::PushOpacity { opacity, .. }, inside @ .., DrawCmd::PopLayer] => (*opacity, inside),
-        all => (1., all),
+        [DrawCmd::PushOpacity { opacity, .. }, inside @ .., DrawCmd::PopLayer] => (Some(*opacity), inside),
+        all => (None, all),
     };
     inside.iter().all(solid).then_some((seen, inside))
 }
@@ -2289,6 +2330,7 @@ impl Renderer {
                 &mut scene.placements[0],
                 scene.pan.as_mut(),
                 &[],
+                &[],
             );
             return;
         }
@@ -2372,7 +2414,8 @@ impl Renderer {
         let frames = scene.frames();
         let mut frame = PAGE;
         let mut inside = Vec::new();
-        let mut record = |renderer: &mut Self, dst: &TextureView, draws: &[Draw], boxes: &[Part]| {
+        let mut fades = Vec::new();
+        let mut record = |renderer: &mut Self, dst: &TextureView, draws: &[Draw], boxes: &[Part], cells: &[Part]| {
             if *used == placements.len() {
                 placements.push(Placements::default());
             }
@@ -2380,7 +2423,7 @@ impl Renderer {
             let size = dst.texture().size();
             let own = [[0, 0, size.width, size.height]];
             let small = size.width.max(size.height) * renderer.fine <= LAYER_SIDE;
-            let boxes = if boxes.is_empty() && dst.texture() != page.texture() && small && !bundled && renderer.fine > 1 && common_pipeline(draws) != Some(DIRECT) { &own } else { boxes };
+            let boxes = if cells.is_empty() && boxes.is_empty() && dst.texture() != page.texture() && small && !bundled && renderer.fine > 1 && common_pipeline(draws) != Some(DIRECT) { &own } else { boxes };
             renderer.pass(
                 d,
                 q,
@@ -2391,6 +2434,7 @@ impl Renderer {
                 &mut placements[*used],
                 scene.pan.as_mut().filter(|_| bundled),
                 boxes,
+                cells,
             );
             *used += 1;
         };
@@ -2484,8 +2528,8 @@ impl Renderer {
                         }
                         let back = surface(d, extent, COLOR, 1);
                         let src = surface(d, extent, COLOR, 1);
-                        record(self, &back, &draws[start..n], &[]);
-                        record(self, &src, &draws[n..], &[]);
+                        record(self, &back, &draws[start..n], &[], &[]);
+                        record(self, &src, &draws[n..], &[], &[]);
                         draws.truncate(start);
                         draws.push(Draw {
                             mesh: None,
@@ -2523,8 +2567,16 @@ impl Renderer {
                             draw.m = Affine::translate(-r.origin().to_vec2()) * draw.m;
                         }
                     }
+                    if outer && let Effect::Opacity(alpha) = effect
+                        && let [draw] = &draws[n..]
+                        && draw.mode == Mode::Over && draw.mesh.is_some() && matches!(draw.paint, Paint::Solid)
+                        && extent.width.max(extent.height) * self.fine <= LAYER_SIDE
+                    {
+                        fades.push(Fade { index: n, rect: r, alpha, begin: outermost, end: at, frames: seen(&mut inside, &frames) });
+                        continue;
+                    }
                     let src = surface(d, extent, COLOR, 1);
-                    record(self, &src, &draws[n..], &[]);
+                    record(self, &src, &draws[n..], &[], &[]);
                     draws.truncate(n);
                     let scale = Affine::scale_non_uniform(r.width(), r.height());
                     let placed = Affine::translate(r.origin().to_vec2()) * scale;
@@ -2552,6 +2604,7 @@ impl Renderer {
                                 self,
                                 &temp,
                                 &[layer(scale, src.clone(), mode, [6., s, 0., 0.], [0.; 4])],
+                                &[],
                                 &[],
                             );
                             if let Effect::Shadow(_, offset, c) = effect {
@@ -2586,11 +2639,57 @@ impl Renderer {
                 }
             }
         }
+        // Give each fade its old local viewport and scissor. They share the
+        // multisample resolve and, at fine scale, one downsampling pass.
+        let fine = self.fine;
+        let mut rest = &fades[..];
+        while !rest.is_empty() {
+            let mut count = rest.len().min(256);
+            let (extent, cells) = loop {
+                let parts: Vec<_> = rest[..count].iter().map(|f| [0, 0, f.rect.width() as u32, f.rect.height() as u32]).collect();
+                if count == 1 {
+                    let [_, _, width, height] = parts[0];
+                    break (Extent3d { width, height, ..size }, vec![]);
+                }
+                if let Some(([w, h], places)) = Gather::sheet(d, &parts, fine)
+                    && u64::from(w) * u64::from(h) <= u64::from(LAYER_SIDE).pow(2)
+                {
+                    let cells = parts.iter().zip(places).map(|(&[_, _, w, h], [x, y])| [x / fine, y / fine, w, h]).collect();
+                    break (Extent3d { width: w / fine, height: h / fine, ..size }, cells);
+                }
+                count /= 2;
+            };
+            let (batch, tail) = rest.split_at(count);
+            rest = tail;
+            let src = surface(d, extent, COLOR, 1);
+            let contents: Vec<_> = batch.iter().map(|f| draws[f.index].clone()).collect();
+            record(self, &src, &contents, &[], &cells);
+            for (i, f) in batch.iter().enumerate() {
+                let r = f.rect;
+                let cell = cells.get(i).copied().unwrap_or_default().map(|v| v as f32);
+                draws[f.index] = Draw {
+                    mesh: None,
+                    m: Affine::translate(r.origin().to_vec2()) * Affine::scale_non_uniform(r.width(), r.height()),
+                    paint: Paint::Layer(src.clone(), [5., f.alpha, 0., 0.], cell),
+                    mode: Mode::Over,
+                    frame: FIXED,
+                };
+                let draw = &draws[f.index..=f.index];
+                // A long-lived single entry must not pin its entire sheet.
+                // During tiled refinement the whole sheet lives for all tiles.
+                if cells.is_empty() && whole(r, areas) {
+                    keep_layer(&mut scene.kept, f.begin, f.end, f.frames.clone(), draw, extent, fine, KEPT_TEXELS);
+                }
+                if only.is_some() {
+                    keep_layer(&mut scene.held, f.begin, f.end, f.frames.clone(), draw, extent, fine, u64::MAX);
+                }
+            }
+        }
         if !boxes.is_empty() {
             draws.retain(|d| boxes.iter().any(|b| shows(d, b)));
         }
         self.only = only;
-        record(self, dst, &draws, boxes);
+        record(self, dst, &draws, boxes, &[]);
         self.only = None;
     }
     fn pass(
@@ -2604,6 +2703,8 @@ impl Renderer {
         placements: &mut Placements,
         pan: Option<&mut Pan>,
         boxes: &[Part],
+        // Separate local viewports, one per draw, for isolated layers.
+        cells: &[Part],
     ) {
         let parts = !boxes.is_empty();
         let size = dst.texture().size();
@@ -2617,7 +2718,9 @@ impl Renderer {
         let direct = common == Some(DIRECT);
         let index = |draw: &Draw| common.unwrap_or(draw.mode as usize);
         let fine = if direct { 1 } else { Gather::most(d, [size.width, size.height], self.fine) };
-        let ([mut width, mut height], places) = if parts {
+        let ([mut width, mut height], places) = if !cells.is_empty() {
+            ([size.width * fine, size.height * fine], vec![])
+        } else if parts {
             Gather::sheet(d, boxes, fine).expect("one box fits, and more were tried")
         } else {
             (Gather::area([size.width, size.height], fine), vec![])
@@ -2659,7 +2762,7 @@ impl Renderer {
             let kept = attachments.and_then(|s| s.tile.clone());
             Gather::new([size.width, size.height], fine, kept.unwrap_or_else(|| gather::tile(d, [width, height], COLOR)))
         });
-        let count = if parts { 1 } else { fine * fine };
+        let count = if parts || !cells.is_empty() { 1 } else { fine * fine };
         let stencil = attachments
             .and_then(|s| s.stencil.as_ref())
             .filter(|_| common.is_none());
@@ -2669,15 +2772,16 @@ impl Renderer {
         let mut groups = Vec::new();
         let mut bound = HashMap::default();
         let point_slot = usize::from(moving) * 2 + usize::from(stencil.is_some());
-        for draw in draws {
+        for (i, draw) in draws.iter().enumerate() {
+            let [_, _, w, h] = cells.get(i).copied().unwrap_or([0, 0, size.width, size.height]);
             let [a, b, c, e, x, y] = draw.m.as_coeffs().map(|v| v as f32);
             let mut attrs = [
                 a,
                 b,
                 c,
                 e,
-                2. / size.width as f32,
-                -2. / size.height as f32,
+                2. / w as f32,
+                -2. / h as f32,
                 0.,
                 0.,
                 0.,
@@ -2829,7 +2933,7 @@ impl Renderer {
             }),
             ..Default::default()
         });
-        if let Some(tiles) = tiles.as_ref().filter(|_| !parts) {
+        if let Some(tiles) = tiles.as_ref().filter(|_| !parts && cells.is_empty()) {
             tiles.look(&mut pass, tiles.part(at), [0; 2]);
         }
         // Both encoders use the same paint order, offsets and point instances.
@@ -2938,7 +3042,16 @@ impl Renderer {
                     }
                 }};
             }
-            if !parts {
+            if !cells.is_empty() {
+                macro_rules! cell {
+                    ($i:ident,$draw:ident) => {{
+                        let [x, y, w, h] = cells[$i].map(|v| v * fine);
+                        pass.set_viewport(x as f32, y as f32, w as f32, h as f32, 0., 1.);
+                        pass.set_scissor_rect(x, y, w, h);
+                    }};
+                }
+                encode!(pass, cell, 0..draws.len());
+            } else if !parts {
                 encode!(pass, clip, 0..draws.len());
             }
             for (part, place) in boxes.iter().zip(&places) {
@@ -2948,7 +3061,13 @@ impl Renderer {
         }
         drop(pass);
         if let Some(tiles) = &tiles {
-            let put: Vec<_> = if parts { boxes.iter().copied().zip(places.iter().copied()).collect() } else { vec![(tiles.part(at), [0; 2])] };
+            let put: Vec<_> = if parts {
+                boxes.iter().copied().zip(places.iter().copied()).collect()
+            } else if !cells.is_empty() {
+                vec![([0, 0, size.width, size.height], [0; 2])]
+            } else {
+                vec![(tiles.part(at), [0; 2])]
+            };
             if copy {
                 // The resolve already produced one texel per destination pixel.
                 for ([x, y, width, height], [sx, sy]) in put {

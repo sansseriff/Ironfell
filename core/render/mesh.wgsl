@@ -53,8 +53,16 @@ fn soft_light(src: vec4f, dst: vec4f) -> vec4f {
  let k=v.paint.x;
  if k==0. {return v.rgba;}
  if k==1. {return sample_at(v.uv);}
- if k==5. {return sample_at(v.uv)*v.paint.y;}
  let p=v.params;
+ if k==5. {
+   // Fades sharing a sheet read their own already resolved pixels, even
+   // where the next cell touches this one.
+   if p.z>0. {
+     let pixel=clamp(floor(v.uv*p.zw),vec2f(0),p.zw-1.);
+     return textureLoad(img,vec2i(p.xy+pixel),0)*v.paint.y;
+   }
+   return sample_at(v.uv)*v.paint.y;
+ }
  if k>=9. {
    let src=sample_at(v.uv);
    let dst=textureSampleLevel(backdrop,smp,v.uv,0.);

@@ -1,10 +1,9 @@
-//! The live models (`code:js`) in macOS's JavaScript engine, on a thread of
-//! their own (plans/specs/one-graph.md, `OG-4`). The main thread asks and may
-//! wait for the answer in the frame that asked, as the web's engine does.
+//! The programs (`code_model`) in macOS's JavaScript engine, on a thread of
+//! their own (plans/specs/crossing.md). The main thread hands out a batch and
+//! may wait for the answer in the same frame, as the web's engine does.
 //!
-//! The script is the web's own two sides of the model worker
-//! (`src-ui/runtime/native_models.ts`), each in a context of its own. A model
-//! that never ends is stopped and its context replaced.
+//! The script is the web's own worker (`src-ui/runtime/native_models.ts`). A
+//! function that never ends is stopped and its context replaced.
 //!
 //! **Speed needs a signature:** without the `allow-jit` entitlement macOS
 //! only interprets JavaScript, about 20 times slower. The build scripts sign.
@@ -78,7 +77,7 @@ impl Models {
     pub fn begin(&self) {
         self.until.set(Instant::now() + WAIT);
     }
-    /// The engine's `live` event.
+    /// The engine's `programs` event: a batch.
     pub fn ask(&self, event: &Value) {
         let mut desk = self.shared.desk();
         desk.asks.push(event.to_string());
@@ -143,9 +142,8 @@ fn work(shared: &Shared, script: &str) {
             js.reset();
         }
         for ask in &asks {
-            js.ask(ask);
+            js.run(ask);
         }
-        js.turn();
         let answers = ANSWERS.take();
         let mut desk = shared.desk();
         if desk.document == document {
@@ -170,23 +168,20 @@ struct Watch {
     group: Ref,
 }
 
-/// The two contexts: the runner, and the models it runs.
 struct Js {
     script: String,
     watch: Box<Watch>,
-    runner: Ref,
-    models: Ref,
+    context: Ref,
 }
 impl Js {
     fn new(script: &str) -> Self {
         let group = unsafe { JSContextGroupCreate() };
         let watch = Box::new(Watch { beats: Default::default(), seen: Default::default(), still: Cell::new(0), stopped: Cell::new(false), group });
-        let mut js = Js { script: script.into(), watch, runner: null(), models: null() };
-        js.runner = js.context("asRunner");
-        js.renew();
+        let mut js = Js { script: script.into(), watch, context: null() };
+        js.reset();
         js
     }
-    fn context(&self, side: &str) -> Ref {
+    fn context(&self) -> Ref {
         unsafe {
             let cx = JSGlobalContextCreateInGroup(self.watch.group, null());
             let beats = self.watch.beats.as_ptr() as *mut c_void;
@@ -201,45 +196,31 @@ impl Js {
             if !threw.is_null() {
                 eprintln!("IRON_MODELS the script failed: {}", said(cx, threw));
             }
-            if let Err(why) = self.call(cx, side, None) {
-                eprintln!("IRON_MODELS {side}: {why}");
-            }
             cx
         }
     }
-    /// New models, for the runner to run.
-    fn renew(&mut self) {
-        let new = self.context("asModels");
-        let old = std::mem::replace(&mut self.models, new);
-        unsafe {
-            set(self.runner, "models", JSContextGetGlobalObject(self.models));
-            if !old.is_null() {
-                JSGlobalContextRelease(old);
-            }
-        }
-    }
+    /// A new context, which knows nothing.
     fn reset(&mut self) {
-        self.tell("reset", None);
-        self.renew();
-    }
-    fn ask(&self, event: &str) {
-        self.tell("ask", Some(event));
-    }
-    /// Run what was asked, until every model has answered or failed.
-    fn turn(&mut self) {
-        while let Err(why) = self.call(self.runner, "turn", None) {
-            let told = if self.watch.stopped.take() { self.tell("stuck", None) } else { self.tell("crashed", Some(&why)) };
-            if !told {
-                break;
-            }
-            self.renew();
+        self.watch.beats[0].store(0, Relaxed);
+        let new = self.context();
+        let old = std::mem::replace(&mut self.context, new);
+        if !old.is_null() {
+            unsafe { JSGlobalContextRelease(old) };
         }
     }
-    /// False if the runner itself failed.
-    fn tell(&self, name: &str, with: Option<&str>) -> bool {
-        self.call(self.runner, name, with).map_err(|why| eprintln!("IRON_MODELS {name}: {why}")).is_ok()
+    /// Run a batch. If that does not end, or fails outside any program, all
+    /// is lost, and the document is told whose function ran.
+    fn run(&mut self, batch: &str) {
+        let Err(why) = self.call(self.context, "run", batch) else { return };
+        let why = if self.watch.stopped.take() {
+            format!("the code model ran longer than {} ms and was stopped (an endless loop, or too much work in one function)", LOOK_S * 1e3)
+        } else {
+            format!("the code model's sandbox failed: {why}")
+        };
+        ANSWERS.with_borrow_mut(|a| a.push(iron_document::query::live::lost(self.watch.beats[0].load(Relaxed) as u32, &why)));
+        self.reset();
     }
-    fn call(&self, cx: Ref, name: &str, with: Option<&str>) -> Result<(), String> {
+    fn call(&self, cx: Ref, name: &str, with: &str) -> Result<(), String> {
         for (seen, beat) in self.watch.seen.iter().zip(&self.watch.beats) {
             seen.set(beat.load(Relaxed));
         }
@@ -249,14 +230,11 @@ impl Js {
             let key = text(name);
             let f = JSObjectGetProperty(cx, JSContextGetGlobalObject(cx), key, null_mut());
             JSStringRelease(key);
-            let args = with.map(|s| {
-                let s = text(s);
-                let v = JSValueMakeString(cx, s);
-                JSStringRelease(s);
-                v
-            });
+            let with = text(with);
+            let arg = JSValueMakeString(cx, with);
+            JSStringRelease(with);
             let mut threw = null();
-            JSObjectCallAsFunction(cx, f, null(), args.is_some() as usize, args.as_slice().as_ptr(), &mut threw);
+            JSObjectCallAsFunction(cx, f, null(), 1, &arg, &mut threw);
             if threw.is_null() { Ok(()) } else { Err(said(cx, threw)) }
         }
     }
@@ -264,8 +242,7 @@ impl Js {
 impl Drop for Js {
     fn drop(&mut self) {
         unsafe {
-            JSGlobalContextRelease(self.models);
-            JSGlobalContextRelease(self.runner);
+            JSGlobalContextRelease(self.context);
             JSContextGroupRelease(self.watch.group);
         }
     }
@@ -400,16 +377,20 @@ pub(crate) mod tests {
         m.until.set(Instant::now() + Duration::from_secs(5));
         m
     }
-    fn setup(node: &str, source: &str, input: Value) -> Value {
-        json!({"node": node, "seq": 1, "source": source, "input": input, "data": false})
+    fn batch(run: u64, turns: Value) -> Value {
+        json!({"ty": "programs", "run": run, "gone": [], "turns": turns})
     }
-    fn chain(m: &Models) {
-        let mut down = setup("#d", CHAIN[1], json!({"two": 0}));
-        down["links"] = json!([{"field": "two", "node": "#a", "path": ["twice"]}]);
-        m.ask(&json!({"asks": [down, setup("#a", CHAIN[0], json!({"a": 1}))], "rest": [], "back": []}));
+    /// The one that others read, then its reader, as `programs.rs` hands them out.
+    fn chain(m: &Models, run: u64) {
+        m.ask(&batch(run, json!([{"node": "#a", "owner": 1, "source": CHAIN[0], "fields": {"a": 1}, "wants": {"twice": 1}}])));
+        m.ask(&batch(run + 1, json!([{"node": "#d", "owner": 2, "source": CHAIN[1], "fields": {}, "links": {"two": ["#a", "twice"]}, "wants": {}}])));
     }
-    fn change(node: &str, seq: u64, input: Value) -> Value {
-        json!({"asks": [{"node": node, "seq": seq, "input": input}], "rest": [], "back": []})
+    fn change(m: &Models, run: u64, a: f64) {
+        m.ask(&batch(run, json!([{"node": "#a", "fields": {"a": a}}])));
+        m.ask(&batch(run + 1, json!([{"node": "#d", "fields": {}, "links": {"two": ["#a", "twice"]}}])));
+    }
+    fn long(m: &Models) {
+        m.until.set(Instant::now() + Duration::from_secs(5));
     }
     fn has(answers: &[Vec<u8>], s: &str) -> bool {
         answers.iter().any(|a| a.windows(s.len()).any(|w| w == s.as_bytes()))
@@ -418,7 +399,7 @@ pub(crate) mod tests {
     #[test]
     fn a_chain_answers_while_the_asking_thread_waits() {
         let m = models();
-        chain(&m);
+        chain(&m, 1);
         let first = m.take();
         assert!(has(&first, "twice is 2 é€😀") && has(&first, "still") && has(&first, "#663399ff"));
         // Only what changed, in both models, in the same frame.
@@ -427,7 +408,7 @@ pub(crate) mod tests {
             std::thread::sleep(Duration::from_millis(if i % 4 == 0 { 8 } else { 0 }));
             m.begin();
             let at = Instant::now();
-            m.ask(&change("#a", i, json!({"a": i})));
+            change(&m, 2 * i, i as f64);
             let next = m.take();
             took.push(at.elapsed().as_secs_f64() * 1e3);
             assert!(has(&next, &format!("a is {i}")) && has(&next, &format!("twice is {}", 2 * i)) && !has(&next, "still"));
@@ -437,54 +418,47 @@ pub(crate) mod tests {
         assert!(!m.answered());
     }
     #[test]
-    fn asks_made_while_a_run_is_out_go_in_one() {
-        let m = models();
-        chain(&m);
-        for i in 2..50 {
-            m.ask(&change("#a", i, json!({"a": i})));
-        }
-        let answers = m.take();
-        assert!(answers.len() < 10 && has(&answers, "twice is 98"), "{}", answers.len());
-    }
-    #[test]
     fn a_failing_model_says_why_and_recovers() {
         let m = models();
-        chain(&m);
+        chain(&m, 1);
         m.take();
-        m.until.set(Instant::now() + Duration::from_secs(5));
-        m.ask(&change("#a", 2, json!({"a": -1})));
+        long(&m);
+        change(&m, 3, -1.);
         assert!(has(&m.take(), "below zero"));
-        m.ask(&change("#a", 3, json!({"a": 4})));
+        change(&m, 5, 4.);
         assert!(has(&m.take(), "twice is 8"));
-        m.ask(&json!({"asks": [setup("#x", "defineModel((", json!({}))], "rest": [], "back": []}));
+        m.ask(&batch(7, json!([{"node": "#x", "owner": 3, "source": "defineModel((", "fields": {}, "wants": {}}])));
         assert!(has(&m.take(), "SyntaxError"));
     }
     #[test]
-    fn a_model_that_never_ends_is_stopped_and_the_others_go_on() {
+    fn one_that_never_ends_is_stopped_and_named() {
         let m = models();
-        chain(&m);
+        chain(&m, 1);
         m.take();
         m.begin();
         let at = Instant::now();
-        m.ask(&json!({"asks": [setup("#h", "defineModel(({ n }, ui) => ({ scene: [ui.text({ key: 'h', x: 0, y: 0, content: () => { let x = 0; while (n()) x = (x * 1.1 + 1) % 7; return 'h' + x; } })] }))", json!({"n": 1}))], "rest": [], "back": []}));
+        m.ask(&batch(3, json!([{"node": "#h", "owner": 7, "source": "defineModel(({ n }, ui) => ({ scene: [ui.text({ key: 'h', x: 0, y: 0, content: () => { let x = 0; while (n()) x = (x * 1.1 + 1) % 7; return 'h' + x; } })] }))", "fields": {"n": 1}, "wants": {}}])));
         // The app is not held up by it.
         assert!(m.take().is_empty() && at.elapsed() < Duration::from_millis(60), "{:?}", at.elapsed());
-        // Told a change while it is stuck, which it can no longer hear.
-        m.ask(&json!({"asks": [{"node": "#h", "seq": 2, "input": {"n": 0}}, {"node": "#a", "seq": 3, "input": {"a": 6}}], "rest": [], "back": []}));
-        m.until.set(Instant::now() + Duration::from_secs(5));
+        long(&m);
         let answers = m.take();
-        assert!(has(&answers, "ran longer than 250 ms") && has(&answers, "twice is 12"));
         assert!(at.elapsed() < Duration::from_secs(2), "{:?}", at.elapsed());
-        m.ask(&change("#a", 9, json!({"a": 21})));
-        assert!(has(&m.take(), "twice is 42"));
+        match iron_document::query::live::read(&answers[0]) {
+            Ok(iron_document::query::live::Packet::Lost { owner: 7, why }) => assert!(why.contains("ran longer than 250 ms")),
+            other => panic!("{other:?}"),
+        }
+        // A new context knows nothing, and runs.
+        chain(&m, 5);
+        assert!(has(&m.take(), "twice is 2"));
     }
     #[test]
     fn a_new_document_forgets_the_old_ones_models() {
         let m = models();
-        chain(&m);
+        chain(&m, 1);
         m.reset();
         assert!(!has(&m.take(), "twice"));
-        chain(&m);
+        chain(&m, 1);
+        long(&m);
         assert!(has(&m.take(), "twice is 2"));
     }
 }

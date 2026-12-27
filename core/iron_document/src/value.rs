@@ -163,6 +163,25 @@ pub enum Value {
     List(Arc<[Value]>),
     /// Content-addressed bytes the document needs but does not hold.
     Asset(AssetRef),
+    /// An output of a program that has no value here (plans/specs/crossing.md
+    /// §2). `get` fails on it, and a field of another program takes it as it is.
+    Away(Arc<Away>),
+}
+
+/// Why an output is not here.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Away {
+    /// Its worker has it: whose it is, which, and the how-manieth value of it.
+    There { node: NodeId, output: &'static str, nth: u64 },
+    Failed(String),
+}
+impl std::fmt::Display for Away {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Away::There { node, output, .. } => write!(f, "{output:?} of {node} has not come yet"),
+            Away::Failed(why) => f.write_str(why),
+        }
+    }
 }
 
 /// Floats that are the same data: equal, or both NaN.
@@ -194,6 +213,7 @@ impl PartialEq for Value {
             (Value::Fn(a), Value::Fn(b)) => Arc::ptr_eq(a, b) || a == b,
             (List(a), List(b)) => Arc::ptr_eq(a, b) || a == b,
             (Asset(a), Asset(b)) => a == b,
+            (Value::Away(a), Value::Away(b)) => a == b,
             _ => false,
         }
     }
@@ -217,7 +237,8 @@ pub enum ValueKind {
     List,
     Asset,
     /// Only as a declared field kind: the field accepts any value. Used by
-    /// clip endpoints, whose kind is the target leaf's. No value has it.
+    /// clip endpoints, whose kind is the target leaf's. Of values, only one
+    /// that is `Away` has it.
     Any,
 }
 
@@ -287,6 +308,7 @@ impl Value {
             Value::Geometry(_) => ValueKind::Geometry,
             Value::Series { .. } => ValueKind::Series,
             Value::Fn(_) => ValueKind::Fn,
+            Value::Away(_) => ValueKind::Any,
             Value::List(_) => ValueKind::List,
             Value::Asset(_) => ValueKind::Asset,
         }
@@ -644,6 +666,7 @@ impl fmt::Display for Value {
             Value::Geometry(g) => write!(f, "{g}"),
             Value::Series { data, dim } => f.write_str(&series_text(data, *dim)),
             Value::Fn(c) => write!(f, "{c}"),
+            Value::Away(a) => write!(f, "{a}"),
             Value::List(items) => {
                 f.write_str("[")?;
                 for (i, v) in items.iter().take(SERIES_SHOWN).enumerate() {
@@ -807,6 +830,11 @@ impl Serialize for Value {
             Value::Fn(c) => {
                 let mut m = s.serialize_map(Some(1))?;
                 m.serialize_entry("fn", &c.to_string())?;
+                m.end()
+            }
+            Value::Away(a) => {
+                let mut m = s.serialize_map(Some(1))?;
+                m.serialize_entry("away", &a.to_string())?;
                 m.end()
             }
             Value::List(items) => {

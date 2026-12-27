@@ -6,7 +6,7 @@
  */
 import { pulse } from '../model/live';
 import { heard, write } from './answer_buffer';
-import { LiveModels, type LiveRun } from './live_models';
+import { LiveModels, type Batch } from './live_models';
 import { seal } from './sandbox';
 
 /** `poke`: the answer is in the shared buffer. */
@@ -21,7 +21,7 @@ const models = new LiveModels();
 
 // An unreadable message names no run. The host replaces the worker.
 self.onmessageerror = () => { throw new Error('could not decode what a code model is told'); };
-self.onmessage = (e: MessageEvent<{ shared: SharedArrayBuffer } | LiveRun>) => {
+self.onmessage = (e: MessageEvent<{ shared: SharedArrayBuffer } | Batch>) => {
   if ('shared' in e.data) { shared = e.data.shared; pulse.beat = heard(shared); return; }
   const { run } = e.data, bytes = models.run(e.data);
   pulse.beat(0);

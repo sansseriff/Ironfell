@@ -65,7 +65,7 @@ export function check(setup: Setup, inputs: Record<string, unknown>): string[] {
   if (first.errors) return first.errors;
   let was = picture(live), unsure = false;
   const compare = (after: string) => {
-    const got = live.flush(), fresh = () => { const m = wire(setup, live.now(), { states: structuredClone(live.rested(true).states) }); const f = m.flush(); return { errors: f.errors, picture: picture(m), stop: m.stop }; };
+    const got = live.flush(), fresh = () => { const m = wire(setup, live.now(), { states: structuredClone(live.states()) }); const f = m.flush(); return { errors: f.errors, picture: picture(m), stop: m.stop }; };
     const right = fresh();
     // A value the model does not take is no fault of the picture's.
     if (got.errors && right.errors) return right.stop();
@@ -94,7 +94,7 @@ export function check(setup: Setup, inputs: Record<string, unknown>): string[] {
   if (live.running()) for (let i = 0; i < 3; i++) { live.tick(1 / 60); compare('a ui.tick'); }
   // What the person can drag, and every action.
   const attempt = (name: string, args: Parameters<Wired['act']>[1], what: string): boolean => {
-    try { live.act(name, args); } catch (e) { problems.set(name, `the action "${name}" failed, ${what}: ${e instanceof Error ? e.message : String(e)}`); return false; }
+    try { const set = live.act(name, args); if (set) live.set(set); } catch (e) { problems.set(name, `the action "${name}" failed, ${what}: ${e instanceof Error ? e.message : String(e)}`); return false; }
     compare(what);
     return true;
   };

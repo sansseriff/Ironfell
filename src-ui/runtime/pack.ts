@@ -1,15 +1,16 @@
 /**
- * What live models answer (plans/specs/one-graph.md §3.3), as bytes: for each
- * model only the shapes, leaves and outputs that changed. `query/live.rs`
- * reads it and applies it to what it holds.
+ * What programs answer to a batch (plans/specs/crossing.md §6), as bytes: for
+ * each only the shapes, leaves and outputs that changed. `programs.rs` and
+ * `query/live.rs` read it and apply it to what they hold.
  *
- *     packet  = model*
- *     model   = 1, id: text, seq: u32, flags: u8, then by flag
- *               FAILED  why: text
- *               WRITES  action: text, set: text (JSON)
+ *     packet  = 0, run: u32, turn*  |  1, run: u32, owner: u32 (whose function ran; 0: not known), why: text
+ *     turn    = 1, node: text, acted: u32 (how many of its actions are done), refused: text (why the last that failed did, or ''), flags: u8, then by flag
+ *               FAILED  why: text   (with FRESH: it could not be made)
+ *               WRITES  action: text, set: text (JSON)   (the last of those done; nothing is drawn yet)
  *               ITEMS   u32, item*
  *               ORDER   at: u32, gone: u32, u32, number: u32 *   (those from `at` on went, and these are there)
- *               OUTPUTS value (a record, the fields that changed; a tag alone, `gone`, for one there is no more)
+ *               OUTPUTS a record: what is said of each, a value or a tag alone: `gone`, there is none; `here`, it has another value, which
+ *                       stays in the worker; `failed`, why: text. One named '' stands for all of them together
  *               SIZE    f64, f64   (what it was, if it is not said; nothing by nothing: it has none now)
  *               RUNS    nothing: its clock runs, and it is to be given time
  *     item    = number: u32, 0 (gone) | 1 (made), kind: u8, id: text, said | 2, said
@@ -21,13 +22,15 @@
  */
 import { ABOUT, type Change, type Drawn } from '../model/live';
 
-export const T = { none: 0, no: 1, yes: 2, number: 3, text: 4, list: 5, record: 6, series: 7, f32: 8, u32: 9, gone: 10 } as const;
+export const T = { none: 0, no: 1, yes: 2, number: 3, text: 4, list: 5, record: 6, series: 7, f32: 8, u32: 9, gone: 10, here: 11, failed: 12 } as const;
 export const F = { FRESH: 1, FAILED: 2, WRITES: 4, ITEMS: 8, ORDER: 16, OUTPUTS: 32, SIZE: 64, RUNS: 128 } as const;
 
-export type ModelAnswer = {
+/** What is said of an output that is no value to send. */
+export class Said { constructor(readonly tag: 'gone' | 'here' | 'failed', readonly why = '') {} }
+export type TurnAnswer = {
   node: string;
-  /** The ask it answers; 0 for one nobody asked, whose upstream changed. */
-  seq: number;
+  acted?: number;
+  refused?: string;
   /** Everything is here: what was held of it is forgotten. */
   fresh?: boolean;
   failed?: string;
@@ -54,7 +57,9 @@ export class Packer {
   private broken = new Map<string, number>();
   private shaped = 0;
 
-  start() { this.at = 0; this.texts.clear(); this.shapes.clear(); this.broken.clear(); this.shaped = 0; }
+  start(run: number) { this.at = 0; this.texts.clear(); this.shapes.clear(); this.broken.clear(); this.shaped = 0; this.u8(0); this.int(run); }
+  /** The worker is lost, and with it all it had. */
+  lost(run: number, owner: number, why: string) { this.start(run); this.bytes[0] = 1; this.int(owner); this.text(why); return this.taken().slice(); }
   /** What was written since `start`: a view, good until the next. */
   taken(): Uint8Array { return this.bytes.subarray(0, this.at); }
 
@@ -150,7 +155,7 @@ export class Packer {
   }
 
   /** All of an answer, or, when it holds what cannot be sent, nothing of it and why. */
-  model(m: ModelAnswer) {
+  turn(m: TurnAnswer) {
     const at = this.at, texts = this.texts.size, shaped = this.shaped;
     try { this.answer(m); } catch (e) {
       this.at = at;
@@ -160,13 +165,14 @@ export class Packer {
     }
   }
 
-  private answer(m: ModelAnswer) {
+  private answer(m: TurnAnswer) {
     const { made = [], gone = [], said = [], order } = m.change ?? {}, items = made.length + gone.length + said.length;
     const flags = (m.fresh ? F.FRESH : 0) | (m.failed !== undefined ? F.FAILED : 0) | (m.action ? F.WRITES : 0) | (items ? F.ITEMS : 0)
       | (order ? F.ORDER : 0) | (m.outputs ? F.OUTPUTS : 0) | (m.size ? F.SIZE : 0) | (m.runs ? F.RUNS : 0);
     this.u8(1);
     this.text(m.node);
-    this.int(m.seq);
+    this.int(m.acted ?? 0);
+    this.text(m.refused ?? '');
     this.u8(flags);
     if (m.failed !== undefined) this.text(m.failed);
     if (m.action) { this.text(m.action.name); this.text(m.action.set); }
@@ -187,7 +193,10 @@ export class Packer {
       const keys = Object.keys(m.outputs);
       this.u8(T.record);
       this.shape(keys);
-      for (const k of keys) if (m.outputs[k] === undefined) this.u8(T.gone); else this.value(m.outputs[k]);
+      for (const k of keys) {
+        const v = m.outputs[k];
+        if (v instanceof Said || v === undefined) { const { tag, why } = v ?? new Said('gone'); this.u8(T[tag]); if (tag === 'failed') this.text(why); } else this.value(v);
+      }
     }
     if (m.size) { this.float(m.size.w); this.float(m.size.h); }
   }

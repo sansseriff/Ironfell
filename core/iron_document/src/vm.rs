@@ -999,10 +999,17 @@ impl<'a> Vm<'a> {
 }
 
 #[inline]
+/// A field of a record, unless it is a program's output that is not here.
+pub(crate) fn here(v: &Value) -> Result<Value, EvalError> {
+    match v {
+        Value::Away(a) => Err(EvalError::Type(a.to_string())),
+        v => Ok(v.clone()),
+    }
+}
 fn read_field(v: &Value, field: &'static str) -> Result<Value, EvalError> {
     match v {
         Value::Record { shape, vals } => match shape.index_interned(field) {
-            Some(i) => Ok(vals[i].clone()),
+            Some(i) => here(&vals[i]),
             None => Err(err_missing_field(shape, field)),
         },
         other => Err(err_not_record(other, field)),

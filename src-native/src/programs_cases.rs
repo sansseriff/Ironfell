@@ -15,7 +15,7 @@ impl Case {
         m.reset();
         let (asked, answering, count, loud) = (m.clone(), m.clone(), asks.clone(), std::env::var("SAY").is_ok());
         let mut e = Editor::unseen(
-            move |e| if e["ty"] == "live" {
+            move |e| if e["ty"] == "programs" {
                 count.set(count.get() + 1);
                 if loud { println!("  {e}"); }
                 asked.ask(&e);

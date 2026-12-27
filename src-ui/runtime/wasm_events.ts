@@ -1,7 +1,7 @@
 import type { EngineEvent } from './protocol.generated';
 import type { UiEvent } from './protocol';
 import type { FontRequest } from './font_loader';
-import type { LiveAsk } from './live_models';
+import type { Batch } from './live_models';
 import type { CodeModels } from './code_models';
 import type { ModelLoader } from './model_loader';
 /** One outbound path for both browser hosts. Native uses the same serialized
@@ -17,7 +17,7 @@ export function installWasmEvents(scope: object, emit: (event: UiEvent) => void,
       else if (event.ty === 'queries') {
         if (event.reset) code().reset();
         models().request(event.requests, event.reset);
-      } else if (event.ty === 'live') code().ask(event.asks as LiveAsk[], event.rest, event.back);
+      } else if (event.ty === 'programs') code().give(event as unknown as Batch);
       else emit(event as UiEvent);
     },
   } });

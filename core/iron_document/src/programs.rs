@@ -1,0 +1,899 @@
+//! Programs (`code:js`, plans/specs/crossing.md): each is a cell of the
+//! graph (`graph::Input`) whose working out takes a crossing to the worker
+//! that runs it. The graph says when: once it is at rest, those with work go
+//! out by their stage as one batch, and what they answer is worked out here
+//! before the next. The worker keeps their state, values and shapes, and
+//! decides nothing but whether a turn went well.
+//!
+//! Session state, as a query's: never saved, never undone.
+
+use crate::expr::Leaf;
+use crate::facet::{FacetKind, LeafPath};
+use crate::graph::ProducerId;
+use crate::id::NodeId;
+use crate::query::{Action, live, live::Output};
+use crate::value::{Away, Value};
+use crate::{Actor, SettleMode, StoreCore, Tree, handle};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
+
+/// What the worker is told, one at a time (crossing.md §6).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Batch {
+    pub run: u64,
+    /// Programs that are no more.
+    pub gone: Vec<NodeId>,
+    pub turns: Vec<Turn>,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct Turn {
+    pub node: NodeId,
+    /// It is made anew, of this program, with all its fields. The number its functions are timed under.
+    pub source: Option<(Arc<str>, u32)>,
+    pub fields: Vec<(&'static str, Value)>,
+    /// What is wanted of its outputs, if that is new (`Reactive::wanted_of`).
+    pub wants: Option<BTreeMap<&'static str, u8>>,
+    /// What its last action wrote was refused.
+    pub undo: bool,
+    pub dt: Option<f64>,
+    pub actions: Vec<Action>,
+}
+impl Batch {
+    /// As the hosts pass it on, and `live_models.ts` reads it.
+    pub fn to_json(&self) -> serde_json::Value {
+        use serde_json::{Map, Value as J, json};
+        let turns = self.turns.iter().map(|t| {
+            let (mut fields, mut ui, mut links) = (Map::new(), Map::new(), Map::new());
+            for (name, v) in &t.fields {
+                let v = match v {
+                    Value::Away(a) if let Away::There { node, output, .. } = &**a => {
+                        links.insert((*name).into(), json!([node, output]));
+                        continue;
+                    }
+                    v => crate::query::to_plain(v),
+                };
+                match name.strip_prefix("_ui.") {
+                    Some(k) => ui.insert(k.into(), v),
+                    None => fields.insert((*name).into(), v),
+                };
+            }
+            if !ui.is_empty() {
+                fields.insert("_ui".into(), J::Object(ui));
+            }
+            let mut out = json!({"node": t.node, "fields": fields});
+            if !links.is_empty() { out["links"] = J::Object(links); }
+            if let Some((source, owner)) = &t.source { (out["source"], out["owner"]) = (json!(&**source), json!(owner)); }
+            if let Some(w) = &t.wants { out["wants"] = json!(w); }
+            if t.undo { out["undo"] = json!(true); }
+            if let Some(dt) = t.dt { out["dt"] = json!(dt); }
+            if !t.actions.is_empty() { out["actions"] = t.actions.iter().map(|a| json!({"name": a.name, "args": a.args})).collect(); }
+            out
+        });
+        json!({"ty": "programs", "run": self.run, "gone": self.gone, "turns": turns.collect::<Vec<_>>()})
+    }
+}
+
+/// How often what programs said is settled before the next are looked for.
+const ROUNDS: u32 = 8;
+
+/// A frame, in seconds.
+const FRAME: f64 = 1. / 60.;
+
+/// Work: the oldest event that is not answered (`u64::MAX`: a step of a
+/// clock, which nobody waits for), and the newest it follows from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Since {
+    oldest: u64,
+    newest: u64,
+}
+impl Since {
+    fn and(self, o: Option<Since>) -> Since {
+        o.map_or(self, |o| Since { oldest: self.oldest.min(o.oldest), newest: self.newest.max(o.newest) })
+    }
+}
+
+/// Why a program is not made again yet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stopped {
+    /// It could not be made: until anything it reads is another.
+    Unmade,
+    /// It took the worker down: until something later than this event is.
+    Blamed(u64),
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Program {
+    pub(crate) picture: live::Picture,
+    source: Arc<str>,
+    /// What the worker has was made of this, with fields of these names.
+    made: Option<(Arc<str>, Vec<&'static str>)>,
+    /// The number of its making.
+    owner: u32,
+    /// The batch it was last handed, and the one it last answered.
+    handed: u64,
+    answered: u64,
+    wants: BTreeMap<&'static str, u8>,
+    since: Option<Since>,
+    /// The newest event that a field of its changed for.
+    changed: u64,
+    /// An input that no formula works out, and the batch it belongs to.
+    plain: (u64, Option<Value>),
+    /// When what it reads last changed, for `debounce`.
+    changed_at: f64,
+    stopped: Option<Stopped>,
+    undo: bool,
+    /// Someone asked to see all its outputs, once; and the batch that had them.
+    looked: bool,
+    seen: u64,
+    /// Its clock runs; when it was last given time.
+    runs: bool,
+    ticked: Option<f64>,
+    error: Option<String>,
+    /// Why its last action came to nothing, until another is called or an
+    /// input changes: its picture is good all the same.
+    refused: Option<String>,
+    /// The size it reported last changed for this event, so often.
+    sized: ((u64, u64), u8),
+    /// The frame its input last changed in, and whether its answer is still
+    /// to come (bitter-lesson BL-11's latency count).
+    changed_frame: u64,
+    lag_open: bool,
+}
+
+/// An action as it was called: when, and of which program.
+#[derive(Clone, Debug)]
+struct Called {
+    node: NodeId,
+    source: Arc<str>,
+    number: u64,
+    action: Action,
+}
+
+/// The batch that is out.
+#[derive(Clone, Debug)]
+struct Out {
+    run: u64,
+    turns: Vec<(NodeId, u32)>,
+    since: Since,
+    /// The newest event when it went.
+    at: u64,
+    stage: u32,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Programs {
+    pub(crate) all: BTreeMap<NodeId, Program>,
+    /// Where their shapes stand (`drawn.rs`).
+    pub(crate) places: crate::drawn::Places,
+    /// Deleted, perhaps for a moment: their scope goes when all is done.
+    leaving: BTreeMap<NodeId, Program>,
+    gone: Vec<NodeId>,
+    work: BTreeSet<NodeId>,
+    ticking: BTreeSet<NodeId>,
+    /// To be looked at: a leaf of theirs is another, or they are new.
+    touched: BTreeSet<NodeId>,
+    /// Nobody may see them, but someone asked: for a look, or an action. With
+    /// all that they read.
+    asked: BTreeSet<NodeId>,
+    /// Whose status is to be said again.
+    say: BTreeSet<NodeId>,
+    out: Option<Out>,
+    /// What answered late: those above it go first.
+    above: Option<u32>,
+    acts: VecDeque<Called>,
+    /// What was edited since the oldest of them was called, and when.
+    edited: Vec<(u64, Leaf)>,
+    /// After a loss nobody is known to have caused: these go alone.
+    alone: BTreeSet<NodeId>,
+    event: u64,
+    /// The event as whose consequence the document is written now.
+    writing: Option<u64>,
+    /// Something the document plays moved in the last frame.
+    pub(crate) playing: bool,
+    frame: u64,
+    now: Option<f64>,
+    owners: u32,
+    /// Some have work that waits for their input to rest.
+    debounced: bool,
+    shown: BTreeMap<Leaf, Value>,
+    lags: VecDeque<(NodeId, u64)>,
+}
+
+fn leaf(node: NodeId, field: &'static str) -> Leaf {
+    Leaf { node, path: LeafPath { facet: FacetKind::Query, field } }
+}
+
+impl Programs {
+    pub(crate) fn picture_mut(&mut self, n: NodeId) -> Option<&mut live::Picture> {
+        self.all.get_mut(&n).map(|p| &mut p.picture)
+    }
+    pub(crate) fn ticking(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.ticking.iter().copied()
+    }
+    pub(crate) fn answered(&self, n: NodeId) -> Option<u64> {
+        self.all.get(&n).map(|p| p.answered)
+    }
+    pub(crate) fn take_lags(&mut self) -> Vec<(NodeId, u64)> {
+        self.lags.drain(..).collect()
+    }
+    /// Whether a look is due though nothing will come in.
+    pub(crate) fn tick_due(&self) -> bool {
+        !self.touched.is_empty() || !self.say.is_empty() || self.debounced || self.out.is_none() && !self.acts.is_empty()
+    }
+    fn is_out(&self, n: NodeId) -> bool {
+        self.out.as_ref().is_some_and(|o| o.turns.iter().any(|t| t.0 == n))
+    }
+    fn give_work(&mut self, n: NodeId, since: Since) {
+        if let Some(p) = self.all.get_mut(&n) {
+            p.since = Some(since.and(p.since));
+            self.work.insert(n);
+        }
+    }
+    /// Program `n` was deleted: the leaves it said.
+    pub(crate) fn forget(&mut self, n: NodeId) -> Vec<Leaf> {
+        let Some(p) = self.all.remove(&n) else { return Vec::new() };
+        self.leaving.insert(n, p);
+        for set in [&mut self.work, &mut self.ticking, &mut self.touched, &mut self.asked, &mut self.say, &mut self.alone] {
+            set.remove(&n);
+        }
+        crate::query::OUTPUTS.map(|f| leaf(n, f)).into_iter().filter(|l| self.shown.remove(l).is_some()).collect()
+    }
+}
+
+impl StoreCore {
+    /// Something happens: what follows from it has the next number.
+    pub(crate) fn program_event<'a>(&mut self, edited: impl Iterator<Item = Leaf> + 'a) {
+        let p = &mut self.programs;
+        if p.writing.is_none() {
+            p.event += 1;
+            if !p.acts.is_empty() {
+                let event = p.event;
+                p.edited.extend(edited.map(|l| (event, l)));
+            }
+        }
+        self.follow_now();
+    }
+    fn follow_now(&mut self) {
+        let event = self.programs.writing.unwrap_or(self.programs.event);
+        self.reactive.follow(event, event, self.programs.frame);
+    }
+
+    /// A new frame begins.
+    pub(crate) fn programs_frame(&mut self, now: f64) {
+        let p = &mut self.programs;
+        if p.now != Some(now) {
+            p.now = Some(now);
+            p.frame += 1;
+            if std::mem::take(&mut p.playing) {
+                p.event += 1;
+            }
+            self.follow_now();
+        }
+    }
+
+    pub(crate) fn is_program(&self, n: NodeId) -> bool {
+        crate::query::is_code(Tree::of(&self.docs), n)
+    }
+
+    fn program_shown(&self, n: NodeId) -> bool {
+        self.owner_index.query_owner.get(&n).is_some_and(|u| self.demand.as_ref().is_none_or(|d| d.contains(u)))
+    }
+    /// Whether anybody needs program `n` to have its turn.
+    fn program_needed(&self, n: NodeId) -> bool {
+        self.programs.asked.contains(&n) || self.program_shown(n)
+    }
+    /// Why program `n` can have no turn: an input of it fails, or it stands in a circle.
+    fn program_blocked(&self, n: NodeId) -> Option<&String> {
+        self.reactive.errors.get(&leaf(n, "input"))
+    }
+    /// Whether it has work that will be done.
+    fn program_waits(&self, n: NodeId) -> bool {
+        self.programs.is_out(n)
+            || self.programs.all.get(&n).is_some_and(|p| p.since.is_some() && p.stopped.is_none()) && self.program_blocked(n).is_none() && self.program_needed(n)
+            || self.programs.acts.iter().any(|a| a.node == n)
+    }
+    pub(crate) fn waiting_programs(&self) -> impl Iterator<Item = NodeId> + '_ {
+        let out = self.programs.out.iter().flat_map(|o| o.turns.iter().map(|t| t.0));
+        let all: BTreeSet<_> = out.chain(self.programs.work.iter().copied()).chain(self.programs.acts.iter().map(|a| a.node)).collect();
+        all.into_iter().filter(|&n| self.programs.all.contains_key(&n) && self.program_waits(n))
+    }
+    pub(crate) fn program_busy(&self, n: NodeId) -> bool {
+        self.programs.touched.contains(&n) || self.program_waits(n)
+    }
+
+    fn read_query(&self, n: NodeId, field: &'static str) -> Option<Value> {
+        self.reactive.read(Tree::of(&self.docs), leaf(n, field))
+    }
+    fn program_source(&self, n: NodeId) -> Arc<str> {
+        let v = self.read_query(n, "source");
+        let now = v.as_ref().and_then(Value::as_str).unwrap_or_default();
+        // The same text as before is the same one, not another copy.
+        self.programs.all.get(&n).map(|p| &p.source).filter(|was| ***was == *now).cloned().unwrap_or_else(|| now.into())
+    }
+
+    /// Take in which programs there are and what of theirs is another.
+    fn sync_programs(&mut self, now: f64) {
+        let woken = self.reactive.take_woken(FacetKind::Query);
+        self.touch_queries(woken);
+        let event = self.programs.event;
+        for n in std::mem::take(&mut self.programs.touched) {
+            if !Tree::of(&self.docs).is_live(n) || !self.owner_index.query_owner.contains_key(&n) {
+                continue;
+            }
+            if !self.programs.all.contains_key(&n) {
+                let p = self.programs.leaving.remove(&n).unwrap_or_default();
+                if p.runs {
+                    self.programs.ticking.insert(n);
+                }
+                self.programs.all.insert(n, p);
+                self.programs.give_work(n, Since { oldest: event, newest: event });
+            }
+            let source = self.program_source(n);
+            let plain = if self.reactive.input_of(n).is_none() { self.read_query(n, "input") } else { None };
+            let wants = self.reactive.wanted_of(n);
+            let batch = self.reactive.batch;
+            let p = self.programs.all.get_mut(&n).expect("there");
+            let mut work = p.source != source;
+            if work {
+                // One that could not be made, or took the worker down, is another program now.
+                (p.source, p.stopped) = (source, None);
+            }
+            if p.plain.1 != plain {
+                (p.plain, p.changed, p.stopped, work) = ((batch, plain), event, None, true);
+            }
+            // What nobody has asked for yet is worked out now.
+            work |= wants.iter().any(|(k, how)| [k, "*"].iter().all(|k| p.wants.get(k).is_none_or(|had| had < how)));
+            self.programs.say.insert(n);
+            if work {
+                self.programs.give_work(n, Since { oldest: event, newest: event });
+            }
+        }
+        for (n, (oldest, newest)) in std::mem::take(&mut self.reactive.due) {
+            let frame = self.programs.frame;
+            let Some(p) = self.programs.all.get_mut(&n) else { continue };
+            if matches!(p.stopped, Some(Stopped::Unmade)) || matches!(p.stopped, Some(Stopped::Blamed(at)) if newest > at) {
+                p.stopped = None;
+            }
+            (p.changed_at, p.changed, p.refused) = (now, p.changed.max(newest), None);
+            if !p.lag_open {
+                (p.changed_frame, p.lag_open) = (frame, true);
+            }
+            self.programs.say.insert(n);
+            self.programs.give_work(n, Since { oldest, newest });
+        }
+        self.sync_asked();
+    }
+
+    fn sync_asked(&mut self) {
+        let p = &self.programs;
+        let roots: BTreeSet<NodeId> = p.all.iter().filter(|(_, p)| p.looked).map(|(n, _)| *n).chain(p.acts.iter().map(|a| a.node)).collect();
+        if !roots.is_empty() || !p.asked.is_empty() {
+            self.programs.asked = self.reactive.programs_beneath(roots);
+        }
+    }
+
+    /// Look at queries and programs again.
+    pub(crate) fn touch_queries(&mut self, nodes: impl IntoIterator<Item = NodeId>) {
+        let (programs, queries): (Vec<_>, Vec<_>) = nodes.into_iter().partition(|&n| self.is_program(n));
+        self.programs.touched.extend(programs);
+        self.queries.touch(queries);
+    }
+
+    /// The next batch, if none is out and any program has work. Everything
+    /// that needs no program is worked out.
+    pub fn hand_out(&mut self, now: f64) -> Option<Batch> {
+        self.sync_gate(now);
+        for _ in 0..ROUNDS {
+            self.sync_programs(now);
+            let said = self.say_programs(false);
+            // What was worked out before a hidden page's formulas had their turn.
+            let inputs: BTreeSet<Leaf> = self.programs.work.iter().filter(|&&n| self.program_needed(n)).flat_map(|&n| crate::query::Queries::input_leaves(n)).collect();
+            let behind = self.reactive.need(Tree::of(&self.docs), &inputs);
+            if !self.write_shapes() && !said && !behind {
+                break;
+            }
+            self.settle(SettleMode::Live { clusters: true });
+        }
+        if self.programs.out.is_some() {
+            return None;
+        }
+        self.next_batch(now)
+    }
+
+    fn next_batch(&mut self, now: f64) -> Option<Batch> {
+        self.programs.debounced = false;
+        let mut ready: Vec<(NodeId, Since)> = Vec::new();
+        for &n in &self.programs.work {
+            let p = &self.programs.all[&n];
+            let Some(since) = p.since else { continue };
+            if p.stopped.is_some() || self.program_blocked(n).is_some() || !self.program_needed(n) {
+                continue;
+            }
+            let debounce = self.read_query(n, "debounce").and_then(|v| v.as_f64()).filter(|d| d.is_finite()).unwrap_or(0.);
+            if debounce > 0. && p.answered > 0 && !p.looked && now - p.changed_at < debounce {
+                self.programs.debounced = true;
+                continue;
+            }
+            ready.push((n, since));
+        }
+        let acting = self.act_next(&ready);
+        // What the actions that go may not be later than.
+        let before = ready.iter().filter(|r| acting.is_some_and(|a| a.0 != r.0)).map(|r| r.1.oldest).min().unwrap_or(u64::MAX);
+        for &n in &self.programs.ticking {
+            let p = &self.programs.all[&n];
+            if p.ticked != Some(now) && p.since.is_none() && p.stopped.is_none() && self.program_blocked(n).is_none() && self.program_shown(n) {
+                ready.push((n, Since { oldest: u64::MAX, newest: 0 }));
+            }
+        }
+        if let Some((n, number)) = acting {
+            let since = Since { oldest: number, newest: number };
+            match ready.iter_mut().find(|r| r.0 == n) {
+                Some(r) => r.1 = since.and(Some(r.1)),
+                None => ready.push((n, since)),
+            }
+        }
+        if ready.is_empty() {
+            // Nothing follows from anything any more: who is still away has gone.
+            self.programs.above = None;
+            self.programs.gone.extend(std::mem::take(&mut self.programs.leaving).into_keys());
+            if self.programs.gone.is_empty() {
+                return None;
+            }
+        }
+        let stages: Vec<u32> = ready.iter().map(|r| self.reactive.stage(r.0)).collect();
+        let above = self.programs.above.and_then(|a| stages.iter().copied().filter(|s| *s > a).min());
+        if above.is_none() {
+            self.programs.above = None;
+        }
+        let stage = above.or(stages.iter().copied().min()).unwrap_or_default();
+        self.queries.number();
+        let run = self.queries.seq();
+        let mut out = Out { run, turns: Vec::new(), since: Since { oldest: u64::MAX, newest: 0 }, at: self.programs.event, stage };
+        let mut batch = Batch { run, gone: std::mem::take(&mut self.programs.gone), turns: Vec::new() };
+        let mut go: Vec<_> = ready.into_iter().zip(stages).filter(|(_, s)| *s == stage).map(|(r, _)| r).collect();
+        if let Some(i) = go.iter().position(|r| self.programs.alone.contains(&r.0)) {
+            go = vec![go[i]];
+        }
+        for (n, since) in go {
+            out.since = since.and(Some(out.since));
+            let actions = if acting.is_some_and(|a| a.0 == n) { self.act_with(n, before) } else { Vec::new() };
+            batch.turns.push(self.turn_of(n, run, now, actions));
+            out.turns.push((n, self.programs.all[&n].owner));
+        }
+        self.reactive.batch = run + 1;
+        self.programs.out = Some(out);
+        if let Some(t) = &mut self.reactive.frame_trace {
+            let doc = Tree::of(&self.docs);
+            batch.turns.iter().for_each(|x| t.model(doc, x.node, "query", run, "code"));
+        }
+        Some(batch)
+    }
+
+    /// What program `n` is told in batch `run`.
+    fn turn_of(&mut self, n: NodeId, run: u64, now: f64, actions: Vec<Action>) -> Turn {
+        let source = self.program_source(n);
+        let mut wants = self.reactive.wanted_of(n);
+        let input = self.reactive.input_of(n);
+        let shown = self.program_shown(n);
+        let p = self.programs.all.get_mut(&n).expect("it has work");
+        let handed = p.handed;
+        let mut fields: Vec<(&'static str, &Value, bool)> = match input {
+            Some(i) => i.fields.iter().filter_map(|f| Some((f.name, f.value.as_ref()?, f.batch > handed))).collect(),
+            None => p.plain.1.iter().map(|v| ("", v, p.plain.0 > handed)).collect(),
+        };
+        // An input that is one formula, or none, has its record's fields.
+        if let [("", Value::Record { shape, vals }, new)] = fields[..] {
+            fields = shape.keys().iter().zip(vals.iter()).map(|(k, v)| (*k, v, new)).collect();
+        }
+        let names: Vec<_> = fields.iter().map(|f| f.0).collect();
+        let anew = p.made.as_ref().is_none_or(|m| m.0 != source || m.1 != names);
+        let fields: Vec<_> = fields.into_iter().filter(|f| anew || f.2).map(|(k, v, _)| (k, v.clone())).collect();
+        if p.looked {
+            wants.insert("*", 2);
+        }
+        let told = (anew || wants != p.wants).then(|| wants.clone());
+        p.wants = wants;
+        if anew {
+            self.programs.owners += 1;
+            p.owner = self.programs.owners;
+            p.made = Some((source.clone(), names));
+            (p.stopped, p.undo) = (None, false);
+        }
+        p.handed = run;
+        p.since = None;
+        let undo = std::mem::take(&mut p.undo);
+        // Time slept through is capped where it is given (`ui.tick`).
+        let dt = (p.runs && shown && !anew && p.ticked != Some(now)).then(|| p.ticked.map_or(FRAME, |t| now - t)).filter(|dt| *dt > 0.);
+        if dt.is_some() {
+            p.ticked = Some(now);
+        }
+        self.programs.work.remove(&n);
+        self.programs.say.insert(n);
+        Turn { node: n, source: anew.then_some((source, self.programs.owners)), fields, wants: told, undo, dt, actions }
+    }
+
+    /// The program whose action is next, and may be now: all that follows
+    /// from what came before its call is done. One that can come to nothing is
+    /// refused.
+    fn act_next(&mut self, ready: &[(NodeId, Since)]) -> Option<(NodeId, u64)> {
+        let oldest = ready.iter().map(|r| r.1.oldest).min().unwrap_or(u64::MAX);
+        while let Some(a) = self.programs.acts.front() {
+            let (n, number) = (a.node, a.number);
+            if oldest < number {
+                return None;
+            }
+            let why = match self.programs.all.get(&n) {
+                None => Some("it is gone".to_owned()),
+                Some(_) if self.program_source(n) != a.source => Some("the program was changed after this was called".into()),
+                Some(_) if self.program_blocked(n).is_some() => self.program_blocked(n).cloned(),
+                Some(p) if p.stopped.is_some() => Some(p.error.clone().unwrap_or_default()),
+                Some(_) => return Some((n, number)),
+            };
+            let a = self.programs.acts.pop_front().expect("the first");
+            self.refuse(n, format!("{}: {}", a.action.name, why.unwrap_or_default()));
+            self.acts_done();
+        }
+        None
+    }
+    /// The actions of `n` that go with this turn, called no later than
+    /// `before`: the worker does them until one writes.
+    fn act_with(&self, n: NodeId, before: u64) -> Vec<Action> {
+        self.programs.acts.iter().take_while(|a| a.node == n && a.number <= before).map(|a| a.action.clone()).collect()
+    }
+    fn acts_done(&mut self) {
+        if self.programs.acts.is_empty() {
+            self.programs.edited.clear();
+        }
+    }
+    fn refuse(&mut self, n: NodeId, why: String) {
+        if let Some(p) = self.programs.all.get_mut(&n) {
+            p.refused = Some(why);
+            self.programs.say.insert(n);
+        }
+    }
+
+    /// Call code model `model`'s action `name` with `args` (bitter-lesson
+    /// `BL-5`). It is done once all that came before is; what it sets is
+    /// written then as one undo step. `preview`: a stroke's move.
+    pub fn call_action(&mut self, model: NodeId, name: &str, args: serde_json::Value, preview: bool) -> Result<(), String> {
+        self.sync_owner_makers();
+        if !self.is_live_code_model(model) || !self.is_program(model) {
+            return Err(format!("{model} is not a code model"));
+        }
+        if !self.programs.all.contains_key(&model) {
+            self.programs.touched.insert(model);
+            self.sync_programs(self.programs.now.unwrap_or_default());
+        }
+        self.program_event(std::iter::empty());
+        let (number, source) = (self.programs.event, self.program_source(model));
+        if let Some(p) = self.programs.all.get_mut(&model) {
+            p.refused = None;
+        }
+        self.programs.acts.push_back(Called { node: model, source, number, action: Action { name: name.to_owned(), args, preview } });
+        self.programs.say.insert(model);
+        self.sync_asked();
+        Ok(())
+    }
+
+    /// What the worker answered. Whether anything is another.
+    pub fn take_in(&mut self, bytes: &[u8]) -> Result<bool, String> {
+        match live::read(bytes) {
+            Ok(live::Packet::Answered { run, turns }) => self.take_turns(run, turns),
+            Ok(live::Packet::Lost { owner, why }) => {
+                self.worker_lost(owner, &why);
+                Ok(true)
+            }
+            Err(why) => {
+                self.worker_lost(0, &why);
+                Err(why)
+            }
+        }
+    }
+
+    pub fn take_turns(&mut self, run: u64, turns: Vec<live::Answer>) -> Result<bool, String> {
+        // The numbers are as wide as they are sent.
+        let Some(out) = self.programs.out.take_if(|o| o.run as u32 == run as u32) else { return Ok(false) };
+        self.programs.above = Some(out.stage);
+        let (since, frame) = (out.since, self.programs.frame);
+        self.reactive.follow(since.oldest, since.newest, frame);
+        let mut wrong = None;
+        for t in turns {
+            let Ok(node) = t.node.parse::<NodeId>() else { continue };
+            // It is not told again what it missed: should it come back, it is as new.
+            if let Some(p) = self.programs.leaving.get_mut(&node) {
+                p.made = None;
+            }
+            if !out.turns.iter().any(|(n, owner)| *n == node && self.programs.all.get(&node).is_some_and(|p| p.owner == *owner)) {
+                continue;
+            }
+            if let Err(why) = self.take_turn(node, t, out.run) {
+                wrong = Some(why);
+            }
+        }
+        if let Some(why) = wrong {
+            self.programs.out = Some(out);
+            self.worker_lost(0, &why);
+            return Err(why);
+        }
+        self.say_programs(false);
+        self.write_shapes();
+        self.settle(SettleMode::Live { clusters: true });
+        self.follow_now();
+        Ok(true)
+    }
+
+    fn take_turn(&mut self, node: NodeId, mut t: live::Answer, run: u64) -> Result<(), String> {
+        let now = self.programs.now;
+        let p = self.programs.all.get_mut(&node).expect("checked");
+        p.answered = run;
+        // Time begins now for one that was not running.
+        p.ticked = if t.runs && p.runs { p.ticked } else { now.filter(|_| t.runs) };
+        p.runs = t.runs;
+        self.programs.alone.remove(&node);
+        self.programs.say.insert(node);
+        if t.runs { self.programs.ticking.insert(node); } else { self.programs.ticking.remove(&node); }
+        let mut wrote = None;
+        for _ in 0..t.acted {
+            wrote = self.programs.acts.front().is_some_and(|a| a.node == node).then(|| self.programs.acts.pop_front()).flatten();
+        }
+        if let Some(why) = t.refused.take() {
+            self.refuse(node, why);
+        }
+        if let Some((_, set)) = t.action.take() && let Some(called) = wrote {
+            let number = called.number;
+            if let Err(why) = self.write_answered(&called, &set) {
+                self.programs.all.get_mut(&node).expect("checked").undo = true;
+                self.refuse(node, why);
+            }
+            self.acts_done();
+            // The second half: its picture, with what the document made of it.
+            self.programs.give_work(node, Since { oldest: number, newest: number });
+            return Ok(());
+        }
+        self.acts_done();
+        let event = (self.reactive.event, if self.reactive.event == u64::MAX { self.programs.frame } else { 0 });
+        let p = self.programs.all.get_mut(&node).expect("checked");
+        if let Some(why) = t.failed.take() {
+            p.error = Some(why);
+            (p.looked, p.seen) = (false, run);
+            if t.fresh {
+                (p.made, p.stopped) = (None, Some(Stopped::Unmade));
+                p.runs = false;
+                self.programs.ticking.remove(&node);
+            }
+            return Ok(());
+        }
+        let fresh = t.fresh;
+        let mut said = std::mem::take(&mut t.outputs);
+        // One that is new says all of it, and one nobody wants may be another by now.
+        let wanted = |k: &str| !fresh && (p.wants.contains_key("*") || p.wants.contains_key(k));
+        let (stay, went): (Vec<_>, Vec<_>) = p.picture.data().map(|(k, v)| (k, v.clone())).partition(|(k, _)| wanted(k));
+        let mut data: BTreeMap<&'static str, Value> = stay.into_iter().collect();
+        for k in went.into_iter().map(|(k, _)| k).chain((!wanted("")).then_some("")) {
+            self.reactive.given.remove(&(node, k));
+        }
+        for (k, o) in said.drain(..) {
+            match &o {
+                Output::Value(_) | Output::There => { self.reactive.given.insert((node, k), run); }
+                Output::Gone | Output::Failed(_) => { self.reactive.given.remove(&(node, k)); }
+            }
+            match o {
+                _ if k.is_empty() => {}
+                Output::Value(v) => drop(data.insert(k, v)),
+                Output::There => drop(data.insert(k, Value::Away(Arc::new(Away::There { node, output: k, nth: run })))),
+                Output::Failed(why) => drop(data.insert(k, Value::Away(Arc::new(Away::Failed(format!("output {k:?} of {node}: {why}")))))),
+                Output::Gone => drop(data.remove(k)),
+            }
+        }
+        // A size it reports settles (`BL-17`).
+        if let (Some(next), Some(prev)) = (t.size, p.picture.value().filter(|_| !fresh).and_then(crate::query::size_of)) && next != [0., 0.] {
+            if p.sized.0 != event {
+                p.sized = (event, 0);
+            }
+            if (next[0] - prev[0]).abs() <= 2. && (next[1] - prev[1]).abs() <= 2. || p.sized.1 >= 2 {
+                if next != prev { t.size = None; }
+            } else {
+                p.sized.1 += 1;
+            }
+        }
+        p.picture.apply(&mut t, node, Value::record("record", data))?;
+        p.error = p.picture.wrong().cloned();
+        if p.looked && p.wants.contains_key("*") {
+            (p.looked, p.seen) = (false, run);
+        }
+        if p.lag_open && p.since.is_none() {
+            p.lag_open = false;
+            if self.programs.lags.len() == 256 {
+                self.programs.lags.pop_front();
+            }
+            self.programs.lags.push_back((node, self.programs.frame - p.changed_frame));
+        }
+        if p.picture.has_said() {
+            self.programs.places.said(node);
+        }
+        if fresh {
+            // The same number of a new one is another value.
+            let value = p.picture.value().cloned().expect("applied");
+            self.put_leaves([(leaf(node, "value"), value)].into(), &[]);
+            self.reactive.look_again(leaf(node, "value"));
+        }
+        Ok(())
+    }
+
+    /// The worker is gone, and all it had: `owner`'s function ran, if that is
+    /// known. Programs that are needed are made again, after those they read.
+    fn worker_lost(&mut self, owner: u32, why: &str) {
+        self.sync_programs(self.programs.now.unwrap_or_default());
+        let out = self.programs.out.take();
+        self.programs.gone.clear();
+        self.programs.above = None;
+        let lost = out.as_ref().map(|o| o.since).filter(|s| s.oldest != u64::MAX).unwrap_or(Since { oldest: self.programs.event, newest: 0 });
+        self.reactive.follow(lost.oldest, lost.newest, self.programs.frame);
+        let to_blame = out.as_ref().and_then(|o| {
+            let named = o.turns.iter().find(|t| owner != 0 && t.1 == owner).map(|t| t.0);
+            named.or_else(|| self.programs.all.iter().find(|(_, p)| owner != 0 && p.made.is_some() && p.owner == owner).map(|(n, _)| *n)).or(if o.turns.len() == 1 && owner == 0 { Some(o.turns[0].0) } else { None })
+        });
+        if let Some(o) = &out && to_blame.is_none() {
+            self.programs.alone.extend(o.turns.iter().map(|t| t.0));
+        }
+        let mut say = BTreeMap::new();
+        let all: Vec<NodeId> = self.programs.all.keys().copied().collect();
+        for &n in &all {
+            let p = self.programs.all.get_mut(&n).expect("there");
+            // What was only there has no value any more.
+            if let Some(v) = p.picture.lose(n) {
+                say.insert(leaf(n, "value"), v);
+            }
+            p.made = None;
+            if p.stopped.is_some() {
+                continue;
+            }
+            (p.runs, p.ticked, p.undo) = (false, None, false);
+            if Some(n) == to_blame {
+                (p.error, p.looked) = (Some(why.to_owned()), false);
+                self.programs.alone.remove(&n);
+                let at = out.as_ref().map_or(0, |o| o.at);
+                // What came while it hung may have been what it needs.
+                p.stopped = (p.changed <= at).then_some(Stopped::Blamed(at));
+                if self.programs.acts.front().is_some_and(|a| a.node == n && a.number <= at) {
+                    self.programs.acts.pop_front();
+                    self.acts_done();
+                }
+            }
+            self.programs.say.insert(n);
+            self.programs.give_work(n, lost);
+        }
+        self.programs.leaving.clear();
+        self.programs.ticking.clear();
+        self.reactive.given.clear();
+        self.put_leaves(say, &[]);
+        for n in all {
+            self.reactive.look_again(leaf(n, "value"));
+        }
+        self.say_programs(false);
+        self.settle(SettleMode::Live { clusters: true });
+        self.follow_now();
+    }
+
+    /// The host that ran them is gone. A new one is told everything.
+    pub(crate) fn disconnect_programs(&mut self) {
+        self.programs.acts.clear();
+        self.programs.edited.clear();
+        self.programs.out = None;
+        self.worker_lost(0, "");
+    }
+
+    fn put_leaves(&mut self, set: BTreeMap<Leaf, Value>, unset: &[Leaf]) {
+        for (l, v) in &set {
+            self.programs.shown.insert(*l, v.clone());
+        }
+        self.reactive.publish_delta(Tree::of(&self.docs), ProducerId::QUERIES, set, unset);
+    }
+
+    /// Publish how the programs stand. One whose answer may still come in
+    /// this frame says nothing of it until it is `late`.
+    pub(crate) fn say_programs(&mut self, late: bool) -> bool {
+        let (mut set, mut unset) = (BTreeMap::new(), Vec::new());
+        for n in std::mem::take(&mut self.programs.say) {
+            let Some(p) = self.programs.all.get(&n) else { continue };
+            let pending = self.program_waits(n);
+            let blocked = self.program_blocked(n);
+            let error = blocked.or(p.error.as_ref()).or(p.refused.as_ref()).cloned();
+            let value = p.picture.value().cloned();
+            let mut put = |field, v: Value| if self.programs.shown.get(&leaf(n, field)) != Some(&v) { set.insert(leaf(n, field), v); };
+            put("error", Value::Str(error.clone().unwrap_or_default()));
+            if pending && !late {
+                self.programs.say.insert(n);
+            } else {
+                let status = if pending { "pending" } else if error.is_some() { "error" } else if value.is_some() { "ready" } else { "idle" };
+                put("status", Value::Enum(status.into()));
+                put("stale", Value::Bool(value.is_some() && (pending || error.is_some() && p.refused.is_none() || p.since.is_some())));
+            }
+            // Before the first answer, the placeholder: readers always have a
+            // value of the answer's shape.
+            if let Some(v) = value.or_else(|| self.read_query(n, "initial")) {
+                match v.field("size") {
+                    // Its size apart: a layout reads that, and not the rest.
+                    Some(size) => put("size", size.clone()),
+                    None if self.programs.shown.contains_key(&leaf(n, "size")) => unset.push(leaf(n, "size")),
+                    None => {}
+                }
+                put("value", v);
+            }
+        }
+        for l in &unset {
+            self.programs.shown.remove(l);
+        }
+        let any = !set.is_empty() || !unset.is_empty();
+        if any {
+            if let Some(t) = &mut self.reactive.frame_trace {
+                let doc = Tree::of(&self.docs);
+                for l in set.keys().filter(|l| l.path.field == "value") {
+                    t.model(doc, l.node, "answer", self.programs.all[&l.node].answered, "changed");
+                }
+            }
+            self.put_leaves(set, &unset);
+        }
+        any
+    }
+
+    /// Someone asks for all of `n`'s outputs as they are.
+    pub(crate) fn look_at_program(&mut self, n: NodeId) {
+        let (event, out) = (self.programs.event, self.programs.is_out(n));
+        let Some(p) = self.programs.all.get_mut(&n) else {
+            self.programs.touched.insert(n);
+            return;
+        };
+        let known = p.since.is_none() && p.answered > 0 && !out && (p.seen == p.answered || p.error.is_some());
+        if p.looked || p.stopped.is_some() || known {
+            return;
+        }
+        p.looked = true;
+        self.programs.say.insert(n);
+        self.programs.give_work(n, Since { oldest: event, newest: event });
+        self.sync_asked();
+    }
+
+    /// Write what an action set. An input that was edited after it was
+    /// called, or that comes from elsewhere since, stands.
+    fn write_answered(&mut self, called: &Called, set: &serde_json::Value) -> Result<(), String> {
+        let (n, label) = (called.node, &called.action.name);
+        if self.program_source(n) != called.source {
+            return Err(format!("{label}: the program was changed after this was called"));
+        }
+        let Some(fields) = set.as_object().filter(|f| !f.is_empty()) else { return Ok(()) };
+        let later: BTreeSet<Leaf> = self.programs.edited.iter().filter(|e| e.0 > called.number).map(|e| e.1).collect();
+        if !later.is_empty() {
+            for k in fields.keys() {
+                if self.way_of(n, k).iter().any(|l| later.contains(l)) {
+                    return Err(format!("{label}: {k} was changed after this was called, so it is left as it is"));
+                }
+            }
+        }
+        self.programs.writing = Some(called.number);
+        let wrote = self.apply_action_writes(n, set, label, Actor::Human, 0);
+        self.programs.writing = None;
+        self.reactive.follow(called.number, called.number, self.programs.frame);
+        wrote.map(|_| ())
+    }
+
+    /// The leaves on the way from input `name` of program `n` to where a write
+    /// to it goes.
+    fn way_of(&self, n: NodeId, name: &str) -> Vec<Leaf> {
+        let doc = Tree::of(&self.docs);
+        let mut way = vec![leaf(n, "input")];
+        let mut next = handle::input_source(doc, &self.reactive, n, name);
+        while let Some(l) = next.filter(|l| !way.contains(l) && way.len() < 32) {
+            way.push(l);
+            next = match handle::handle(doc, &self.reactive, l) {
+                handle::Handle::Linear { source, .. } | handle::Handle::Alias { source } => Some(source),
+                _ => None,
+            };
+        }
+        // A binding between that only passes a value on.
+        for l in way.clone() {
+            way.extend(self.reactive.transitive_deps(l).into_iter().filter(|d| self.reactive.is_bound(*d)));
+        }
+        way
+    }
+}

@@ -78,7 +78,7 @@ impl<T, E> Outcome for Option<Result<T, E>> {
 macro_rules! never_fails {
     ($($t:ty),* $(,)?) => { $(impl Outcome for $t {})* };
 }
-never_fails!((), Option<handle::Entry>, bool, usize, DragHandle, SolveReport, ProducerId, GestureId, Changes, Vec<NodeId>, Vec<(NodeId, String)>, Vec<machine::Running>, Vec<query::Request>, (Vec<query::Request>, bool), (Vec<query::Told>, Vec<query::Request>), (Vec<query::Told>, Vec<NodeId>), Vec<(NodeId, u64)>, (Vec<(NodeId, u64)>, u64), crate::Advanced, crate::ObserverId);
+never_fails!((), Option<handle::Entry>, bool, usize, DragHandle, SolveReport, ProducerId, GestureId, Changes, Vec<NodeId>, Vec<(NodeId, String)>, Vec<machine::Running>, Vec<query::Request>, Option<programs::Batch>, Vec<(NodeId, u64)>, crate::Advanced, crate::ObserverId);
 
 fn atomicity_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -455,33 +455,20 @@ impl Store {
         self.call("resolve_query", |s| s.resolve_query(node, seq, result.clone()))
     }
 
-    pub fn ask_queries(&mut self, now: f64) -> (Vec<query::Request>, bool) {
-        self.call("ask_queries", |s| s.ask_queries(now))
+    pub fn hand_out(&mut self, now: f64) -> Option<programs::Batch> {
+        self.call("hand_out", |s| s.hand_out(now))
     }
 
-    pub fn live_asks(&mut self, requests: &mut Vec<query::Request>, now: f64) -> Vec<query::Told> {
-        let (asks, rest) = self.call("live_asks", |s| {
-            let mut left = requests.clone();
-            (s.live_asks(&mut left, now), left)
-        });
-        *requests = rest;
-        asks
+    pub fn take_in(&mut self, bytes: &[u8]) -> Result<bool, String> {
+        self.call("take_in", |s| s.take_in(bytes))
     }
 
-    pub fn live_data(&mut self, now: f64) -> (Vec<query::Told>, Vec<NodeId>) {
-        self.call("live_data", |s| s.live_data(now))
-    }
-
-    pub fn take_live(&mut self, bytes: &[u8]) -> Result<bool, String> {
-        self.call("take_live", |s| s.take_live(bytes))
+    pub fn take_turns(&mut self, run: u64, turns: Vec<query::live::Answer>) -> Result<bool, String> {
+        self.call("take_turns", |s| s.take_turns(run, turns.clone()))
     }
 
     pub fn call_action(&mut self, model: NodeId, name: &str, args: serde_json::Value, preview: bool) -> Result<(), String> {
         self.call("call_action", |s| s.call_action(model, name, args.clone(), preview))
-    }
-
-    pub fn take_action_requests(&mut self) -> Vec<query::Request> {
-        self.call("take_action_requests", |s| s.take_action_requests())
     }
 
     pub fn apply_action_writes(&mut self, model: NodeId, writes: &serde_json::Value, label: &str, actor: Actor, ts: u64) -> Result<Option<Applied>, String> {
@@ -490,10 +477,6 @@ impl Store {
 
     pub fn take_query_lags(&mut self) -> Vec<(NodeId, u64)> {
         self.call("take_query_lags", |s| s.take_query_lags())
-    }
-
-    pub fn take_query_latency(&mut self) -> (Vec<(NodeId, u64)>, u64) {
-        self.call("take_query_latency", |s| s.take_query_latency())
     }
 
     pub fn advance_steps(&mut self, now: f64) -> Vec<NodeId> {

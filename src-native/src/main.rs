@@ -57,7 +57,7 @@ impl Host {
         let (asked, answering) = (models.clone(), models.clone());
         let app = pollster::block_on(Editor::on_surface(
             instance, target, size, native.scale_factor()?, move |event| {
-                if event["ty"] == "live" {
+                if event["ty"] == "programs" {
                     return asked.ask(&event);
                 }
                 if event["ty"] == "queries" && event["reset"] == true {

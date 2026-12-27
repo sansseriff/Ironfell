@@ -65,7 +65,7 @@ impl World {
         let loud = std::env::var("SAY").is_ok();
         let e = Editor::unseen(
             move |e| {
-                if e["ty"] == "live" {
+                if e["ty"] == "programs" {
                     if loud { println!("  asks {e}"); }
                     counts.set(counts.get() + 1);
                     asked.ask(&e);

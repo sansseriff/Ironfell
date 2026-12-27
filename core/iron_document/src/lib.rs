@@ -2969,7 +2969,8 @@ impl StoreCore {
     /// after it, and the inputs it set, applied by `apply_action_writes`.
     /// `preview`: a stroke's move, whose writes are not applied.
     pub fn call_action(&mut self, model: NodeId, name: &str, args: serde_json::Value, preview: bool) -> Result<(), String> {
-        let request = self.queries.act(model, query::Action { name: name.to_owned(), args, preview }).ok_or_else(|| format!("{model} is not a code model that has run yet"))?;
+        let binding = self.input_binding(model);
+        let request = self.queries.act(model, query::Action { name: name.to_owned(), args, preview }, binding).ok_or_else(|| format!("{model} is not a code model that has run yet"))?;
         self.action_requests.push(request);
         Ok(())
     }
@@ -3957,10 +3958,16 @@ impl StoreCore {
         Ok(taken)
     }
 
-    /// Write what an action set, called when `model`'s input was `had`. An
-    /// input it sets that is another by now was changed after it was called,
-    /// and that stands.
-    fn write_answered(&mut self, model: NodeId, set: &serde_json::Value, label: &str, had: &Value) -> Result<(), String> {
+    /// The formula of model `n`'s input: where each of its fields comes from.
+    fn input_binding(&self, n: NodeId) -> Option<Expr> {
+        let input = Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: "input" } };
+        self.reactive.expr_of(input).cloned().or_else(|| Tree::of(&self.docs).leaf(n, input.path)?.expr().cloned())
+    }
+
+    /// Write what an action set, called of `model` as `had` says. An input it
+    /// sets that is another by now, or comes from elsewhere, was changed after
+    /// it was called, and that stands.
+    fn write_answered(&mut self, model: NodeId, set: &serde_json::Value, label: &str, had: &query::Called) -> Result<(), String> {
         let Some(fields) = set.as_object().filter(|f| !f.is_empty()) else { return Ok(()) };
         let input = Leaf { node: model, path: LeafPath { facet: FacetKind::Query, field: "input" } };
         let now = |s: &mut Self| {
@@ -3969,8 +3976,12 @@ impl StoreCore {
             }
             s.reactive.read(Tree::of(&s.docs), input)
         };
-        let before = now(self);
-        if let Some(k) = fields.keys().find(|k| before.as_ref().and_then(|v| v.field(k)) != had.field(k)) {
+        let source = self.reactive.read(Tree::of(&self.docs), Leaf { node: model, path: LeafPath { facet: FacetKind::Query, field: "source" } });
+        if !had.is_of(source.as_ref().and_then(Value::as_str)) {
+            return Err(format!("{label}: the program was changed after this was called"));
+        }
+        let (before, binding) = (now(self), self.input_binding(model));
+        if let Some(k) = fields.keys().find(|k| !before.as_ref().is_some_and(|v| had.holds(k, v, binding.as_ref()))) {
             return Err(format!("{label}: {k} was changed after this was called, so it is left as it is"));
         }
         self.apply_action_writes(model, set, label, Actor::Human, 0)?;

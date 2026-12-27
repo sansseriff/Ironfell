@@ -46,10 +46,12 @@ function owned<T>(who: number, f: () => T): T {
 }
 
 class Failed { constructor(readonly why: unknown) {} }
-/** Arrays changed in place (`ui.buffer`): the same array may hold other numbers. */
+/** Counts what may write: an action, a step of a clock. A buffer is changed in a copy, made at its first edit in each, so that what was given out, or is to be put back, stays as it was. */
+let turn = 0;
+/** Arrays of a `ui.buffer`: the same one may hold other numbers after a second edit in one turn. */
 const buffers = new WeakSet<object>();
 class Changed { constructor(readonly value: unknown) {} }
-export const isBuffer = (v: unknown): v is object => typeof v === 'object' && v !== null && buffers.has(v);
+const isBuffer = (v: unknown): v is object => typeof v === 'object' && v !== null && buffers.has(v);
 
 function derive<T>(f: () => T): () => T {
   let busy = false;
@@ -243,11 +245,11 @@ type Slot = { it?: Drawn; kids?: Slot[]; stop(): void };
 /** What an entry inherits: its list's key, and the group it is in. */
 type Frame = { key?: string; group?: () => Within; moves?: boolean };
 
-/** State that was written, and what it had begun as: it starts again when that is another. Without, it is as it was whatever it began as. */
-export type Kept = { began?: unknown; value: unknown };
+/** What a model at rest goes on from: its state, null for what is as it began, and the inputs it had. */
+export type Rested = { states: ({ value: unknown } | null)[]; input: Record<string, unknown> };
 export type Options = {
-  /** Another's (`states()`), to go on from. */
-  states?: (Kept | null)[];
+  /** Another's, to go on from (`rested`): it is given the inputs that one had, and any other afterwards, so that state starts again when what it began from changed meanwhile. */
+  states?: Rested['states'];
   /** Inputs that are another model's outputs: what reads them follows that model itself. */
   links?: Record<string, () => unknown>;
   /** What `pulse` calls it. */
@@ -267,7 +269,7 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
   let made: Drawn[] = [], gone: number[] = [], said: Drawn[] = [], moved = true, stood: number[] = [], last = 0, outDirty = new Set<string>();
   const outputs: Record<string, unknown> = {};
   let placing = false;
-  const held: { get(): unknown; put(v: unknown): void; kept(): Kept | null }[] = [], ticks: { f: (dt: number) => void; on?: () => unknown }[] = [];
+  const held: { get(): unknown; put(v: unknown): void; kept(): { value: unknown } | null; stop?(): void }[] = [], ticks: { f: (dt: number) => void; on?: () => unknown }[] = [];
 
   // Inputs: `authored` is what the document holds, which a stroke's preview covers while it lasts.
   let { _ui, ...first } = start as { _ui?: { tokens?: unknown; size?: number[] } } & Record<string, unknown>;
@@ -297,11 +299,10 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
   function keep<T>(init: Live<T>, name: string) {
     if (phase !== 'setup' || placing) throw new Error(`${name} belongs at the top of the model, not inside a list or a function. Keep what each item needs in one record, by key`);
     const fixed = { value: init as T };
-    // What it began as is the same one for as long as it is equal: it is
-    // worked out again also when nobody has read it for a while.
-    let began: { value: T } | undefined;
-    const begin = () => { const value = (init as () => T)(); return began && same(began.value, value) ? began : (began = { value: ready(value) }); };
-    const from = isFn(init) ? derive(begin) : (ready(fixed.value), () => fixed);
+    const from = isFn(init) ? derive(() => ({ value: ready((init as () => T)()) })) : (ready(fixed.value), () => fixed);
+    // Followed for good: a signal nobody reads is worked out anew by the next
+    // who does, and state would start again for that.
+    const stop = isFn(init) ? during('act', () => effect(() => { try { from(); } catch { /* said to who reads it */ } })) : undefined;
     const over = signal<{ of: object; value: T } | null>(null);
     function ready(v: T) {
       if (name === 'ui.buffer') {
@@ -313,11 +314,11 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
     }
     const get = () => { const s = from(), o = over(); return o && o.of === s ? o.value : s.value; };
     const put = (v: T) => over({ of: during('act', from), value: ready(v) });
-    const kept = () => { const s = from(), o = over(); return o && o.of === s ? { began: s.value, value: o.value } : null; };
+    const kept = () => { const s = from(), o = over(); return o && o.of === s ? { value: o.value } : null; };
     const was = states?.[held.length];
-    if (was) try { if (!('began' in was) || same(peek(from).value, was.began)) put(was.value as T); } catch { /* it cannot begin yet, and says why when it is read */ }
-    held.push({ get, put: put as (v: unknown) => void, kept });
-    return { get, put, kept };
+    if (was) try { put(was.value as T); } catch { /* it cannot begin yet, and says why when it is read */ }
+    held.push({ get, put: put as (v: unknown) => void, kept, stop });
+    return { get, put };
   }
 
   const ui = {
@@ -330,10 +331,11 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
     },
     buffer<T extends object>(init: Live<T>): Buffer<T> {
       const s = keep(init, 'ui.buffer');
+      let mine = -1;
       return shown<T, { edit(f: (v: T) => void): void }>(s.get, 'this ui.buffer', { edit(f: (v: T) => void) {
         write();
-        // What it began as stays as it was.
-        const v = during('act', () => (s.kept() ? s.get() : structuredClone(s.get())));
+        let v = during('act', s.get);
+        if (mine !== turn) { mine = turn; v = ArrayBuffer.isView(v) ? (v as unknown as Float32Array).slice() as unknown as T : structuredClone(v); }
         f(v);
         s.put(v);
       } });
@@ -375,9 +377,9 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
   function tell(it: Drawn, p: Now) {
     const about: About = { id: it.id, key: it.about.key, kind: it.about.kind, inert: false };
     const name = p.get('name'), meta = p.get('meta'), drag = dragOf(about.kind, p.get('drag'), p, names);
-    if (name) about.name = name;
+    if (name) about.name = saying('name', () => data(name));
     if (meta !== undefined) about.meta = saying('meta', () => data(meta));
-    if (drag) about.drag = drag; else about.inert = !!p.get('inert');
+    if (drag) about.drag = saying('drag', () => data(drag) as Props); else about.inert = !!p.get('inert');
     if (same(it.about, about)) return;
     it.about = about;
     mark(it, ABOUT);
@@ -494,18 +496,17 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
 
   placing = true;
   const root = place(def.scene ?? [], {});
-  const follow = (name: string, f: unknown, put: (v: unknown) => void) => watch(name, () => {
-    const v = now(f);
-    if (v !== undefined) put(v);
-  });
   const outs = Object.fromEntries(Object.entries(def.outputs ?? {}).map(([k, f]) => [k, derive(() => now(f))]));
   let sending: (() => void)[] = [];
   function send(on: boolean) {
     if (on === sending.length > 0) return;
     if (!on) { sending.forEach((s) => s()); sending = []; return; }
-    sending = Object.entries(outs).map(([k, f]) => follow(`output "${k}"`, f, (v) => {
-      const own = data(v);
-      if (!(k in outputs) || !same(outputs[k], own)) { outputs[k] = own; outDirty.add(k); }
+    sending = Object.entries(outs).map(([k, f]) => watch(`output "${k}"`, () => {
+      const v = data(f());
+      if (same(outputs[k], v)) return;
+      // One that is nothing now is no output.
+      if (v === undefined) delete outputs[k]; else outputs[k] = v;
+      outDirty.add(k);
     }));
   }
   send(wanted);
@@ -557,7 +558,8 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
       const before = held.map((s) => during('act', s.get));
       let set: Record<string, unknown> | undefined;
       try {
-        set = owned(me, () => during('act', () => f(args) ?? undefined))?.set;
+        turn++;
+        set = data(owned(me, () => during('act', () => f(args) ?? undefined))?.set) as Record<string, unknown> | undefined;
         for (const k of Object.keys(set ?? {})) if (!(k in cells)) throw new Error(`the action "${name}" sets "${k}", which is no input (inputs: ${names.join(', ')})`);
       } catch (e) { held.forEach((s, i) => { if (during('act', s.get) !== before[i]) { write(); s.put(before[i]); } }); throw e; }
       if (!set || args.phase === 'cancel') return;
@@ -567,7 +569,7 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
     },
     /** Whether the model wants time, and give it some. */
     running: () => owned(me, () => ticks.some((t) => !t.on || !!during('act', t.on))),
-    tick(dt: number) { owned(me, () => during('act', () => { for (const t of ticks) if (!t.on || t.on()) t.f(Math.min(dt, 0.1)); })); },
+    tick(dt: number) { turn++; owned(me, () => during('act', () => { for (const t of ticks) if (!t.on || t.on()) t.f(Math.min(dt, 0.1)); })); },
     /** Work out what follows. While anything fails nothing is given, and the next success brings all of it. */
     flush(): { errors: string[] } | (Change & { errors: null }) {
       settle();
@@ -591,10 +593,10 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
       return { errors: null, ...out };
     },
     order: () => items(root).map((it) => it.id),
-    /** Its state: what was written of it, or with `all` everything as it is. */
-    states: (all = false): (Kept | null)[] => held.map((s) => { const k = all ? { value: during('act', s.get) } : during('act', s.kept); return k && structuredClone(k); }),
+    /** What another set up from the same text goes on from: the state that was written, or with `all` everything as it is. */
+    rested: (all = false): Rested => ({ states: held.map((s) => (all ? { value: peek(s.get) } : peek(s.kept))), input: { ...authored, _ui } }),
     now: () => ({ ...authored, ...preview, _ui }),
-    stop() { root.stop(); send(false); stops.forEach((s) => s()); },
+    stop() { root.stop(); send(false); stops.forEach((s) => s()); held.forEach((s) => s.stop?.()); },
   };
 }
 export type Wired = ReturnType<typeof wire>;

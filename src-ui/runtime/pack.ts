@@ -9,7 +9,7 @@
  *               WRITES  action: text, set: text (JSON)
  *               ITEMS   u32, item*
  *               ORDER   at: u32, gone: u32, u32, number: u32 *   (those from `at` on went, and these are there)
- *               OUTPUTS value (a record, the fields that changed)
+ *               OUTPUTS value (a record, the fields that changed; a tag alone, `gone`, for one there is no more)
  *               SIZE    f64, f64   (what it was, if it is not said; nothing by nothing: it has none now)
  *               RUNS    nothing: its clock runs, and it is to be given time
  *     item    = number: u32, 0 (gone) | 1 (made), kind: u8, id: text, said | 2, said
@@ -21,7 +21,7 @@
  */
 import { ABOUT, type Change, type Drawn } from '../model/live';
 
-export const T = { none: 0, no: 1, yes: 2, number: 3, text: 4, list: 5, record: 6, series: 7, f32: 8, u32: 9 } as const;
+export const T = { none: 0, no: 1, yes: 2, number: 3, text: 4, list: 5, record: 6, series: 7, f32: 8, u32: 9, gone: 10 } as const;
 export const F = { FRESH: 1, FAILED: 2, WRITES: 4, ITEMS: 8, ORDER: 16, OUTPUTS: 32, SIZE: 64, RUNS: 128 } as const;
 
 export type ModelAnswer = {
@@ -45,9 +45,12 @@ export class Packer {
   private view = new DataView(this.bytes.buffer);
   private at = 0;
   private texts = new Map<string, number>();
-  private shapes = new Map<string, { n: number; keys: string[] }>();
+  /** By the names joined, and for those whose names hold a line break, as JSON. */
+  private shapes = new Map<string, number>();
+  private broken = new Map<string, number>();
+  private shaped = 0;
 
-  start() { this.at = 0; this.texts.clear(); this.shapes.clear(); }
+  start() { this.at = 0; this.texts.clear(); this.shapes.clear(); this.broken.clear(); this.shaped = 0; }
   /** What was written since `start`: a view, good until the next. */
   taken(): Uint8Array { return this.bytes.subarray(0, this.at); }
 
@@ -74,11 +77,11 @@ export class Packer {
   }
 
   private shape(keys: string[]) {
-    let name = keys.join('\n'), known = this.shapes.get(name);
-    // A name may hold a line break: other names then join to the same.
-    if (known && !(known.keys.length === keys.length && known.keys.every((k, i) => k === keys[i]))) known = this.shapes.get((name = JSON.stringify(keys)));
-    if (known) return this.int(known.n);
-    this.shapes.set(name, { n: this.shapes.size + 1, keys });
+    let name = keys.join('\n'), all = this.shapes;
+    if (name.split('\n').length !== Math.max(1, keys.length)) { name = JSON.stringify(keys); all = this.broken; }
+    const known = all.get(name);
+    if (known !== undefined) return this.int(known);
+    all.set(name, ++this.shaped);
     this.int(0);
     this.int(keys.length);
     for (const k of keys) this.text(k);
@@ -163,7 +166,12 @@ export class Packer {
       for (const { it, mask } of said) { this.int(it.n); this.u8(2); this.said(it, mask); }
     }
     if (order) { this.int(order.at); this.int(order.gone); this.int(order.came.length); for (const n of order.came) this.int(n); }
-    if (m.outputs) this.value(m.outputs);
+    if (m.outputs) {
+      const keys = Object.keys(m.outputs);
+      this.u8(T.record);
+      this.shape(keys);
+      for (const k of keys) if (m.outputs[k] === undefined) this.u8(T.gone); else this.value(m.outputs[k]);
+    }
     if (m.size) { this.float(m.size.w); this.float(m.size.h); }
   }
 }

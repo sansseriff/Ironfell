@@ -894,3 +894,63 @@ fn a_formula_hears_that_a_record_ends_elsewhere() {
         assert_eq!(w.get("$r", "size.w"), Value::Number(want));
     }
 }
+
+/// An action goes to what it was called on: not to what its input is bound to
+/// since, though that holds the same, nor for another program.
+#[test]
+fn an_action_does_not_follow_its_program_elsewhere() {
+    let start = || {
+        let mut w = answered();
+        w.set("$q", 1.);
+        for x in w.frame().0 {
+            w.answer(Packet::new(x.node, x.seq, false, &[], None, None));
+        }
+        let a = w.names["$a"];
+        w.store.call_action(a, "setPitch", Default::default(), false).unwrap();
+        let mut due = w.store.take_action_requests();
+        let seq = w.store.live_asks(&mut due, w.now)[0].seq;
+        (w, a, seq)
+    };
+    let (mut w, a, seq) = start();
+    let q = w.names["$q"];
+    w.edit(&format!(r#"<set id="{a}" query.input="{{= record(pitch: {q}.let.value, gap: {q}.let.value)}}"/>"#));
+    w.frame();
+    w.store.take_live(&acted(a, seq, r#"{"pitch":7}"#)).unwrap();
+    assert_eq!([w.get("$q", "let.value"), w.get("$p", "let.value")], [Value::Number(1.), Value::Number(1.)]);
+    w.store.ask_queries(w.now);
+    assert!(w.get("$a", "query.error").as_str().unwrap().contains("was changed"));
+    for told in [false, true] {
+        let (mut w, a, seq) = start();
+        w.edit(&format!(r#"<set id="{a}" query.source="another"/>"#));
+        if told {
+            w.frame();
+        }
+        w.store.take_live(&acted(a, seq, r#"{"pitch":7}"#)).unwrap();
+        w.store.ask_queries(w.now);
+        assert_eq!(w.get("$p", "let.value"), Value::Number(1.));
+    }
+}
+
+/// Whom a program follows is told also when it reads the same as before.
+#[test]
+fn a_link_that_changes_and_not_its_value_is_told() {
+    let mut w = answered();
+    let (b, q) = (w.names["$b"], w.names["$q"]);
+    let input = |of: &str| format!(r#"<set id="{b}" query.input="{{= record(of: {of}, gap: {q}.let.value)}}"/>"#);
+    let links = |w: &mut World| {
+        let asks = w.frame().0;
+        let ask = asks.iter().find(|x| x.node == b).expect("it is told");
+        assert!(ask.source.is_some());
+        let bytes = Packet::new(b, ask.seq, true, &[], Some((0, 0, &[])), None);
+        let n = ask.links.len();
+        w.answer(bytes);
+        n
+    };
+    // `a` has given nothing yet: what is read of it is an empty record.
+    w.edit(&input("record()"));
+    assert_eq!(links(&mut w), 0);
+    w.store.undo(0).unwrap();
+    assert_eq!(links(&mut w), 1);
+    w.store.redo(0).unwrap();
+    assert_eq!(links(&mut w), 0);
+}

@@ -65,7 +65,7 @@ export function check(setup: Setup, inputs: Record<string, unknown>): string[] {
   if (first.errors) return first.errors;
   let was = picture(live), unsure = false;
   const compare = (after: string) => {
-    const got = live.flush(), fresh = () => { const m = wire(setup, live.now(), { states: live.states(true) }); const f = m.flush(); return { errors: f.errors, picture: picture(m), stop: m.stop }; };
+    const got = live.flush(), fresh = () => { const m = wire(setup, live.now(), { states: structuredClone(live.rested(true).states) }); const f = m.flush(); return { errors: f.errors, picture: picture(m), stop: m.stop }; };
     const right = fresh();
     // A value the model does not take is no fault of the picture's.
     if (got.errors && right.errors) return right.stop();

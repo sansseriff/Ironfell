@@ -59,7 +59,7 @@ test('what is asked while a run is out goes in the next: the newest inputs, ever
   w.ask({ node: '#a', seq: 6, input: { a: 8 } });
   expect(w.runs.length).toBe(1);
   w.go();
-  expect(w.runs[0].asks.map((a) => [a.node, a.seq, a.input, a.actions?.length])).toEqual([['#a', 6, { a: 8 }, 0], ['#d', 5, {}, 2]]);
+  expect(w.runs[0].asks.map((a) => [a.node, a.seq, a.input, a.actions?.length])).toEqual([['#a', 6, { a: 8 }, undefined], ['#d', 5, {}, 2]]);
   expect(has(w.all(), '16 1 2')).toBe(true);
 });
 
@@ -243,4 +243,76 @@ test('all that a model runs is its own, also what stands beside it and what its 
 test('names with a line break in them are not taken for others', () => {
   const pack = new Packer(), hex = (rows: object[]) => { pack.start(); pack.value(rows); return Buffer.from(pack.taken()).toString('latin1'); };
   expect(hex([{ 'a\nb': 1, c: 2 }, { a: 3, 'b\nc': 4 }])).toContain('b\nc');
+});
+
+test('models that rest together keep their state, whoever is put away or set up first', () => {
+  const up = { node: '#a', source: 'defineModel(({ x }) => ({ outputs: { v: () => [x()] } }))', data: true }, down = { node: '#b', source: 'defineModel(({ y }, ui) => { const s = ui.state(() => y()[0]); return { outputs: { s }, actions: { put() { s.set(33); } } }; })', links: [{ field: 'y', node: '#a', path: ['v'] }], data: true };
+  for (const rest of [['#a', '#b'], ['#b', '#a']]) for (const x of [2, 5]) {
+    const go = answers();
+    go([{ ...up, input: { x: 2 } }, down]);
+    go([{ node: '#b', actions: [{ name: 'put', args: null, seq: 9 }] }]);
+    go([], rest);
+    // The one that follows is asked first, and starts again only if what it began from is another.
+    expect(go([down, { ...up, input: { x } }]).find((s) => s.node === '#b').outputs).toEqual({ s: x === 2 ? 33 : 5 });
+  }
+});
+
+test('state starts again when a signal its beginning read changed, also if it begins the same', () => {
+  const source = 'defineModel(({ x, z }, ui) => { const s = ui.state(() => { x(); return [0]; }); return { outputs: { s, z }, actions: { put() { s.set([5]); } } }; })', put = { actions: [{ name: 'put', args: null, seq: 9 }] };
+  for (const away of [false, true]) {
+    const go = answers(), next = (input: object) => { if (away) go([], ['#a']); return go([away ? { source, input: { x: 1, z: 0, ...input }, data: true } : { input }])[0].outputs.s; };
+    go([{ source, input: { x: 1, z: 0 }, data: true }]);
+    go([put]);
+    expect(next({ z: 1 }) ?? [5]).toEqual([5]);
+    expect(next({ x: 2 })).toEqual([0]);
+  }
+});
+
+test('what a failed step or stroke did reaches nobody', () => {
+  const go = answers(), of = (node: string, field: string) => ({ node, source: 'defineModel(({ y }) => ({ outputs: { of: () => y() } }))', links: [{ field: 'y', node: '#a', path: [field] }], data: true });
+  go([{ source: `defineModel(({ x }, ui) => { const n = ui.buffer(Float32Array.of(0)); ui.tick(() => { if (x() === 3) throw new Error('no'); }); return { outputs: { x, n }, ${bar}, actions: { more() { n.edit((v) => { v[0]++; }); }, half() { n.edit((v) => { v[0]++; }); throw new Error('no'); } } }; })`, input: { x: 1 }, data: true }, of('#b', 'x'), of('#c', 'n')]);
+  const more = (name: string) => ({ actions: [{ name, args: null, seq: 9 }] }), n = (said: any[], node = '#c') => said.find((s) => s.node === node)?.outputs?.of;
+  expect(n(go([{ input: { x: 3 }, dt: 0.1 }]), '#b') ?? 1).toBe(1);
+  go([{ input: { x: 1 } }]);
+  expect(n(go([more('more')]))).toEqual(Float32Array.of(1));
+  // Its bar cannot be drawn: what it counted is not its followers' yet.
+  expect(n(go([{ input: { x: 0 }, ...more('more') }])) ?? Float32Array.of(1)).toEqual(Float32Array.of(1));
+  expect(n(go([{ input: { x: 1 } }]))).toEqual(Float32Array.of(2));
+  expect(n(go([more('half')])) ?? Float32Array.of(2)).toEqual(Float32Array.of(2));
+  expect(n(go([more('more')]))).toEqual(Float32Array.of(3));
+});
+
+test('a name or an action that is no data fails alone, and an output that is nothing now is gone', () => {
+  const go = answers();
+  const said = go([{ node: '#x', source: "defineModel((_, ui) => ({ scene: [ui.rect({ key: 'r', name: 10n, x: 0, y: 0, width: 1, height: 1 })] }))" }, { source: 'defineModel(({ x }) => ({ outputs: { v: () => (x() ? 10 : undefined) }, actions: { bad: () => ({ set: { x: 10n } }) } }))', input: { x: 1 }, data: true }]);
+  expect(said.find((s) => s.node === '#x').failed).toContain('name: a bigint');
+  expect(go([{ actions: [{ name: 'bad', args: null, seq: 9 }] }])).toMatchObject([{ outputs: undefined }, { seq: 9, failed: expect.stringContaining('bigint') }]);
+  expect(go([{ input: { x: 0 } }])).toMatchObject([{ outputs: { v: undefined } }]);
+});
+
+test('an action is run by the program it was called of, and by no other in its place', () => {
+  const w = world(), of = (to: number) => `defineModel(({ a }, ui) => ({ actions: { set: () => ({ set: { a: ${to} } }) } }))`, act = (seq: number) => [{ name: 'set', args: null, seq }];
+  w.ask({ node: '#a', seq: 1, source: of(4), input: { a: 1 } }, ...both(20).slice(0, 1));
+  w.ask({ node: '#a', seq: 2, input: {}, actions: act(2) });
+  w.ask({ node: '#a', seq: 3, source: of(99), input: { a: 1 } });
+  expect(w.all().some((p) => has([p], '"a":'))).toBe(false);
+  w.ask({ node: '#a', seq: 4, input: {}, actions: act(4) });
+  expect(has(w.all(), '{"a":99}')).toBe(true);
+});
+
+test('outputs asked for once are still wanted after a restart', () => {
+  const w = world();
+  w.ask(...both());
+  w.all();
+  w.ask({ node: '#a', seq: 3, input: {}, data: 'once' });
+  w.runner.restart();
+  w.runs.shift();
+  expect(has(w.all(), 'twice')).toBe(true);
+});
+
+test('no two shapes of a record are taken for each other', () => {
+  const pack = new Packer(), rows = [{ [JSON.stringify(['a', 'b\nc'])]: 7 }, { 'a\nb': 1, c: 2 }, { a: 3, 'b\nc': 4 }];
+  pack.start();
+  pack.value(rows);
+  expect((pack as any).shaped).toBe(3);
 });

@@ -7,6 +7,8 @@
 import type { LiveAsk, LiveRun } from './live_models';
 import { Packer } from './pack';
 
+type Action = NonNullable<LiveAsk['actions']>[number];
+
 /** How long one function of a model may run before it is stopped. */
 const STUCK_MS = 250;
 /** A first run waits for the worker to load, and what is no model's own has as long. */
@@ -14,11 +16,15 @@ const START_MS = 10_000;
 
 export class LiveRunner {
   private told = new Map<string, LiveAsk>();
+  /** Actions to run, each with the program it was called of: another in its place does not run them. */
+  private acts = new Map<string, { source?: string; act: Action }[]>();
   private owners: Record<string, number> = {};
   private next = 0;
   private last = 0;
   private out: LiveRun | null = null;
   private asks = new Map<string, LiveAsk>();
+  /** The actions of the run that is out. */
+  private ran = new Map<string, { source?: string; act: Action }[]>();
   private rest = new Set<string>();
   private back: string[] = [];
   private answers: Uint8Array[] = [];
@@ -41,25 +47,35 @@ export class LiveRunner {
   /** Kept until the next run goes. */
   hear(asks: LiveAsk[], rest: string[], back: string[]) {
     this.back = back;
-    for (const n of rest) { this.told.delete(n); this.asks.delete(n); this.rest.add(n); }
+    for (const n of rest) { this.told.delete(n); this.asks.delete(n); this.acts.delete(n); this.rest.add(n); }
     for (const a of asks) {
       // Stopped while this was on the way: the engine asks it anew.
       if (a.source === undefined && !this.told.has(a.node)) continue;
       const all = this.told.get(a.node), waits = this.asks.get(a.node), dt = (waits?.dt ?? 0) + (a.dt ?? 0) || undefined;
-      this.told.set(a.node, a.source !== undefined ? { ...a, actions: undefined, dt: undefined } : { ...all!, input: Object.assign(all!.input, a.input), seq: a.seq, data: a.data === undefined || a.data === 'once' ? all!.data : a.data });
-      this.asks.set(a.node, !waits ? a : a.source !== undefined ? { ...a, dt, actions: [...(waits.actions ?? []), ...(a.actions ?? [])] }
-        : { ...waits, input: { ...waits.input, ...a.input }, seq: a.seq, data: a.data ?? waits.data, dt, actions: [...(waits.actions ?? []), ...(a.actions ?? [])] });
+      const { actions = [], ...said } = a, once = a.data === 'once' || waits?.data === 'once' ? 'once' as const : undefined;
+      this.told.set(a.node, a.source !== undefined ? { ...said, dt: undefined, data: a.data === 'once' ? false : a.data } : { ...all!, input: Object.assign(all!.input, a.input), seq: a.seq, data: a.data === undefined || a.data === 'once' ? all!.data : a.data });
+      const source = this.told.get(a.node)!.source;
+      if (actions.length) this.acts.set(a.node, [...(this.acts.get(a.node) ?? []), ...actions.map((act) => ({ source, act }))]);
+      this.asks.set(a.node, !waits || a.source !== undefined ? { ...said, dt, data: a.data || once } : { ...waits, input: { ...waits.input, ...a.input }, seq: a.seq, data: a.data || once || (a.data ?? waits.data), dt });
     }
   }
 
   go() {
     if (this.out || !(this.asks.size || this.rest.size)) return;
     for (const a of this.asks.values()) if (a.source !== undefined) a.owner = this.owners[a.node] ??= ++this.last;
-    this.out = { run: ++this.next, asks: [...this.asks.values()], rest: [...this.rest], back: this.back };
+    this.out = { run: ++this.next, asks: [...this.asks.values()].map((a) => ({ ...a, actions: this.called(a.node) })), rest: [...this.rest], back: this.back };
+    this.ran = new Map(this.acts);
+    this.acts.clear();
     this.asks.clear();
     this.rest.clear();
     this.post(this.out);
     this.watch(this.running() ? STUCK_MS : START_MS);
+  }
+
+  /** The actions `node`'s program is to run now. */
+  private called(node: string): Action[] | undefined {
+    const source = this.told.get(node)?.source, own = this.acts.get(node)?.filter((a) => a.source === source).map((a) => a.act);
+    return own?.length ? own : undefined;
   }
 
   /** A model is stuck when the same function runs at two looks. */
@@ -107,6 +123,8 @@ export class LiveRunner {
       pack.model({ node, seq: this.told.get(node)?.seq ?? 0, fresh: true, failed });
       this.told.delete(node);
       this.asks.delete(node);
+      this.acts.delete(node);
+      this.ran.delete(node);
     }
     this.answers.push(pack.taken().slice());
     this.ready();
@@ -114,20 +132,21 @@ export class LiveRunner {
 
   /** A new worker: tell it everything again, with what had not been answered. */
   restart() {
-    const lost = new Map([...(this.out?.asks ?? []), ...this.asks.values()].map((a) => [a.node, a]));
-    const actions = (n: string) => [...(this.out?.asks ?? []), ...this.asks.values()].filter((a) => a.node === n).flatMap((a) => a.actions ?? []);
+    const lost = new Map<string, boolean>();
+    for (const a of [...(this.out?.asks ?? []), ...this.asks.values()]) lost.set(a.node, a.data === 'once' || lost.get(a.node) === true);
+    if (this.out) for (const [n, all] of this.ran) this.acts.set(n, [...all, ...(this.acts.get(n) ?? [])]);
     if (this.timer !== null) { clearTimeout(this.timer); this.timer = null; }
     this.out = null;
     this.asks.clear();
     this.rest.clear();
-    for (const [n, a] of this.told) this.asks.set(n, { ...a, seq: lost.has(n) ? a.seq : 0, actions: actions(n) });
+    for (const [n, a] of this.told) this.asks.set(n, { ...a, seq: lost.has(n) ? a.seq : 0, data: a.data || (lost.get(n) ? 'once' : a.data) });
     this.go();
   }
 
   reset() {
     if (this.timer !== null) { clearTimeout(this.timer); this.timer = null; }
     this.out = null;
-    this.told.clear(); this.asks.clear(); this.rest.clear();
+    this.told.clear(); this.asks.clear(); this.acts.clear(); this.rest.clear();
     this.back = [];
     this.answers = [];
     this.owners = {};

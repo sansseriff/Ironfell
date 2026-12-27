@@ -516,7 +516,8 @@ impl Scene {
                 _ => pose.affine(),
             };
             let world = self.places.get(&parent).map_or(here, |p| p.world.then(here));
-            if old.is_some_and(|p| p.parent == parent && p.local == here && p.world == world) {
+            // Another pose may place it the same, as one turned while it is flat: the next builds on it.
+            if old.is_some_and(|p| p.parent == parent && p.pose == pose && p.local == here && p.world == world) {
                 continue;
             }
             let changed = old.is_none_or(|p| p.world != world);
@@ -630,5 +631,28 @@ impl Scene {
         if self.dirty {
             self.invalidate();
         }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// A turn made while a solid is flat is there when it is not.
+    #[test]
+    fn a_pose_that_places_it_the_same_is_kept() {
+        use iron_document::{Actor, TransactionInput};
+        let mut doc = Store::new();
+        let plan = iron_document::edit::plan(&doc, r#"<edit><composition id="$c" name="world" dims="3d"><let id="$r" value="0"/><let id="$s" value="0"/><mesh id="$m" asset="cube" rz="{= $r}" sx="{= $s}" sy="{= $s}"/></composition></edit>"#, None).unwrap_or_else(|e| panic!("{}", e.message()));
+        let ids = plan.aliases;
+        doc.apply(TransactionInput { label: "scene".into(), actor: Actor::Human, ts: 0, idempotency_key: None, exact: false, ops: plan.ops }).unwrap();
+        let (page, id, regions, mut work) = (ids["$c"], ids["$m"], HashMap::default(), Work::default());
+        let mut scene = Scene::new(&doc, page, &regions, &mut work);
+        doc.take_changes();
+        for name in ["$r", "$s"] {
+            let (tx, _) = iron_document::edit::transaction(&doc, &format!(r#"<edit><set id="{}" value="1"/></edit>"#, ids[name]), "test", Actor::Human).unwrap();
+            doc.apply(tx).unwrap();
+            let delta = doc.take_changes();
+            scene.update(&doc, page, &delta, false, &regions, &mut work);
+        }
+        assert_eq!(scene.places[&id].world.to_cols(), Scene::new(&doc, page, &regions, &mut work).places[&id].world.to_cols());
     }
 }

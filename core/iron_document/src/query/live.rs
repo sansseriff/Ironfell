@@ -35,6 +35,8 @@ pub struct Answer {
     items: Vec<(u32, Told)>,
     order: Option<Moved>,
     outputs: Option<Value>,
+    /// Outputs there are no more.
+    gone: Vec<&'static str>,
     size: Option<[f64; 2]>,
     /// It has a clock that runs: it is to be given time.
     pub runs: bool,
@@ -203,6 +205,10 @@ impl Picture {
             (Some(old), Some(new)) => over(&old, new),
             (old, new) => new.or(old).unwrap_or_else(|| Value::record("record", [] as [(&str, Value); 0])),
         }));
+        if !a.gone.is_empty() && let Value::Record { shape, vals } = &out[1].1 {
+            let left: Vec<_> = shape.keys().iter().zip(vals.iter()).filter(|(k, _)| !a.gone.contains(k)).map(|(k, v)| (*k, v.clone())).collect();
+            out[1].1 = Value::record("record", left);
+        }
         let size = match a.size {
             Some([0., 0.]) => None,
             Some([w, h]) => Some(Value::record("record", [("w", Value::Number(w)), ("h", Value::Number(h))])),
@@ -357,17 +363,8 @@ impl<'a> Reader<'a> {
                 Value::list(self.many(n, Self::value)?)
             }
             6 => {
-                let known = self.int()?;
-                let i = if known > 0 {
-                    known - 1
-                } else {
-                    let n = self.int()?;
-                    let keys = self.many(n, Self::text)?;
-                    let (shape, order) = RecordShape::from_names("record", &keys);
-                    self.shapes.push((shape, order, n));
-                    self.shapes.len() - 1
-                };
-                let n = self.shapes.get(i)?.2;
+                let i = self.shape()?;
+                let n = self.shapes[i].2;
                 let sent = self.many(n, Self::value)?;
                 let (shape, order, _) = &self.shapes[i];
                 let vals = if order.iter().enumerate().all(|(a, b)| a == *b as usize) { sent } else { order.iter().map(|&k| sent[k as usize].clone()).collect() };
@@ -378,6 +375,39 @@ impl<'a> Reader<'a> {
             9 => self.numbers::<4>(|b| u32::from_le_bytes(b) as f64)?,
             _ => return None,
         })
+    }
+    /// The place in `shapes` of a record's.
+    fn shape(&mut self) -> Option<usize> {
+        let known = self.int()?;
+        if known > 0 {
+            return (known <= self.shapes.len()).then(|| known - 1);
+        }
+        let n = self.int()?;
+        let keys = self.many(n, Self::text)?;
+        let (shape, order) = RecordShape::from_names("record", &keys);
+        self.shapes.push((shape, order, n));
+        Some(self.shapes.len() - 1)
+    }
+    /// The outputs that changed, and those that are gone.
+    fn outputs(&mut self) -> Option<(Value, Vec<&'static str>)> {
+        if self.u8()? != 6 {
+            return None;
+        }
+        let i = self.shape()?;
+        let (mut there, mut gone) = (Vec::new(), Vec::new());
+        // `order` has, for each name of the shape, its place as sent.
+        let mut names = vec![""; self.shapes[i].2];
+        let (shape, order, _) = &self.shapes[i];
+        shape.keys().iter().zip(order).for_each(|(k, at)| names[*at as usize] = k);
+        for name in names {
+            if self.rest.first()? == &10 {
+                self.rest = &self.rest[1..];
+                gone.push(name);
+            } else {
+                there.push((name, self.value()?));
+            }
+        }
+        Some((Value::record("record", there), gone))
     }
     fn said(&mut self) -> Option<Said> {
         let mask = self.int()?;
@@ -422,7 +452,8 @@ impl<'a> Reader<'a> {
             a.order = Some(Moved { at, gone, came: self.many(n, |r| r.int().map(|n| n as u32))? });
         }
         if flags & OUTPUTS != 0 {
-            a.outputs = Some(self.value()?);
+            let (there, gone) = self.outputs()?;
+            (a.outputs, a.gone) = (Some(there), gone);
         }
         a.runs = flags & RUNS != 0;
         if flags & SIZE != 0 {

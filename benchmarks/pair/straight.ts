@@ -27,7 +27,7 @@ function programs(page: keyof typeof PAGES, letters: Float32Array, put: (at: num
     else if (it.kind === 'text') { const n = 7, o = room(n, LETTER, it.fill); bind(it.content, (s: string) => { let x = it.x; for (let i = 0; i < n; i++) { const c = i < s.length ? CHARS.indexOf(s[i]) : -1, q = o + i * N, z = c < 0 ? 0 : it.fontSize * 1.5; put(q, x - it.fontSize * 0.25); put(q + 1, it.y - it.fontSize * 0.25); put(q + 2, z); put(q + 3, z); put(q + 6, Math.max(c, 0)); if (c >= 0) x += letters[c] * it.fontSize; } }); }
   };
   const make = (kind: string) => (o: object) => ({ kind, ...o }), ui = { derived: (f: () => any) => computed(f), input: () => a, line: make('line'), rect: make('rect'), circle: make('circle'), path: make('path'), text: make('text') };
-  for (const p of PAGES[page]) new Function('defineModel', PROGRAMS[p as keyof typeof PROGRAMS])((setup: any) => one(setup({ a: () => a() }, ui).scene));
+  for (const { use } of PAGES[page]) new Function('defineModel', PROGRAMS[use as keyof typeof PROGRAMS])((setup: any) => one(setup({ a: () => a() }, ui).scene));
   return { shapes, value: () => a(), move: (from: number, dx: number) => { startBatch(); drag.drives(Math.min(drag.max, Math.max(drag.min, from + dx * drag.scale))); endBatch(); } };
 }
 

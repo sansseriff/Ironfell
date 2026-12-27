@@ -103,8 +103,9 @@ pub fn links(input: &crate::expr::Expr) -> Vec<Link> {
         .collect()
 }
 
-/// What a request asks: the model, its source, its input.
-type Ask = (Arc<str>, Arc<str>, Value);
+/// What a request asks: the model, its source, its input, and what of that
+/// it follows in the worker, which can be another though the value is not.
+type Ask = (Arc<str>, Arc<str>, Value, Arc<[Link]>);
 
 /// A code model: a program written with signals, in the host's sandbox. It
 /// stays set up, is told only what changed, and answers with what that changed
@@ -241,9 +242,8 @@ pub struct Queries {
     /// Where the shapes of live models stand (`drawn.rs`).
     pub(crate) places: crate::drawn::Places,
     seq: u64,
-    /// The actions called and not answered yet, by sequence number: whose, and
-    /// its input as the action has it.
-    acting: BTreeMap<u64, (NodeId, Value)>,
+    /// The actions called and not answered yet, by sequence number.
+    acting: BTreeMap<u64, Called>,
     /// The queries to visit at the next advance: an input changed, an
     /// answer arrived, or the document's structure changed (DS-2: a query
     /// at rest is not visited each frame).
@@ -294,6 +294,31 @@ pub struct Queries {
 
 /// What the queries show now, and the leaves they no longer say.
 type Published = (BTreeMap<Leaf, Value>, Vec<Leaf>);
+
+/// An action as it was called: of which program, with what input, and where
+/// each field of that came from.
+#[derive(Clone)]
+pub(crate) struct Called {
+    node: NodeId,
+    source: Arc<str>,
+    input: Value,
+    binding: Option<crate::Expr>,
+}
+impl Called {
+    /// Whether what it sets of `field` is still its to set: the field comes
+    /// from where it did, and holds what it did.
+    pub(crate) fn holds(&self, field: &str, input: &Value, binding: Option<&crate::Expr>) -> bool {
+        let from = |e: Option<&crate::Expr>| match e {
+            Some(crate::Expr::Call(_, args)) => args.chunks(2).find(|p| matches!(&p[0], crate::Expr::Lit(Value::Str(k)) if k == field)).and_then(|p| p.get(1)).cloned(),
+            _ => None,
+        };
+        input.field(field) == self.input.field(field) && from(self.binding.as_ref()) == from(binding)
+    }
+    /// The program it was called of is the one there now.
+    pub(crate) fn is_of(&self, source: Option<&str>) -> bool {
+        source == Some(&*self.source)
+    }
+}
 
 /// How often in a frame programs that read each other go round.
 const LOOPS: u32 = 8;
@@ -348,7 +373,10 @@ impl Queries {
             let wanted = explicit || wanted(n, is_code(&model));
             // A failed input asks nothing: the query keeps what it has.
             if let Some(input) = input {
-                let now_seen = Some((model.clone(), source, input));
+                let was = st.seen.as_ref().map(|s| s.3.clone()).unwrap_or_default();
+                let links = if is_code(&model) { doc.leaf(n, leaf(n, "input").path).and_then(|s| s.expr()).map(links).unwrap_or_default() } else { Vec::new() };
+                let links = if *links == *was { was } else { links.into() };
+                let now_seen = Some((model.clone(), source, input, links));
                 if st.seen != now_seen {
                     st.seen = now_seen;
                     st.changed_at = now;
@@ -371,7 +399,7 @@ impl Queries {
         for Look { node: n, code, explicit, wanted, asks } in looks {
             let st = self.states.get_mut(&n).expect("looked at");
             if asks {
-                let (model, source, input) = st.seen.clone().expect("it asks");
+                let (model, source, input, _) = st.seen.clone().expect("it asks");
                 self.seq += 1;
                 st.behind |= st.pending.is_some() && st.asked_frame != self.frame;
                 st.pending = Some(self.seq);
@@ -508,9 +536,10 @@ impl Queries {
 
     /// Call one of code model `n`'s actions on the input it has now (`BL-5`).
     /// `None` when it has asked nothing yet.
-    pub fn act(&mut self, n: NodeId, action: Action) -> Option<Request> {
+    /// `binding` is its input's formula, which says where each field comes from.
+    pub fn act(&mut self, n: NodeId, action: Action, binding: Option<crate::Expr>) -> Option<Request> {
         let st = self.states.get_mut(&n)?;
-        let (model, source, input) = st.seen.clone().filter(|s| is_code(&s.0))?;
+        let (model, source, input, _) = st.seen.clone().filter(|s| is_code(&s.0))?;
         self.seq += 1;
         st.pending = Some(self.seq);
         st.asked_frame = self.frame;
@@ -520,7 +549,7 @@ impl Queries {
         st.refused = None;
         // A stroke's move sets nothing.
         if !action.preview {
-            self.acting.insert(self.seq, (n, input.clone()));
+            self.acting.insert(self.seq, Called { node: n, source: source.clone(), input: input.clone(), binding });
         }
         Some(Request { node: n, seq: self.seq, model, source, input, action: Some(action) })
     }
@@ -553,13 +582,20 @@ impl Queries {
         }
         let look = std::mem::take(&mut live.look);
         let ask = Told { node: r.node, seq: r.seq, source: fresh.then(|| r.source.clone()), input: Value::record("record", input), links: links.clone(), data: if data { Data::Always } else if look { Data::Once } else { Data::Never }, action: r.action, dt };
+        let source = r.source.clone();
         let was_links = live.told.replace((r.source, r.input, links.clone())).map(|t| t.2);
         live.data = data;
         if fresh {
             live.setting = Some(r.seq);
         }
+        // What was called of another program in its place is not run.
+        let lost: Vec<u64> = self.acting.iter().filter(|(_, a)| fresh && a.node == r.node && a.source != source).map(|a| *a.0).collect();
         self.held.insert(r.node);
         live.unsent = !data && !look;
+        if !lost.is_empty() {
+            lost.iter().for_each(|seq| drop(self.acting.remove(seq)));
+            self.refuse(r.node, "the program was changed before its action ran".into());
+        }
         self.ran.push(r.node);
         let was = was_links.unwrap_or_default();
         if was != links {
@@ -748,17 +784,17 @@ impl Queries {
         }
     }
 
-    /// The input action `seq` had, once: it is answered now.
-    pub(crate) fn take_action(&mut self, seq: u64) -> Option<Value> {
-        self.acting.remove(&seq).map(|a| a.1)
+    /// How action `seq` was called, once: it is answered now.
+    pub(crate) fn take_action(&mut self, seq: u64) -> Option<Called> {
+        self.acting.remove(&seq)
     }
 
     /// An action of `n` wrote `fields`, which are what they are in `input`
     /// now: those called after it count on that.
     pub(crate) fn wrote<'a>(&mut self, n: NodeId, fields: impl Iterator<Item = &'a String>, input: &Value) {
         let wrote: Vec<_> = fields.collect();
-        for (_, had) in self.acting.values_mut().filter(|a| a.0 == n) {
-            let Value::Record { shape, vals } = had else { continue };
+        for Called { input: had, .. } in self.acting.values_mut().filter(|a| a.node == n) {
+            let Value::Record { shape, vals } = &*had else { continue };
             let new = shape.keys().iter().zip(vals.iter()).map(|(k, v)| (*k, if wrote.iter().any(|w| w == k) { input.field(k).unwrap_or(v) } else { v }.clone()));
             *had = Value::record("record", new.collect::<Vec<_>>());
         }
@@ -791,7 +827,7 @@ impl Queries {
             return None;
         }
         let st = self.states.get_mut(&n).filter(|s| s.pending.is_none())?;
-        let (model, source, input) = st.seen.clone().filter(|s| is_code(&s.0))?;
+        let (model, source, input, _) = st.seen.clone().filter(|s| is_code(&s.0))?;
         self.seq += 1;
         st.pending = Some(self.seq);
         st.asked_frame = self.frame;
@@ -848,7 +884,7 @@ impl Queries {
         let Some(input) = read(leaf(n, "input")) else { return };
         let model = read(leaf(n, "model"));
         if model.as_ref().and_then(Value::as_str).is_none_or(str::is_empty) { return; }
-        if self.states.get(&n).and_then(|s| s.asked.as_ref()).is_some_and(|(m, s, v)| {
+        if self.states.get(&n).and_then(|s| s.asked.as_ref()).is_some_and(|(m, s, v, _)| {
             &input == v
                 && read(leaf(n, "source")).as_ref().and_then(Value::as_str) == Some(&**s)
                 && model.as_ref().and_then(Value::as_str) == Some(&**m)

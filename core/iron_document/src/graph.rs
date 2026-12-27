@@ -2264,6 +2264,10 @@ impl Reactive {
 
     /// Make or replace the formula on `leaf`. It waits to run.
     fn set_formula(&mut self, doc: Tree<'_>, leaf: Leaf, expr: std::sync::Arc<Expr>, tokens: &BTreeMap<String, Leaf>, level: bool) -> u32 {
+        // Which programs a program follows is in the formula, not its value.
+        if leaf.path.facet == FacetKind::Query && leaf.path.field == "input" {
+            self.wake(leaf);
+        }
         let c = self.cell(leaf);
         // Its last good value stays while the new one is worked out.
         let last = if self.leaf(c).formula.is_some() { self.leaf_mut(c).value.take() } else { None };

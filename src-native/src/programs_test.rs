@@ -312,6 +312,9 @@ fn run(m: &Rc<Models>, steps: &[Step]) -> Result<(), String> {
             self::Kind(k, _) | self::From(k, _) => {
                 // What was called of the one before may not be done.
                 if writing { let p = k % PARAMS; params[p].push(was[p]); }
+                // Changed back before it ran, it is the one it was.
+                let is = expect[k].is;
+                expect[k].set.push(is);
                 moved(&mut w, &mut expect, &[], &[k]);
             }
             _ => {}
@@ -470,7 +473,9 @@ fn programs_and_the_document_agree_whatever_happens() {
 fn what_was_found_stays_found() {
     use self::{From, Kind};
     let m = Rc::new(models());
-    let found: [&[Step]; 4] = [
+    let found: [&[Step]; 5] = [
+        // What a program had yet to do after its action was done in the next one's turn, who was to blame when it hung.
+        &[Write(2, 1.), Param(2, 9.), Show(1), Write(1, 4.)],
         // Deleted for good, and never made again: who read it was sent to what the worker had put away.
         &[From(1, From::Direct(0)), Param(0, 3.), Kind(0, Kind { wrong: 3, begins: 1, clock: false }), Delete(0), Show(1)],
         // Deleted for good and back: its new shapes were taken for the old ones.

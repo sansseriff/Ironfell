@@ -100,7 +100,11 @@ export class LiveModels {
         let set: Record<string, unknown> | undefined;
         try { set = h.model.act(name, args ?? {}); } catch (e) { a.refused = text(e); continue; }
         // The document writes it first. Its picture comes with what that made of it.
-        if (set && Object.keys(set).length) return { ...a, action: { name, set: JSON.stringify(set) }, runs: this.runs(h) };
+        // Nothing is left to do of this turn: it would be done in another's, who would be to blame for it.
+        if (set && Object.keys(set).length) {
+          settle();
+          return { ...a, action: { name, set: JSON.stringify(set) }, runs: this.runs(h) };
+        }
       }
       const f = h.model.flush();
       if (f.errors) return { ...a, failed: f.errors.join('\n'), runs: this.runs(h) };

@@ -197,10 +197,11 @@ This table is the specification. Each row and column is a kind the random test c
 | `live.ts`: rest, going on, `given` | about 40 | about 30 |
 | the hosts in `engine/` and `src-native/` | about 160 | about 130 |
 
-**It came out longer, not shorter:** 153 lines more, 182 without comments, where this plan guessed 400 fewer. Its own rule was to stop and ask then, and the user is asked before it is merged.
+**It came out longer, not shorter:** 196 lines more, after the fourth round of review on the code, where this plan guessed 400 fewer. Its own rule was to stop and ask then, and the user is asked before it is merged.
 
 | | Before | Now |
 |---|---:|---:|
+| (as first built) | | |
 | `query.rs` and `lib.rs`, the halves for programs, against `programs.rs` | 852 | 880 |
 | `graph.rs`: inputs by field, stages, handles, failures, numbered events, `beneath`, circles | | +257 |
 | `query/live.rs` | 538 | 612 |
@@ -214,6 +215,7 @@ The worker's side is a third smaller and decides nothing. The guess left out wha
 - An output that is newly wanted is a failure, "has not come yet", until it is given, and says so to who reads it (§2). A program that never answered and has no `initial` is the same.
 - What a host has already brought is taken in before the next batch goes. Else a loss would be held against the batch after it, and so on for ever. A program that was alone in its batch is to blame, whatever the worker says.
 - An action that hangs is dropped, and the program is made again without it. It is to blame only if it then hangs by itself.
+- A turn leaves nothing to do behind, also the first half of an action: the signals of all programs have one queue, and what is left would run in another's turn.
 - A step that fails is told like a refused action: all else in that turn is drawn.
 - An action that is refused before it is sent still ends its stroke (`undo`).
 - A field fails if any part of its value is an output that failed.

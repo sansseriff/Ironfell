@@ -278,7 +278,7 @@ HTML's agent has nothing like this, so it is a place Iron can lead.
 
 - A kernel may return the size it needs, for example a tick gutter as wide as its widest
   label.
-- Taffy lays out with that size, and runs a second pass if it changed: at most two passes,
+- Taffy lays out with that size, and runs again if it changed: at most eight times for one edit (`OG-13`; first two),
   with hysteresis.
 - This replaces hand-picked margins such as `plot.xml`'s 54/16/30/40. Opus named this
   cycle as the hardest problem.

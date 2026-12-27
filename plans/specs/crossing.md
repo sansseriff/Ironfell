@@ -2,7 +2,7 @@
 
 **What it is for.** A program (`code:js`) runs in a worker; the document and its graph are in Rust. Three rounds of council reviews of PR #59 reproduced some 45 faults. The graph, undo and the drawing settled. The edge between the document and the worker did not: it had 14, 13 and 9 faults, each another mix of the same events (a program fails, sleeps, is replaced, the worker is restarted, an action comes late). This plan replaces that edge.
 
-**Status:** the third design with what its council asked for, 26 December 2026 (§11). Being built. Built of it: a random test that holds actions and state to exactly what they should be, the reader that refuses damaged packets, and a first form of the success rule.
+**Status:** built 26 December 2026 on `t3/one-graph`, after three council rounds on the design (§11). What came out otherwise than written, and what it cost, is in §10.
 
 ## 1. What is wrong with it
 
@@ -197,7 +197,30 @@ This table is the specification. Each row and column is a kind the random test c
 | `live.ts`: rest, going on, `given` | about 40 | about 30 |
 | the hosts in `engine/` and `src-native/` | about 160 | about 130 |
 
-Some 400 lines fewer if nothing is forgotten; the council's guess for the first design was level, and both are guesses. The tests grow by about 500. **Stop and ask** if the code comes out longer than now.
+**It came out longer, not shorter:** 153 lines more, 182 without comments, where this plan guessed 400 fewer. Its own rule was to stop and ask then, and the user is asked before it is merged.
+
+| | Before | Now |
+|---|---:|---:|
+| `query.rs` and `lib.rs`, the halves for programs, against `programs.rs` | 852 | 880 |
+| `graph.rs`: inputs by field, stages, handles, failures, numbered events, `beneath`, circles | | +257 |
+| `query/live.rs` | 538 | 612 |
+| The worker's side in TypeScript | | −177 |
+| The hosts in `engine/` and `src-native/` | | −51 |
+
+The worker's side is a third smaller and decides nothing. The guess left out what the council's rounds then added to the design: an event has a number that goes with everything that follows from it, an action has two halves, a lost worker has a program to blame, and an output fails for itself. None of these was there before, and most of the 45 faults were one of them.
+
+**Otherwise than written:**
+- A program is any node of type `code_model`, whatever its source.
+- An output that is newly wanted is a failure, "has not come yet", until it is given, and says so to who reads it (§2). A program that never answered and has no `initial` is the same.
+- What a host has already brought is taken in before the next batch goes. Else a loss would be held against the batch after it, and so on for ever. A program that was alone in its batch is to blame, whatever the worker says.
+- A shape's number is never used twice, also not by a program that was deleted for good and brought back.
+- The inputs of a hidden program that is asked for are worked out too.
+
+**Still so:** a list of numbers through a direct link is a typed array in the program that reads it, and one through a formula in Rust is a plain list.
+
+**Checked:** the random test (§7) has losses, deletions, circles, clocks and boxes from a layout in it, and 2,700 seeds of 40 steps are clean. It found eight faults in the first build of this, all put right. The council's 18 sequences all pass; 8 of them failed before. Speed is the same: on six pages of the pair the page's thread and the programs take 5.5 to 25 million instructions a frame, within 4% of before and to both sides of it.
+
+**Not done of §7:** the checks in between (each frame, not only at rest), the random test in Chrome (it runs in the native app's JavaScript engine), and putting each old fault back to see it found.
 
 1. **The test first,** against the code as it is: the events of §8. It must find what the councils found. Measure a stage on the demo's pages.
 2. **Programs as cells:** fields, outputs, stages, handles, one batch out. The worker's order and all marks go in the same step.

@@ -112,7 +112,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `bun .claude/skills/run-iron/scaling-memory.mjs` (BASE, optional OUT for JSON) | ~18 s on M5, headed Chrome at 2×. Expect iron_engine wasm capacity and logical WebGPU bytes, zero live worlds with all demo tabs hidden or closed, one when Heatsink reopens. |
 | `bun .claude/skills/run-iron/live-models.mjs` (BASE, DPR=1 or 2, `SHOTS=<dir>` keeps the pictures that differ and the hung model's) | ~48 s per density; both can run at once. Three walks through the demo's seven pages at the same time. After every stroke, undo, native drag, button and edit from another page, the screen is compared with a second window that has just loaded the document. Then the Ising page's clock, pause, brush and rest, and a model that never ends stopped alone. Expect only `ok` lines and PASS live models. |
 | native `IRON_NATIVE_SCRIPT=src-native/test/live.js` ([command](../../../src-native/README.md)) | ~40 s, one window that must stay in front. Expect `"passed":29` with `checks` empty, and `late: 0` on every page |
-| `cargo test -p iron-native --bin iron-native --target aarch64-apple-darwin --profile dev-opt` (`bun run native:models` first) | ~1 s, 17 tests; ~1 min to build after a change. Unsigned, so its models are interpreted: sign the binary to time an answer |
+| `cargo test -p iron-native --bin iron-native --target aarch64-apple-darwin --profile dev-opt` (`bun run native:models` first) | ~5 s, 36 tests; ~1 min to build after a change. Unsigned, so its models are interpreted: sign the binary to time an answer. `SEEDS=0-499` with the filter `programs_and` runs that many random sequences of programs, losses, deletions, actions and undo (~40 s for 500 in one process), and prints the shortest steps of one that goes wrong; `SAY=1` prints each batch |
 | `bun .claude/skills/run-iron/held-panels.mjs` (BASE, DPR=1 or 2) | ~7 s per density. Expect PASS held panels: in a page drag and in playback no panel reads or hears, the Inspector follows its own drag, and all catch up on release or Esc. |
 | `bun .claude/skills/run-iron/visible-marks.mjs` (BASE, DPR=1 or 2) | ~5 s per density. Expect PASS iron_engine visible marks, duplicate reads, sleeping formula, undo, scroll, tab hide and return. |
 | `bun .claude/skills/run-iron/retained-agent.mjs` (set BASE and DPR=1 or 2) | ~12 s. Expect iron_engine agent pictures, crops, 3D, dark theme and preview passed, then narrative, Layers, links, focus and SVG export passed. Fresh hidden models answer scoped reads, export and capture while an unrelated model stays idle. |
@@ -962,7 +962,8 @@ The gallery has no problems: `cargo test -p iron_document --target aarch64-apple
 --test suite gallery::every_page_settles` checks every gallery page, shown and hidden.
 
 Tests that place a `std:plot` run its JS kernel (`std/plot.js`) through `bun`
-(`tests/run-kernels.ts`, called by `tests/kernels.rs` `settle`), so `bun` must be on
+(`tests/run-kernels.ts`, the web's own worker with a batch a line, kept running by
+`tests/kernels.rs` `settle`), so `bun` must be on
 the PATH for the `iron_document` suite. The library card's plot preview is baked from a
 kept kernel answer (`std/plot.preview.json`); after a change to `plot.js` or `plot.component.js`,
 `plot::the_library_preview_keeps_the_kernel_s_current_answer` fails until you rerun it

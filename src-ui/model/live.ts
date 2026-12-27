@@ -129,6 +129,9 @@ export function same(a: unknown, b: unknown): boolean {
   return keys.length === Object.keys(q).length && keys.every((k) => k in q && same(p[k], q[k]));
 }
 
+/** The kinds of typed array that are data, by the number they go by (`array.rs`). */
+export const ARRAYS = [Float32Array, Float64Array, Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array] as const;
+export type Typed = InstanceType<(typeof ARRAYS)[number]>;
 /** How deep lists and records may go in each other, and how many fields a record has: `query/live.rs` reads no more. */
 const DEEPEST = 64, WIDEST = 0xffff;
 /**
@@ -147,15 +150,16 @@ export function data(v: unknown, deep = 0): unknown {
   if (deep === DEEPEST) throw new Error(`it goes deeper than ${DEEPEST} lists and records in each other, or holds itself`);
   if (Array.isArray(v)) {
     let numbers = 0, gaps = 0;
-    const out = v.map((x) => {
-      if (typeof x === 'number') { numbers++; return x; }
-      if (x === undefined || x === null) { gaps++; return null; }
-      return data(x, deep + 1);
-    });
-    return gaps && numbers + gaps === out.length && numbers ? out.map((x) => x ?? NaN) : out;
+    const out: unknown[] = [];
+    // A place that was never filled is a gap too, which `map` passes over.
+    for (let i = 0; i < v.length; i++) {
+      const x = v[i];
+      if (typeof x === 'number') { numbers++; out.push(x); } else if (x === undefined || x === null) { gaps++; out.push(null); } else out.push(data(x, deep + 1));
+    }
+    return gaps && numbers && numbers + gaps === out.length ? out.map((x) => x ?? NaN) : out;
   }
   if (ArrayBuffer.isView(v)) {
-    if (v instanceof DataView || v instanceof BigInt64Array || v instanceof BigUint64Array) throw new Error(`a ${v.constructor.name} is not data: use a Float32Array, or another array of numbers`);
+    if (!ARRAYS.some((A) => v.constructor === A)) throw new Error(`a ${v.constructor.name} is not data: use a Float32Array, or another array of numbers`);
     return (v as Float32Array).slice();
   }
   const out: Record<string, unknown> = {}, all = Object.entries(v);
@@ -164,10 +168,9 @@ export function data(v: unknown, deep = 0): unknown {
   return out;
 }
 /** What an action sets is written in the document, which has lists. */
-function written(v: unknown, name: string): unknown {
+function written(v: unknown, name: string) {
   if (ArrayBuffer.isView(v)) throw new Error(`the action sets ${name} to a ${v.constructor.name}, which no document holds: use Array.from(…), or keep it in a ui.buffer`);
   if (typeof v === 'object' && v !== null) for (const x of Object.values(v)) if (typeof x === 'object') written(x, name);
-  return v;
 }
 
 // What a scene is made of, beside items: lists matched by key, and an item built whole.
@@ -515,6 +518,7 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, outputs: 
 
   placing = true;
   const root = place(def.scene ?? [], {});
+  if (Object.keys(def.outputs ?? {}).length > WIDEST) throw new Error(`more than ${WIDEST} outputs: give a list`);
   const outs = Object.fromEntries(Object.entries(def.outputs ?? {}).map(([k, f]) => [k, derive(() => now(f))]));
   const stops = !wanted ? [] : Object.entries(outs).map(([k, f]) => watch(`output "${k}"`, () => {
     const v = data(f());

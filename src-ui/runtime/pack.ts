@@ -20,14 +20,11 @@
  *     text    = u32, 0 for a new one: u32 length, UTF-8; else 1 + its place among those before
  *     shape   = the same, for a record's field names: u32 count, text *
  */
-import { ABOUT, type Change, type Drawn } from '../model/live';
+import { ABOUT, ARRAYS, type Change, type Drawn, type Typed } from '../model/live';
 
 export const T = { none: 0, no: 1, yes: 2, number: 3, text: 4, list: 5, record: 6, series: 7, array: 8, gone: 10, here: 11, failed: 12 } as const;
 export const F = { FRESH: 1, FAILED: 2, WRITES: 4, ITEMS: 8, ORDER: 16, OUTPUTS: 32, SIZE: 64, RUNS: 128 } as const;
 
-/** The kinds of typed array, by the number that follows the tag (`array.rs`). */
-export const ARRAYS = [Float32Array, Float64Array, Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array] as const;
-type Typed = InstanceType<(typeof ARRAYS)[number]>;
 const kinds = new Map<unknown, number>(ARRAYS.map((A, i) => [A, i]));
 /** The typed arrays in an output, in the order in which they are sent. */
 export function arraysIn(v: unknown, out: Typed[] = []): Typed[] {

@@ -144,8 +144,10 @@ export class LiveModels {
         const raw = outs[k]?.();
         const v = was && raw === was.raw && was.failed === undefined ? was.v : data(raw), other = !was || was.failed !== undefined || !same(was.v, v);
         if (!other && (!send || was!.sent)) { was!.raw = raw; was!.sent = send; continue; }
-        h.said.set(k, { raw, v: other ? v : was!.v, sent: send });
-        out[k] = v === undefined ? undefined : send ? v : new Said('here');
+        // What is sent is what is held: Rust names the arrays in it by their place.
+        const held = other ? v : was!.v;
+        h.said.set(k, { raw, v: held, sent: send });
+        out[k] = held === undefined ? undefined : send ? held : new Said('here');
       } catch (e) {
         const failed = brief(e);
         if (was?.failed === failed) continue;

@@ -896,6 +896,7 @@ fn a_list_is_a_list_and_a_typed_array_the_same_kind_by_every_way() {
         assert_eq!(kind_by(way, "Uint8Array.of(a(), 7)"), "Uint8Array 1,7 | Uint8Array 2,7", "{way}");
         assert_eq!(kind_by(way, "[a(), null, NaN, Infinity]"), "Array 1,NaN,NaN,Infinity | Array 2,NaN,NaN,Infinity", "{way}");
         assert_eq!(kind_by(way, "a() === 1 ? [1, 2] : Float64Array.of(1, 2)"), "Array 1,2 | Float64Array 1,2", "{way}");
+        assert_eq!(kind_by(way, "[a(), , 2]"), "Array 1,NaN,2 | Array 2,NaN,2", "{way}");
         assert_eq!(kind_by(way, "['x', null, a()]"), "Array x,,1 | Array x,,2", "{way}");
     }
 }
@@ -927,4 +928,62 @@ fn a_typed_array_that_only_passes_through_the_document_is_not_sent_to_the_worker
         assert_eq!(c.num("t", "transform2d.x"), 5001.);
         assert_eq!(c.told.get() - before > 40_000, list, "{} bytes", c.told.get() - before);
     }
+}
+
+#[test]
+fn a_typed_array_is_written_nowhere_in_a_document() {
+    let v = "get(get($p, 'data', record()), 'v', 0)";
+    let mut c = Case::new(&(param("z", 0.) + &program("p", "a: 1", "({}) => ({ outputs: { v: () => Float32Array.of(1, 2) } })") 
+        + &format!(r##"<group in="$c" id="$one" name="one"><rect w="9" h="9"/><on event="click" target="$z" to="{{= {v}}}"/></group><group in="$c" id="$two" name="two"><rect w="9" h="9"/><on event="click" target="$z" to="{{= record(of: list({v}))}}"/></group><group in="$c" id="$three" name="three"><rect w="9" h="9"/><on event="click" target="$z" to="{{= series({v})}}"/></group><let id="$l" name="l" value="{{= {v}}}"/>"##)));
+    c.rest();
+    for name in ["one", "two"] {
+        let id = c.ids[name];
+        assert!(c.e.document().fire(id, "click", Actor::Human, 0).unwrap_err().contains("typed array"), "{name}");
+    }
+    assert_eq!(c.num("z", "let.value"), 0.);
+    let id = c.ids["three"];
+    c.e.document().fire(id, "click", Actor::Human, 0).unwrap();
+    assert_eq!(c.get("z", "let.value").len(), Some(2));
+    let saved = c.e.document().save();
+    c.e.dispatch("load", &[serde_json::json!(saved)]).unwrap();
+}
+
+#[test]
+fn the_arrays_of_an_output_are_found_though_its_fields_changed_places() {
+    // At first it is held where the programs run, and Rust has none of it.
+    let v = "get(get($p, 'data', record()), 'v', 0)";
+    let mut c = Case::new(&(param("x", 1.) + &program("p", "a: $x", "({ a }) => { const s = Float32Array.of(11), t = Uint8Array.of(22); return { outputs: { v: () => (a() === 1 ? { s, t } : { t, s }) } }; }")
+        + &program("b", &format!("u: {v}"), "({ u }) => ({ outputs: { n: () => (u().s ?? u())[0] } })") + &shows("t", "b", "n")));
+    assert_eq!(c.num("t", "transform2d.x"), 11.);
+    let (b, p) = (c.ids["b"], c.ids["p"]);
+    c.edit(&format!(r#"<set id="$x" value="2"/><set id="{b}" input="{{= record(u: get(get({p}.query.value, 'data', record()), 'v', 0).s)}}"/>"#));
+    c.rest();
+    assert_eq!(c.num("t", "transform2d.x"), 11.);
+}
+
+/// A program that says what is no data loses that output, and nothing else.
+#[test]
+fn an_output_that_cannot_be_sent_fails_alone() {
+    let odd = "new (globalThis.Float16Array ?? BigInt64Array)(1)";
+    let mut c = Case::new(&(param("x", 1.) + &program("p", "a: $x", &format!("({{ a }}, ui) => {{ const n = ui.state(0); return {{ actions: {{ add() {{ n.set(n() + 1); }} }}, outputs: {{ v: () => a() + n(), odd: () => {odd} }} }}; }}")) + &shows("t", "p", "v")));
+    c.call("p", "add");
+    c.rest();
+    let id = c.ids["p"];
+    c.e.document().request_models(&[id]);
+    c.rest();
+    c.edit(r#"<set id="$x" value="2"/>"#);
+    c.rest();
+    assert_eq!(c.num("t", "transform2d.x"), 3.);
+}
+
+#[test]
+fn a_program_with_too_many_outputs_takes_no_other_down() {
+    let mut c = Case::new(&(program("q", "z: 1", COUNTS) + &shows("t", "q", "n") + &program("p", "z: 1", "() => ({ outputs: Object.fromEntries(Array.from({ length: 65536 }, (_, i) => ['k' + i, 1])) })")));
+    c.call("q", "add");
+    c.rest();
+    let id = c.ids["p"];
+    c.e.document().request_models(&[id]);
+    c.rest();
+    assert_eq!(c.num("t", "transform2d.x"), 1.);
+    assert!(c.text("p", "query.error").contains("outputs"));
 }

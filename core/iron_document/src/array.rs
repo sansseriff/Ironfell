@@ -22,7 +22,7 @@ pub const KINDS: [(&str, usize); 9] = [
 pub struct Array {
     kind: u8,
     /// The numbers as JavaScript has them, the lowest byte first.
-    raw: Arc<[u8]>,
+    raw: Box<[u8]>,
     /// Which it is of those in an output, where its program runs: another
     /// program is told this, and not the numbers.
     pub(crate) of: Option<Place>,
@@ -42,7 +42,7 @@ pub(crate) struct Place {
 /// The same numbers of the same kind, wherever they are.
 impl PartialEq for Array {
     fn eq(&self, o: &Array) -> bool {
-        self.kind == o.kind && (Arc::ptr_eq(&self.raw, &o.raw) || self.raw == o.raw)
+        self.kind == o.kind && self.raw == o.raw
     }
 }
 
@@ -106,7 +106,7 @@ pub(crate) fn listed(v: Value) -> Value {
         v => v,
     }
 }
-fn holds(v: &Value) -> bool {
+pub(crate) fn holds(v: &Value) -> bool {
     match v {
         Value::Array(_) => true,
         Value::Record { vals, .. } => vals.iter().any(holds),

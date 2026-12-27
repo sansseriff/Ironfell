@@ -13,7 +13,8 @@
  * A field named `_ui.x` is `x` of `_ui`.
  */
 import { Here, type Batch, type Turn } from './live_models';
-import { ARRAYS, T } from './pack';
+import { ARRAYS } from '../model/live';
+import { T } from './pack';
 
 const decoder = new TextDecoder();
 

@@ -1287,8 +1287,8 @@ fn inspector_patch_ops(store: &Store, id: NodeId, patch: &Json) -> Result<Vec<ir
         for leaf in unbind {
             let path = leaf.as_str().ok_or("unbind takes leaf paths")?.parse::<LeafPath>().map_err(|e| e.to_string())?;
             let value = store.resolved(id, path).ok_or_else(|| format!("{id}.{path} has no value to keep"))?;
-            if matches!(value, Value::Fn(_) | Value::Array(_)) {
-                return Err(format!("{} has no constant form; edit its formula instead", value.kind().name()));
+            if matches!(value, Value::Fn(_)) {
+                return Err("a function has no constant form; edit its formula instead".into());
             }
             ops.push(Op::Set { id, path, slot: Slot::Const(value) });
         }

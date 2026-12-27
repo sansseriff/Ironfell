@@ -110,7 +110,7 @@ back            { run, turns: [{ scope, actions done: n, set | failed: why |
 | An action, a file, undo | yes | no: an action that sets one is refused |
 | To another program | copied as raw numbers, if a formula stands between | stays where it is: Rust passes on which it is of what the output holds, though it went through a formula, a record or a component |
 | Drawn | yes | yes |
-| The same | when all its numbers are | when it is of the same kind and all its bytes are |
+| The same | when all its numbers are | when it is of the same kind and all its numbers are |
 
 So heavy data never comes back from Rust to a program. That is a rule and no optimisation: a formula has no way to make another typed array. (After the worker is lost, what Rust still holds is sent whole.) `array.rs` has the kind in Rust, `data()` in `live.ts` the door.
 

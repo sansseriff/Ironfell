@@ -118,6 +118,15 @@ impl Ids {
 // Trusted authoring modules and their precompiled create intents.
 include!(concat!(env!("OUT_DIR"), "/components.rs"));
 
+/// Code that Iron brings for programs to import, `std:<name>` (`imports.rs`): its name, what it is for, its source.
+pub const MODULES: &[(&str, &str, &str)] = &[
+    ("motion", "motion between the states of anything that goes in steps, from the keys of its shapes", include_str!("std/motion.module.js")),
+    ("structures", "data structures drawn from their data: a row of memory, a heap, a tree or graph, a stack or queue", include_str!("std/structures.module.js")),
+];
+pub(crate) fn module(name: &str) -> Option<&'static str> {
+    MODULES.iter().find(|m| m.0 == name).map(|m| m.2)
+}
+
 /// A standard kernel's code (plot.js, plot_layer.js): what a `kernel:<name>` source is.
 pub(crate) fn kernel(name: &str) -> Option<&'static str> {
     Some(match name {

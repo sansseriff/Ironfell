@@ -248,7 +248,7 @@ static TYPES: &[TypeSpec] = &[
         name: "library",
         facets: &[(K::Name, false)],
         default_host: Host::Canvas,
-        children: ChildPolicy::Only(&["definition", "context"]),
+        children: ChildPolicy::Only(&["definition", "context", "code_model"]),
     },
     // Colour tokens (palette.rs): a palette root holds named tokens, each a
     // light and a dark colour; formulas read them as `@name`.

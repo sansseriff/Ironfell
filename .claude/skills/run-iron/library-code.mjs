@@ -1,0 +1,38 @@
+// Code in the library (plans/specs/library-code.md), as an agent uses it: a module made, listed, read, imported by a program, a kernel and a
+// feed, edited in one guarded step that reaches all three, undone; what is wrong is said by the commit. BASE.
+import { createRequire } from 'node:module';
+const { chromium } = createRequire(import.meta.url)('playwright-core');
+const BASE = process.env.IRON_URL || process.env.BASE || 'http://localhost:5185/Ironfell/';
+const b = await chromium.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const problems = [], say = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) problems.push(what); };
+const p = await b.newPage({ viewport: { width: 1200, height: 900 } });
+p.on('pageerror', (e) => problems.push(`page error: ${e.message}`));
+await p.goto(BASE + '?new=empty');
+await p.waitForFunction(() => window.__documentOpened && window.__iron?.scope().current, null, { timeout: 12_000 });
+const run = async (code) => { const r = await p.evaluate((c) => __iron.code.run(c), code); if (!r.ok) throw Error(JSON.stringify(r).slice(0, 900)); return r.returned; };
+const made = await run(`const page = (await iron.index()).compositions.find((c) => c.dims === '2d').id, tx = await iron.tx();
+  tx.createModule('optics', 'export const snell = (a, n) => Math.asin(Math.sin(a) / n); export const scale = 2;');
+  const k = tx.createParam(page, 'k', 3);
+  const m = tx.createCodeModel(page, { name: 'uses', inputs: { k }, source: "import { scale } from 'optics';\\nimport { row, note } from 'std:structures';\\nimport { trace, steps } from 'std:motion';\\ndefineModel(({ k }, ui) => { const A = [3, 1], say = trace({ A }); say('one'); A.reverse(); say('two'); return { outputs: { v: () => k() * scale }, scene: steps(ui, say.states, () => 0.5, (s) => [row(ui, s.A), note(ui, s.note)]) }; });" });
+  const part = tx.defineComponent('Doubler', { inputs: { x: 5 }, outputs: { y: 'number' }, kernel: "import { scale } from 'optics'; export const twice = (x) => x * scale; defineModel(({ x }) => ({ outputs: { y: () => twice(x()) } }));" });
+  const placed = tx.place(part, page, { x: 10, y: 300 });
+  const f = tx.createFeed(page, { name: 'feeds', inputs: { k }, source: "import { twice } from 'Doubler'; defineFeed(({ k }) => () => ({ v: twice(k()) }));" });
+  tx.createNode(page, 'text', { name: 'shows', x: 10, y: 400, content: f.out('v') });
+  tx.createNode(page, 'text', { name: 'shows y', x: 10, y: 440, content: placed.out('y') });
+  const r = await tx.commit('library'); if (!r.ok) throw Error(JSON.stringify(r.errors));
+  return { page, m: m.id, f: f.id, errors: r.codeModels.filter((x) => x.error), items: (await iron.sceneItems(m.id)).length };`);
+say(!made.errors.length && made.items > 4, `a program, a component and a feed import it: ${JSON.stringify(made.errors)}, ${made.items} shapes`);
+const see = () => run(`const text = async (name) => (await iron.find({ name, leaves: ['text.content'] }))[0].leaves['text.content'].resolved; return [(await iron.get('${made.m}')).data.v, (await iron.get('${made.f}')).data.v, +(await text('shows y'))].join(' ')`);
+say(await see() === '6 6 10', `what they give: ${await see()}`);
+const list = await run(`const l = await iron.library.list(), of = await iron.source.list({ name: 'optics' }); return { std: l.filter((x) => /^std:(motion|structures)$/.test(x.name)).map((x) => x.about), own: l.find((x) => x.title === 'optics')?.about, kind: of.sources[0].kind, text: (await iron.library.describe('std:motion')).slice(0, 200), mine: await iron.library.describe('optics') }`);
+say(list.std.length === 2 && /steps/.test(list.std[0]) && list.kind === 'module' && /std:motion/.test(list.text) && /snell/.test(list.mine), `listed and described: ${list.std[0]}`);
+const edited = await run(`const [s] = (await iron.source.list({ name: 'optics' })).sources, tx = await iron.tx(); tx.editModel(s.id, 'scale = 2', 'scale = 10', { rev: s.rev }); const r = await tx.commit('ten'); return { ok: r.ok, late: r.timedOut, told: r.codeModels.map((m) => m.id) }`);
+say(edited.ok && !edited.late && edited.told.includes(made.m) && edited.told.includes(made.f), 'a commit of its edit waits for who imports it');
+say(await see() === '30 30 50', `the edit reaches all three: ${await see()}`);
+const bad = await run(`const [s] = (await iron.source.list({ name: 'optics' })).sources, tx = await iron.tx(); tx.editModel(s.id, 'scale = 10', 'size = 10'); const r = await tx.commit('gone'); return r.codeModels.map((m) => m.error ?? '')`);
+say(bad.some((e) => /'optics' exports no scale; it has snell, size/.test(e)), `and what it took away is said: ${bad.find(Boolean)}`);
+await p.evaluate(() => __iron.undo()); await p.waitForTimeout(400);
+say(await see() === '30 30 50', `undone: ${await see()}`);
+await b.close();
+console.log(problems.length ? `FAIL ${problems.join('; ')}` : 'PASS library code');
+process.exit(problems.length ? 1 : 0);

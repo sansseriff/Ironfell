@@ -7,6 +7,7 @@
 //!
 //! Session state, as a query's: never saved, never undone.
 
+use crate::imports::Linked;
 use crate::expr::Leaf;
 use crate::facet::{FacetKind, LeafPath};
 use crate::graph::ProducerId;
@@ -69,7 +70,7 @@ enum Stopped {
 #[derive(Clone, Default)]
 pub(crate) struct Program {
     pub(crate) picture: live::Picture,
-    source: Arc<str>,
+    source: Linked,
     /// What the worker has was made of this, with fields of these names.
     made: Option<(Arc<str>, BTreeSet<&'static str>)>,
     /// The number of its making.
@@ -176,6 +177,9 @@ impl Programs {
     }
     pub(crate) fn ticking(&self) -> impl Iterator<Item = NodeId> + '_ {
         self.ticking.iter().copied()
+    }
+    pub(crate) fn sources(&self) -> impl Iterator<Item = (NodeId, &Linked)> {
+        self.all.iter().map(|(n, p)| (*n, &p.source))
     }
     pub(crate) fn answered(&self, n: NodeId) -> Option<u64> {
         self.all.get(&n).map(|p| p.answered)
@@ -298,11 +302,10 @@ impl StoreCore {
     fn read_query(&self, n: NodeId, field: &'static str) -> Option<Value> {
         self.reactive.read(Tree::of(&self.docs), leaf(n, field))
     }
-    fn program_source(&self, n: NodeId) -> Arc<str> {
+    /// With what it imports. The same text as before is the same one, not another copy.
+    fn program_source(&self, n: NodeId) -> Linked {
         let v = self.read_query(n, "source");
-        let now = v.as_ref().and_then(Value::as_str).unwrap_or_default();
-        // The same text as before is the same one, not another copy.
-        self.programs.all.get(&n).map(|p| &p.source).filter(|was| ***was == *now).cloned().unwrap_or_else(|| now.into())
+        self.with_imports(v.as_ref().and_then(Value::as_str).unwrap_or_default(), self.programs.all.get(&n).map(|p| &p.source))
     }
 
     /// Take in which programs there are and what of theirs is another.
@@ -331,8 +334,10 @@ impl StoreCore {
             let wants = self.reactive.wanted_of(n);
             let batch = self.reactive.batch;
             let p = self.programs.all.get_mut(&n).expect("there");
-            let mut work = p.source != source;
-            if work {
+            let mut work = p.source.text != source.text;
+            if !work {
+                p.source = source;
+            } else {
                 // One that could not be made, or took the worker down, is another program now.
                 (p.source, p.stopped, p.refused, p.changed) = (source, None, None, event);
             }
@@ -476,7 +481,7 @@ impl StoreCore {
 
     /// What program `n` is told in batch `run`.
     fn turn_of(&mut self, n: NodeId, run: u64, now: f64, actions: Vec<Action>) -> Turn {
-        let source = self.program_source(n);
+        let source = self.program_source(n).text;
         let mut wants = self.reactive.wanted_of(n);
         let input = self.reactive.input_of(n);
         let shown = self.program_shown(n);
@@ -531,7 +536,7 @@ impl StoreCore {
             }
             let why = match self.programs.all.get(&n) {
                 None => Some("it is gone".to_owned()),
-                Some(_) if self.program_source(n) != a.source => Some("the program was changed after this was called".into()),
+                Some(_) if self.program_source(n).text != a.source => Some("the program was changed after this was called".into()),
                 Some(_) if self.program_blocked(n).is_some() => {
                     // It may fail only until one that it reads has had its turn.
                     let beneath = self.reactive.programs_beneath([n].into());
@@ -587,7 +592,7 @@ impl StoreCore {
             self.sync_programs(self.programs.now.unwrap_or_default());
         }
         self.program_event();
-        let (number, source) = (self.programs.event, self.program_source(model));
+        let (number, source) = (self.programs.event, self.program_source(model).text);
         if let Some(p) = self.programs.all.get_mut(&model) {
             p.refused = None;
         }
@@ -898,7 +903,7 @@ impl StoreCore {
     /// called, or that comes from elsewhere since, stands.
     fn write_answered(&mut self, called: &Called, set: &serde_json::Value) -> Result<(), String> {
         let (n, label) = (called.node, &called.action.name);
-        if self.program_source(n) != called.source {
+        if self.program_source(n).text != called.source {
             return Err(format!("{label}: the program was changed after this was called"));
         }
         let Some(fields) = set.as_object().filter(|f| !f.is_empty()) else { return Ok(()) };

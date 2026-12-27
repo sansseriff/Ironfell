@@ -1,9 +1,10 @@
 /**
  * Feeds (plans/specs/shared-memory.md §4): Models that go on giving frames, as
  * a simulation does. Each has a sandboxed worker of its own (`feed_worker.ts`)
- * that runs beside the engine and is never waited for. Here is the newest whole
- * frame of each, until the engine takes it at the start of a tick; then its
- * worker goes on to the next.
+ * that runs beside the engine and is never waited for. It is asked for one
+ * frame at a time: the next once the engine has taken the last, or, if it had
+ * none to give, once an input changes. What changes meanwhile goes with that,
+ * so nothing it says is ever about an older question than the last it heard.
  */
 import type { FromFeed, ToFeed } from './feed_runner';
 
@@ -11,8 +12,19 @@ import type { FromFeed, ToFeed } from './feed_runner';
 export const FEED = 'feed:js';
 /** How long a frame may take: one that never ends would keep a processor busy for good. As long as a Model at a URL has. */
 const TIMEOUT_MS = 60_000;
-type Feed = { worker: Worker; source: string; seq: number; came: FromFeed | null; timer?: ReturnType<typeof setTimeout> };
-/** What the engine makes of a frame, or of word that it rests. False: nobody sees it now. */
+type Feed = {
+  worker: Worker;
+  source: string;
+  /** The inputs it was asked with last, by the number of that request. */
+  seq: number;
+  /** Those that are newer: they go with the next question. */
+  next: { seq: number; inputs: Uint8Array } | null;
+  /** While it is at work. */
+  timer?: ReturnType<typeof setTimeout>;
+  /** Its frame, or word that it rests, until the engine takes it. */
+  came: Uint8Array | null;
+};
+/** What the engine makes of a frame, or of nothing, for it rests. False: nobody sees it now. */
 export type Take = (node: string, seq: number, bytes: Uint8Array) => boolean;
 
 export class Feeds {
@@ -24,46 +36,50 @@ export class Feeds {
   /** The inputs are these from now on; another source begins again. */
   request(node: string, seq: number, source: string, inputs: Uint8Array) {
     let feed = this.all.get(node);
-    const begins = feed?.source !== source;
-    if (begins) { this.end(node); feed = this.begin(node, source); }
-    feed!.seq = seq;
-    this.tell(node, feed!, { seq, inputs, ...(begins ? { source } : {}) });
+    if (feed?.source !== source) {
+      this.end(node);
+      feed = { worker: new Worker(new URL('./feed_worker.ts', import.meta.url), { type: 'module' }), source, seq, next: { seq, inputs }, came: null };
+      this.all.set(node, feed);
+      const { worker } = feed, of = feed;
+      worker.onmessage = ({ data }: MessageEvent<FromFeed>) => this.hear(node, of, data);
+      worker.onerror = (e) => { e.preventDefault(); this.stop(node, of, e.message || 'its worker did not start'); };
+      return this.ask(node, feed, { source });
+    }
+    feed.next = { seq, inputs };
+    if (feed.timer === undefined && !feed.came?.length) this.ask(node, feed);
   }
 
-  private begin(node: string, source: string): Feed {
-    const worker = new Worker(new URL('./feed_worker.ts', import.meta.url), { type: 'module' });
-    const feed: Feed = { worker, source, seq: 0, came: null };
-    worker.onmessage = ({ data }: MessageEvent<FromFeed>) => {
-      clearTimeout(feed.timer);
-      feed.timer = undefined;
-      if (data.failed !== undefined) return this.failed(node, data.seq, data.failed);
-      feed.came = data;
-      this.came();
-    };
-    worker.onerror = (e) => { e.preventDefault(); this.stop(node, feed, e.message || 'its worker did not start'); };
-    this.all.set(node, feed);
-    return feed;
-  }
-
-  private tell(node: string, feed: Feed, m: ToFeed) {
+  private ask(node: string, feed: Feed, m: ToFeed = {}) {
+    feed.came = null;
+    if (feed.next) ({ seq: feed.seq, inputs: m.inputs } = feed.next);
+    feed.next = null;
     feed.worker.postMessage(m);
-    // One whose frame is still here is not at work.
-    if (!feed.came?.bytes) feed.timer ??= setTimeout(() => this.stop(node, feed, `it gave no frame for ${TIMEOUT_MS / 1000} s and was stopped`), TIMEOUT_MS);
+    feed.timer = setTimeout(() => this.stop(node, feed, `it gave no frame for ${TIMEOUT_MS / 1000} s and was stopped`), TIMEOUT_MS);
+  }
+
+  private hear(node: string, feed: Feed, { bytes, failed }: FromFeed) {
+    clearTimeout(feed.timer);
+    feed.timer = undefined;
+    // That it has nothing to say to what is no more so is no news.
+    if (!bytes && feed.next) return this.ask(node, feed);
+    if (failed !== undefined) return this.failed(node, feed.seq, failed);
+    feed.came = bytes ?? new Uint8Array();
+    this.came();
   }
 
   /** It begins again when an input changes. */
   private stop(node: string, feed: Feed, why: string) {
     this.end(node);
-    this.failed(node, feed.seq, why);
+    this.failed(node, feed.next?.seq ?? feed.seq, why);
   }
 
   /** At the start of a tick. One that nobody sees is not taken, and its worker rests. */
   give(take: Take) {
     for (const [node, feed] of this.all) {
       const { came } = feed;
-      if (!came || !take(node, came.seq, came.bytes ?? new Uint8Array())) continue;
+      if (!came || !take(node, feed.seq, came)) continue;
       feed.came = null;
-      if (came.bytes) this.tell(node, feed, {});
+      if (came.length) this.ask(node, feed);
     }
   }
 

@@ -15,11 +15,11 @@ class FakeWorker {
   onmessage: ((e: { data: FromFeed }) => void) | null = null;
   onerror: ((e: { message: string; preventDefault(): void }) => void) | null = null;
   in: ToFeed[] = []; out: FromFeed[] = []; ended = false; hangs = false;
-  runner = new FeedRunner((m) => this.out.push(m));
+  runner = new FeedRunner();
   constructor() { workers.push(this); }
   postMessage(m: ToFeed) { this.in.push(m); }
   terminate() { this.ended = true; }
-  hear() { if (!this.hangs && this.in.length) this.runner.hear(this.in.shift()!); }
+  hear() { if (!this.hangs && this.in.length) this.out.push(this.runner.hear(this.in.shift()!)); }
   say() { if (this.out.length) this.onmessage!({ data: this.out.shift()! }); }
 }
 const real = globalThis.Worker;
@@ -85,6 +85,25 @@ test('one that never ends is stopped, and begins again when an input changes', (
   feeds.request('#1', 3, counts, told({ x: 3 }));
   run(); tick();
   expect(taken.at(-1)).toEqual({ node: '#1', seq: 3, frame: { n: 1, x: 3 } });
+});
+
+test('what changes while it is at work goes with the next question, as one', () => {
+  const { feeds, taken, failed, tick, run } = engine();
+  const source = `defineFeed(({ x }) => () => { if (x() === 1) return; if (x() === 2) throw new Error('two'); return { x: x() }; })`;
+  // That it rests, or fails, for an input that was replaced meanwhile is not said; and it is not taken for an answer to the new one.
+  for (const [i, x] of [1, 2].entries()) {
+    feeds.request('#1', 200 * i + 1, source, told({ x }));
+    workers[0].hear();
+    for (let k = 2; k < 100; k++) feeds.request('#1', 200 * i + k, source, told({ x: 10 * k }));
+    expect(workers[0].in.length).toBe(0);
+    workers[0].say();
+    expect(workers[0].in.length).toBe(1);
+    run(); tick();
+    expect(taken.splice(0)).toEqual([{ node: '#1', seq: 200 * i + 99, frame: { x: 990 } }]);
+    feeds.request('#1', 200 * i + 100, source, told({ x: 1 }));
+    run(); tick(); run(); tick(); taken.length = 0;
+  }
+  expect(failed).toEqual([]);
 });
 
 test('whatever the order, at rest it has answered what it was asked last, and nothing of what is gone', () => {

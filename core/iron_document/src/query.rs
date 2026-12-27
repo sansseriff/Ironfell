@@ -162,7 +162,7 @@ impl Queries {
     /// What changed to publish at `now` (seconds on the host's clock), and
     /// the requests that became due. A request in flight has no work
     /// until an input changes or its host responds.
-    pub(crate) fn advance(&mut self, doc: crate::Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, wanted: &dyn Fn(NodeId) -> bool, now: f64, mut trace: Option<&mut crate::graph::frame_trace::FrameTrace>) -> (Published, Vec<Request>) {
+    pub(crate) fn advance(&mut self, doc: crate::Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, wanted: &dyn Fn(NodeId) -> bool, early: &dyn Fn(NodeId) -> bool, now: f64, mut trace: Option<&mut crate::graph::frame_trace::FrameTrace>) -> (Published, Vec<Request>) {
         let (mut out, mut gone) = (BTreeMap::new(), Vec::new());
         let mut due = Vec::new();
         self.streams = false;
@@ -172,13 +172,18 @@ impl Queries {
             }
             let st = self.states.entry(n).or_default();
             st.see(read, n, now);
+            // It is a feed no more: the host ends it, and it is asked anew if it is one again.
+            if st.since.is_some() && st.seen.as_ref().is_none_or(|s| *s.0 != *FEED) {
+                (st.since, st.pending, st.asked) = (None, None, None);
+                self.ended.push(n);
+            }
             let debounce = read(leaf(n, "debounce")).and_then(|v| v.as_f64()).filter(|d| d.is_finite()).unwrap_or(0.0).max(0.0);
             let asks = st.asked != st.seen && st.seen.as_ref().is_some_and(|(m, ..)| !m.is_empty()) && wanted(n);
-            let rested = st.asked.is_none() || now - st.changed_at >= debounce;
+            // Asked too early, it would begin with the placeholder of a program that has not answered yet.
+            let rested = (st.asked.is_none() || now - st.changed_at >= debounce) && !(asks && early(n));
             if asks && rested {
                 let (model, source, input) = st.seen.clone().expect("it asks");
                 self.seq += 1;
-                if st.since.is_some() && *model != *FEED { self.ended.push(n); }
                 let same = st.asked.as_ref().is_some_and(|a| a.0 == model && a.1 == source);
                 st.since = st.since.filter(|_| same).or((*model == *FEED).then_some(self.seq));
                 (st.pending, st.newest) = (Some(self.seq), self.seq);

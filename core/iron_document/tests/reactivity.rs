@@ -789,6 +789,15 @@ fn a_feed_s_frames_are_taken_as_they_come() {
     store.observe(Interest::Region { composition: comp, rect: [0.0, 0.0, 100.0, 100.0], zoom: 1.0 });
     store.advance(1.2);
     assert!(store.take_frame(f, third[0].seq, &frame(11.)));
+    // A feed no more, it is ended; one again, it begins again.
+    set(&mut store, f, "query.model", Value::Str("".into()));
+    store.advance(1.21);
+    assert_eq!(store.ended_feeds(), [f]);
+    assert!(store.take_frame(f, third[0].seq, &frame(12.)));
+    store.advance(1.22);
+    assert!(text(&store).ends_with("11 (old)"), "{}", text(&store));
+    set(&mut store, f, "query.model", Value::Str("feed:js".into()));
+    assert_eq!(store.advance(1.23).queries.len(), 1);
     // Deleted, the host is told once, and what still comes goes nowhere.
     let history = store.history().past().len();
     assert!(store.ended_feeds().is_empty());

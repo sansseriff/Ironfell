@@ -140,8 +140,9 @@ export const WIDEST = 0xffff;
  * reader's back. It throws at what is not data, here where the model is
  * known, so all that is packed can be. A list stays a list and a typed array
  * the kind it is, whoever reads it (crossing.md §6); a gap among numbers is NaN.
+ * Who packs it at once needs no `copy` of its typed arrays.
  */
-export function data(v: unknown, deep = 0): unknown {
+export function data(v: unknown, deep = 0, copy = true): unknown {
   switch (typeof v) {
     case 'number': case 'string': case 'boolean': case 'undefined': return v;
     case 'object': break;
@@ -155,17 +156,17 @@ export function data(v: unknown, deep = 0): unknown {
     // A place that was never filled is a gap too, which `map` passes over.
     for (let i = 0; i < v.length; i++) {
       const x = v[i];
-      if (typeof x === 'number') { numbers++; out.push(x); } else if (x === undefined || x === null) { gaps++; out.push(null); } else out.push(data(x, deep + 1));
+      if (typeof x === 'number') { numbers++; out.push(x); } else if (x === undefined || x === null) { gaps++; out.push(null); } else out.push(data(x, deep + 1, copy));
     }
     return gaps && numbers && numbers + gaps === out.length ? out.map((x) => x ?? NaN) : out;
   }
   if (ArrayBuffer.isView(v)) {
     if (!ARRAYS.some((A) => v.constructor === A)) throw new Error(`a ${v.constructor.name} is not data: use a Float32Array, or another array of numbers`);
-    return (v as Float32Array).slice();
+    return copy ? (v as Float32Array).slice() : v;
   }
   const out: Record<string, unknown> = {}, all = Object.entries(v);
   if (all.length > WIDEST) throw new Error(`a record of ${all.length} fields is too wide: use a list`);
-  for (const [k, x] of all) if (x !== undefined) out[k] = data(x, deep + 1);
+  for (const [k, x] of all) if (x !== undefined) out[k] = data(x, deep + 1, copy);
   return out;
 }
 /** What an action sets is written in the document, which has lists. */

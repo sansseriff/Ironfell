@@ -4,5 +4,5 @@ import { seal } from './sandbox';
 
 const send = postMessage.bind(globalThis) as (m: FromFeed, transfer: Transferable[]) => void;
 seal();
-const runner = new FeedRunner((m) => send(m, m.bytes ? [m.bytes.buffer] : []));
-self.onmessage = (e: MessageEvent<ToFeed>) => runner.hear(e.data);
+const runner = new FeedRunner();
+self.onmessage = (e: MessageEvent<ToFeed>) => { const said = runner.hear(e.data); send(said, said.bytes ? [said.bytes.buffer] : []); };

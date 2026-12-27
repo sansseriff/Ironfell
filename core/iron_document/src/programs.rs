@@ -276,6 +276,10 @@ impl StoreCore {
             || self.programs.all.get(&n).is_some_and(|p| p.since.is_some() && p.stopped.is_none()) && self.program_blocked(n).is_none() && self.program_needed(n)
             || self.programs.acts.iter().any(|a| a.node == n)
     }
+    /// Whether query `n` reads a program whose first answer is still to come.
+    pub(crate) fn reads_a_placeholder(&self, n: NodeId) -> bool {
+        self.reactive.programs_beneath([n].into()).into_iter().any(|p| p != n && self.program_busy(p) && self.programs.all.get(&p).is_none_or(|p| p.picture.value().is_none()))
+    }
     pub(crate) fn waiting_programs(&self) -> impl Iterator<Item = NodeId> + '_ {
         let out = self.programs.out.iter().flat_map(|o| o.turns.iter().copied());
         let all: BTreeSet<_> = out.chain(self.programs.work.iter().copied()).chain(self.programs.acts.iter().map(|a| a.node)).collect();

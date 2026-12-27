@@ -3748,17 +3748,19 @@ impl StoreCore {
             self.settle(SettleMode::Live { clusters: true });
         }
         let mut trace = self.reactive.frame_trace.take();
+        let mut queries = std::mem::take(&mut self.queries);
         let reactive = &self.reactive;
         let doc = Tree::of(&self.docs);
         // What a definition holds is a blueprint and asks nothing. A feed runs for who sees it: on a hidden page it is not begun.
         let feed = |n: NodeId| reactive.read(doc, Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: "model" } }).is_some_and(|m| m.as_str() == Some(query::FEED));
         let runs = |n: NodeId| self.owner_index.query_owner.get(&n).is_some_and(|u| self.demand.as_ref().is_none_or(|d| d.contains(u)) || !feed(n));
         let wanted = |n: NodeId| runs(n) && query::OUTPUTS.iter().any(|f| reactive.is_read(Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: f } }));
-        let ((values, gone), due) = self.queries.advance(doc, &|l| reactive.read(doc, l), &wanted, now, trace.as_mut());
+        let ((values, gone), due) = queries.advance(doc, &|l| reactive.read(doc, l), &wanted, &|n| self.reads_a_placeholder(n), now, trace.as_mut());
         if let Some(t) = &mut trace {
             due.iter().for_each(|r| t.model(doc, r.node, "query", r.seq, "request"));
         }
         self.reactive.frame_trace = trace;
+        self.queries = queries;
         if !values.is_empty() || !gone.is_empty() {
             self.reactive.publish_delta(Tree::of(&self.docs), ProducerId::QUERIES, values, &gone);
             self.settle(SettleMode::Live { clusters: true });

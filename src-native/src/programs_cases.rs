@@ -5,9 +5,9 @@
 use crate::models::{Models, tests::models};
 use iron_document::*;
 use iron_engine::{Editor, Request};
-use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
+use std::{cell::{Cell, RefCell}, collections::BTreeMap, rc::Rc, time::Duration};
 
-struct Case { e: Editor, m: Rc<Models>, asks: Rc<Cell<usize>>, told: Rc<Cell<usize>>, ids: BTreeMap<String, NodeId> }
+struct Case { e: Editor, m: Rc<Models>, asks: Rc<Cell<usize>>, told: Rc<Cell<usize>>, ids: BTreeMap<String, NodeId>, fed: Rc<RefCell<Vec<Value>>> }
 impl Case {
     /// A page `$c` and what `xml` puts in the document. Every `$name` in it is one for the steps.
     fn new(xml: &str) -> Self { let mut c = Self::made(xml); c.rest(); c }
@@ -15,6 +15,8 @@ impl Case {
         let (m, asks, told) = (Rc::new(models()), Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
         m.reset();
         let (asked, answering, count, bytes, loud) = (m.clone(), m.clone(), asks.clone(), told.clone(), std::env::var("SAY").is_ok());
+        let fed = Rc::new(RefCell::new(Vec::new()));
+        let feeds = fed.clone();
         let mut e = Editor::unseen(
             move |batch| {
                 count.set(count.get() + 1);
@@ -23,7 +25,7 @@ impl Case {
                 asked.ask(batch);
             },
             move || answering.take(),
-            |_, _| false,
+            move |_, ask| { feeds.borrow_mut().extend(ask.map(|(_, _, inputs)| query::live::read_value(&inputs).unwrap())); true },
         );
         let plan = edit::plan(e.document(), &format!(r#"<edit><composition id="$c" name="A" dims="2d"/>{xml}</edit>"#), None).unwrap_or_else(|f| panic!("{}", f.message()));
         let ids = plan.aliases.iter().map(|(k, v)| (k.trim_start_matches('$').to_owned(), *v)).collect();
@@ -31,7 +33,7 @@ impl Case {
         let saved = e.document().save();
         e.dispatch("load", &[serde_json::json!(saved)]).unwrap();
         e.message(Request::SetPanelViewport { id: "main".into(), kind: "composition".into(), composition: "A".into(), x: 0., y: 0., w: 800., h: 600. });
-        Case { e, m, asks, told, ids }
+        Case { e, m, asks, told, ids, fed }
     }
     fn tick(&mut self) { self.m.begin(); self.e.tick(); }
     fn ticks(&mut self, n: usize) { for _ in 0..n { self.tick(); std::thread::sleep(Duration::from_millis(4)); } }
@@ -1145,4 +1147,24 @@ fn a_typed_array_is_the_same_for_both_sides() {
     let mut c = Case::new(&(program("p", "a: 1", "({}) => ({ outputs: { a: () => Float32Array.of(0, NaN, 2), b: () => Float32Array.of(-0, NaN, 2), c: () => Float32Array.of(0, NaN, 3) } })")
         + r#"<let id="$d" name="d" value="{= get($p, 'data', record())}"/><let id="$e" name="e" value="{= get($d, 'a', 0) == get($d, 'b', 1) ? 1 : 0}"/><let id="$f" name="f" value="{= get($d, 'a', 0) == get($d, 'c', 1) ? 1 : 0}"/>"#));
     assert_eq!((c.num("e", "let.value"), c.num("f", "let.value")), (1., 0.));
+}
+
+/// Its setup would see the placeholder, and may never look again (council review of the feed).
+#[test]
+fn a_feed_begins_with_what_a_program_said_and_not_before() {
+    let feed = r#"<query in="$c" id="$f" name="f" model="feed:js" source="s" debounce="0" input="{= record(n: get(get($p, 'data', record()), 'n', 0))}" initial="{= 0}"/><text in="$c" id="$t" name="t" x="0" y="0" content="{= fmt($f)}"/>"#;
+    // As the API writes it.
+    let program = |source: &str| program("p", "", source).replace("debounce=", r#"initial="{= record(data: record())}" debounce="#);
+    let clock = "({}, ui) => { const n = ui.state(42); ui.tick(() => n.set(n() + 1)); return { outputs: { n: () => n() } }; }";
+    for source in ["({}) => ({ outputs: { n: () => 42 } })", clock] {
+        let mut c = Case::made(&(program(source) + feed));
+        c.ticks(40);
+        let fed = c.fed.borrow();
+        assert!(fed[0].field("n").unwrap().as_f64().unwrap() >= 42., "{source}: {fed:?}");
+        assert!(source != clock || fed.len() > 3, "it is told as the program goes on: {fed:?}");
+    }
+    // One that never will is not waited for.
+    let mut c = Case::made(&(program("({}) => { throw new Error('no'); }") + feed));
+    c.ticks(20);
+    assert_eq!(c.fed.borrow().len(), 1);
 }

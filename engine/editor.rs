@@ -301,11 +301,10 @@ fn tell(host: &Host, asks: Vec<query::Told>, rest: Vec<NodeId>, back: Vec<NodeId
     let asks: Vec<_> = asks
         .into_iter()
         .map(|a| {
-            let mut ask = json!({"node": a.node, "seq": a.seq, "input": query::to_plain(&a.input),
-                "data": match a.data { query::Data::Always => json!(true), query::Data::Never => json!(false), query::Data::Once => json!("once") }});
+            let mut ask = json!({"node": a.node, "seq": a.seq, "input": query::to_plain(&a.input), "data": a.data == query::Data::Always, "once": a.data == query::Data::Once});
             if let Some(source) = a.source {
                 ask["source"] = json!(&*source);
-                ask["links"] = a.links.iter().map(|l| json!({"field": l.field, "node": l.node, "path": l.path})).collect();
+                ask["links"] = a.links.iter().map(|l| json!({"field": l.field, "node": l.node, "path": l.path, "or": l.or.as_ref().map(query::to_plain)})).collect();
             }
             if let Some(dt) = a.dt {
                 ask["dt"] = json!(dt);

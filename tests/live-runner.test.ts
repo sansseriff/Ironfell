@@ -42,7 +42,7 @@ test('outputs come when they are read, or once', () => {
   const w = world();
   w.ask(...both());
   expect(has(w.all(), 'twice')).toBe(false);
-  w.ask({ node: '#a', seq: 3, input: {}, data: 'once' });
+  w.ask({ node: '#a', seq: 3, input: {}, once: true });
   expect(has(w.all(), 'twice')).toBe(true);
   w.ask({ node: '#a', seq: 4, input: { a: 2 } });
   expect(has(w.all(), 'twice')).toBe(false);
@@ -304,7 +304,7 @@ test('outputs asked for once are still wanted after a restart', () => {
   const w = world();
   w.ask(...both());
   w.all();
-  w.ask({ node: '#a', seq: 3, input: {}, data: 'once' });
+  w.ask({ node: '#a', seq: 3, input: {}, once: true });
   w.runner.restart();
   w.runs.shift();
   expect(has(w.all(), 'twice')).toBe(true);

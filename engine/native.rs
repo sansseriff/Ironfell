@@ -60,4 +60,13 @@ impl Editor {
         editor.gpu = Some(gpu);
         Ok(editor)
     }
+
+    /// One that draws nowhere, and its document: for tests of the programs
+    /// and the engine together.
+    pub fn unseen(emit: impl Fn(Value) + 'static, live: impl Fn() -> Vec<Vec<u8>> + 'static) -> Self {
+        Self::new(Host { emit: Rc::new(emit), live: Rc::new(live) }, [800, 600], 1.)
+    }
+    pub fn document(&mut self) -> &mut iron_document::Store {
+        &mut self.doc
+    }
 }

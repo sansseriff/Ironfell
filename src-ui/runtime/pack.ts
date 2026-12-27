@@ -41,6 +41,8 @@ export type ModelAnswer = {
 const encoder = new TextEncoder();
 /** `query/live.rs` reads no deeper than this and some. */
 const DEEP = 70;
+/** Nor of more fields. */
+const WIDE = 0xffff;
 
 export class Packer {
   private bytes = new Uint8Array(1 << 16);
@@ -79,8 +81,9 @@ export class Packer {
   }
 
   private shape(keys: string[]) {
+    if (keys.length > WIDE) throw new Error(`a record of ${keys.length} fields is too wide to send: use a list`);
     let name = keys.join('\n'), all = this.shapes;
-    if (name.split('\n').length !== Math.max(1, keys.length)) { name = JSON.stringify(keys); all = this.broken; }
+    if (!keys.length || name.split('\n').length !== keys.length) { name = JSON.stringify(keys); all = this.broken; }
     const known = all.get(name);
     if (known !== undefined) return this.int(known);
     all.set(name, ++this.shaped);

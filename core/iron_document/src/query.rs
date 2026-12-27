@@ -69,6 +69,9 @@ pub struct Link {
     pub field: String,
     pub node: NodeId,
     pub path: Vec<String>,
+    /// What stands for it where that program has no such output, as the
+    /// formula says.
+    pub or: Option<Value>,
 }
 
 /// The links in a code model's input formula, as the SDK writes it:
@@ -90,11 +93,19 @@ pub fn links(input: &crate::expr::Expr) -> Vec<Link> {
         .filter_map(|p| {
             let Expr::Lit(Value::Str(field)) = &p[0] else { return None };
             if let Some(node) = data_of(&p[1]) {
-                return Some(Link { field: field.clone(), node, path: Vec::new() });
+                return Some(Link { field: field.clone(), node, path: Vec::new(), or: None });
             }
             match &p[1] {
                 Expr::Call(g, a) if g == "get" && a.len() >= 2 => match (data_of(&a[0]), &a[1]) {
-                    (Some(node), Expr::Lit(Value::Str(k))) => Some(Link { field: field.clone(), node, path: vec![k.clone()] }),
+                    (Some(node), Expr::Lit(Value::Str(k))) => {
+                        let or = match a.get(2) {
+                            None => None,
+                            Some(Expr::Lit(v)) => Some(v.clone()),
+                            // One that is worked out is Rust's to follow.
+                            Some(_) => return None,
+                        };
+                        Some(Link { field: field.clone(), node, path: vec![k.clone()], or })
+                    }
                     _ => None,
                 },
                 _ => None,

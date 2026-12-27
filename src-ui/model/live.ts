@@ -45,7 +45,8 @@ function owned<T>(who: number, f: () => T): T {
   try { return f(); } finally { pulse.beat((owner = was)); }
 }
 
-class Failed { constructor(readonly why: unknown) {} }
+/** What failed, in the place of its value: it is thrown where that is read. An input can be one. */
+export class Failed { constructor(readonly why: unknown) {} }
 /** Counts what may write: an action, a step of a clock. A buffer is changed in a copy, made at its first edit in each, so that what was given out, or is to be put back, stays as it was. */
 let turn = 0;
 /** Arrays of a `ui.buffer`: the same one may hold other numbers after a second edit in one turn. */
@@ -250,20 +251,16 @@ export type Rested = { states: ({ value: unknown } | null)[]; input: Record<stri
 export type Options = {
   /** Another's, to go on from (`rested`): it is given the inputs that one had, and any other afterwards, so that state starts again when what it began from changed meanwhile. */
   states?: Rested['states'];
-  /** Inputs that are another model's outputs: what reads them follows that model itself. */
-  links?: Record<string, () => unknown>;
   /** What `pulse` calls it. */
   owner?: number;
   /** Whether `flush` brings the outputs, which are else worked out only for who reads them (`output`). */
   outputs?: boolean;
-  /** Something it shows, sends or wants may have changed: `flush` says what. */
-  woke?: () => void;
 };
 /** Set a model up. */
 export function wire(setup: Setup, start: Record<string, unknown>, o: Options = {}) {
   return owned(o.owner ?? 0, () => wired(setup, start, o));
 }
-function wired(setup: Setup, start: Record<string, unknown>, { states, links = {}, outputs: wanted = true, woke = () => {} }: Options) {
+function wired(setup: Setup, start: Record<string, unknown>, { states, outputs: wanted = true }: Options) {
   const me = owner;
   const failing = new Map<object, string>();
   let made: Drawn[] = [], gone: number[] = [], said: Drawn[] = [], moved = true, stood: number[] = [], last = 0, outDirty = new Set<string>();
@@ -273,13 +270,12 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
 
   // Inputs: `authored` is what the document holds, which a stroke's preview covers while it lasts.
   let { _ui, ...first } = start as { _ui?: { tokens?: unknown; size?: number[] } } & Record<string, unknown>;
-  for (const k in links) delete first[k];
   const authored: Record<string, unknown> = { ...first };
   let preview: Record<string, unknown> = {};
   const cells = Object.fromEntries(Object.entries(first).map(([k, v]) => [k, signal<unknown>(v)]));
   const show = (k: string, v: unknown) => { if (!same(peek(cells[k]), v)) { write(); cells[k](v); } };
-  const names = [...Object.keys(first), ...Object.keys(links)];
-  const inputs = new Proxy(Object.fromEntries(names.map((k) => [k, shown(links[k] ? derive(links[k]) : cells[k], k, {})])), {
+  const names = Object.keys(first);
+  const inputs = new Proxy(Object.fromEntries(names.map((k) => [k, shown(() => { const v = cells[k](); if (v instanceof Failed) throw v.why; return v; }, k, {})])), {
     get: (t, k: string) => t[k] ?? (typeof k === 'string' ? (() => { throw new Error(`no input is named "${k}" (inputs: ${names.join(', ') || 'none'})`); })() : undefined),
   });
   const tokens = signal<Tokens>(tokensOf(_ui?.tokens)), box = signal(sizeOf(_ui?.size));
@@ -289,7 +285,6 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
   function watch(where: string, f: () => void): () => void {
     const it = {};
     const stop = during('act', () => effect(() => {
-      woke();
       try { owned(me, () => during('draw', f)); failing.delete(it); } catch (e) { failing.set(it, `${where}: ${e instanceof Error ? e.message : String(e)}`); }
     }));
     return () => { failing.delete(it); stop(); };
@@ -512,7 +507,7 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, links = {
   send(wanted);
   const stops: (() => void)[] = [];
   const size: { value?: unknown } = {};
-  if (def.size) stops.push(watch('size', () => { size.value = now(def.size); }));
+  if (def.size) stops.push(watch('size', () => { size.value = data(now(def.size)); }));
   // Whether it wants time follows its signals too (`running`).
   if (ticks.some((t) => t.on)) stops.push(watch('ui.tick while', () => { for (const t of ticks) try { t.on?.(); } catch { /* it wants none */ } }));
 

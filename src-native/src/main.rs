@@ -6,6 +6,8 @@ mod drag_trace;
 mod frame_budget;
 mod gpu_timing;
 mod models;
+#[cfg(test)]
+mod programs_test;
 mod native_input;
 mod native_surface;
 mod pacing;

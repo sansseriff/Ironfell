@@ -385,14 +385,14 @@ unsafe extern "C" {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::json;
     const CHAIN: [&str; 2] = [
         "defineModel(({ a }, ui) => ({ outputs: { twice: () => { if (a() < 0) throw new Error('below zero'); return 2 * a(); } }, scene: [ui.text({ key: 'a', x: 0, y: 0, content: () => 'a is ' + a() })] }))",
         "defineModel(({ two }, ui) => ({ scene: [ui.text({ key: 'd', x: 0, y: 0, fill: 'rebeccapurple', content: () => 'twice is ' + two() + ' é€😀' }), ui.text({ key: 's', x: 0, y: 9, content: 'still' })] }))",
     ];
-    fn models() -> Models {
+    pub(crate) fn models() -> Models {
         Models::prepare();
         let script = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../dist-native/models.js")).expect("bun run native:models first");
         let m = Models::start(script);

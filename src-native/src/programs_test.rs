@@ -1,0 +1,294 @@
+//! Programs, the document and all that is between them, together and at
+//! random: the real store, engine tick, worker thread and JavaScript.
+//!
+//! Whatever happened on the way, once nothing moves any more **a program
+//! shows what it works out from its inputs as they are now, or says why not
+//! and shows what it last did**, and those that read it, in the worker or
+//! through a formula, have what it shows. `run` checks no more than that, what
+//! actions wrote, and that a program keeps its state until it has a reason not to.
+//!
+//! `SEEDS=1-500 cargo test … programs_test` for more; a failure is cut down to
+//! the fewest steps that still fail, and says them.
+use crate::models::{Models, tests::models};
+use iron_document::*;
+use iron_engine::{Editor, Request};
+use std::{cell::{Cell, RefCell}, rc::Rc, time::Duration};
+
+const PROGRAMS: usize = 4;
+const PARAMS: usize = 3;
+
+/// A program that is wrong at `a` 3, in one place or another, and never ends at 9.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Kind { wrong: usize, begins: usize }
+const WRONG: [&str; 4] = ["nowhere", "its picture", "an output", "its beginning"];
+const BEGINS: [&str; 3] = ["0", "() => a()", "() => u()"];
+impl Kind {
+    fn all() -> impl Iterator<Item = Kind> { (0..4).flat_map(|wrong| (0..3).map(move |begins| Kind { wrong, begins })) }
+    fn source(self) -> String {
+        let at = |n: usize| if self.wrong == n { "if (a() === 3) throw new Error('three'); " } else { "" };
+        let begins = if self.wrong == 3 { format!("() => {{ {}return {}; }}", at(3), ["0", "a()", "u()"][self.begins]) } else { BEGINS[self.begins].into() };
+        format!("defineModel(({{ a, u }}, ui) => {{ const s = ui.state({begins}), v = () => 10 * a() + u() + s(); return {{ outputs: {{ v: () => {{ {}return v(); }}, w: () => a() % 2 ? undefined : s() }},
+          actions: {{ put: ({{ to }}) => {{ s.set(to); }}, write: ({{ to }}) => ({{ set: {{ a: to }} }}), bad: () => {{ s.set(-1); throw new Error('bad'); }} }},
+          scene: [ui.text({{ key: 't', x: 0, y: 0, content: () => {{ {}while (a() === 9) ; return [a(), u(), s(), v()].join(' '); }} }})] }}; }})", at(2), at(1))
+    }
+}
+/// Where a program's `u` comes from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum From { Param(usize), Direct(usize), Missing(usize), Formula(usize) }
+impl From {
+    fn text(self, of: &[NodeId], params: &[NodeId]) -> String {
+        let out = |j: usize, k: &str, or: f64| format!("get(get({}.query.value, 'data', record()), '{k}', {or})", of[j]);
+        match self {
+            From::Param(p) => format!("{}.let.value", params[p]),
+            From::Direct(j) => out(j, "v", 0.),
+            From::Missing(j) => out(j, "w", 77.),
+            From::Formula(j) => format!("1 + {}", out(j, "v", 0.)),
+        }
+    }
+    fn program(self) -> Option<usize> { match self { From::Param(_) => None, From::Direct(j) | From::Missing(j) | From::Formula(j) => Some(j) } }
+}
+#[derive(Clone, Debug, PartialEq)]
+enum Step { Param(usize, f64), Kind(usize, Kind), From(usize, From), Show(usize), Put(usize, f64), Write(usize, f64), Bad(usize), Undo, Redo, Tick(usize), Late(bool), Reader(usize, bool), Settle }
+use Step::*;
+
+/// What a program's picture says: a, u, s and v.
+type Said = [f64; 4];
+
+struct World {
+    e: Editor, m: Rc<Models>, late: Rc<Cell<bool>>, asks: Rc<Cell<usize>>, params: Vec<NodeId>, programs: Vec<NodeId>, scenes: Vec<NodeId>, readers: Vec<NodeId>,
+    shown: usize, kinds: Vec<(String, Kind)>, froms: Vec<(String, From)>,
+}
+impl World {
+    fn new(m: Rc<Models>) -> Self {
+        let (late, asks) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(0)));
+        let (asked, answering, kept, holds, counts) = (m.clone(), m.clone(), RefCell::new(Vec::new()), late.clone(), asks.clone());
+        let loud = std::env::var("SAY").is_ok();
+        let e = Editor::unseen(
+            move |e| {
+                if e["ty"] == "live" {
+                    if loud { println!("  asks {e}"); }
+                    counts.set(counts.get() + 1);
+                    asked.ask(&e);
+                }
+            },
+            move || {
+                let mut kept = kept.borrow_mut();
+                kept.extend(answering.take());
+                if holds.get() { vec![] } else { std::mem::take(&mut *kept) }
+            },
+        );
+        let first = Kind { wrong: 0, begins: 0 };
+        let mut xml = String::from(r#"<composition id="$c0" name="A" dims="2d"/><composition id="$c1" name="B" dims="2d"/>"#);
+        for p in 0..PARAMS { xml += &format!(r#"<let id="$x{p}" name="x{p}" value="{p}"/>"#); }
+        for k in 0..PROGRAMS {
+            let page = k % 2;
+            xml += &format!(r##"<code_model in="$c{page}" id="$m{k}" name="m{k}" model="code:js" debounce="0" source="{}" input="{{= record(a: $x{}, u: $x0)}}"/>
+              <group in="$c{page}" id="$s{k}" name="s{k}" repeat.each="{{= get($m{k}, 'scene', list())}}"><text name="t" x="0" y="0" content=""/></group><let id="$r{k}" name="r{k}" value="0"/>"##, first.source(), k % PARAMS);
+        }
+        let mut w = World { e, m, late, asks, params: vec![], programs: vec![], scenes: vec![], readers: vec![], shown: 0, kinds: vec![], froms: vec![] };
+        let plan = edit::plan(w.e.document(), &format!("<edit>{xml}</edit>"), None).unwrap_or_else(|f| panic!("{}", f.message()));
+        let ids = |c: &str, n: usize| (0..n).map(|i| plan.aliases[&format!("${c}{i}")]).collect::<Vec<_>>();
+        (w.params, w.programs, w.scenes, w.readers) = (ids("x", PARAMS), ids("m", PROGRAMS), ids("s", PROGRAMS), ids("r", PROGRAMS));
+        w.e.document().apply(TransactionInput { label: "t".into(), actor: Actor::Human, ts: 0, idempotency_key: None, ops: plan.ops, exact: plan.exact }).unwrap();
+        w.kinds = Kind::all().map(|k| (k.source(), k)).collect();
+        let saved = w.e.document().save();
+        w.e.dispatch("load", &[serde_json::json!(saved)]).unwrap();
+        for k in 0..PROGRAMS { w.remember(k, From::Param(0)); }
+        w.show(0);
+        w
+    }
+    fn show(&mut self, page: usize) {
+        self.shown = page;
+        self.e.message(Request::SetPanelViewport { id: "main".into(), kind: "composition".into(), composition: ["A", "B"][page].into(), x: 0., y: 0., w: 800., h: 600. });
+    }
+    fn tick(&mut self) { self.m.begin(); self.e.tick(); }
+    fn edit(&mut self, xml: String) {
+        let (tx, _) = edit::transaction(self.e.document(), &format!("<edit>{xml}</edit>"), "t", Actor::Human).unwrap_or_else(|e| panic!("{e}: {xml}"));
+        self.e.document().apply(tx).unwrap();
+    }
+    fn input(&mut self, k: usize) -> String {
+        let id = self.programs[k];
+        format!("{:?}", self.e.document().tree().leaf(id, "query.input".parse().unwrap()).unwrap().expr())
+    }
+    fn remember(&mut self, k: usize, from: From) {
+        let text = self.input(k);
+        self.froms.push((text, from));
+    }
+    fn get(&mut self, id: NodeId, leaf: &str) -> Value { self.e.document().resolved(id, leaf.parse().unwrap()).unwrap_or(Value::Number(f64::NAN)) }
+    fn param(&mut self, p: usize) -> f64 { self.get(self.params[p], "let.value").as_f64().unwrap() }
+    fn kind(&mut self, k: usize) -> Kind {
+        let now = self.get(self.programs[k], "query.source");
+        self.kinds.iter().find(|(s, _)| Some(s.as_str()) == now.as_str()).expect("a source").1
+    }
+    fn from(&mut self, k: usize) -> From { let now = self.input(k); self.froms.iter().find(|(s, _)| *s == now).expect("a binding").1 }
+    fn said(&mut self, k: usize) -> Option<Said> {
+        let tree = self.e.document().tree();
+        let text = tree.children(self.scenes[k]).iter().filter(|n| n.is_expanded()).flat_map(|n| tree.children(*n).to_vec()).next()?;
+        let all: Vec<f64> = self.get(text, "text.content").as_str()?.split(' ').map(|n| n.parse().unwrap()).collect();
+        all.try_into().ok()
+    }
+    fn step(&mut self, s: &Step) {
+        match *s {
+            Param(p, v) => { let id = self.params[p]; self.edit(format!(r#"<set id="{id}" value="{v}"/>"#)) }
+            Kind(k, kind) => { let id = self.programs[k]; self.edit(format!(r#"<set id="{id}" source="{}"/>"#, kind.source())) }
+            From(k, from) => {
+                let (id, a, u) = (self.programs[k], self.params[k % PARAMS], from.text(&self.programs, &self.params));
+                self.edit(format!(r#"<set id="{id}" input="{{= record(a: {a}.let.value, u: {u})}}"/>"#));
+                self.remember(k, from);
+            }
+            Show(page) => self.show(page),
+            Put(k, to) | Write(k, to) => { let _ = self.e.document().call_action(self.programs[k], if matches!(s, Put(..)) { "put" } else { "write" }, serde_json::json!({"to": to}), false); }
+            Bad(k) => { let _ = self.e.document().call_action(self.programs[k], "bad", serde_json::json!({}), false); }
+            Undo => { let _ = self.e.document().undo(0); }
+            Redo => { let _ = self.e.document().redo(0); }
+            Tick(n) => (0..n).for_each(|_| self.tick()),
+            Late(on) => self.late.set(on),
+            Reader(k, on) => { let id = self.readers[k]; let v = if on { format!("{{= {}}}", From::Direct(k).text(&self.programs, &self.params)) } else { "0".into() }; self.edit(format!(r#"<set id="{id}" value="{v}"/>"#)) }
+            Settle => {}
+        }
+    }
+    /// Until nothing moves: two ticks that ask nothing, with nothing awaited.
+    fn settle(&mut self) -> Result<(), String> {
+        self.late.set(false);
+        let (mut quiet, start) = (0, std::time::Instant::now());
+        for n in 0.. {
+            // One that never ends is stopped after a quarter of a second or two.
+            if start.elapsed().as_secs() > 6 { break; }
+            let before = self.asks.get();
+            self.tick();
+            quiet = if self.asks.get() == before && self.e.document().pending_queries().is_empty() { quiet + 1 } else { 0 };
+            if quiet == 2 { return Ok(()); }
+            if n > 40 { std::thread::sleep(Duration::from_millis(5)); }
+        }
+        Err(format!("it never rests; {:?} wait", self.e.document().pending_queries()))
+    }
+}
+
+/// What may be in a program's state, and that it was told to go wrong or to write.
+#[derive(Clone, Default)]
+struct Expect { s: Vec<f64>, noted: bool }
+
+fn run(m: &Rc<Models>, steps: &[Step]) -> Result<(), String> {
+    m.reset();
+    let mut w = World::new(m.clone());
+    let mut expect = vec![Expect { s: vec![0.], noted: false }; PROGRAMS];
+    w.settle()?;
+    // What each param may be, for what actions wrote.
+    let mut params: Vec<Vec<f64>> = (0..PARAMS).map(|p| vec![w.param(p)]).collect();
+    let loud = std::env::var("SAY").is_ok();
+    for (i, s) in steps.iter().enumerate() {
+        if loud { println!("{i} {s:?}"); }
+        w.step(s);
+        match *s {
+            Param(..) | Undo | Redo => for p in 0..PARAMS { let v = w.param(p); if !params[p].contains(&v) { params[p].push(v) } },
+            Write(k, to) => { params[k % PARAMS].push(to); expect[k].noted = true; }
+            Put(k, to) => { expect[k].s.push(to); expect[k].noted = true; }
+            Bad(k) => expect[k].noted = true,
+            _ => {}
+        }
+        if *s != Settle && i + 1 != steps.len() { continue; }
+        let at = |what: String| format!("after step {i}, {s:?}: {what}");
+        w.settle().map_err(&at)?;
+        for p in 0..PARAMS {
+            let v = w.param(p);
+            if !params[p].contains(&v) { return Err(at(format!("x{p} is {v}, and should be one of {:?}", params[p]))); }
+            params[p] = vec![v];
+        }
+        check(&mut w, &mut expect).map_err(&at)?;
+    }
+    Ok(())
+}
+
+fn check(w: &mut World, expect: &mut [Expect]) -> Result<(), String> {
+    // Those on the page that is shown, and those they read.
+    let mut awake: Vec<usize> = (0..PROGRAMS).filter(|k| k % 2 == w.shown).collect();
+    let mut i = 0;
+    while i < awake.len() { if let Some(j) = w.from(awake[i]).program() && !awake.contains(&j) { awake.push(j); } i += 1; }
+    for k in awake {
+        let (id, kind, from, a) = (w.programs[k], w.kind(k), w.from(k), w.param(k % PARAMS));
+        let (said, error, status) = (w.said(k), w.get(id, "query.error").as_str().unwrap_or_default().to_owned(), format!("{:?}", w.get(id, "query.status")));
+        let name = format!("m{k} ({kind:?}, u from {from:?}, a {a}): shows {said:?}, {status}, {error:?}");
+        if a == 9. {
+            if !error.contains("ran longer") { return Err(format!("{name}: it never ends, and should say so")); }
+            continue;
+        }
+        if a == 3. && kind.wrong != 0 {
+            if !error.contains("three") { return Err(format!("{name}: it should say what is wrong")); }
+            continue;
+        }
+        let up = match from.program() { Some(j) => (w.said(j), w.kind(j)), None => (None, kind) };
+        let u = match (from, up.0) {
+            (From::Param(p), _) => w.param(p),
+            (From::Direct(_), Some(j)) => j[3],
+            (From::Missing(_), Some(j)) => if j[0] % 2. != 0. { 77. } else { j[2] },
+            (From::Formula(_), Some(j)) => 1. + j[3],
+            (From::Formula(_), None) => 1.,
+            // It reads one that never went well.
+            (_, None) => { if error.contains("the model it reads") { continue; } return Err(format!("{name}: what it reads has shown nothing")); }
+        };
+        if !error.is_empty() && !(expect[k].noted && (error.contains("bad") || error.contains("changed"))) { return Err(format!("{name}: nothing is wrong with it")); }
+        let Some([sa, su, ss, sv]) = said else { return Err(format!("{name}: it should show something")) };
+        if sa != a || su != u || sv != 10. * sa + su + ss { return Err(format!("{name}: it should have a {a}, u {u}")); }
+        let begins = [0., a, u][kind.begins];
+        if ss != begins && !expect[k].s.contains(&ss) { return Err(format!("{name}: its state should be {begins} or one of {:?}", expect[k].s)); }
+        // From here on it is this, or what it begins with.
+        expect[k] = Expect { s: vec![ss], noted: !error.is_empty() };
+        let reader = w.readers[k];
+        if w.e.document().tree().leaf(reader, "let.value".parse().unwrap()).unwrap().expr().is_some() {
+            let read = w.get(reader, "let.value").as_f64();
+            if read != Some(sv) { return Err(format!("{name}: a formula has its v as {read:?}")); }
+        }
+    }
+    Ok(())
+}
+
+fn steps(seed: u64, n: usize) -> Vec<Step> {
+    let mut s = seed.wrapping_mul(0x9E3779B97F4A7C15) | 1;
+    let mut dice = move |n: usize| { s ^= s << 13; s ^= s >> 7; s ^= s << 17; (s >> 33) as usize % n };
+    let mut out = Vec::new();
+    while out.len() < n {
+        let k = dice(PROGRAMS);
+        out.push(match dice(30) {
+            0..=6 => Param(dice(PARAMS), if dice(150) == 0 { 9. } else { dice(6) as f64 }),
+            7..=8 => Kind(k, self::Kind { wrong: dice(4), begins: dice(3) }),
+            9..=11 => From(k, match (dice(4), k) { (0, _) | (_, 0) => self::From::Param(dice(PARAMS)), (1, _) => self::From::Direct(dice(k)), (2, _) => self::From::Missing(dice(k)), _ => self::From::Formula(dice(k)) }),
+            12..=13 => Show(dice(2)),
+            14..=15 => Put(k, 100. + dice(9) as f64),
+            16..=17 => Write(k, dice(6) as f64),
+            18 => Bad(k),
+            19 => Undo,
+            20 => Redo,
+            21..=23 => Tick(1 + dice(2)),
+            24 => Late(dice(2) == 0),
+            25 => Reader(k, dice(2) == 0),
+            _ => Settle,
+        });
+    }
+    out
+}
+
+#[test]
+fn programs_and_the_document_agree_whatever_happens() {
+    let (from, to) = std::env::var("SEEDS").ok().and_then(|s| s.split_once('-').map(|(a, b)| (a.parse().unwrap(), b.parse().unwrap()))).unwrap_or((1u64, 40));
+    let m = Rc::new(models());
+    let mut wrong = 0;
+    for seed in from..=to {
+        let mut all = steps(seed, 40);
+        let Err(mut why) = run(&m, &all) else { continue };
+        wrong += 1;
+        // Fewer steps, while it still fails.
+        let mut size = all.len() / 2;
+        while size > 0 {
+            let mut at = 0;
+            while at < all.len() {
+                let mut less = all.clone();
+                less.drain(at..(at + size).min(all.len()));
+                match run(&m, &less) { Err(w) => { all = less; why = w; } Ok(()) => at += size }
+            }
+            size /= 2;
+        }
+        println!("seed {seed}: {why}\n    {all:?}");
+    }
+    println!("{wrong} of {} went wrong", to - from + 1);
+    assert_eq!(wrong, 0);
+}

@@ -52,11 +52,11 @@ export class LiveRunner {
       // Stopped while this was on the way: the engine asks it anew.
       if (a.source === undefined && !this.told.has(a.node)) continue;
       const all = this.told.get(a.node), waits = this.asks.get(a.node), dt = (waits?.dt ?? 0) + (a.dt ?? 0) || undefined;
-      const { actions = [], ...said } = a, once = a.data === 'once' || waits?.data === 'once' ? 'once' as const : undefined;
-      this.told.set(a.node, a.source !== undefined ? { ...said, dt: undefined, data: a.data === 'once' ? false : a.data } : { ...all!, input: Object.assign(all!.input, a.input), seq: a.seq, data: a.data === undefined || a.data === 'once' ? all!.data : a.data });
+      const { actions = [], once, ...said } = a, data = a.data ?? waits?.data;
+      this.told.set(a.node, a.source !== undefined ? { ...said, dt: undefined } : { ...all!, input: Object.assign(all!.input, a.input), seq: a.seq, data: a.data ?? all!.data });
       const source = this.told.get(a.node)!.source;
       if (actions.length) this.acts.set(a.node, [...(this.acts.get(a.node) ?? []), ...actions.map((act) => ({ source, act }))]);
-      this.asks.set(a.node, !waits || a.source !== undefined ? { ...said, dt, data: a.data || once } : { ...waits, input: { ...waits.input, ...a.input }, seq: a.seq, data: a.data || once || (a.data ?? waits.data), dt });
+      this.asks.set(a.node, { ...(waits && a.source === undefined ? { ...waits, input: { ...waits.input, ...a.input }, seq: a.seq } : said), dt, data, once: once || waits?.once });
     }
   }
 
@@ -120,11 +120,13 @@ export class LiveRunner {
     const named = Object.keys(this.owners).filter((n) => this.owners[n] === owner), pack = new Packer();
     pack.start();
     for (const node of named.length ? named : (this.out?.asks ?? []).map((a) => a.node)) {
+      this.ran.delete(node);
+      // Another program waits in its place already: that is no fault of its.
+      if (this.asks.get(node)?.source !== undefined) continue;
       pack.model({ node, seq: this.told.get(node)?.seq ?? 0, fresh: true, failed });
       this.told.delete(node);
       this.asks.delete(node);
       this.acts.delete(node);
-      this.ran.delete(node);
     }
     this.answers.push(pack.taken().slice());
     this.ready();
@@ -139,7 +141,7 @@ export class LiveRunner {
     this.asks.clear();
     this.rest.clear();
     // With their outputs: all that was held of each goes when it is told whole.
-    for (const [n, a] of this.told) this.asks.set(n, { ...a, seq: lost.has(n) ? a.seq : 0, data: a.data || 'once' });
+    for (const [n, a] of this.told) this.asks.set(n, { ...a, seq: lost.has(n) ? a.seq : 0, once: true });
     this.go();
   }
 

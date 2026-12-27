@@ -4,12 +4,12 @@
  * upstream's outputs directly, and a run answers with what changed in all of
  * them (`pack.ts`), asked for or not.
  */
-import { computed, signal } from 'alien-signals';
-import { compile, same, settle, wire, write, type Options, type Rested, type Setup, type Wired } from '../model/live';
+import { compile, Failed, settle, wire, type Rested, type Setup, type Wired } from '../model/live';
 import { inputsOf } from './model_inputs';
 import { Packer, type ModelAnswer } from './pack';
 
-type Link = { field: string; node: string; path: string[] };
+/** An input that is another model's output: `or` where that has none by its name. */
+type Link = { field: string; node: string; path: string[]; or?: unknown };
 export type LiveAsk = {
   node: string;
   seq: number;
@@ -17,8 +17,10 @@ export type LiveAsk = {
   source?: string;
   input: Record<string, unknown>;
   links?: Link[];
-  /** Whether it sends its outputs: always, never, or this once. */
-  data?: boolean | 'once';
+  /** Whether it sends its outputs from now on. */
+  data?: boolean;
+  /** It sends them this time, whatever it does otherwise. */
+  once?: boolean;
   /** With `source`: the number its functions are timed under. */
   owner?: number;
   /** The seconds that have passed for it, when its clock runs. */
@@ -33,82 +35,85 @@ type Held = {
   model: Wired; source: string; kinds: unknown; data: boolean; runs: boolean; failed?: string; size?: { w: number; h: number };
   /** Nothing of it has been sent since it was set up: the first picture is all of it. */
   owed: boolean;
-  /** It fails, so those that follow it have what it last gave. */
-  bad: ReturnType<typeof signal<boolean>>;
-  links: Record<string, Follow>;
+  /** What others read of it, by output, as when it last went well: '' for all of them. */
+  given: Map<string, unknown>;
 };
-/** What a model reads of another: `last` is what that was, and `begin` has it follow for good, when it started from what it was before a rest. */
-type Follow = { read: () => unknown; last: () => Got | undefined; begin(): void };
-type Got = { v: unknown };
+type Answer = ModelAnswer & { act?: ModelAnswer[] };
 
-const text = (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` : String(e));
+/** How often in a run models that read each other go round. The rest waits for the next. */
+const ROUNDS = 8;
 
+/** What went wrong, in words, whatever was thrown. */
+const text = (e: unknown) => {
+  try { return e instanceof Error ? `${e.name}: ${e.message}` : String(e); } catch { return 'it threw something that has no words'; }
+};
+
+/**
+ * One rule says when what a model works out counts: its turn has ended and
+ * nothing in it failed. Models have their turns after those they read, and
+ * read what those have `given`; so what a failed step, action or drawing
+ * left half done is seen by nobody.
+ */
 export class LiveModels {
   private held = new Map<string, Held>();
   /** The state of those at rest, to go on from. */
-  private resting = new Map<string, Rested & { source: string; links: Record<string, Got | undefined> }>();
-  /** Each model as those that read it follow it: it may come later, or be set up anew. */
-  private places = new Map<string, ReturnType<typeof signal<Held | null>>>();
-  private followed = new Set<string>();
-  private runs = 0;
-  private gates = new Map<string, ReturnType<typeof signal<boolean>>>();
-  private back: string[] = [];
-  /** Those whose functions ran since their last answer. */
-  private woken = new Set<string>();
+  private resting = new Map<string, Rested & { source: string }>();
+  /** What each reads of others. */
+  private links = new Map<string, Link[]>();
+  /** Who reads each, and which come first: worked out again when links change. */
+  private order: { readers: Map<string, Set<string>>; rank: Map<string, number> } | null = null;
+  /** Those kept back, or left when models read each other in a circle, to have their turn in a later run. */
+  private later = new Set<string>();
   private setups = new Map<string, Setup>();
   private pack = new Packer();
 
-  private place(node: string) {
-    let p = this.places.get(node);
-    if (!p) this.places.set(node, (p = signal<Held | null>(null)));
-    return p;
-  }
-
-  /** Whether a model is kept back: what it follows then stays as it last was for it. */
-  private gate(node: string) {
-    let g = this.gates.get(node);
-    if (!g) this.gates.set(node, (g = signal(false)));
-    return g;
-  }
-
-  private link({ node, path }: Link, reader: string, was?: Got): Follow {
-    const place = this.place(node), back = this.gate(reader);
-    this.followed.add(node);
-    // What it gives now, and what it gave when the last run ended.
-    let last = was, good: Got | undefined, run = 0;
-    const waits = signal(!!was);
-    const at = computed((): Got | { why: Error } => {
-      if (waits() || (back() && last)) return last!;
-      const up = place();
-      if (!up) return { why: new Error(`the model it reads, ${node}, has no answer`) };
-      if (run !== this.runs) { good = last; run = this.runs; }
-      if (up.bad()) return (last = good) ?? { why: new Error(`the model it reads, ${node}, fails`) };
-      try {
-        let v = up.model.output(path[0]);
-        for (const k of path.slice(1)) v = (v as Record<string, unknown> | undefined)?.[k];
-        // Its model may have been set up again too, and says the same with other objects.
-        if (was && same(was.v, v)) v = was.v;
-        was = undefined;
-        return last && last.v === v ? last : (last = { v });
-      } catch (e) { return { why: e as Error }; }
-    });
-    const read = () => {
-      const got = at();
-      if ('why' in got) throw got.why;
-      return got.v;
+  private arrange() {
+    if (this.order) return this.order;
+    const readers = new Map<string, Set<string>>(), rank = new Map<string, number>();
+    const place = (n: string): number => {
+      const known = rank.get(n);
+      if (known !== undefined) return known;
+      // In a circle, whoever is come to first goes first.
+      rank.set(n, 0);
+      const r = 1 + Math.max(-1, ...(this.links.get(n) ?? []).map((l) => place(l.node)));
+      rank.set(n, r);
+      return r;
     };
-    return { read, last: () => last, begin() { if (waits()) { write(); waits(false); } } };
+    for (const [n, all] of this.links) {
+      place(n);
+      for (const l of all) { let r = readers.get(l.node); if (!r) readers.set(l.node, (r = new Set())); r.add(n); }
+    }
+    return (this.order = { readers, rank });
   }
 
-  /** Put models away. What each has is kept first, while those it reads are still there. */
+  private follow(node: string, links: Link[] | undefined) {
+    if (links?.length) this.links.set(node, links); else if (!this.links.delete(node)) return;
+    this.order = null;
+  }
+
+  /** What `node` reads of others now. One that is not there or never went well says nothing, and what was read of it before stands. */
+  private read(node: string): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    for (const { field, node: up, path, or } of this.links.get(node) ?? []) {
+      const given = this.held.get(up)?.given, name = path[0] ?? '';
+      if (!given?.has(name)) continue;
+      let v = given.get(name);
+      for (const k of path.slice(1)) v = (v as Record<string, unknown> | null | undefined)?.[k];
+      out[field] = v === undefined ? or : v;
+    }
+    return out;
+  }
+
+  /** Put models away. What each has is kept. */
   private put(nodes: string[]) {
-    const all = nodes.flatMap((n) => { const h = this.held.get(n); return h ? [[n, h] as const] : []; });
-    for (const [n, h] of all) this.resting.set(n, { source: h.source, ...h.model.rested(), links: Object.fromEntries(Object.entries(h.links).map(([k, l]) => [k, l.last()])) });
-    for (const [n, h] of all) {
-      this.place(n)(null);
+    for (const n of nodes) {
+      const h = this.held.get(n);
+      this.follow(n, undefined);
+      this.later.delete(n);
+      if (!h) continue;
+      this.resting.set(n, { source: h.source, ...h.model.rested() });
       h.model.stop();
       this.held.delete(n);
-      this.woken.delete(n);
     }
   }
 
@@ -121,81 +126,88 @@ export class LiveModels {
       this.setups.set(source, (setup = compile(source, ask.owner)));
     }
     const { _kinds: kinds } = ask.input;
-    const links = Object.fromEntries((ask.links ?? []).map((l) => [l.field, this.link(l, ask.node, was?.links[l.field])]));
-    const o: Options = { owner: ask.owner, woke: () => this.woken.add(ask.node), outputs: ask.data === true, links: Object.fromEntries(Object.entries(links).map(([k, l]) => [k, l.read])), states: was?.states };
-    // It goes on with what it had, and is told what is new: it knows itself what that changes.
     const input: Record<string, unknown> = { ...inputsOf(ask.input, kinds), _ui: ask.input._ui };
-    for (const k in links) delete input[k];
-    const model = wire(setup, was ? { ...input, ...Object.fromEntries(Object.entries(was.input).filter(([k]) => k in input)) } : input, o);
-    if (was) {
-      model.set(input);
-      for (const l of Object.values(links)) l.begin();
-    }
-    const h: Held = { links, model, source, kinds, data: ask.data === true, runs: false, owed: true, bad: signal(false) };
-    this.held.set(ask.node, h);
-    this.place(ask.node)(h);
+    for (const l of ask.links ?? []) input[l.field] = new Failed(new Error(`the model it reads, ${l.node}, ${this.held.has(l.node) ? 'fails' : 'has no answer'}`));
+    Object.assign(input, this.read(ask.node));
+    // It goes on with what it had, and is told what is new: it knows itself what that changes.
+    const before = Object.entries(was?.input ?? {}).filter(([k, v]) => k in input && !(v instanceof Failed));
+    const model = wire(setup, { ...input, ...Object.fromEntries(before) }, { owner: ask.owner, outputs: ask.data === true, states: was?.states });
+    if (was) model.set(input);
+    this.held.set(ask.node, { model, source, kinds, data: ask.data === true, runs: false, owed: true, given: new Map() });
   }
 
-  /** Work out all that follows, a model that fails (or one of `failed`) giving what it last gave. */
-  private settle(failed: Set<string>) {
-    settle();
-    for (let more = this.held.size; more >= 0; more--) {
-      for (const node of this.woken) {
-        const h = this.followed.has(node) ? this.held.get(node) : undefined, bad = failed.has(node) || !!h?.model.failed();
-        if (h && bad !== h.bad()) { write(); h.bad(bad); }
+  /** `node`'s turn: it is told what is new, does what it is asked, and all that follows in it. Whether those that read it have something new. */
+  private turn(node: string, ask: LiveAsk | undefined, a: Answer): boolean {
+    try {
+      if (ask?.source !== undefined) this.set(ask);
+      const h = this.held.get(node);
+      if (!h) throw new Error('it was never set up');
+      if (ask && ask.source === undefined) {
+        const { _ui, ...input } = ask.input;
+        if (_ui) h.model.set({ _ui });
+        h.model.set(inputsOf(input, h.kinds));
+        if (ask.data !== undefined) h.model.send((h.data = ask.data));
       }
-      if (!settle()) return;
+      if (ask?.source === undefined) h.model.set(this.read(node));
+      if (ask?.once) h.model.send(true);
+      for (const { name, args, seq } of ask?.actions ?? []) {
+        // Each action's answer goes with it, also that it failed: what it sets is the person's.
+        const said: ModelAnswer = { node, seq };
+        (a.act ??= []).push(said);
+        try { said.action = { name, set: JSON.stringify(h.model.act(name, args ?? {}) ?? {}) }; } catch (e) { said.failed = text(e); }
+      }
+      if (ask?.dt) h.model.tick(ask.dt);
+      settle();
+      return !h.model.failed() && this.give(node, h);
+    } catch (e) {
+      a.failed = text(e);
+      return false;
     }
+  }
+
+  /** It went well: those that read it see what it works out now. An output that is read and fails is a failure of its own. */
+  private give(node: string, h: Held): boolean {
+    const readers = this.arrange().readers.get(node), next = new Map<string, unknown>();
+    let fresh = false;
+    for (const r of readers ?? []) for (const l of this.links.get(r)!) {
+      const name = l.path[0] ?? '';
+      if (l.node !== node || next.has(name)) continue;
+      let v: unknown;
+      try { v = h.model.output(l.path[0]); } catch (e) { throw new Error(`output "${name}": ${e instanceof Error ? e.message : text(e)}`); }
+      next.set(name, v);
+      fresh ||= !h.given.has(name) || h.given.get(name) !== v;
+    }
+    h.given = next;
+    return fresh;
   }
 
   /** The bytes of what changed, good until the next run. */
   run({ asks, rest, back }: LiveRun): Uint8Array {
-    this.runs++;
-    const anew = first(asks);
+    const by = new Map(asks.map((a) => [a.node, a])), anew = asks.filter((a) => a.source !== undefined);
     this.put([...rest, ...anew.map((a) => a.node)]);
-    const now = back.filter((n) => !asks.some((a) => a.node === n));
-    if (now.length || this.back.length) write();
-    for (const n of this.back) if (!now.includes(n)) this.gate(n)(false);
-    for (const n of now) this.gate(n)(true);
-    this.back = now;
-    const answers = new Map<string, ModelAnswer & { act?: ModelAnswer[] }>();
-    for (const ask of [...anew, ...asks.filter((a) => a.source === undefined)]) {
-      const a: ModelAnswer & { act?: ModelAnswer[] } = { node: ask.node, seq: ask.seq };
-      answers.set(ask.node, a);
-      try {
-        if (ask.source !== undefined) this.set(ask);
-        const h = this.held.get(ask.node);
-        if (!h) throw new Error('it was never set up');
-        if (ask.source === undefined) {
-          const { _ui, ...input } = ask.input;
-          if (_ui) h.model.set({ _ui });
-          h.model.set(inputsOf(input, h.kinds));
-          if (ask.data === true || ask.data === false) h.model.send((h.data = ask.data));
-        }
-        if (ask.data === 'once') h.model.send(true);
-        for (const { name, args, seq } of ask.actions ?? []) {
-          // Each action's answer goes with it, also that it failed: what it sets is the person's.
-          const said: ModelAnswer = { node: ask.node, seq };
-          (a.act ??= []).push(said);
-          try { said.action = { name, set: JSON.stringify(h.model.act(name, args ?? {}) ?? {}) }; } catch (e) { said.failed = text(e); }
-        }
-        if (ask.dt) h.model.tick(ask.dt);
-      } catch (e) {
-        a.failed = text(e);
-      }
+    for (const a of anew) this.follow(a.node, a.links);
+    const { readers, rank } = this.arrange(), held = new Set(back.filter((n) => !by.has(n))), turns = new Map<string, number>(), answers = new Map<string, Answer>();
+    const waits = new Set([...by.keys(), ...this.later]);
+    // One that is newly read has to give what it had no reason to work out.
+    for (const a of anew) for (const l of a.links ?? []) if (!this.held.get(l.node)?.given.has(l.path[0] ?? '')) waits.add(l.node);
+    this.later.clear();
+    while (waits.size) {
+      let node = '';
+      for (const n of waits) if (!node || (rank.get(n) ?? 0) < (rank.get(node) ?? 0)) node = n;
+      waits.delete(node);
+      const ask = by.get(node), n = turns.get(node) ?? 0;
+      if (!ask && !this.held.has(node)) continue;
+      if (held.has(node) || n === ROUNDS) { this.later.add(node); continue; }
+      turns.set(node, n + 1);
+      let a = answers.get(node);
+      if (!a) answers.set(node, (a = { node, seq: ask?.seq ?? 0 }));
+      if (this.turn(node, n ? undefined : ask, a)) for (const r of readers.get(node) ?? []) waits.add(r);
     }
     this.pack.start();
-    this.settle(new Set([...answers].flatMap(([n, a]) => (a.failed === undefined ? [] : [n]))));
-    for (const node of answers.keys()) if (this.held.has(node)) this.woken.add(node);
-    // One that is kept back stays for the run that lets it.
-    for (const node of [...this.woken]) {
+    for (const [node, a] of answers) {
       const h = this.held.get(node);
-      if (now.includes(node)) continue;
-      this.woken.delete(node);
-      // One that failed as it was set up may have begun to follow.
-      if (!h) continue;
-      const a = answers.get(node) ?? { node, seq: 0 };
-      answers.delete(node);
+      // One that could not be set up holds nothing, and is told everything next time.
+      if (!h) { this.pack.model({ node, seq: a.seq, fresh: true, failed: a.failed ?? 'it was never set up' }); continue; }
       // What it has to say waits while it fails.
       const f = a.failed === undefined ? h.model.flush() : null, ran = h.runs;
       // Whether it wants time follows its signals, and is said when it turns.
@@ -221,7 +233,6 @@ export class LiveModels {
         try { this.pack.model({ ...a, fresh: h.owed, change, outputs: sent ? outputs : undefined, size: size ?? (had ? { w: 0, h: 0 } : undefined), runs }); } catch (e) {
           // What changed is lost with it, so it is set up anew when it is next asked.
           this.pack.model({ node, seq: a.seq, fresh: true, failed: text(e) });
-          write();
           this.put([node]);
           continue;
         }
@@ -230,22 +241,8 @@ export class LiveModels {
       // Last, so that it is what is shown: the picture is good all the same.
       for (const x of acts) this.pack.model({ ...x, runs });
     }
-    // One that could not be set up holds nothing, and is told everything next time.
-    for (const [node, a] of answers) this.pack.model({ node, seq: a.seq, fresh: true, failed: a.failed ?? 'it was never set up' });
     return this.pack.taken();
   }
 }
 
-/** Those to be set up, each after those it follows. */
-function first(asks: LiveAsk[]): LiveAsk[] {
-  const all = new Map(asks.flatMap((a) => (a.source === undefined ? [] : [[a.node, a] as const]))), out: LiveAsk[] = [];
-  const take = (a: LiveAsk) => {
-    if (!all.delete(a.node)) return;
-    for (const l of a.links ?? []) { const up = all.get(l.node); if (up) take(up); }
-    out.push(a);
-  };
-  for (const a of [...all.values()]) take(a);
-  return out;
-}
-
-const sizeOf = (v: unknown) => (Array.isArray(v) && v.length > 1 && v.slice(0, 2).every((x) => Number.isFinite(x) && x > 0) ? { w: Number(v[0]), h: Number(v[1]) } : undefined);
+const sizeOf = (v: unknown) => (Array.isArray(v) && v[0] > 0 && v[1] > 0 && Number.isFinite(v[0]) && Number.isFinite(v[1]) ? { w: v[0], h: v[1] } : undefined);

@@ -1,48 +1,91 @@
 // std:motion: anything that goes in steps, moved between them.
 //   const say = trace({ A, stack });             // the variables to write down, each time you say something
 //   say('Is 7 over 3?', { asked: A[i].id });     // a copy of them all, with the note and what else you name
+//   const draw = (s, k) => [ui.text({ key: 'note', …, content: s.note }), join('n1', 'n2', { stroke }), ui.circle({ key: 'n1', … }), …]
 //   scene: steps(ui, say.states, at, draw)       // at: a signal, how far along; 2.5 is halfway from the third state to the fourth
-//   const draw = (s, k) => [ui.rect({ key: 'box' + id, x, y, … }), …]   // the whole picture of one state, in plain values
-// What a shape does between two states follows from its key: one that is in both goes from place to place, one that comes or goes fades.
-// Any `at` may be asked for in any order, so it can be dragged back. Colours and words are those of the state it is leaving.
-// Give shapes that change places `pass: true`, and they go round each other.
+// draw gives the whole picture of one state, in plain values, what lies under first. What a shape does between two states follows from
+// its key: one that is in both goes from place to place, its size and colours with it, and other words fade in; one that comes or goes fades.
+// A join is a line between two shapes, from edge to edge, and stays at them as they move. It needs no key: which line became which,
+// when a tree turns or a list is linked anew, is found from what they join.
+// Any `at` may be asked for in any order, so it can be dragged back.
 
-/** Write down what `vars` hold each time something is said. `say.states` is the list. */
+/** Write down what `vars` hold each time something is said. `say.states` is the list, `say.at(x)` the state that is reached at x. */
 export const trace = (vars) => {
   const states = [], say = (note, now = {}) => { states.push(structuredClone({ ...vars, note, ...now })); };
-  return Object.assign(say, { states });
+  return Object.assign(say, { states, at: (x) => states[Math.max(0, Math.min(states.length - 1, Math.floor(x)))] });
 };
 
-const smooth = (f) => f * f * (3 - 2 * f), PLACE = ['x', 'y', 'cx', 'cy', 'x1', 'y1', 'x2', 'y2'];
+/** A line from the shape with one key to that with another. arrow: a head at its end; side: so far to its left, for two that go both
+ *  ways; bend: how far it curves aside; name: which kind of line it is, where two shapes have more than one. */
+export const join = (from, to, { name = '', ...props } = {}) => ({ kind: 'join', from, to, name, ...props });
 
-/** The shapes of `draw` at `at`. `states` may be a signal. `move`: the part of a step that is spent moving, then it stands. */
+const smooth = (f) => f * f * (3 - 2 * f), NUMBER = /-?\d*\.?\d+(?:e[-+]?\d+)?/gi, COLOUR = ['fill', 'stroke', 'color'];
+/** What is between two values: numbers, lists of them, and strings that differ only in their numbers, such as a path. Else the first. */
+const between = (a, b, u) => {
+  if (a === b || u === 0) return a;
+  if (typeof a === 'number' && typeof b === 'number') return a + (b - a) * u;
+  if (Array.isArray(a) && Array.isArray(b) && a.length === b.length) return a.map((x, i) => between(x, b[i], u));
+  if (typeof a === 'string' && typeof b === 'string' && a.replace(NUMBER, '#') === b.replace(NUMBER, '#')) { const to = b.match(NUMBER); let i = 0; return a.replace(NUMBER, (x) => +x + (to[i++] - x) * u); }
+  return a;
+};
+/** A shape's middle, and how far it reaches to each side. */
+const middle = (it) => it.r !== undefined ? [it.cx, it.cy, it.r, it.r, 1] : it.width !== undefined ? [it.x + it.width / 2, it.y + it.height / 2, it.width / 2, it.height / 2, 0] : [it.x ?? it.cx, it.y ?? it.cy, it.rx ?? 0, it.ry ?? 0, 0];
+/** How far it is from beside a shape's middle to its edge, going [X, Y]. */
+const edge = ([, , w, h, round], X, Y, side) => round ? Math.sqrt(Math.max(0, w * w - side * side))
+  : Math.max(0, Math.min(X ? (w - side * Y * Math.sign(X)) / Math.abs(X) : Infinity, Y ? (h + side * X * Math.sign(Y)) / Math.abs(Y) : Infinity));
+
+/** The shapes of `draw` at `at`. `states` may be a signal. `move`: the part of a step that is spent moving, then it stands.
+ *  A shape with `pass: true` goes over the others and round those that come the other way. */
 export const steps = (ui, states, at, draw, { move = 0.6 } = {}) => {
-  const all = typeof states === 'function' ? states : () => states, last = () => all().length - 1;
-  const pictures = new WeakMap(), shape = new Map();
+  const all = typeof states === 'function' ? states : () => states, last = () => all().length - 1, pictures = new WeakMap(), first = new Map();
   const picture = (k) => {
     const s = all()[k];
-    if (!pictures.has(s)) pictures.set(s, new Map([draw(s, k)].flat(9).filter(Boolean).map((it) => (shape.set(it.key, it), [it.key, it]))));
+    if (!pictures.has(s)) pictures.set(s, new Map([draw(s, k)].flat(9).filter(Boolean).map((it) => [it.kind === 'join' ? `${it.name || 'join'}-${it.from}-${it.to}` : it.key, it])));
     return pictures.get(s);
   };
   const p = ui.derived(() => Math.min(last(), Math.max(0, at()))), k = ui.derived(() => Math.floor(p()));
   const u = ui.derived(() => smooth(Math.min(1, (p() - k()) / move)));
-  const pair = ui.derived(() => [picture(k()), picture(Math.min(k() + 1, last()))]);
-  // What moves goes over what stands.
-  const keys = ui.derived(() => {
-    const [a, b] = pair(), both = [...[...a.keys()].filter((key) => !b.has(key)), ...b.keys()];
-    const moves = (key) => { const x = a.get(key), y = b.get(key); return !!x && !!y && PLACE.some((n) => x[n] !== y[n]); };
-    return [...both.filter((key) => !moves(key)), ...both.filter(moves)];
+  /** [key, the shape in this state, in the next], what lies under first. */
+  const pairs = ui.derived(() => {
+    const a = picture(k()), b = picture(Math.min(k() + 1, last())), then = new Map(), free = new Set([...b.keys()].filter((key) => b.get(key).kind === 'join'));
+    for (const key of a.keys()) if (b.has(key)) { then.set(key, key); free.delete(key); }
+    // Which line is which: the same two, else one that has kept an end.
+    const like = [(x, y) => !x.arrow && x.from === y.to && x.to === y.from, (x, y) => x.from === y.from, (x, y) => x.to === y.to];
+    for (const same of like) for (const [key, x] of a) if (x.kind === 'join' && !then.has(key)) for (const other of free) if (x.name === b.get(other).name && same(x, b.get(other))) { then.set(key, other); free.delete(other); break; }
+    const was = new Map([...then].map(([x, y]) => [y, x])), out = [...b].map(([key, y]) => [was.get(key) ?? key, a.get(was.get(key)), y]);
+    // One that goes keeps its place over the one it was drawn after.
+    let after = -1;
+    for (const [key, x] of a) if (then.has(key)) after = out.findIndex((o) => o[0] === key); else out.splice(++after, 0, [key, x, undefined]);
+    const passes = ([, x, y]) => !!x?.pass && !!y && middle(x).some((n, i) => n !== middle(y)[i]);
+    // A shape is made with every property it had so far, and again when it gets another.
+    for (const [key, x, y] of out) { const had = first.get(key), all = { ...had, ...y, ...x }; if (!had || Object.keys(all).length > Object.keys(had).length) first.set(key, all); }
+    return [...out.filter((o) => !passes(o)), ...out.filter(passes)];
   });
-  // Each property by itself: only one that is another in the next state follows the time.
-  const now = (key, name) => () => {
-    const [a, b] = pair().map((m) => m.get(key)), of = (it) => (name === 'opacity' ? (it ? it.opacity ?? 1 : 0) : (it ?? a ?? b)?.[name]);
-    const from = of(a), to = of(b), v = typeof from === 'number' && typeof to === 'number' && from !== to ? from + (to - from) * u() : from;
-    if (!a?.pass || !b || (name !== 'y' && name !== 'cy')) return v;
-    const along = (b.x ?? b.cx) - (a.x ?? a.cx);
-    return along ? v - Math.sin(Math.PI * u()) * Math.sign(along) * Math.min(48, Math.max(28, Math.abs(along) / 4)) : v;
+  const byKey = ui.derived(() => new Map(pairs().map((o) => [o[0], o])));
+  /** Where a shape is now, going round another if it has to. */
+  const lift = (a, b) => { const along = a?.pass && b ? middle(b)[0] - middle(a)[0] : 0; return along ? Math.sin(Math.PI * u()) * Math.sign(along) * Math.min(48, Math.max(28, Math.abs(along) / 4)) : 0; };
+  const place = (key) => { const [, a, b] = byKey().get(key) ?? (() => { throw new Error(`a join goes to "${key}", and no shape has that key`); })(), at = between(middle(a ?? b), middle(b ?? a), u()); at[1] -= lift(a, b); return at; };
+  const shown = (a, b) => between(a ? a.opacity ?? 1 : 0, b ? b.opacity ?? 1 : 0, u());
+  const props = (key, names) => Object.fromEntries(names.map((name) => [name, () => {
+    const [, a, b] = byKey().get(key), from = (a ?? b)[name], to = (b ?? a)[name] ?? from;
+    if (name === 'opacity') return shown(a, b) * ((a ?? b).content === (b ?? a).content ? 1 : Math.abs(1 - 2 * u()));
+    if (from === to) return name === 'y' || name === 'cy' ? from - lift(a, b) : from;
+    if (name === 'content') return u() < 0.5 ? from : to;
+    if (COLOUR.includes(name)) return ui.mix(from ?? 'none', to ?? 'none', u());
+    return between(from ?? to, to, u()) - (name === 'y' || name === 'cy' ? lift(a, b) : 0);
+  }]));
+  const line = (key) => () => {
+    const [, a, b] = byKey().get(key), x = a ?? b, y = b ?? a, turned = !!a && !!b && !x.arrow && x.from === y.to && x.to === y.from;
+    const A = between(place(x.from), place(turned ? y.to : y.from), u()), B = between(place(x.to), place(turned ? y.from : y.to), u());
+    const [side, bend] = ['side', 'bend'].map((n) => between(x[n] ?? 0, y[n] ?? 0, u())), L = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1, X = (B[0] - A[0]) / L, Y = (B[1] - A[1]) / L;
+    const s = edge(A, X, Y, side), e = L - edge(B, -X, -Y, -side) - (x.arrow ? 2 : 0), at = (d, off) => [A[0] + X * d + Y * off, A[1] + Y * d - X * off];
+    if (e <= s) return 'M0 0';
+    const [S, E, C] = [at(s, side), at(e, side), at((s + e) / 2, side + bend)], t = Math.atan2(E[1] - C[1], E[0] - C[0]), barb = (q) => `${E[0] - 8 * Math.cos(t + q)} ${E[1] - 8 * Math.sin(t + q)}`;
+    return `M${S.join(' ')}Q${C.join(' ')} ${E.join(' ')}${x.arrow ? `M${barb(0.5)}L${E.join(' ')}L${barb(-0.5)}` : ''}`;
   };
-  return ui.each(keys, (key) => key, (_, key) => {
-    const { kind, pass, key: _key, ...props } = shape.get(key);
-    return ui[kind]({ ...Object.fromEntries(Object.keys({ ...props, opacity: 1 }).map((name) => [name, now(key, name)])), key });
+  return ui.each(pairs, ([key]) => `${Object.keys(first.get(key)).length} ${key}`, (_, id) => {
+    const key = id.slice(id.indexOf(' ') + 1), { kind, pass, key: _key, from, to, name, arrow, side, bend, ...own } = first.get(key);
+    if (kind === 'join') return ui.path({ stroke: '@muted', strokeWidth: 2, fill: 'none', ...props(key, [...Object.keys(own), 'opacity']), d: line(key), key });
+    return ui[kind]({ ...props(key, [...Object.keys(own), 'opacity']), key });
   });
 };

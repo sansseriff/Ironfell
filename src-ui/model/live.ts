@@ -11,7 +11,7 @@ import { computed, effect, endBatch, setActiveSub, signal, startBatch } from 'al
 import { arrow, lathe, tube, tubeColors } from './revolve';
 import { camel, checked, dragFrom, dragOf, LEAVES, type Kind, type Now, type Props, type Within } from './drawn';
 import { link } from './link';
-import { itemId, tokensOf, ui as base, type DragTarget, type SceneItem, type Tokens } from './scene';
+import { hexColour, itemId, mixed, tokensOf, ui as base, type DragTarget, type SceneItem, type Tokens } from './scene';
 
 /** What is going on: a model being set up reads no signal, a function that draws writes none. */
 type Phase = 'setup' | 'draw' | 'act';
@@ -342,6 +342,7 @@ function wired(setup: Setup, start: Record<string, unknown>, { states, outputs: 
 
   const ui = {
     ...shared,
+    mix: (from: string, to: string, t: number) => mixed(hexColour(from, undefined, theme), hexColour(to, undefined, theme), t),
     size: shown(box, 'ui.size', {}),
     state<T>(init: Live<T>): State<T> {
       const s = keep(init, 'ui.state');

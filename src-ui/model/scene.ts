@@ -242,6 +242,12 @@ export function hexColour(c: unknown, fallback = '#00000000', tokens?: Tokens): 
   throw new Error(`"${c}" is not a CSS colour`);
 }
 
+/** The colour `t` of the way between two `#rrggbbaa`. One that paints nothing has the other's hue, so that the way there is a fade. */
+export function mixed(from: string, to: string, t: number): string {
+  const [a, b] = [from, to].map((c) => [1, 3, 5, 7].map((i) => parseInt(c.slice(i, i + 2), 16))), [x, y] = [a[3] ? a : b, b[3] ? b : a];
+  return '#' + [0, 1, 2, 3].map((i) => { const [p, q] = i < 3 ? [x[i], y[i]] : [a[3], b[3]]; return Math.round(p + (q - p) * t).toString(16).padStart(2, '0'); }).join('');
+}
+
 /** What each SVG word for a text's baseline is in Iron. */
 const BASELINES: Record<string, string> = { hanging: 'top', top: 'top', middle: 'middle', capitals: 'capitals', alphabetic: 'alphabetic', 'text-after-edge': 'bottom', bottom: 'bottom' };
 

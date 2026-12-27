@@ -7,7 +7,7 @@
 
 ```js
 import { steps, trace } from 'std:motion';   // Iron's
-import { row } from 'structures';            // a program of that name in the document's library
+import { snell } from 'optics';               // a program of that name in the document's library
 import { focal } from 'Lens';                // what the program of that component exports
 ```
 

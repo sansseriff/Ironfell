@@ -72,7 +72,8 @@ export const steps = (ui, states, at, draw, { move = 0.6 } = {}) => {
     if (from === to) return name === 'y' || name === 'cy' ? from - lift(a, b) : from;
     if (name === 'content') return u() < 0.5 ? from : to;
     if (COLOUR.includes(name)) return ui.mix(from ?? 'none', to ?? 'none', u());
-    return between(from ?? to, to, u()) - (name === 'y' || name === 'cy' ? lift(a, b) : 0);
+    const now = between(from ?? to, to, u());
+    return name === 'y' || name === 'cy' ? now - lift(a, b) : now;
   }]));
   const line = (key) => () => {
     const [, a, b] = byKey().get(key), x = a ?? b, y = b ?? a, turned = !!a && !!b && !x.arrow && x.from === y.to && x.to === y.from;

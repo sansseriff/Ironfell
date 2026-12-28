@@ -108,3 +108,14 @@ test('a kind that changes between two whole numbers, what is left out, and flags
   const arc = play(`[{ x: 20 }, { x: 40 }]`, `(s) => ui.path({ key: 'p', d: 'M0 0A30 30 0 01 20 10 30 30 0 0150 ' + s.x, stroke: '#000000' })`);
   expect(arc(0.3).get('p')!['path.d']).toBe('M0 0A30 30 0 0 1 20 10 30 30 0 0 1 50 30');
 });
+
+test('an arrow that comes, a line that turns round, and a raster that gets a row', () => {
+  const two = (joins: string) => play(`[1, 2]`, `(s) => [box(ui, 'a', 0, 0), box(ui, 'b', 100, 0), ${joins}]`);
+  const arrow = two(`join('a', 'b', { arrow: s === 2 })`);
+  expect([0.1, 0.5].map((x) => arrow(x).get('join-a-b')!['path.d'].includes('L'))).toEqual([false, true]);
+  // The bend is to the left of the way it goes, so the line passes through straight.
+  const bent = two(`s === 1 ? join('a', 'b', { bend: 20 }) : join('b', 'a', { bend: 20 })`), aside = (x: number) => Math.round(Number(String(bent(x).get(x === 1 ? 'join-b-a' : 'join-a-b')!['path.d']).match(/Q[^ ]+ (-?[\d.]+)/)![1]));
+  expect([0, 0.3, 0.6, 1].map(aside)).toEqual([-10, 10, 30, 30]);
+  const raster = play(`[2, 3]`, `(rows) => ui.raster({ key: 'r', x: 0, y: 0, width: 40, height: 40, cols: 2, rows, values: Array(rows * 2).fill(0.5) })`);
+  expect([0.29, 0.31].map((x) => [raster(x).get('r')!['raster.rows'], raster(x).get('r')!['raster.values'].length])).toEqual([[2, 4], [3, 6]]);
+});

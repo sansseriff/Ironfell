@@ -21,9 +21,9 @@ export const join = (from, to, { name = '', ...props } = {}) => ({ kind: 'join',
 
 const smooth = (f) => f * f * (3 - 2 * f), NUMBER = /-?\d*\.?\d+(?:e[-+]?\d+)?/gi, COLOUR = ['fill', 'stroke', 'color'];
 /** A path's pieces, a letter and its numbers each: the fourth and fifth of an arc's seven say which way it goes, and are 0 or 1. */
-const ARC = new RegExp(`${Array(3).fill('(-?\\d*\\.?\\d+(?:e[-+]?\\d+)?)').join('[\\s,]*')}[\\s,]*([01])[\\s,]*([01])[\\s,]*`, 'gi');
-/** With a space after each number of an arc: its flags may stand together, as in `0 0120`. */
-const apart = (s) => (/a/i.test(s) ? s.replace(/a[^mlhvcsqtaz]*/gi, (arc) => arc.replace(ARC, '$1 $2 $3 $4 $5 ')) : s);
+const ONE = '(-?\\d*\\.?\\d+(?:e[-+]?\\d+)?)', ARC = new RegExp([ONE, ONE, ONE, '([01])', '([01])', ONE, ONE].join('[\\s,]*'), 'gi');
+/** With a space between the seven numbers of an arc: its flags may stand together, as in `0 0120`. */
+const apart = (s) => (/a/i.test(s) ? s.replace(/a[^mlhvcsqtaz]*/gi, (arc) => arc.replace(ARC, '$1 $2 $3 $4 $5 $6 $7')) : s);
 const flag = (piece, i) => /^a/i.test(piece) && (i % 7 === 3 || i % 7 === 4);
 /** What is between two values: numbers, lists of them, and strings that differ only in their numbers, such as a path. Else the one, and from halfway the other. */
 const between = (a, b, u) => {
@@ -45,6 +45,8 @@ const plain = ({ kind, closed }, name) => {
   if (name === 'color') return kind === 'mesh3d' ? '#b0b0b0' : '#495057';
   return { rx: 0, strokeWidth: join ? 2 : 1, fontSize: 14, fontWeight: 400 }[name];
 };
+/** What has nothing between: words, and how many columns and rows a raster's values stand in. */
+const WHOLE = ['content', 'cols', 'rows'];
 const WITHOUT = ['line', 'polyline', 'path', 'points'];
 /** A shape's middle, and how far it reaches to each side. */
 const middle = (it) => WITHOUT.includes(it.kind) ? [0, 0, 0, 0, 0] : it.r !== undefined ? [it.cx, it.cy, it.r, it.r, 1] : it.width !== undefined ? [it.x + it.width / 2, it.y + it.height / 2, it.width / 2, it.height / 2, 0] : [it.x ?? it.cx, it.y ?? it.cy, it.rx ?? 0, it.ry ?? 0, 0];
@@ -96,17 +98,18 @@ export const steps = (ui, states, at, draw, { move = 0.6 } = {}) => {
   const props = (key, names) => Object.fromEntries(names.map((name) => [name, () => {
     const [, a, b] = byKey().get(key), x = a ?? b, y = b ?? a, from = x[name] ?? plain(x, name), to = y[name] ?? plain(y, name);
     if (name === 'opacity') return shown(a, b) * (x.content === y.content ? 1 : Math.abs(1 - 2 * u()));
-    const now = name === 'content' ? (u() < 0.5 ? from : to) : from !== to && COLOUR.includes(name) ? ui.mix(from, to, u()) : between(from, to, u());
+    const now = WHOLE.includes(name) ? (u() < 0.5 ? from : to) : from !== to && COLOUR.includes(name) ? ui.mix(from, to, u()) : between(from, to, u());
     return name === 'y' || name === 'cy' ? now - lift(a, b) : now;
   }]));
   const line = (key) => () => {
     const [, a, b] = byKey().get(key), x = a ?? b, y = b ?? a, turned = !!a && !!b && !x.arrow && x.from === y.to && x.to === y.from;
     const A = between(place(x.from), place(turned ? y.to : y.from), u()), B = between(place(x.to), place(turned ? y.from : y.to), u());
-    const [side, bend] = ['side', 'bend'].map((n) => between(x[n] ?? 0, y[n] ?? 0, u())), L = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1, X = (B[0] - A[0]) / L, Y = (B[1] - A[1]) / L;
-    const s = edge(A, X, Y, side), e = L - edge(B, -X, -Y, -side) - (x.arrow ? 2 : 0), at = (d, off) => [A[0] + X * d + Y * off, A[1] + Y * d - X * off];
+    // The other way round, a line's other side is the same side.
+    const [side, bend] = ['side', 'bend'].map((n) => between(x[n] ?? 0, (turned ? -1 : 1) * (y[n] ?? 0), u())), arrow = u() < 0.5 ? x.arrow : y.arrow, L = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1, X = (B[0] - A[0]) / L, Y = (B[1] - A[1]) / L;
+    const s = edge(A, X, Y, side), e = L - edge(B, -X, -Y, -side) - (arrow ? 2 : 0), at = (d, off) => [A[0] + X * d + Y * off, A[1] + Y * d - X * off];
     if (e <= s) return 'M0 0';
     const [S, E, C] = [at(s, side), at(e, side), at((s + e) / 2, side + bend)], t = Math.atan2(E[1] - C[1], E[0] - C[0]), barb = (q) => `${E[0] - 8 * Math.cos(t + q)} ${E[1] - 8 * Math.sin(t + q)}`;
-    return `M${S.join(' ')}Q${C.join(' ')} ${E.join(' ')}${x.arrow ? `M${barb(0.5)}L${E.join(' ')}L${barb(-0.5)}` : ''}`;
+    return `M${S.join(' ')}Q${C.join(' ')} ${E.join(' ')}${arrow ? `M${barb(0.5)}L${E.join(' ')}L${barb(-0.5)}` : ''}`;
   };
   return ui.each(pairs, ([key]) => `${first.get(key).kind}${Object.keys(first.get(key)).length} ${key}`, (_, id) => {
     const key = id.slice(id.indexOf(' ') + 1), { kind, pass, key: _key, from, to, name, arrow, side, bend, ...own } = first.get(key);

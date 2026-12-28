@@ -280,6 +280,10 @@ impl StoreCore {
     pub(crate) fn program_ticks(&self, n: NodeId) -> bool {
         self.program_shown(n) && self.program_blocked(n).is_none() && self.programs.all.get(&n).is_some_and(|p| p.stopped.is_none())
     }
+    /// Whether time goes on for any of them.
+    pub fn programs_tick(&self) -> bool {
+        self.programs.ticking().any(|n| self.program_ticks(n))
+    }
     /// Whether it has work that will be done.
     fn program_waits(&self, n: NodeId) -> bool {
         self.programs.is_out(n)

@@ -10,8 +10,8 @@
 // at      a signal: how far along. 0 is steps[0]; from 2 to 3 the third step happens: its packet leaves, and what it reaches changes
 // place   a signal, the name of a place. The blocks go there in `glide` seconds, and the links with them
 // area    [left, top, right, bottom]: links stay in it
-// press   the action to call when a block is pressed: it gets { meta: { block } }
-// It gives { scene, layout: () => ({ blocks: { id: { x, y, w, h } }, links }), packet: () => { from, to, x, y, w, h } or null, there: () => the place where the blocks are, once they have come }.
+// press   the action to call when a block is pressed; `pressed` of what the action gets is the block
+// It gives { scene, layout: () => ({ blocks: { id: { x, y, w, h } }, links }), packet: () => { from, to, x, y, w, h } or null, there: () => the place where the blocks are, once they have come, pressed }.
 import { steps as moved } from 'std:motion';
 
 const NAME = 17, WORDS = 13, ROW = 25, PAD = 12, SAID = { fontSize: WORDS, fontWeight: 500 };
@@ -186,12 +186,12 @@ export const diagram = (ui, { blocks, links, places, room = {} }, { steps, at, p
   };
   const current = ui.derived(() => packet(now(), f()));
   return {
-    layout, packet: current, there: from,
+    layout, packet: current, there: from, pressed: ({ key }) => key.slice('press-'.length),
     scene: [
       moved(ui, () => film().pictures, picture, ground, { move: 0.35 }),
       going('left', () => packet(now() - 1, 1), () => 1 - clamp(f() / LEAVES)), going('packet', () => current(), () => clamp(f() / LEAVES)),
       // Under the blocks, and still what a press reaches: what is drawn over it takes none.
-      press && blocks.map(({ id }) => ui.rect({ key: `press-${id}`, x: () => layout().blocks[id].x, y: () => layout().blocks[id].y, width: () => layout().blocks[id].w, height: () => layout().blocks[id].h, fill: '@surface', meta: { block: id }, drag: { action: press } })),
+      press && blocks.map(({ id }) => ui.rect({ key: `press-${id}`, x: () => layout().blocks[id].x, y: () => layout().blocks[id].y, width: () => layout().blocks[id].w, height: () => layout().blocks[id].h, fill: '@surface', drag: { action: press } })),
       moved(ui, () => film().pictures, picture, figures, { move: 0.35 }),
     ].filter(Boolean),
   };

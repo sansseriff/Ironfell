@@ -910,6 +910,8 @@ impl Editor {
                 break;
             }
         }
+        // An answer may have started a clock, and then the next frame is its first.
+        self.continuous |= self.doc.programs_tick();
         // What asks a Model of something a program or a drag moved.
         let due = self.doc.advance_queries(now);
         queries(&self.host, &mut self.doc, due, &mut self.work);

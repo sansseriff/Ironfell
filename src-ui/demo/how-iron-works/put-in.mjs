@@ -12,8 +12,8 @@ if (old.length) { const gone = await iron.tx(); for (const { id } of old) gone.d
 const tx = await iron.tx();
 const page = tx.createComposition('${NAME}');
 for (const name in modules) tx.createModule(name, modules[name]);
-const flow = tx.createParam(page, 'flow', 'drag'), place = tx.createParam(page, 'place', 'web'), at = tx.createParam(page, 'at', 0), run = tx.createParam(page, 'run', 0);
-const m = tx.createCodeModel(page, { name: '${NAME}', inputs: { flow, place, at, run }, source });
+const flow = tx.createParam(page, 'flow', 'drag'), place = tx.createParam(page, 'place', 'web'), at = tx.createParam(page, 'at', 0);
+const m = tx.createCodeModel(page, { name: '${NAME}', inputs: { flow, place, at }, source });
 const button = (parent, name, inputs) => tx.place('std:button', parent, { name, inputs: { model: m, ...inputs } });
 // One of several: the one that a param stands at is filled.
 const choice = (parent, param, args, options) => { for (const [id, label] of options) tx.set(button(parent, label, { label, action: 'choose', args: { [args]: id } }), { color: { bind: param.out().formula + " == '" + id + "' ? @accent : 0 / 0" } }); };
@@ -24,10 +24,6 @@ button(along, 'play', { label: m.out('label'), action: 'play', color: '@accent' 
 // Playing adds to where the person put it, and a drag writes back through the sum.
 const slider = tx.place('std:slider', along, { name: 'how far', flexGrow: 1, inputs: { min: 0, max: m.out('last'), step: 0.01, unit: 1, color: '@accent' } });
 tx.set(slider, { level: { bind: at.out().formula + ' + ' + m.out('played').formula } });
-// The program moves by ui.tick. A frame in which a program's clock starts does not ask for the next one (Editor::restless), so without this
-// nothing moves until the pointer does: a clock of the document's own, which runs while the program has not come where the params are.
-const frames = tx.place('std:clock', page, { name: 'frames' });
-tx.set(frames, { playing: { bind: run.out().formula + ' != ' + m.out('done').formula + ' || ' + place.out().formula + ' != ' + m.out('there').formula } });
 const r = await tx.commit('How Iron works'); if (!r.ok || r.codeModels?.some((c) => c.error)) throw new Error(JSON.stringify(r).slice(0, 2000));
 return { page: page.id, model: m.id, layout: r.layout };`;
 

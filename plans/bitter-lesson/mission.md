@@ -602,6 +602,8 @@ line when it is done or has a plan.
    `three_link_chain_reaches_a_target` has failed since before the Bevy split.
 9. **What a commit does not say:** a program whose input reads an HTTP query's answer is not waited for
    when an edit changes that query (as before feeds); `iron.index` has it.
+10. **What `iron.get` of a program's shape does not say:** its words and colours. It has its place, kind and key;
+    the rest `iron.trial` has.
 
 ### Native agents · integrated
 

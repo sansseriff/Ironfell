@@ -57,6 +57,8 @@ function differ(live: Picture, right: Picture, was: Picture): string[] {
   return out;
 }
 
+const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
 /** Everything wrong with a model, in words. None: it follows its inputs, its clock and its actions. */
 export function check(setup: Setup, inputs: Record<string, unknown>): string[] {
   const problems = new Map<string, string>();
@@ -64,8 +66,12 @@ export function check(setup: Setup, inputs: Record<string, unknown>): string[] {
   const first = live.flush();
   if (first.errors) return first.errors;
   let was = picture(live), unsure = false;
-  const compare = (after: string) => {
-    const got = live.flush(), fresh = () => { const m = wire(setup, live.now(), { states: structuredClone(live.states()) }); const f = m.flush(); return { errors: f.errors, picture: picture(m), stop: m.stop }; };
+  const compare = (after: string, threw?: string) => {
+    const got = threw === undefined ? live.flush() : { errors: [threw] }, fresh = (): { errors: string[] | null; picture: Picture; stop(): void } => {
+      try { const m = wire(setup, live.now(), { states: structuredClone(live.states()) }); const f = m.flush(); return { errors: f.errors, picture: picture(m), stop: m.stop }; }
+      // A value may be wrong for the setup too, such as a name that is none of its few.
+      catch (e) { return { errors: [said(e)], picture: was, stop() {} }; }
+    };
     const right = fresh();
     // A value the model does not take is no fault of the picture's.
     if (got.errors && right.errors) return right.stop();
@@ -82,6 +88,9 @@ export function check(setup: Setup, inputs: Record<string, unknown>): string[] {
     }
     right.stop();
   };
+  const tick = () => { let threw; try { live.tick(1 / 60); } catch (e) { threw = said(e); } compare('a ui.tick', threw); };
+  // Whether it runs may hang on such a value too.
+  const runs = () => { try { return live.running(); } catch { return false; } };
   const move = (k: string, v: unknown) => { live.set({ [k]: v }); compare(`${k} went to ${brief(v)}`); };
 
   compare('nothing');
@@ -91,10 +100,10 @@ export function check(setup: Setup, inputs: Record<string, unknown>): string[] {
   }
   const own = inputs._ui as { size?: number[] } | undefined;
   for (const size of [[260, 180], [700, 420], own?.size ?? [0, 0]]) { live.set({ _ui: { ...own, size } }); compare(`the box became ${size.join(' × ')}`); }
-  if (live.running()) for (let i = 0; i < 3; i++) { live.tick(1 / 60); compare('a ui.tick'); }
+  if (runs()) for (let i = 0; i < 3; i++) tick();
   // What the person can drag, and every action.
   const attempt = (name: string, args: Parameters<Wired['act']>[1], what: string): boolean => {
-    try { const set = live.act(name, args); if (set) live.set(set); } catch (e) { problems.set(name, `the action "${name}" failed, ${what}: ${e instanceof Error ? e.message : String(e)}`); return false; }
+    try { const set = live.act(name, args); if (set) live.set(set); } catch (e) { if (live.flush().errors) return true; problems.set(name, `the action "${name}" failed, ${what}: ${said(e)}`); return false; }
     compare(what);
     return true;
   };
@@ -105,7 +114,7 @@ export function check(setup: Setup, inputs: Record<string, unknown>): string[] {
     const from = ['x', 'y'].map((k) => ((r[`transform2d.${k}`] as number) ?? 0) + 4), at = ([x, y]: number[]) => [from[0] + x, from[1] + y];
     for (const [i, d] of [...path, path.at(-1)!].entries()) {
       const phase = i < path.length ? 'move' : last;
-      if (!attempt((r.drag as Drag).action!, { key: r.key, phase, start: from, current: at(d), delta: d, points: phase === 'move' ? [at(d)] : path.map(at), shift: false, alt: false, meta: r.meta }, `dragging "${r.key}" (${phase})`)) return;
+      if (!attempt((r.drag as Drag).action!, { key: r.key, phase, start: from, current: at(d), delta: d, points: phase === 'move' ? [at(d)] : path.map(at), shift: false, alt: false, meta: false }, `dragging "${r.key}" (${phase})`)) return;
     }
   };
   for (const r of [...live.records.values()]) {
@@ -130,7 +139,7 @@ export function check(setup: Setup, inputs: Record<string, unknown>): string[] {
     const roll = random(), on = strokes();
     if (roll < 0.2 && on.length) stroke(pick(on), [far(), far()], random() < 0.3 ? 'cancel' : 'end');
     else if (roll < 0.3 && pressed.length) { const k = pick(pressed); attempt(k, {}, `the action "${k}"`); }
-    else if (roll < 0.45 && live.running()) { live.tick(1 / 60); compare('a ui.tick'); }
+    else if (roll < 0.45 && runs()) tick();
     else if (live.inputs.length) { const k = pick(live.inputs), v = inputs[k]; move(k, pick([v, ...others(v), ...(typeof v === 'number' ? [0, v * (0.5 + random())] : [])])); }
   }
   live.stop();

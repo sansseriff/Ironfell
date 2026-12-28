@@ -1216,3 +1216,20 @@ fn a_program_imports_what_the_library_has() {
     c.rest();
     assert_eq!(v(&mut c, "p"), "15");
 }
+
+/// A host draws a frame when the engine asks for one or an answer has come, and not else.
+#[test]
+fn a_clock_that_starts_with_an_answer_asks_for_frames_until_it_stops() {
+    let clock = "({ to }, ui) => { const n = ui.state(0); ui.tick(() => n.set(n() + 1), { while: () => n() < to() }); return { outputs: { n: () => n() } }; }";
+    let mut c = Case::new(&(param("to", 0.) + &program("p", "to: $to", clock) + &shows("t", "p", "n")));
+    let mut frames = 0;
+    let mut wait = |c: &mut Case| for _ in 0..150 {
+        if c.e.restless() || c.m.answered() { frames += 1; c.tick(); }
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    wait(&mut c);
+    c.edit(r#"<set id="$to" value="12"/>"#);
+    wait(&mut c);
+    let n = c.num("t", "transform2d.x");
+    assert_eq!((n, c.e.restless()), (12., false), "after {frames} frames");
+}

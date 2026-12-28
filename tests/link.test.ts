@@ -59,3 +59,10 @@ test('what a module passes on', () => {
 test('an import or an export ends a line', () => {
   expect(run(`const f = 5\nexport { f }\n[1].map(String)\nconst g = f\nimport 'a'\n[2].map(String)\nexport default function () { return g }\n[3].map(String)`, { a: '' }).f).toBe(5);
 });
+
+test('a name is a thing and not a value, by whatever way it comes', () => {
+  const found = { a: 'export const x = 1, y = 2; export function toString() { return "mine"; }', b: 'export const x = 1', c: `import { y } from 'a'; export { y }`, all: `export * from 'a'; export * from 'b'; export * from 'c'`, d: 'export // the sum\r\ndefault (2+3)' };
+  expect(() => run(`import { x } from 'all'`, found)).toThrow("'all' exports no x; it has y, toString");
+  expect(run(`import { y, toString as s } from 'all'; import d from 'd'; export const out = [y, s(), d];`, found).out).toEqual([2, 'mine', 5]);
+  expect(() => run(`import { toString } from 'b'`, found)).toThrow("'b' exports no toString");
+});

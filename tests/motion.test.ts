@@ -98,3 +98,13 @@ test('what steps cannot move is said', () => {
   const at = play(`[1, 2]`, `(s) => [join(1, 2), box(ui, 1, 0, 0), box(ui, 2, 90 * s, 0), ui.path({ key: 'p', d: s === 1 ? 'M0 0L5 5' : 'M0 0H9', stroke: '#000000' })]`);
   expect([at(0.29).get('p')!['path.d'], at(0.9).get('p')!['path.d'], ends(at(1).get('join-1-2')!)]).toEqual(['M0 0L5 5', 'M0 0H9', [20, 10, 180, 10]]);
 });
+
+test('a kind that changes between two whole numbers, what is left out, and flags that stand together', () => {
+  const at = play(`[{ n: 1 }, { n: 2, w: 9, f: 40 }]`, `(s) => [s.n === 1 ? box(ui, 'a', 0, 0) : ui.circle({ key: 'a', cx: 0, cy: 0, r: 4 })]`);
+  at(0); at(1);
+  expect([at(0).get('a')!.kind, at(1).get('a')!.kind]).toEqual(['rect', 'circle']);
+  const half = play(`[{}, { strokeWidth: 9, fontSize: 40 }, {}]`, `(s) => [ui.line({ key: 'l', x1: 0, y1: 0, x2: 9, y2: 9, stroke: '#000000', strokeWidth: s.strokeWidth ?? undefined }), ui.text({ key: 't', x: 0, y: 0, content: 'a', ...(s.fontSize && { fontSize: s.fontSize }) })]`);
+  expect([half(0.3).get('l')!['stroke.width'], Math.round(half(1.3).get('l')!['stroke.width'] * 1e6) / 1e6, half(0.3).get('t')!['font.size']]).toEqual([5, 5, 27]);
+  const arc = play(`[{ x: 20 }, { x: 40 }]`, `(s) => ui.path({ key: 'p', d: 'M0 0A30 30 0 01 20 10 30 30 0 0150 ' + s.x, stroke: '#000000' })`);
+  expect(arc(0.3).get('p')!['path.d']).toBe('M0 0A30 30 0 0 1 20 10 30 30 0 0 1 50 30');
+});

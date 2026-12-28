@@ -310,6 +310,9 @@ pub struct TrialSource {
     pub source: String,
     #[serde(default)]
     pub input: Option<Value>,
+    /// Inputs that have no value here.
+    #[serde(default)]
+    pub held: Vec<String>,
 }
 
 // replies: library_describe

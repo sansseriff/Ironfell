@@ -346,7 +346,12 @@ impl Editor {
                     Some((n, source)) => {
                         store.pull_nodes(&[n]);
                         let input = store.resolved(n, iron_document::LeafPath { facet: iron_document::FacetKind::Query, field: "input" });
-                        json!({"ok": true, "source": &*source, "input": input.as_ref().map(iron_document::query::to_plain)}).to_string()
+                        // What another program gives stays where that runs, and a typed array would come as a list.
+                        let held: Vec<&str> = match &input {
+                            Some(iron_document::Value::Record { shape, vals }) => shape.keys().iter().zip(vals.iter()).filter(|(_, v)| matches!(v, iron_document::Value::Away(_) | iron_document::Value::Array(_))).map(|(k, _)| *k).collect(),
+                            _ => vec![],
+                        };
+                        json!({"ok": true, "source": &*source, "input": input.as_ref().map(iron_document::query::to_plain), "held": held}).to_string()
                     }
                     None => fail(format!("{node} is no program")),
                 },

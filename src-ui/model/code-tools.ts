@@ -1594,10 +1594,14 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       if (unknown.length) throw new Error(`trial: unknown option ${unknown.join(', ')}; expected inputs or modules`);
       const node = own ? '' : typeof what === 'string' ? what : what.id;
       if (!node && !own) throw new Error('trial: commit it first, or give its source: iron.trial({ source }, { inputs })');
-      const [r, theme, { trial, withModules }] = await Promise.all([rpc({ op: 'trial_source', node: node ?? '', source: own ? what.source : '' }), rpc({ op: 'tokens' }), import('./trial')]);
+      const [r, theme, { foundIn, trial, withModules }] = await Promise.all([rpc({ op: 'trial_source', node: node ?? '', source: own ? what.source : '' }), rpc({ op: 'tokens' }), import('./trial')]);
+      const missing = (r.held ?? []).filter((k) => !(k in (o.inputs ?? {})));
+      if (missing.length) throw new Error(`trial: ${missing.join(', ')} of ${node} is what another program gives, which stays there. Give it: iron.trial(id, { inputs: { ${missing[0]}: … } }), from (await iron.get('#that')).data`);
+      // What the library has, that only the modules to be tried import.
+      const more = o.modules ? (await rpc({ op: 'trial_source', node: '', source: Object.values(o.modules).join('\n') })).source : '';
       const { _ui, ...inputs } = (r.input ?? {}) as Record<string, unknown> & { _ui?: { size?: unknown } };
       const tokens = (theme.tokens ?? []).map((t) => [t.name, theme.dark ? t.dark : t.light] as [string, string]);
-      return trial(withModules(r.source, o.modules), { ...inputs, ...o.inputs }, { tokens, size: _ui?.size });
+      return trial(withModules(r.source, { ...foundIn(more), ...o.modules }), { ...inputs, ...o.inputs }, { tokens, size: _ui?.size });
     },
     /** Bound before its first read (`txMeta`): it writes only the instance it read. */
     async tx() {

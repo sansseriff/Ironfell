@@ -14,11 +14,13 @@ const NAMES: Record<string, string> = {
 };
 const named = (leaf: string, kind: string) => (kind === 'circle' && leaf.startsWith('radius.') ? 'r' : NAMES[leaf] ?? leaf.split('.').at(-1)!);
 
+/** The modules that come with `source`, by name. */
+export const foundIn = (source: string): Record<string, string> => (source.startsWith(HEAD) ? JSON.parse(source.slice(HEAD.length, source.indexOf('\n'))) : {});
+
 /** `source` with other modules than the library's, or more: what is to be tried before it is written. */
 export function withModules(source: string, more: Record<string, string> = {}): string {
   if (!Object.keys(more).length) return source;
-  const at = source.startsWith(HEAD) ? source.indexOf('\n') : -1, found = at < 0 ? {} : JSON.parse(source.slice(HEAD.length, at));
-  return `${HEAD}${JSON.stringify({ ...found, ...more })}\n${source.slice(at + 1)}`;
+  return `${HEAD}${JSON.stringify({ ...foundIn(source), ...more })}\n${source.startsWith(HEAD) ? source.slice(source.indexOf('\n') + 1) : source}`;
 }
 
 export type Shape = { kind: string; [property: string]: unknown };

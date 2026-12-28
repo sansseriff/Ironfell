@@ -36,11 +36,25 @@ export function link(text: string, given: Given): Exports {
   return run(text, given, load);
 }
 
+/** What a text is as a function, and the names it imports from, in order. Kept, and not what it made: each program has a copy of its own. */
+type Read = { wants: string[]; make: (...of: unknown[]) => Exports };
+const reads = new Map<string, Read>();
+
 function run(text: string, given: Given, load: (name: string) => Exports): Exports {
+  const names = Object.keys(given), key = `${names}\n${text}`;
+  let it = reads.get(key);
+  if (!it) {
+    if (reads.size > 256) reads.clear();
+    reads.set(key, (it = read(text, names)));
+  }
+  return it.make(it.wants.map((name) => asked(load(name), name)), ...Object.values(given)) ?? {};
+}
+
+function read(text: string, given: string[]): Read {
   // Most have none, and need no reading.
-  if (!/\b(import|export)\b/.test(text)) { new Function(...Object.keys(given), `"use strict"; ${text}\n`)(...Object.values(given)); return {}; }
-  const wants: Exports[] = [], names: string[] = [], out: string[] = [], cuts: [from: number, to: number, put: string][] = [];
-  const from = (source: { value?: unknown }) => { const name = String(source.value); wants.push(asked(load(name), name)); return `$from[${wants.length - 1}]`; };
+  if (!/\b(import|export)\b/.test(text)) return { wants: [], make: new Function('$from', ...given, `"use strict"; ${text}\n`) as Read['make'] };
+  const wants: string[] = [], names: string[] = [], all: string[] = [], out: string[] = [], cuts: [from: number, to: number, put: string][] = [];
+  const from = (source: { value?: unknown }) => { wants.push(String(source.value)); return `$from[${wants.length - 1}]`; };
   const give = (as: string, local: string) => out.push(`get ${JSON.stringify(as)}() { return ${local}; }`);
   for (const s of parse(text, { ecmaVersion: 'latest', sourceType: 'module' }).body) {
     if (s.type === 'ImportDeclaration') {
@@ -49,11 +63,12 @@ function run(text: string, given: Given, load: (name: string) => Exports): Expor
       cuts.push([s.start, s.end, '']);
     } else if (s.type === 'ExportAllDeclaration') {
       const of = from(s.source);
-      out.push(s.exported ? `${JSON.stringify(word(s.exported))}: ${of}` : `...${of}`);
+      // What a module exports itself goes before what it passes on, and `default` is never passed on.
+      if (s.exported) out.push(`${JSON.stringify(word(s.exported))}: ${of}`); else all.push(`...(({ default: _, ...rest }) => rest)({ ...${of} })`);
       cuts.push([s.start, s.end, '']);
     } else if (s.type === 'ExportDefaultDeclaration') {
       const named = 'id' in s.declaration && /Declaration$/.test(s.declaration.type) ? (s.declaration.id as { name: string } | null)?.name : undefined;
-      cuts.push([s.start, s.declaration.start, named ? '' : 'const $default = ']);
+      cuts.push([s.start, s.start + (/^export\s+default\b/.exec(text.slice(s.start))?.[0].length ?? s.declaration.start - s.start), named ? '' : 'const $default = ']);
       give('default', named ?? '$default');
     } else if (s.type === 'ExportNamedDeclaration') {
       if (s.declaration) {
@@ -69,7 +84,7 @@ function run(text: string, given: Given, load: (name: string) => Exports): Expor
   let body = '', at = 0;
   // A cut keeps its lines, so that what goes wrong is where it says.
   for (const [a, b, put] of cuts) { body += text.slice(at, a) + put + text.slice(a, b).replace(/[^\n]+/g, ''); at = b; }
-  return new Function('$from', ...Object.keys(given), `"use strict"; ${names.join(' ')} ${body}${text.slice(at)}\nreturn { ${out.join(', ')} };`)(wants, ...Object.values(given)) as Exports;
+  return { wants, make: new Function('$from', ...given, `"use strict"; ${names.join(' ')} ${body}${text.slice(at)}\nreturn { ${[...all, ...out].join(', ')} };`) as Read['make'] };
 }
 
 /** Its exports, where one that it does not have is a mistake and not nothing. */

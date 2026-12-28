@@ -47,3 +47,11 @@ test('a shape has what it gets only later, keeps its place in the pile, and a jo
   expect([at(1).get('a')!['stroke.color'], [...at(1.3).keys()], at(2).get('a')!['stroke.color']]).toEqual(['#ff0000ff', ['a', 'b'], '#00000000']);
   expect(() => play(`[{}]`, `() => [join('a', 'b'), box(ui, 'a', 0, 0)]`)(0)).toThrow('a join goes to "b", and no shape has that key');
 });
+
+test('paths and points move too, and what would be lost is said', () => {
+  const at = play(`[{ d: 'M0 0L10 0', p: [[0, 0], [10, 0]] }, { d: 'M0 0L10 20', p: [[0, 0], [10, 20]] }]`, `(s) => [ui.path({ key: 'd', d: s.d, stroke: '#000000' }), ui.polyline({ key: 'p', points: s.p, stroke: '#000000' })]`);
+  expect(at(0.3).get('d')!['path.d']).toBe('M0 0L10 10');
+  expect(JSON.stringify(at(0.3).get('p')!['path.d'])).toContain('10');
+  expect(() => play(`[{}]`, `() => [box(ui, 'a', 0, 0), box(ui, 'a', 9, 0)]`)(0)).toThrow('two shapes of one state have the key "a"');
+  expect(() => play(`[1, 2].map((n) => ({ n }))`, `(s) => (s.n === 1 ? box(ui, 'a', 0, 0) : ui.circle({ key: 'a', cx: 0, cy: 0, r: 4 }))`)(0)).toThrow('"a" is a rect and then a circle');
+});

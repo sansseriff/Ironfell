@@ -40,3 +40,14 @@ test('a component\'s program can be imported, and is not that program', () => {
   // A word in a comment or a text is no import.
   expect(compile(`// import what you need from 'nowhere'\nconst t = "export const x from 'nowhere'"; defineModel(() => ({ outputs: { t } }))`)).toBeFunction();
 });
+
+test('each program has its own copy of what it imports, and of what stands beside its setup', () => {
+  const text = bundle(`import { next } from 'count'; let own = 0; export default defineModel(() => { const n = next(), o = ++own; return { outputs: { n, o } }; })`, { count: 'let n = 0; export const next = () => ++n;' });
+  const gives = () => { const m = wire(compile(text), {}); m.flush(); return { ...m.outputs }; };
+  expect([gives(), gives()]).toEqual([{ n: 1, o: 1 }, { n: 1, o: 1 }]);
+});
+
+test('what a module passes on', () => {
+  const found = { a: 'export const x = 1, y = 2; export default 3;', b: `export const x = 'mine'; export * from 'a';`, c: 'export default ({ n: 1 })', d: 'export default (1, 2)' };
+  expect(run(`import * as b from 'b'; import c from 'c'; import d from 'd'; export const out = [Object.keys(b).sort(), b.x, b.y, c.n, d];`, found).out).toEqual([['x', 'y'], 'mine', 2, 1, 2]);
+});

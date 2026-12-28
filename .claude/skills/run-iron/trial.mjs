@@ -42,6 +42,12 @@ say(!lru.wrong.length && lru.order.length === 4 && [...lru.order].sort().join(''
 const text = await run(`const t = await iron.trial({ source: "import { half } from 'mine'; defineModel(({ x }, ui) => ({ outputs: { y: () => half(x()) }, scene: ui.circle({ key: 'c', cx: () => half(x()), cy: 0, r: 3, fill: '@series-1' }) }));" }, { inputs: { x: 8 }, modules: { mine: 'export const half = (x) => x / 2;' } });
   const was = [t.outputs.y, t.shapes.c.fill === t.color('@series-1')]; t.set({ x: 3 }); let why = ''; try { await iron.trial({ source: 'defineModel(() => { throw new Error("no") })' }); } catch (e) { why = e.message; } return [...was, t.shapes.c.x, why].join(' ');`);
 say(text === '4 true 1.5 no', `a text, with library code that is not written yet: ${text}`);
+const linked = await run(`const page = (await iron.index()).compositions[0].id, tx = await iron.tx(); tx.createModule('base', 'export const two = 2;');
+  const a = tx.createCodeModel(page, { name: 'gives', source: 'defineModel(() => ({ outputs: { n: () => 42, list: () => Float32Array.of(1, 2) } }))' }), b = tx.createCodeModel(page, { name: 'takes', inputs: { n: a.out('n'), list: a.out('list') }, source: 'defineModel(({ n, list }) => ({ outputs: { v: () => 2 * n() + list().length } }))' });
+  await tx.commit('two'); const why = await iron.trial(b).then(() => 'nothing', (e) => e.message);
+  const t = await iron.trial(b, { inputs: { ...(await iron.get(a.id)).data, list: Float32Array.of(1, 2) } }), u = await iron.trial({ source: "import { four } from 'new'; defineModel(() => ({ outputs: { v: four } }))" }, { modules: { new: "import { two } from 'base'; export const four = 2 * two;" } });
+  return { why, v: t.outputs.v, four: u.outputs.v };`);
+say(/^trial: list, n of #/.test(linked.why) && linked.v === 86 && linked.four === 4, `what another program gives is asked for, and not guessed: ${linked.why.slice(0, 80)}…; new code imports the library's: ${linked.four}`);
 await b.close();
 console.log(problems.length ? `FAIL ${problems.join('; ')}` : 'PASS trial');
 process.exit(problems.length ? 1 : 0);

@@ -40,14 +40,22 @@ export const steps = (ui, states, at, draw, { move = 0.6 } = {}) => {
   const all = typeof states === 'function' ? states : () => states, last = () => all().length - 1, pictures = new WeakMap(), first = new Map();
   const picture = (k) => {
     const s = all()[k];
-    if (!pictures.has(s)) pictures.set(s, new Map([draw(s, k)].flat(9).filter(Boolean).map((it) => [it.kind === 'join' ? `${it.name || 'join'}-${it.from}-${it.to}` : it.key, it])));
-    return pictures.get(s);
+    if (pictures.has(s)) return pictures.get(s);
+    const shapes = new Map();
+    for (const it of [draw(s, k)].flat(9).filter(Boolean)) {
+      const key = it.kind === 'join' ? `${it.name || 'join'}-${it.from}-${it.to}` : it.key;
+      if (shapes.has(key)) throw new Error(`two shapes of one state have the key "${key}"${it.kind === 'join' ? ': give one of the joins a name' : ''}`);
+      shapes.set(key, it);
+    }
+    pictures.set(s, shapes);
+    return shapes;
   };
   const p = ui.derived(() => Math.min(last(), Math.max(0, at()))), k = ui.derived(() => Math.floor(p()));
   const u = ui.derived(() => smooth(Math.min(1, (p() - k()) / move)));
   /** [key, the shape in this state, in the next], what lies under first. */
   const pairs = ui.derived(() => {
     const a = picture(k()), b = picture(Math.min(k() + 1, last())), then = new Map(), free = new Set([...b.keys()].filter((key) => b.get(key).kind === 'join'));
+    for (const [key, x] of a) if (b.has(key) && b.get(key).kind !== x.kind) throw new Error(`"${key}" is a ${x.kind} and then a ${b.get(key).kind}: give each a key of its own`);
     for (const key of a.keys()) if (b.has(key)) { then.set(key, key); free.delete(key); }
     // Which line is which: the same two, else one that has kept an end.
     const like = [(x, y) => !x.arrow && x.from === y.to && x.to === y.from, (x, y) => x.from === y.from, (x, y) => x.to === y.to];
@@ -72,7 +80,8 @@ export const steps = (ui, states, at, draw, { move = 0.6 } = {}) => {
     if (from === to) return name === 'y' || name === 'cy' ? from - lift(a, b) : from;
     if (name === 'content') return u() < 0.5 ? from : to;
     if (COLOUR.includes(name)) return ui.mix(from ?? 'none', to ?? 'none', u());
-    return between(from ?? to, to, u()) - (name === 'y' || name === 'cy' ? lift(a, b) : 0);
+    const now = between(from ?? to, to, u());
+    return name === 'y' || name === 'cy' ? now - lift(a, b) : now;
   }]));
   const line = (key) => () => {
     const [, a, b] = byKey().get(key), x = a ?? b, y = b ?? a, turned = !!a && !!b && !x.arrow && x.from === y.to && x.to === y.from;

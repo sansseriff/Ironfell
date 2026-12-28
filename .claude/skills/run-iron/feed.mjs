@@ -139,7 +139,9 @@ const owed = await run(`const page = '${ids.page}', spin = (ms) => 'for (const t
   tx.createNode(page, 'text', { name: 'v', x: 0, y: 780, content: a.out('v') }); await tx.commit('make');
   tx = await iron.tx(); tx.setParam(k, 2); const behind = await timed(tx);
   tx = await iron.tx(); tx.set(f, { 'query.debounce': 0.4 }); tx.setCodeModel(f, { source: 'defineFeed(() => () => { throw Error("another") })' }); const replaced = await timed(tx);
-  return { silent, behind, replaced, f: f.id, a: a.id };`);
+  tx = await iron.tx(); const p = tx.createCodeModel('${ids.other}', { name: 'eight', source: 'defineModel(() => ({ outputs: { n: () => 8 } }))' }), h = tx.createFeed('${ids.other}', { name: 'reads eight', inputs: { n: p.out('n') }, source: 'defineFeed(({ n }) => () => { ' + spin(150) + ' throw Error("not " + n()); })' }); const made = await timed(tx);
+  return { silent, behind, replaced, made, f: f.id, a: a.id, h: h.id };`);
+say(owed.made.models.some(([id, e]) => id === owed.h && /not 8/.test(e)), `made with the program that it reads, and seen by nobody: ${JSON.stringify(owed.made.models)}`);
 say(!owed.silent.late && owed.silent.ms < 2000, `one that rests while its input goes on moving is waited for once: ${owed.silent.ms} ms`);
 say(owed.behind.models.length === 1 && owed.behind.models[0][0] === owed.a, `an edit that reaches one says nothing of it: ${JSON.stringify(owed.behind.models)}`);
 say(owed.replaced.models.some(([id, e]) => id === owed.f && /another/.test(e)), `another source is waited for, though it is asked later: ${owed.replaced.ms} ms, ${JSON.stringify(owed.replaced.models)}`);

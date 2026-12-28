@@ -788,6 +788,11 @@ fn a_feed_s_frames_are_taken_as_they_come() {
     assert!(store.take_frame(f, second[0].seq, &frame(9.)));
     store.advance_queries(0.9);
     assert_eq!((&*text(&store), store.query_busy(f)), ("pending 7 (old)", true));
+    // The one before it is another by now, though it had said something.
+    set(&mut store, f, "query.source", Value::Str("one".into()));
+    assert!(store.query_busy(f) && store.advance_queries(0.92).len() == 1 && store.query_busy(f));
+    set(&mut store, f, "query.source", Value::Str("two".into()));
+    let third = store.advance_queries(0.95);
     assert!(store.take_frame(f, third[0].seq, &frame(10.)));
     store.advance_queries(1.);
     assert_eq!((&*text(&store), store.query_busy(f)), ("ready 10", false));

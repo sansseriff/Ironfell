@@ -111,7 +111,7 @@ struct State {
     /// in: a frame of an older source is dropped.
     newest: u64,
     since: Option<u64>,
-    /// A feed's source that has said something: a frame, that it rests, or why it has none.
+    /// A feed's source, once it has said something: a frame, that it rests, or why it has none.
     told: Option<Arc<str>>,
     /// Someone asked for its answer, whoever sees it: until it has one.
     looked: bool,
@@ -191,6 +191,7 @@ impl Queries {
                 self.seq += 1;
                 let same = st.asked.as_ref().is_some_and(|a| a.0 == model && a.1 == source);
                 st.since = st.since.filter(|_| same).or((*model == *FEED).then_some(self.seq));
+                if !same { st.told = None; }
                 (st.pending, st.newest) = (Some(self.seq), self.seq);
                 st.asked = st.seen.clone();
                 due.push(Request { node: n, seq: self.seq, model, source, input });

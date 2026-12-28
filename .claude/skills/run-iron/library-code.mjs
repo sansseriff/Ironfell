@@ -33,6 +33,9 @@ const bad = await run(`const [s] = (await iron.source.list({ name: 'optics' })).
 say(bad.some((e) => /'optics' exports no scale; it has snell, size/.test(e)), `and what it took away is said: ${bad.find(Boolean)}`);
 await p.evaluate(() => __iron.undo()); await p.waitForTimeout(400);
 say(await see() === '30 30 50', `undone: ${await see()}`);
+const other = await run(`const page = (await iron.index()).compositions[0].id, tx = await iron.tx(); tx.createCodeModel(page, { name: 'lost', source: "import { x } from 'nowhere'; defineModel(() => ({ outputs: { x } }))" }); const lost = await tx.commit('lost');
+  const own = await iron.tx(); own.createCodeModel(page, { name: 'fine', source: 'defineModel(() => ({ outputs: { x: 1 } }))' }); own.createModule('unread', 'export const y = 1;'); const r = await own.commit('fine'); return { lost: lost.codeModels.map((m) => m.error ?? ''), r: r.codeModels.map((m) => m.error ?? '') }`);
+say(other.lost.some((e) => /nowhere/.test(e)) && other.r.length === 1 && !other.r[0], `an edit says nothing of those it did not touch: ${JSON.stringify(other)}`);
 await b.close();
 console.log(problems.length ? `FAIL ${problems.join('; ')}` : 'PASS library code');
 process.exit(problems.length ? 1 : 0);

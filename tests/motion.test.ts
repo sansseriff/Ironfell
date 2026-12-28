@@ -55,3 +55,14 @@ test('paths and points move too, and what would be lost is said', () => {
   expect(() => play(`[{}]`, `() => [box(ui, 'a', 0, 0), box(ui, 'a', 9, 0)]`)(0)).toThrow('two shapes of one state have the key "a"');
   expect(() => play(`[1, 2].map((n) => ({ n }))`, `(s) => (s.n === 1 ? box(ui, 'a', 0, 0) : ui.circle({ key: 'a', cx: 0, cy: 0, r: 4 }))`)(0)).toThrow('"a" is a rect and then a circle');
 });
+
+test('what draw reads beside its state is followed, arcs keep their flags, and dots move', () => {
+  const m = wire(compile(`//@imports ${JSON.stringify({ 'std:motion': motion })}\nimport { steps } from 'std:motion'; const same = {};
+defineModel(({ at, w }, ui) => ({ scene: steps(ui, [same, same, same], at, (s, k) => [ui.rect({ key: 'a', x: 10 * k, y: 0, width: w(), height: 9 }), ui.points({ key: 'p', xy: Float32Array.of(0, k) }), ui.path({ key: 'd', d: 'M0 0 A20 20 0 ' + (k ? '1 1' : '0 0') + ' 20 ' + 20 * k })]) }));`), { at: 0, w: 20 });
+  const see = (change: Record<string, unknown>) => { m.set(change); const f = m.flush(); if (f.errors) throw new Error(f.errors.join('; ')); const r = (m as unknown as { records: Map<string, Shape> }).records; return [r.get('a')!['transform2d.x'], r.get('a')!['size.w'], r.get('d')!['path.d'], [...(r.get('p')!['path.d'] as { dots: Float32Array }).dots]]; };
+  expect(see({ at: 0 }).slice(0, 2)).toEqual([0, 20]);
+  expect(see({ w: 30 }).slice(0, 2)).toEqual([0, 30]);
+  expect(see({ at: 1 }).slice(0, 2)).toEqual([10, 30]);
+  expect(see({ at: 0.29 })[2]).toMatch(/^M0 0 A20 20 0 0 0 20 9\.\d+$/);
+  expect(see({ at: 0.3 })).toEqual([5, 30, 'M0 0 A20 20 0 1 1 20 10', [0, 0.5]]);
+});

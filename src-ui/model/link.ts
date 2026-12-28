@@ -47,12 +47,12 @@ function run(text: string, given: Given, load: (name: string) => Exports): Expor
     if (reads.size > 256) reads.clear();
     reads.set(key, (it = read(text, names)));
   }
-  return it.make(it.wants.map((name) => asked(load(name), name)), ...Object.values(given)) ?? {};
+  return it.make(it.wants.map((name) => asked(load(name), name)), pass, ...Object.values(given)) ?? {};
 }
 
 function read(text: string, given: string[]): Read {
   // Most have none, and need no reading.
-  if (!/\b(import|export)\b/.test(text)) return { wants: [], make: new Function('$from', ...given, `"use strict"; ${text}\n`) as Read['make'] };
+  if (!/\b(import|export)\b/.test(text)) return { wants: [], make: new Function('$from', '$pass', ...given, `"use strict"; ${text}\n`) as Read['make'] };
   const wants: string[] = [], names: string[] = [], all: string[] = [], out: string[] = [], cuts: [from: number, to: number, put: string][] = [];
   const from = (source: { value?: unknown }) => { wants.push(String(source.value)); return `$from[${wants.length - 1}]`; };
   const give = (as: string, local: string) => out.push(`get ${JSON.stringify(as)}() { return ${local}; }`);
@@ -64,11 +64,11 @@ function read(text: string, given: string[]): Read {
     } else if (s.type === 'ExportAllDeclaration') {
       const of = from(s.source);
       // What a module exports itself goes before what it passes on, and `default` is never passed on.
-      if (s.exported) out.push(`${JSON.stringify(word(s.exported))}: ${of}`); else all.push(`...(({ default: _, ...rest }) => rest)({ ...${of} })`);
+      if (s.exported) out.push(`${JSON.stringify(word(s.exported))}: ${of}`); else all.push(of);
       cuts.push([s.start, s.end, '']);
     } else if (s.type === 'ExportDefaultDeclaration') {
       const named = 'id' in s.declaration && /Declaration$/.test(s.declaration.type) ? (s.declaration.id as { name: string } | null)?.name : undefined;
-      cuts.push([s.start, s.start + (/^export\s+default\b/.exec(text.slice(s.start))?.[0].length ?? s.declaration.start - s.start), named ? '' : 'const $default = ']);
+      cuts.push([s.start, s.start + (/^export(?:\s|\/\*[\s\S]*?\*\/|\/\/.*\n)+default\b/.exec(text.slice(s.start))?.[0].length ?? s.declaration.start - s.start), named ? '' : 'const $default = ']);
       give('default', named ?? '$default');
     } else if (s.type === 'ExportNamedDeclaration') {
       if (s.declaration) {
@@ -84,7 +84,15 @@ function read(text: string, given: string[]): Read {
   let body = '', at = 0;
   // A cut keeps its lines, so that what goes wrong is where it says.
   for (const [a, b, put] of cuts) { body += text.slice(at, a) + put + text.slice(a, b).replace(/[^\n]+/g, ''); at = b; }
-  return { wants, make: new Function('$from', ...given, `"use strict"; ${names.join(' ')} ${body}${text.slice(at)}\nreturn { ${[...all, ...out].join(', ')} };`) as Read['make'] };
+  return { wants, make: new Function('$from', '$pass', ...given, `"use strict"; ${names.join(' ')} ${body}${text.slice(at)}\nreturn { ${[...(all.length ? [`...$pass([${all.join(', ')}])`] : []), ...out].join(', ')} };`) as Read['make'] };
+}
+
+/** What `export *` of these gives on: all but `default`, and not a name that two of them have for different things, as in ES modules. */
+function pass(of: Exports[]): Exports {
+  const out: Exports = {}, two = new Set(['default']);
+  for (const m of of) for (const k of Object.keys(m)) if (k in out && out[k] !== m[k]) two.add(k); else out[k] = m[k];
+  for (const k of two) delete out[k];
+  return out;
 }
 
 /** Its exports, where one that it does not have is a mistake and not nothing. */

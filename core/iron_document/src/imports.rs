@@ -23,7 +23,9 @@ pub(crate) struct Linked {
 /// Some may stand in a comment or a text, which costs a look and no more.
 fn names(source: &str) -> impl Iterator<Item = &str> {
     ["from", "import"].into_iter().flat_map(move |word| source.match_indices(word).map(move |(i, _)| source[i + word.len()..].trim_start())).filter_map(|mut rest| {
-        while let Some(comment) = rest.strip_prefix("/*") { rest = comment.split_once("*/")?.1.trim_start(); }
+        loop {
+            rest = if let Some(comment) = rest.strip_prefix("/*") { comment.split_once("*/")?.1 } else if let Some(comment) = rest.strip_prefix("//") { comment.split_once('\n')?.1 } else { break }.trim_start();
+        }
         let quote = rest.chars().next().filter(|c| matches!(c, '\'' | '"'))?;
         rest[1..].split([quote, '\n']).next().filter(|name| !name.is_empty())
     })
@@ -100,7 +102,8 @@ impl StoreCore {
     }
     /// Those that `ops` may have made another program of, by what they import.
     pub(crate) fn importers_of<'a>(&self, ops: impl Iterator<Item = &'a Op>) -> Vec<NodeId> {
-        if another_library(self.tree(), ops) { self.importers() } else { vec![] }
+        if !another_library(self.tree(), ops) { return vec![]; }
+        self.programs.sources().chain(self.queries.sources()).filter(|(_, s)| s.at.is_some() && self.with_imports(&s.raw, Some(s)).text != s.text).map(|(n, _)| n).collect()
     }
 }
 
@@ -115,6 +118,6 @@ fn the_names_that_a_source_imports() {
 #[test]
 fn the_names_a_source_may_import() {
     let of = |s| names(s).collect::<Vec<_>>();
-    assert_eq!(of("import { a } from 'x'; import\n  \"y\"; export * from /* a */ /* b */ 'std:z';"), ["x", "std:z", "y"]);
+    assert_eq!(of("import { a } from 'x'; import\n  \"y\"; export * from /* a */ // b\n 'std:z';"), ["x", "std:z", "y"]);
     assert!(of("the import of tea from China; import /* never closed").is_empty());
 }

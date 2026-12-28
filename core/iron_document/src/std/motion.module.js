@@ -20,12 +20,18 @@ export const trace = (vars) => {
 export const join = (from, to, { name = '', ...props } = {}) => ({ kind: 'join', from, to, name, ...props });
 
 const smooth = (f) => f * f * (3 - 2 * f), NUMBER = /-?\d*\.?\d+(?:e[-+]?\d+)?/gi, COLOUR = ['fill', 'stroke', 'color'];
+/** A path's pieces, a letter and its numbers each: the fourth and fifth of an arc's seven say which way it goes, and are 0 or 1. */
+const flag = (piece, i) => /^a/i.test(piece) && (i % 7 === 3 || i % 7 === 4);
 /** What is between two values: numbers, lists of them, and strings that differ only in their numbers, such as a path. Else the first. */
 const between = (a, b, u) => {
   if (a === b || u === 0) return a;
   if (typeof a === 'number' && typeof b === 'number') return a + (b - a) * u;
-  if (Array.isArray(a) && Array.isArray(b) && a.length === b.length) return a.map((x, i) => between(x, b[i], u));
-  if (typeof a === 'string' && typeof b === 'string' && a.replace(NUMBER, '#') === b.replace(NUMBER, '#')) { const to = b.match(NUMBER); let i = 0; return a.replace(NUMBER, (x) => +x + (to[i++] - x) * u); }
+  const list = (x) => Array.isArray(x) || ArrayBuffer.isView(x);
+  if (list(a) && list(b) && a.length === b.length) return a.map((x, i) => between(x, b[i], u));
+  if (typeof a === 'string' && typeof b === 'string' && a.replace(NUMBER, '#') === b.replace(NUMBER, '#')) {
+    const pieces = (s) => s.split(/(?=[mlhvcsqtaz])/i), to = pieces(b);
+    return pieces(a).map((piece, n) => { const then = to[n].match(NUMBER); let i = 0; return piece.replace(NUMBER, (x) => { const y = then[i]; return flag(piece, i++) ? (u < 0.5 ? x : y) : +x + (y - x) * u; }); }).join('');
+  }
   return a;
 };
 /** A shape's middle, and how far it reaches to each side. */
@@ -37,19 +43,17 @@ const edge = ([, , w, h, round], X, Y, side) => round ? Math.sqrt(Math.max(0, w 
 /** The shapes of `draw` at `at`. `states` may be a signal. `move`: the part of a step that is spent moving, then it stands.
  *  A shape with `pass: true` goes over the others and round those that come the other way. */
 export const steps = (ui, states, at, draw, { move = 0.6 } = {}) => {
-  const all = typeof states === 'function' ? states : () => states, last = () => all().length - 1, pictures = new WeakMap(), first = new Map();
-  const picture = (k) => {
-    const s = all()[k];
-    if (pictures.has(s)) return pictures.get(s);
+  const all = typeof states === 'function' ? states : () => states, last = () => all().length - 1, pictures = [], first = new Map();
+  // Drawn once each, and again when the state, or anything else that `draw` reads, is another.
+  const picture = (k) => (pictures[k] ??= ui.derived(() => {
     const shapes = new Map();
-    for (const it of [draw(s, k)].flat(9).filter(Boolean)) {
+    for (const it of [draw(all()[k], k)].flat(9).filter(Boolean)) {
       const key = it.kind === 'join' ? `${it.name || 'join'}-${it.from}-${it.to}` : it.key;
       if (shapes.has(key)) throw new Error(`two shapes of one state have the key "${key}"${it.kind === 'join' ? ': give one of the joins a name' : ''}`);
       shapes.set(key, it);
     }
-    pictures.set(s, shapes);
     return shapes;
-  };
+  }))();
   const p = ui.derived(() => Math.min(last(), Math.max(0, at()))), k = ui.derived(() => Math.floor(p()));
   const u = ui.derived(() => smooth(Math.min(1, (p() - k()) / move)));
   /** [key, the shape in this state, in the next], what lies under first. */

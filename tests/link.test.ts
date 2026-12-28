@@ -50,4 +50,8 @@ test('each program has its own copy of what it imports, and of what stands besid
 test('what a module passes on', () => {
   const found = { a: 'export const x = 1, y = 2; export default 3;', b: `export const x = 'mine'; export * from 'a';`, c: 'export default ({ n: 1 })', d: 'export default (1, 2)' };
   expect(run(`import * as b from 'b'; import c from 'c'; import d from 'd'; export const out = [Object.keys(b).sort(), b.x, b.y, c.n, d];`, found).out).toEqual([['x', 'y'], 'mine', 2, 1, 2]);
+  // A name that two modules have for different things is nobody's; one and the same thing by two ways is that thing.
+  const two = { a: 'export const x = 1, y = 2', b: 'export const x = 3', c: `export { y } from 'a'`, all: `export * from 'a'; export * from 'b'; export * from 'c'`, d: 'export /* the sum */ default (2 + 3)' };
+  expect(() => run(`import { x } from 'all'`, two)).toThrow("'all' exports no x; it has y");
+  expect(run(`import { y } from 'all'; import d from 'd'; export const out = [y, d];`, two).out).toEqual([2, 5]);
 });

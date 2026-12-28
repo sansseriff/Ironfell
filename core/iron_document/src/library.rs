@@ -99,8 +99,10 @@ fn resolve(store: &StoreCore, name: &str) -> Result<(Option<StoreCore>, NodeId),
 /// example placement.
 pub fn describe(store: &StoreCore, name: &str) -> Result<String, String> {
     // A module of the document's by its id, as `catalogue` lists it.
-    let own = name.parse::<NodeId>().ok().filter(|&n| store.tree().ty_of(n).is_some_and(|t| t.name() == "code_model")).and_then(|n| text(store.tree(), n));
-    let name = own.as_deref().unwrap_or(name);
+    if let Some(n) = name.parse::<NodeId>().ok().filter(|&n| store.tree().ty_of(n).is_some_and(|t| t.name() == "code_model")) {
+        let source = store.resolved(n, crate::LeafPath { facet: crate::FacetKind::Query, field: "source" });
+        return Ok(format!("// import {{ … }} from '{}'\n{}", text(store.tree(), n).unwrap_or_default(), source.as_ref().and_then(crate::Value::as_str).unwrap_or_default()));
+    }
     if let Some(source) = crate::imports::exported(store.tree(), name).filter(|_| !crate::standard::ENTRIES.iter().any(|e| name.strip_prefix("std:") == Some(e.key))) && resolve(store, name).is_err() {
         return Ok(format!("// import {{ … }} from '{name}'\n{source}"));
     }

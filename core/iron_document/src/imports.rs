@@ -22,7 +22,8 @@ pub(crate) struct Linked {
 /// The names that `source` may import: words in quotes after `from` or `import`.
 /// Some may stand in a comment or a text, which costs a look and no more.
 fn names(source: &str) -> impl Iterator<Item = &str> {
-    ["from", "import"].into_iter().flat_map(move |word| source.match_indices(word).map(move |(i, _)| source[i + word.len()..].trim_start())).filter_map(|rest| {
+    ["from", "import"].into_iter().flat_map(move |word| source.match_indices(word).map(move |(i, _)| source[i + word.len()..].trim_start())).filter_map(|mut rest| {
+        while let Some(comment) = rest.strip_prefix("/*") { rest = comment.split_once("*/")?.1.trim_start(); }
         let quote = rest.chars().next().filter(|c| matches!(c, '\'' | '"'))?;
         rest[1..].split([quote, '\n']).next().filter(|name| !name.is_empty())
     })
@@ -109,4 +110,11 @@ fn the_names_that_a_source_imports() {
     let mut all: Vec<_> = names(source).collect();
     all.sort();
     assert_eq!(all, ["one", "std:four", "three", "two"]);
+}
+
+#[test]
+fn the_names_a_source_may_import() {
+    let of = |s| names(s).collect::<Vec<_>>();
+    assert_eq!(of("import { a } from 'x'; import\n  \"y\"; export * from /* a */ /* b */ 'std:z';"), ["x", "std:z", "y"]);
+    assert!(of("the import of tea from China; import /* never closed").is_empty());
 }

@@ -66,3 +66,8 @@ test('a name is a thing and not a value, by whatever way it comes', () => {
   expect(run(`import { y, toString as s } from 'all'; import d from 'd'; export const out = [y, s(), d];`, found).out).toEqual([2, 'mine', 5]);
   expect(() => run(`import { toString } from 'b'`, found)).toThrow("'b' exports no toString");
 });
+
+test('one thing by two names, and a whole module by two ways, are still one', () => {
+  const found = { a: 'export const x = 1; export { x as y }; export default function f() {} export { f }', b: `export { y as x, default as f } from 'a'; export * as all from 'a'`, c: `import * as all from 'a'; export { all }`, d: `export * from 'a'; export * from 'b'; export * from 'c'` };
+  expect(run(`import * as d from 'd'; export const out = [d.x, d.y, d.f.name, d.all.x];`, found).out).toEqual([1, 1, 'f', 1]);
+});

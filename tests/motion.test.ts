@@ -119,3 +119,24 @@ test('an arrow that comes, a line that turns round, and a raster that gets a row
   const raster = play(`[2, 3]`, `(rows) => ui.raster({ key: 'r', x: 0, y: 0, width: 40, height: 40, cols: 2, rows, values: Array(rows * 2).fill(0.5) })`);
   expect([0.29, 0.31].map((x) => [raster(x).get('r')!['raster.rows'], raster(x).get('r')!['raster.values'].length])).toEqual([[2, 4], [3, 6]]);
 });
+
+test('a line that turns round and gets an arrow has it at the end it goes to', () => {
+  const at = play(`[1, 2]`, `(s) => [box(ui, 'a', 0, 0), box(ui, 'b', 100, 0), s === 1 ? join('a', 'b') : join('b', 'a', { arrow: true, bend: 20 })]`);
+  const tip = (x: number) => Math.round(Number(String([...at(x)].find(([k]) => k.startsWith('join'))![1]['path.d']).match(/L(-?[\d.]+)/)?.[1]));
+  expect([at(0.2).get('join-a-b')!['path.d'].includes('L'), tip(0.4), tip(0.8), tip(1)]).toEqual([false, 22, 22, 22]);
+});
+
+test('every number that need not be given moves from what it is without', () => {
+  const d = "d: 'M0 0L5 5', stroke: '#000000'", mesh = "shape: 'box'", grid = 'cols: 2, rows: 3, values: [0, 0, 0, 0, 0, 0]', box = 'x: 0, y: 0, width: 9, height: 9';
+  const cases: [string, string, string, string, number, string?][] = [
+    ['path', d, 'x', '100', 50, 'transform2d.x'], ['path', d, 'y', '100', 50, 'transform2d.y'], ['raster', grid, 'x', '100', 50, 'transform2d.x'],
+    ['raster', grid, 'width', '10', 6, 'size.w'], ['raster', grid, 'height', '9', 6, 'size.h'], ['rect', box, 'borderRadius', '8', 4, 'corners.tl'], ['rect', box, 'rx', '8', 4, 'corners.tl'],
+    ['points', 'xy: new Float32Array([1, 2])', 'diameter', '7', 5, 'stroke.width'], ['rect', `${box}, stroke: '#000000'`, 'strokeWidth', '9', 5, 'stroke.width'], ['text', "x: 0, y: 0, content: 'a'", 'fontSize', '40', 27, 'font.size'], ['text', "x: 0, y: 0, content: 'a'", 'fontWeight', '800', 600, 'font.weight'],
+    ['mesh3d', mesh, 'pos', '[8, 0, 0]', 4, 'transform3d.x'], ['mesh3d', mesh, 'rot', '[0, 8, 0]', 4, 'transform3d.ry'], ['mesh3d', mesh, 'scale', '[1, 1, 9]', 5, 'transform3d.sz'],
+  ];
+  const wrong = cases.flatMap(([kind, own, name, value, half, leaf]) => [[1, 2], [2, 1]].flatMap(([a, b]) => {
+    const got = play(`[${a}, ${b}]`, `(s) => ui.${kind}({ key: 'k', ${own}, ...(s === 2 && { ${name}: ${value} }) })`)(0.3).get('k')![leaf!];
+    return Math.abs(got - half) < 1e-9 ? [] : [`${kind} ${name}: ${got}, not ${half}`];
+  }));
+  expect(wrong).toEqual([]);
+});

@@ -38,12 +38,12 @@ const between = (a, b, u) => {
   return u < 0.5 ? a : b;
 };
 /** What a property is that a shape does not give (`drawn.ts`). */
-const plain = ({ kind, closed }, name) => {
+const plain = ({ kind, closed, cols, rows }, name) => {
   const open = kind === 'line' || (kind === 'polyline' && !closed), join = kind === 'join';
   if (name === 'fill') return kind === 'text' ? '#111111' : open || join ? 'none' : '#000000';
   if (name === 'stroke') return join ? '@muted' : open ? '#000000' : 'none';
   if (name === 'color') return kind === 'mesh3d' ? '#b0b0b0' : '#495057';
-  return { rx: 0, strokeWidth: join ? 2 : 1, fontSize: 14, fontWeight: 400 }[name];
+  return { x: 0, y: 0, rx: 0, borderRadius: 0, width: cols, height: rows, diameter: 3, strokeWidth: join ? 2 : 1, fontSize: 14, fontWeight: 400, pos: [0, 0, 0], rot: [0, 0, 0], scale: [1, 1, 1] }[name];
 };
 /** What has nothing between: words, and how many columns and rows a raster's values stand in. */
 const WHOLE = ['content', 'cols', 'rows'];
@@ -103,9 +103,10 @@ export const steps = (ui, states, at, draw, { move = 0.6 } = {}) => {
   }]));
   const line = (key) => () => {
     const [, a, b] = byKey().get(key), x = a ?? b, y = b ?? a, turned = !!a && !!b && !x.arrow && x.from === y.to && x.to === y.from;
-    const A = between(place(x.from), place(turned ? y.to : y.from), u()), B = between(place(x.to), place(turned ? y.from : y.to), u());
-    // The other way round, a line's other side is the same side.
-    const [side, bend] = ['side', 'bend'].map((n) => between(x[n] ?? 0, (turned ? -1 : 1) * (y[n] ?? 0), u())), arrow = u() < 0.5 ? x.arrow : y.arrow, L = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1, X = (B[0] - A[0]) / L, Y = (B[1] - A[1]) / L;
+    const P = between(place(x.from), place(turned ? y.to : y.from), u()), Q = between(place(x.to), place(turned ? y.from : y.to), u());
+    // The other way round, a line's other side is the same side. One that turns round and gets an arrow goes the other way from half way.
+    const arrow = u() < 0.5 ? x.arrow : y.arrow, flip = turned && arrow, [A, B] = flip ? [Q, P] : [P, Q];
+    const [side, bend] = ['side', 'bend'].map((n) => (flip ? -1 : 1) * between(x[n] ?? 0, (turned ? -1 : 1) * (y[n] ?? 0), u())), L = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1, X = (B[0] - A[0]) / L, Y = (B[1] - A[1]) / L;
     const s = edge(A, X, Y, side), e = L - edge(B, -X, -Y, -side) - (arrow ? 2 : 0), at = (d, off) => [A[0] + X * d + Y * off, A[1] + Y * d - X * off];
     if (e <= s) return 'M0 0';
     const [S, E, C] = [at(s, side), at(e, side), at((s + e) / 2, side + bend)], t = Math.atan2(E[1] - C[1], E[0] - C[0]), barb = (q) => `${E[0] - 8 * Math.cos(t + q)} ${E[1] - 8 * Math.sin(t + q)}`;

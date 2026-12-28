@@ -37,10 +37,12 @@ export function link(text: string, given: Given): Exports {
 }
 
 /** What a text is as a function, and the names it imports from, in order. Kept, and not what it made: each program has a copy of its own. */
-type Read = { wants: string[]; stars: number[]; own: string[]; through: [as: string, want: number, name: string][]; make: (...of: unknown[]) => Exports };
+type Read = { wants: string[]; stars: number[]; own: [as: string, thing: string][]; through: [as: string, want: number, name: string][]; make: (...of: unknown[]) => Exports };
 /** Which thing each export is, by whatever way it came: two modules may each have an `x` of 1, and those are two. */
 const ORIGIN = Symbol('origin');
 type Origins = Map<string, object | undefined>;
+/** Not a name of one of them, but all that a module has: `* as`. */
+const ALL = '*';
 const originOf = (m: Exports) => (m as { [ORIGIN]?: Origins })[ORIGIN] ?? (new Map() as Origins);
 const reads = new Map<string, Read>();
 
@@ -53,29 +55,30 @@ function run(text: string, given: Given, load: (name: string) => Exports): Expor
   }
   const of = it.wants.map((name) => asked(load(name), name)), passed = pass(it.stars.map((i) => of[i]));
   const out = it.make(of, passed, ...Object.values(given)) ?? {}, origin: Origins = new Map(originOf(passed));
-  for (const k of it.own) origin.set(k, {});
-  for (const [as, want, name] of it.through) origin.set(as, originOf(of[want]).get(name));
+  const things = new Map<string, object>();
+  for (const [as, thing] of it.own) { if (!things.has(thing)) things.set(thing, {}); origin.set(as, things.get(thing)); }
+  for (const [as, want, name] of it.through) origin.set(as, name === ALL ? originOf(of[want]) : originOf(of[want]).get(name));
   return Object.defineProperty(out, ORIGIN, { value: origin });
 }
 
 function read(text: string, given: string[]): Read {
   // Most have none, and need no reading.
   if (!/\b(import|export)\b/.test(text)) return { wants: [], stars: [], own: [], through: [], make: new Function('$from', '$passed', ...given, `"use strict"; ${text}\n`) as Read['make'] };
-  const wants: string[] = [], names: string[] = [], stars: number[] = [], own: string[] = [], through: Read['through'] = [], came = new Map<string, [want: number, name: string]>(), locals: [as: string, local: string][] = [], out: string[] = [], cuts: [from: number, to: number, put: string][] = [];
+  const wants: string[] = [], names: string[] = [], stars: number[] = [], own: Read['own'] = [], through: Read['through'] = [], came = new Map<string, [want: number, name: string]>(), locals: [as: string, local: string][] = [], out: string[] = [], cuts: [from: number, to: number, put: string][] = [];
   const from = (source: { value?: unknown }) => { wants.push(String(source.value)); return `$from[${wants.length - 1}]`; };
-  const give = (as: string, local: string) => { out.push(`get ${JSON.stringify(as)}() { return ${local}; }`); own.push(as); };
+  const give = (as: string, local: string) => { out.push(`get ${JSON.stringify(as)}() { return ${local}; }`); own.push([as, local]); };
   for (const s of parse(text, { ecmaVersion: 'latest', sourceType: 'module' }).body) {
     if (s.type === 'ImportDeclaration') {
       const of = from(s.source);
       for (const x of s.specifiers) {
-        if (x.type !== 'ImportNamespaceSpecifier') came.set(x.local.name, [wants.length - 1, x.type === 'ImportSpecifier' ? word(x.imported) : 'default']);
+        came.set(x.local.name, [wants.length - 1, x.type === 'ImportNamespaceSpecifier' ? ALL : x.type === 'ImportSpecifier' ? word(x.imported) : 'default']);
         names.push(`const ${x.local.name} = ${x.type === 'ImportNamespaceSpecifier' ? of : `${of}[${JSON.stringify(x.type === 'ImportSpecifier' ? word(x.imported) : 'default')}]`};`);
       }
       cuts.push([s.start, s.end, ';']);
     } else if (s.type === 'ExportAllDeclaration') {
       const of = from(s.source);
       // What a module exports itself goes before what it passes on, and `default` is never passed on.
-      if (s.exported) { out.push(`${JSON.stringify(word(s.exported))}: ${of}`); own.push(word(s.exported)); } else stars.push(wants.length - 1);
+      if (s.exported) { out.push(`${JSON.stringify(word(s.exported))}: ${of}`); through.push([word(s.exported), wants.length - 1, ALL]); } else stars.push(wants.length - 1);
       cuts.push([s.start, s.end, ';']);
     } else if (s.type === 'ExportDefaultDeclaration') {
       const named = 'id' in s.declaration && /Declaration$/.test(s.declaration.type) ? (s.declaration.id as { name: string } | null)?.name : undefined;

@@ -3363,7 +3363,13 @@ impl Reactive {
         let mut seen: crate::tables::HashSet<u32> = stack.iter().copied().collect();
         while let Some(c) = stack.pop() {
             roots.extend(self.input_at(c).map(|_| self.leaf(c).leaf.node));
-            stack.extend(self.inputs(c).iter().map(|i| self.runner(i.cell)).filter(|r| *r != NONE && seen.insert(*r)));
+            for i in self.inputs(c) {
+                match self.runner(i.cell) {
+                    // One whose input is no formula has no cell.
+                    NONE => roots.extend(self.leaf_of(i.cell).map(|l| l.leaf).filter(|l| l.path.facet == FacetKind::Query && crate::query::OUTPUTS.contains(&l.path.field)).map(|l| l.node)),
+                    r => stack.extend(seen.insert(r).then_some(r)),
+                }
+            }
         }
         roots
     }
@@ -4458,7 +4464,7 @@ pub(crate) fn as_leaf_kind(path: crate::facet::LeafPath, v: Value, last: Option<
             };
             crate::retained::Series::resolve(&v, previous)
                 .map(|s| Value::Geometry(std::sync::Arc::new(crate::geometry::Geometry::from_series(s))))
-                .ok_or_else(|| crate::expr::EvalError::Type("Invalid series columns or projection".into()))
+                .ok_or_else(|| crate::expr::EvalError::Type(if v.field("dots").is_some() { "points are a Float32Array of x and y in turn, 1,000,000 of them at most" } else { "Invalid series columns or projection" }.into()))
         }
         // Text on a path is SVG path data.
         Value::Str(text) | Value::Enum(text) if path.kind() == crate::value::ValueKind::Geometry => crate::geometry::Geometry::from_svg_path(&text)

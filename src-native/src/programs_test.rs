@@ -33,9 +33,9 @@ impl Kind {
 }
 /// Where a program's `u` comes from.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum From { Param(usize), Direct(usize), Missing(usize), Formula(usize), Whole(usize), Numbers(usize, bool) }
+enum From { Param(usize), Direct(usize), Missing(usize), Formula(usize), Whole(usize), Numbers(usize, bool), Feed(bool) }
 impl From {
-    fn text(self, of: &[NodeId], params: &[NodeId]) -> String {
+    fn text(self, of: &[NodeId], params: &[NodeId], feed: NodeId) -> String {
         let out = |j: usize, k: &str, or: f64| format!("get(get({}.query.value, 'data', record()), '{k}', {or})", of[j]);
         match self {
             From::Param(p) => format!("{}.let.value", params[p]),
@@ -46,19 +46,27 @@ impl From {
             // A list or a typed array, as it is or through a formula.
             From::Numbers(j, true) => out(j, "l", 0.),
             From::Numbers(j, false) => format!("1 == 1 ? {} : 0", out(j, "l", 0.)),
+            From::Feed(numbers) => format!("get(get({feed}.query.value, 'data', record()), '{}', 0)", if numbers { "l" } else { "v" }),
         }
     }
-    fn program(self) -> Option<usize> { match self { From::Param(_) => None, From::Direct(j) | From::Missing(j) | From::Formula(j) | From::Whole(j) | From::Numbers(j, _) => Some(j) } }
+    fn program(self) -> Option<usize> { match self { From::Param(_) | From::Feed(_) => None, From::Direct(j) | From::Missing(j) | From::Formula(j) | From::Whole(j) | From::Numbers(j, _) => Some(j) } }
 }
 #[derive(Clone, Debug, PartialEq)]
-enum Step { Param(usize, f64), Kind(usize, Kind), From(usize, From), Show(usize), Put(usize, f64), Write(usize, f64), Both(usize, f64), Choke(usize), Bad(usize), Undo, Redo, Tick(usize), Late(bool), Reader(usize, bool), Lose, Delete(usize), Move(usize, f64), Hang(usize), Motion(bool), Settle }
+enum Step { Param(usize, f64), Kind(usize, Kind), From(usize, From), Show(usize), Put(usize, f64), Write(usize, f64), Both(usize, f64), Choke(usize), Bad(usize), Undo, Redo, Tick(usize), Late(bool), Reader(usize, bool), Source(usize), Behind(bool), Drop, Lose, Delete(usize), Move(usize, f64), Hang(usize), Motion(bool), Settle }
 use Step::*;
 
 /// What a program's picture says: a, u, s, v, how far its clock is, and how wide its box.
 type Said = [f64; 6];
 
+/// The feed: 100 times what it is told, and its source, or nothing at all at 5. What it is asked, and all it was asked of
+/// that source; whether it lags. Here it runs in the test, for the app has none; `tests/feeds.test.ts` has the other half.
+#[derive(Default)]
+struct Feed { asked: Option<(u64, String, f64)>, before: Vec<(u64, f64)>, behind: bool }
+fn told(x: f64, source: &str) -> f64 { 100. * x + source.parse::<f64>().unwrap() }
+
 struct World {
     e: Editor, m: Rc<Models>, late: Rc<Cell<bool>>, dead: Rc<Cell<bool>>, asks: Rc<Cell<usize>>, params: Vec<NodeId>, programs: Vec<NodeId>, scenes: Vec<NodeId>, readers: Vec<NodeId>, boxes: Vec<NodeId>,
+    feed: Rc<RefCell<Feed>>, stream: NodeId,
     /// Whose stroke has not ended.
     strokes: std::collections::BTreeSet<usize>,
     shown: usize, kinds: Vec<(String, Kind)>, froms: Vec<(String, From)>,
@@ -71,6 +79,8 @@ impl World {
         let dead = Rc::new(Cell::new(false));
         let (is_dead, heard) = (dead.clone(), dead.clone());
         let loud = std::env::var("SAY").is_ok();
+        let feed = Rc::new(RefCell::new(Feed::default()));
+        let hears = feed.clone();
         let e = Editor::unseen(
             move |batch| {
                 if loud { println!("  asks {}", batch.escape_ascii()); }
@@ -84,10 +94,20 @@ impl World {
                 heard.set(false);
                 std::mem::take(&mut *kept)
             },
+            move |_, ask| {
+                let mut f = hears.borrow_mut();
+                let Some((seq, source, inputs)) = ask else { *f = Feed { behind: f.behind, ..Default::default() }; return true };
+                let x = query::live::read_value(&inputs).unwrap().field("x").unwrap().as_f64().unwrap();
+                if f.asked.as_ref().is_none_or(|a| a.1 != source) { f.before.clear(); }
+                f.before.push((seq, x));
+                f.asked = Some((seq, source.into(), x));
+                true
+            },
         );
         let first = Kind { wrong: 0, begins: 0, clock: false };
         let mut xml = String::from(r#"<composition id="$c0" name="A" dims="2d"/><composition id="$c1" name="B" dims="2d"/>"#);
         for p in 0..PARAMS { xml += &format!(r#"<let id="$x{p}" name="x{p}" value="{p}"/>"#); }
+        xml += r#"<query in="$c0" id="$f0" name="f" model="feed:js" source="1" debounce="0" input="{= record(x: $x1)}" initial="{= record(data: record())}"/>"#;
         // On each page texts that show the `v` of its programs, on the first of all, and beside them what is left: every program's box.
         for page in 0..2 {
             xml += &format!(r##"<group in="$c{page}" id="$row{page}" name="row{page}" layout.mode="stack_x" layout.sizing_w="fixed" size.w="700"><rect id="$b{page}" name="b{page}" w="100" h="10" layout_item.w="fill"/><text name="v" content="{{= fmt(get(get($m{page}, 'data', record()), 'v', 0))}}"/>{}</group>"##, (0..PROGRAMS).filter(|k| *k != page && (page == 0 || k % 2 == page)).map(|k| format!(r#"<text name="v{k}" content="{{= fmt(get(get($m{k}, 'data', record()), 'v', 0))}}"/>"#)).collect::<String>());
@@ -97,10 +117,11 @@ impl World {
             xml += &format!(r##"<code_model in="$c{page}" id="$m{k}" name="m{k}" model="code:js" debounce="0" source="{}" input="{{= record(a: $x{}, u: $x0, _ui: record(size: list($b{page}.size.w, 10)))}}"/>
               <group in="$c{page}" id="$s{k}" name="s{k}" repeat.each="{{= get($m{k}, 'scene', list())}}"><text name="t" x="0" y="0" content=""/></group><let id="$r{k}" name="r{k}" value="0"/>"##, first.source(), k % PARAMS);
         }
-        let mut w = World { e, m, late, dead, asks, params: vec![], programs: vec![], scenes: vec![], readers: vec![], boxes: vec![], strokes: Default::default(), shown: 0, kinds: vec![], froms: vec![] };
+        let mut w = World { e, m, late, dead, asks, feed, stream: "#1".parse().unwrap(), params: vec![], programs: vec![], scenes: vec![], readers: vec![], boxes: vec![], strokes: Default::default(), shown: 0, kinds: vec![], froms: vec![] };
         let plan = edit::plan(w.e.document(), &format!("<edit>{xml}</edit>"), None).unwrap_or_else(|f| panic!("{}", f.message()));
         let ids = |c: &str, n: usize| (0..n).map(|i| plan.aliases[&format!("${c}{i}")]).collect::<Vec<_>>();
         (w.params, w.programs, w.scenes, w.readers, w.boxes) = (ids("x", PARAMS), ids("m", PROGRAMS), ids("s", PROGRAMS), ids("r", PROGRAMS), ids("b", 2));
+        w.stream = ids("f", 1)[0];
         w.e.document().apply(TransactionInput { label: "t".into(), actor: Actor::Human, ts: 0, idempotency_key: None, ops: plan.ops, exact: plan.exact }).unwrap();
         w.kinds = Kind::all().map(|k| (k.source(), k)).collect();
         let saved = w.e.document().save();
@@ -113,7 +134,19 @@ impl World {
         self.shown = page;
         self.e.message(Request::SetPanelViewport { id: "main".into(), kind: "composition".into(), composition: ["A", "B"][page].into(), x: 0., y: 0., w: 800., h: 600. });
     }
-    fn tick(&mut self) { self.m.begin(); self.e.tick(); }
+    fn tick(&mut self) {
+        // What the host has of the feed comes first.
+        let frame = { let f = self.feed.borrow(); f.asked.clone().map(|(seq, source, x)| if f.behind { let (seq, x) = f.before[0]; (seq, source, x) } else { (seq, source, x) }) };
+        if let Some((seq, source, x)) = frame {
+            let id = self.stream;
+            if x == 5. { self.e.document().resolve_query(id, seq, Err("five".into())); } else {
+                let v = told(x, &source);
+                self.e.document().take_frame(id, seq, &tell::tell_value(&Value::record("record", [("l", Value::series(vec![v, 1.], units::Dim::NONE)), ("v", Value::Number(v))])));
+            }
+        }
+        self.m.begin();
+        self.e.tick();
+    }
     fn edit(&mut self, xml: String) {
         let (tx, _) = edit::transaction(self.e.document(), &format!("<edit>{xml}</edit>"), "t", Actor::Human).unwrap_or_else(|e| panic!("{e}: {xml}"));
         self.e.document().apply(tx).unwrap();
@@ -141,14 +174,14 @@ impl World {
     }
     /// No program stays deleted: what was done since is undone with it.
     fn all_there(&mut self) {
-        while !self.programs.iter().all(|&id| self.e.document().tree().is_live(id)) { self.e.document().undo(0).unwrap().unwrap(); }
+        while !self.programs.iter().chain([&self.stream]).all(|&id| self.e.document().tree().is_live(id)) { self.e.document().undo(0).unwrap().unwrap(); }
     }
     fn step(&mut self, s: &Step) {
         match *s {
             Param(p, v) => { let id = self.params[p]; self.edit(format!(r#"<set id="{id}" value="{v}"/>"#)) }
             Kind(k, kind) => { let id = self.programs[k]; self.edit(format!(r#"<set id="{id}" source="{}"/>"#, kind.source())) }
             From(k, from) => {
-                let (id, a, u, b) = (self.programs[k], self.params[k % PARAMS], from.text(&self.programs, &self.params), self.boxes[k % 2]);
+                let (id, a, u, b) = (self.programs[k], self.params[k % PARAMS], from.text(&self.programs, &self.params, self.stream), self.boxes[k % 2]);
                 self.edit(format!(r#"<set id="{id}" input="{{= record(a: {a}.let.value, u: {u}, _ui: record(size: list({b}.size.w, 10)))}}"/>"#));
                 self.remember(k, from);
             }
@@ -164,11 +197,19 @@ impl World {
             Redo => { let _ = self.e.document().redo(0); self.all_there(); }
             Tick(n) => (0..n).for_each(|_| self.tick()),
             Late(on) => self.late.set(on),
-            Reader(k, on) => { let id = self.readers[k]; let v = if on { format!("{{= {}}}", From::Direct(k).text(&self.programs, &self.params)) } else { "0".into() }; self.edit(format!(r#"<set id="{id}" value="{v}"/>"#)) }
+            Reader(k, on) => { let id = self.readers[k]; let v = if on { format!("{{= {}}}", From::Direct(k).text(&self.programs, &self.params, self.stream)) } else { "0".into() }; self.edit(format!(r#"<set id="{id}" value="{v}"/>"#)) }
             Lose => { self.m.lose(); self.dead.set(true); }
             // Gone for a frame or none, and back.
             Delete(k) => {
                 let id = self.programs[k];
+                self.edit(format!(r#"<delete id="{id}"/>"#));
+                if self.shown == 0 { self.tick(); }
+                self.all_there();
+            }
+            Source(n) => { let id = self.stream; self.edit(format!(r#"<set id="{id}" source="{n}"/>"#)) }
+            Behind(on) => self.feed.borrow_mut().behind = on,
+            Drop => {
+                let id = self.stream;
                 self.edit(format!(r#"<delete id="{id}"/>"#));
                 if self.shown == 0 { self.tick(); }
                 self.all_there();
@@ -180,6 +221,7 @@ impl World {
     /// Until nothing moves: two ticks that ask nothing, with nothing awaited.
     fn settle(&mut self) -> Result<(), String> {
         self.late.set(false);
+        self.feed.borrow_mut().behind = false;
         // A stroke that is still on comes to nothing.
         for k in std::mem::take(&mut self.strokes) { let _ = self.e.document().call_action(self.programs[k], "write", serde_json::json!({"phase": "cancel", "to": 0})); }
         let (mut quiet, start) = (0, std::time::Instant::now());
@@ -222,7 +264,9 @@ impl World {
     /// What `k` reads as `u`: what the one it reads shows, or what is said of it.
     fn u(&mut self, k: usize) -> Result<f64, &'static str> {
         let from = self.from(k);
-        let Some(j) = from.program() else { let From::Param(p) = from else { unreachable!() }; return Ok(self.param(p)) };
+        let Some(j) = from.program() else {
+            return Ok(match from { From::Param(p) => self.param(p), _ => { let id = self.stream; self.get(id, "query.value").field("data").and_then(|d| d.field("v")).and_then(Value::as_f64).unwrap_or(0.) } });
+        };
         let Some(s) = self.said(j) else { return Err("has not answered yet") };
         match from {
             From::Missing(_) => Ok(if s[0] % 2. != 0. { 77. } else { s[2] }),
@@ -239,7 +283,7 @@ impl World {
         // As often as there may be programs between.
         for k in (0..PROGRAMS).cycle().take(PROGRAMS * PROGRAMS) {
             let by = self.from(k);
-            let own = params.contains(&(k % PARAMS)) || matches!(by, From::Param(p) if params.contains(&p));
+            let own = params.contains(&(k % PARAMS)) || matches!(by, From::Param(p) if params.contains(&p)) || matches!(by, From::Feed(_)) && params.contains(&1);
             if !all.contains(&k) && (own || by.program().is_some_and(|j| all.contains(&j))) { all.push(k); }
         }
         all
@@ -319,6 +363,9 @@ fn run(m: &Rc<Models>, steps: &[Step]) -> Result<(), String> {
             }
             Choke(k) => { shaken = true; expect[k].noted = true; expect[k].set.extend([104., 105.]); moved(&mut w, &mut expect, &[], &(0..PROGRAMS).collect::<Vec<_>>()); }
             Bad(k) => expect[k].noted = true,
+            // It undid what came last, which may be what an action wrote.
+            // The feed was gone for a moment, and who reads it could do nothing then.
+            Drop => { shaken = true; if writing { for p in 0..PARAMS { let v = w.param(p); params[p].extend([v, was[p]]); } moved(&mut w, &mut expect, &[0, 1, 2], &[]); } }
             // What it shows of itself is another for a while, and nothing in the document.
             Move(k, _) => { expect[k].noted = true; moved(&mut w, &mut expect, &[], &[k]); }
             Hang(k) => { shaken = true; expect[k].noted = true; moved(&mut w, &mut expect, &[], &(0..PROGRAMS).collect::<Vec<_>>()); }
@@ -335,6 +382,11 @@ fn run(m: &Rc<Models>, steps: &[Step]) -> Result<(), String> {
                 moved(&mut w, &mut expect, &[], &[k]);
             }
             _ => {}
+        }
+        // A feed's frames come when they come, also after an action.
+        if *s != Settle {
+            let by: Vec<_> = (0..PROGRAMS).filter(|k| matches!(w.from(*k), From::Feed(_))).collect();
+            moved(&mut w, &mut expect, &[], &by);
         }
         // An action that is not done yet finds an input that fails now.
         for &(k, is) in &called {
@@ -370,6 +422,14 @@ fn check(w: &mut World, expect: &mut [Expect]) -> Result<(), String> {
     let mut awake: Vec<usize> = (0..PROGRAMS).filter(|k| w.shown == 0 || k % 2 == w.shown).collect();
     let mut i = 0;
     while i < awake.len() { if let Some(j) = w.from(awake[i]).program() && !awake.contains(&j) { awake.push(j); } i += 1; }
+    // One that is read has what it was told last, or says why not and has what it last gave.
+    if awake.iter().any(|k| matches!(w.from(*k), From::Feed(_))) {
+        let id = w.stream;
+        let (x, source) = (w.param(1), w.get(id, "query.source").as_str().unwrap().to_owned());
+        let (is, error, stale, status) = (w.get(id, "query.value").field("data").and_then(|d| d.field("v")).and_then(Value::as_f64), w.get(id, "query.error"), w.get(id, "query.stale"), format!("{:?}", w.get(id, "query.status")));
+        let good = if x == 5. { error.as_str() == Some("five") && (stale == Value::Bool(true) || is.is_none()) && status.contains("error") } else { is == Some(told(x, &source)) && error.as_str() == Some("") && stale == Value::Bool(false) && status.contains("ready") };
+        if !good { return Err(format!("the feed, told {x} with source {source}: {is:?}, {status}, {error:?}, stale {stale:?}")); }
+    }
     for k in awake {
         let (id, kind, from, a) = (w.programs[k], w.kind(k), w.from(k), w.param(k % PARAMS));
         let (said, error, status) = (w.said(k), w.get(id, "query.error").as_str().unwrap_or_default().to_owned(), format!("{:?}", w.get(id, "query.status")));
@@ -433,12 +493,12 @@ fn steps(seed: u64, n: usize) -> Vec<Step> {
     let mut out = Vec::new();
     while out.len() < n {
         let k = dice(PROGRAMS);
-        out.push(match dice(38) {
+        out.push(match dice(42) {
             0..=6 => Param(dice(PARAMS), if dice(150) == 0 { 9. } else { dice(6) as f64 }),
             7..=8 => Kind(k, self::Kind { wrong: dice(4), begins: dice(3), clock: dice(3) == 0 }),
             // Now and then one that reads itself, through another or none.
             9..=11 if dice(8) == 0 => From(k, self::From::Direct(dice(PROGRAMS))),
-            9..=11 => From(k, match (dice(5), k) { (0, _) | (_, 0) => self::From::Param(dice(PARAMS)), (1, _) => if dice(3) == 0 { self::From::Whole(dice(k)) } else { self::From::Direct(dice(k)) }, (2, _) => self::From::Missing(dice(k)), (3, _) => self::From::Numbers(dice(k), dice(2) == 0), _ => self::From::Formula(dice(k)) }),
+            9..=11 => From(k, match (dice(6), k) { (5, _) => self::From::Feed(dice(2) == 0), (0, _) | (_, 0) => self::From::Param(dice(PARAMS)), (1, _) => if dice(3) == 0 { self::From::Whole(dice(k)) } else { self::From::Direct(dice(k)) }, (2, _) => self::From::Missing(dice(k)), (3, _) => self::From::Numbers(dice(k), dice(2) == 0), _ => self::From::Formula(dice(k)) }),
             12..=13 => Show(dice(2)),
             14..=15 => Put(k, 100. + dice(9) as f64),
             16..=17 => Write(k, dice(6) as f64),
@@ -453,6 +513,9 @@ fn steps(seed: u64, n: usize) -> Vec<Step> {
             30 if dice(5) == 0 => if dice(2) == 0 { Hang(k) } else { Choke(k) },
             31..=32 => Both(k, dice(6) as f64),
             30 => Motion(dice(2) == 0),
+            38 => Source(1 + dice(3)),
+            39 => Behind(dice(2) == 0),
+            40 if dice(3) == 0 => Drop,
             _ => Settle,
         });
     }
@@ -491,7 +554,7 @@ fn programs_and_the_document_agree_whatever_happens() {
 fn what_was_found_stays_found() {
     use self::{From, Kind};
     let m = Rc::new(models());
-    let found: [&[Step]; 6] = [
+    let found: [&[Step]; 7] = [
         // One on a hidden page that came back was not known to be read from the page that is shown.
         &[From(0, From::Direct(1)), From(1, From::Direct(0)), Delete(0), Show(1), From(0, From::Param(1))],
         // What a program had yet to do after its action was done in the next one's turn, who was to blame when it hung.
@@ -504,6 +567,8 @@ fn what_was_found_stays_found() {
         &[From(2, From::Missing(1)), Settle, Write(1, 4.), Delete(2)],
         // One worker was lost before a batch went, and that batch had the blame: so for each after it, for ever.
         &[Param(1, 9.), Settle, Write(2, 3.), Settle, Undo, Param(2, 5.), Tick(2), Delete(3), Kind(3, Kind { wrong: 2, begins: 2, clock: true }), Lose, Param(2, 2.), From(2, From::Missing(1)), Reader(0, true), Settle],
+        // One that failed was thought to have given what it was asked for, and a reader had nothing for it, and not why.
+        &[Param(0, 3.), Kind(0, Kind { wrong: 1, begins: 1, clock: false }), From(1, From::Whole(0)), Settle, From(2, From::Numbers(0, false))],
     ];
     for steps in found { run(&m, steps).unwrap_or_else(|why| panic!("{why}\n{steps:?}")); }
 }

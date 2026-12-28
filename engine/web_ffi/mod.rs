@@ -13,6 +13,10 @@ extern "C" {
     #[wasm_bindgen(js_namespace=rustBridge)]
     fn take_live() -> Vec<js_sys::Uint8Array>;
     #[wasm_bindgen(js_namespace=rustBridge)]
+    fn tell_feed(node: &str, seq: f64, source: &str, inputs: Vec<u8>);
+    #[wasm_bindgen(js_namespace=rustBridge)]
+    fn end_feed(node: &str);
+    #[wasm_bindgen(js_namespace=rustBridge)]
     fn trace_input() -> Vec<f64>;
 }
 
@@ -39,6 +43,15 @@ impl Host {
     /// little if they are at work.
     pub fn live(&self) -> Vec<Vec<u8>> {
         take_live().iter().map(|a| a.to_vec()).collect()
+    }
+    /// The number of what a feed is asked, its source and its inputs, or that
+    /// it is one no more. False where none can run.
+    pub fn feed(&self, node: &str, ask: Option<(u64, &str, Vec<u8>)>) -> bool {
+        match ask {
+            Some((seq, source, inputs)) => tell_feed(node, seq as f64, source, inputs),
+            None => end_feed(node),
+        }
+        true
     }
     pub fn trace_input(&self, _start: f64) -> Vec<f64> {
         trace_input()
@@ -145,6 +158,12 @@ pub fn engine_message(id: u64, message: &str) -> Result<String, JsValue> {
 pub fn document_call(id: u64, name: &str, args_json: &str) -> Result<String, JsValue> {
     let args: Vec<Value> = serde_json::from_str(args_json).map_err(|e| e.to_string())?;
     Ok(with(id, |e| e.dispatch(name, &args))?)
+}
+
+/// A feed's next frame, before the tick that shows it. False: it is not taken.
+#[wasm_bindgen]
+pub fn take_frame(id: u64, node: &str, seq: f64, bytes: &[u8]) -> bool {
+    with(id, |e| e.take_frame(node, seq as u64, bytes))
 }
 
 #[wasm_bindgen]

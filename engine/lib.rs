@@ -42,7 +42,7 @@ mod stage;
 mod sight;
 #[cfg(feature = "coax-probe")]
 use forward::{Draw, Forward, Frame};
-use iron_document::{Interest, NodeId, Store, query};
+use iron_document::{Interest, NodeId, Store, query, tell::tell_value};
 use serde_json::{Value, json};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;

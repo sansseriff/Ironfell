@@ -53,6 +53,13 @@ struct Summary {
     origin: Option<[f64; 2]>,
     bounds: Rect,
     ordered: bool,
+    /// Whether some of a cloud are nowhere: they are left out.
+    gaps: bool,
+}
+
+/// Whether a point of a cloud is anywhere.
+fn there(p: &[f32; 2]) -> bool {
+    p[0].is_finite() && p[1].is_finite()
 }
 
 impl Summary {
@@ -79,21 +86,26 @@ impl Summary {
                 }
             }
         }
-        Self { origin, bounds, ordered }
+        Self { origin, bounds, ordered, gaps: false }
     }
-    /// The same of a cloud, which has no gaps: the program refuses them.
+    /// The same of a cloud. A point that is nowhere (a simulation that blew
+    /// up) counts for nothing.
     fn dots(all: &[f32]) -> Self {
         let pairs = all.as_chunks::<2>().0;
-        let Some(&first) = pairs.first() else { return Self { origin: None, bounds: Rect::ZERO, ordered: true } };
+        let gaps = all.iter().fold(false, |g, x| g | !x.is_finite());
+        let Some(&first) = pairs.iter().find(|p| there(p)) else { return Self { origin: None, bounds: Rect::ZERO, ordered: true, gaps } };
         let (mut lo, mut hi) = (first, first);
         for p in pairs {
+            if gaps && !there(p) {
+                continue;
+            }
             for i in 0..2 {
                 lo[i] = if p[i] < lo[i] { p[i] } else { lo[i] };
                 hi[i] = if p[i] > hi[i] { p[i] } else { hi[i] };
             }
         }
         let point = |p: [f32; 2]| Point::new(p[0] as f64, p[1] as f64);
-        Self { origin: Some(first.map(f64::from)), bounds: Rect::from_points(point(lo), point(hi)), ordered: false }
+        Self { origin: Some(first.map(f64::from)), bounds: Rect::from_points(point(lo), point(hi)), ordered: false, gaps }
     }
 }
 
@@ -103,12 +115,15 @@ impl PartialEq for Series {
     }
 }
 
+/// The most dots in one shape (`DOTS` in `drawn.ts`).
+const DOTS: usize = 1_000_000;
+
 impl Series {
     /// A `path.d` that is no outline: `{ series: { xs, ys, … } }` or `{ dots }`.
     pub(crate) fn resolve(v: &Value, previous: Option<&Self>) -> Option<Self> {
         if let Some(dots) = v.field("dots") {
             let Value::Array(a) = dots else { return None };
-            return (a.kind() == 0 && a.len() % 2 == 0).then(|| Self::new(Samples::Dots(a.clone()), Affine::IDENTITY, previous))?;
+            return (a.kind() == 0 && a.len() % 2 == 0 && a.len() <= 2 * DOTS).then(|| Self::new(Samples::Dots(a.clone()), Affine::IDENTITY, previous))?;
         }
         let v = v.field("series")?;
         let num = |key| v.field(key)?.as_f64().filter(|n| n.is_finite());
@@ -144,9 +159,14 @@ impl Series {
             Samples::Dots(_) => None,
         }
     }
-    /// The points of a cloud, x and y after each other.
+    /// Whether it is points, and no line.
+    pub fn is_cloud(&self) -> bool {
+        matches!(self.samples, Samples::Dots(_))
+    }
+    /// The points of a cloud that are drawn, x and y after each other.
     pub fn dots(&self) -> Option<Cow<'_, [f32]>> {
         match &self.samples {
+            Samples::Dots(a) if self.source.gaps => Some(a.f32s().as_chunks().0.iter().filter(|p| there(p)).flatten().copied().collect()),
             Samples::Dots(a) => Some(a.f32s()),
             Samples::Curve(..) => None,
         }
@@ -251,6 +271,24 @@ impl Series {
             }
             Geometry::from_bez(&path)
         })
+    }
+}
+
+#[test]
+fn a_point_that_is_nowhere_takes_no_other_with_it() {
+    let cloud = |all: &[f32]| {
+        let raw: Vec<u8> = all.iter().flat_map(|x| x.to_le_bytes()).collect();
+        Series::resolve(&Value::record("record", [("dots", Value::Array(Arc::new(Array::new(0, &raw, None).unwrap())))]), None).unwrap()
+    };
+    let (n, inf) = (f32::NAN, f32::INFINITY);
+    for (all, want) in [(&[n, 0., 10., 5., 3., inf, -10., 2.][..], &[10., 5., -10., 2.][..]), (&[1., 2., n, n, 4., 1.], &[1., 2., 4., 1.]), (&[n, n], &[]), (&[1., 2., 3., 4.], &[1., 2., 3., 4.])] {
+        let s = cloud(all);
+        assert_eq!(s.dots().unwrap(), want);
+        let xs = want.iter().step_by(2).map(|x| *x as f64);
+        if !want.is_empty() {
+            assert_eq!((s.bounds.x0 + 0.01, s.bounds.x1 - 0.01), (xs.clone().fold(f64::MAX, f64::min), xs.fold(f64::MIN, f64::max)));
+        }
+        assert_eq!(s.edges().count() * 2, want.len());
     }
 }
 

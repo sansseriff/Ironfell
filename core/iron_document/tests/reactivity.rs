@@ -727,6 +727,144 @@ fn a_query_asks_when_read_debounces_and_drops_a_late_answer() {
     assert_eq!(store.history().past().len(), history + 3, "answers are never transactions");
 }
 
+/// A feed goes on answering (shared-memory.md §4): a frame of older inputs is
+/// shown and marked, one of another source or of a deleted feed is not.
+#[test]
+fn a_feed_s_frames_are_taken_as_they_come() {
+    let (mut store, comp, n) = sheet(
+        r##"<let id="$g" name="g" value="1"/>
+        <query id="$f" name="f" model="feed:js" source="one" debounce="0" input="{= record(g: $g)}" initial="{= record(data: record())}"/>
+        <text id="$t" name="t" content="{= $f.query.status + ' ' + fmt(get(get($f, 'data', record()), 'x', 0)) + ($f.query.stale ? ' (old)' : '')}"/>"##,
+    );
+    // As `pack.ts` writes `{ x }`: a record, its shape new, of one name.
+    let frame = |x: f64| {
+        let mut b = vec![6];
+        [0u32, 1, 0, 1].iter().for_each(|i| b.extend(i.to_le_bytes()));
+        b.extend(*b"x\x03");
+        b.extend(x.to_le_bytes());
+        b
+    };
+    let f = n["f"];
+    let text = |s: &Store| text_of(s, n["t"]);
+    let set = |s: &mut Store, node: NodeId, leaf: &str, v: Value| s.apply(tx("set", vec![Op::Set { id: node, path: path(leaf), slot: Slot::Const(v) }])).unwrap();
+    let first = store.advance_queries(0.);
+    assert_eq!((first.len(), &*first[0].source), (1, "one"));
+    for x in [5., 6.] {
+        assert!(store.take_frame(f, first[0].seq, &frame(x)));
+        assert_eq!(store.query_busy(f), x == 5., "only its first frame is waited for");
+        assert!(store.advance(0.1).wake.continuous);
+        assert_eq!(text(&store), format!("ready {x}"));
+    }
+    assert!(!store.advance(0.2).wake.continuous, "none came");
+    // It answers what it was told last, until it is told the next.
+    set(&mut store, n["g"], "let.value", Value::Number(2.));
+    let second = store.advance_queries(0.3);
+    assert!(store.take_frame(f, first[0].seq, &frame(7.)));
+    store.advance_queries(0.4);
+    assert_eq!(text(&store), "pending 7 (old)");
+    // Nobody waits for what it says of an edit of its input.
+    assert_eq!((store.committed_models(store.authored().version()), store.query_busy(f)), (vec![], false));
+    // Nothing is an answer too: the last frame stands.
+    assert!(store.take_frame(f, second[0].seq, &[]));
+    store.advance_queries(0.5);
+    assert_eq!(text(&store), "ready 7");
+    // It may fail long after it answered.
+    assert!(store.resolve_query(f, second[0].seq, Err("it broke".into())));
+    store.advance_queries(0.6);
+    assert_eq!(text(&store), "error 7 (old)");
+    assert!(store.take_frame(f, second[0].seq, &frame(8.)[..9]));
+    store.advance_queries(0.7);
+    assert!(store.resolved(f, path("query.error")).unwrap().as_str().unwrap().contains("malformed"));
+    // Another source: what the old one had under way is dropped.
+    set(&mut store, f, "query.debounce", Value::Number(0.5));
+    assert_eq!((store.committed_models(store.authored().version()), store.query_busy(f)), (vec![], false));
+    // An edit waits for it from the moment that it is made, also before it is asked.
+    set(&mut store, f, "query.source", Value::Str("two".into()));
+    assert_eq!((store.committed_models(store.authored().version()), store.query_busy(f)), (vec![f], true));
+    assert!(store.advance_queries(0.75).is_empty() && store.query_busy(f));
+    set(&mut store, f, "query.debounce", Value::Number(0.));
+    let third = store.advance_queries(0.8);
+    assert_eq!(&*third[0].source, "two");
+    assert!(store.take_frame(f, second[0].seq, &frame(9.)));
+    store.advance_queries(0.9);
+    assert_eq!((&*text(&store), store.query_busy(f)), ("pending 7 (old)", true));
+    // The one before it is another by now, though it had said something.
+    set(&mut store, f, "query.source", Value::Str("one".into()));
+    assert!(store.query_busy(f) && store.advance_queries(0.92).len() == 1 && store.query_busy(f));
+    set(&mut store, f, "query.source", Value::Str("two".into()));
+    let third = store.advance_queries(0.95);
+    assert!(store.take_frame(f, third[0].seq, &frame(10.)));
+    store.advance_queries(1.);
+    assert_eq!((&*text(&store), store.query_busy(f)), ("ready 10", false));
+    // Nobody sees it: it is not taken, and the host keeps it.
+    store.set_observe_all(false);
+    store.advance(1.1);
+    assert!(!store.take_frame(f, third[0].seq, &frame(11.)));
+    store.observe(Interest::Region { composition: comp, rect: [0.0, 0.0, 100.0, 100.0], zoom: 1.0 });
+    store.advance(1.2);
+    assert!(store.take_frame(f, third[0].seq, &frame(11.)));
+    // A feed no more, it is ended; one again, it begins again.
+    set(&mut store, f, "query.model", Value::Str("".into()));
+    store.advance(1.21);
+    assert_eq!(store.ended_feeds(), [f]);
+    assert!(store.take_frame(f, third[0].seq, &frame(12.)));
+    store.advance(1.22);
+    assert!(text(&store).ends_with("11 (old)"), "{}", text(&store));
+    set(&mut store, f, "query.model", Value::Str("feed:js".into()));
+    assert_eq!(store.advance(1.23).queries.len(), 1);
+    // Deleted, the host is told once, and what still comes goes nowhere.
+    let history = store.history().past().len();
+    assert!(store.ended_feeds().is_empty());
+    store.apply(tx("delete", vec![Op::Delete { id: n["t"] }, Op::Delete { id: f }])).unwrap();
+    store.advance(1.3);
+    assert_eq!((store.ended_feeds(), store.ended_feeds()), (vec![f], vec![]));
+    assert!(store.take_frame(f, third[0].seq, &frame(12.)));
+    assert_eq!(store.history().past().len(), history + 1, "a frame is never a transaction");
+}
+
+/// A query in a definition is a blueprint: its instances ask, and it does not.
+/// A feed is asked where it is seen, and an input changed meanwhile goes then.
+#[test]
+fn a_definition_asks_nothing_and_a_hidden_feed_neither() {
+    for model in ["feed:js", "http://sim"] {
+        let mut store = Store::new();
+        let xml = format!(r##"<edit><composition id="$c" name="c" dims="2d"/><let id="$g" name="g" value="1"/><composition id="$other" name="other" dims="2d"/>
+            <query in="$c" id="$f" name="f" model="{model}" source="s" debounce="0" input="{{= record(g: $g)}}" initial="{{= 0}}"/>
+            <text in="$c" id="$t" name="t" content="{{= fmt($f)}}"/>
+            <library name="library"><definition id="$d" name="d"><query id="$q" name="q" model="{model}" source="s" debounce="0" input="{{= 5}}" initial="{{= 0}}"/>
+              <template notation="free"><text name="n" content="{{= fmt($q)}}"/></template></definition></library>
+            <place in="$c" id="$u" def="$d" name="u" x="0" y="0"/></edit>"##);
+        let plan = edit::plan(&store, &xml, None).unwrap_or_else(|f| panic!("{}", f.message()));
+        store.apply(tx("draw", plan.ops)).unwrap();
+        let n: BTreeMap<_, _> = plan.aliases.iter().map(|(k, v)| (k.trim_start_matches('$'), *v)).collect();
+        let feed = model == "feed:js";
+        store.set_observe_all(false);
+        let see = |s: &mut Store, page: NodeId| s.observe(Interest::Region { composition: page, rect: [0.0, 0.0, 100.0, 100.0], zoom: 1.0 });
+        let asked = |s: &mut Store, now: f64| s.advance(now).queries.into_iter().map(|r| r.node).collect::<Vec<_>>();
+        see(&mut store, n["other"]);
+        let first = asked(&mut store, 0.);
+        assert!(!first.contains(&n["q"]) && first.contains(&n["f"]) != feed, "{model}: {first:?}");
+        store.apply(tx("g", vec![Op::Set { id: n["g"], path: path("let.value"), slot: Slot::Const(Value::Number(2.)) }])).unwrap();
+        // An agent asks for its answer all the same: once for each input, and it is over when that came.
+        if feed {
+            for (k, asks, first) in [(2., true, true), (2., false, false), (3., true, false)] {
+                store.apply(tx("g", vec![Op::Set { id: n["g"], path: path("let.value"), slot: Slot::Const(Value::Number(k)) }])).unwrap();
+                assert_eq!(store.request_models(&[n["f"]]), [n["f"]]);
+                let due = store.advance(0.5).queries;
+                assert_eq!((due.len(), store.query_busy(n["f"])), (asks as usize, first), "{k}");
+                due.iter().for_each(|r| assert!(store.take_frame(r.node, r.seq, &[])));
+                store.advance(0.6);
+                assert!(!store.query_busy(n["f"]));
+            }
+            store.apply(tx("g", vec![Op::Set { id: n["g"], path: path("let.value"), slot: Slot::Const(Value::Number(4.)) }])).unwrap();
+        }
+        see(&mut store, n["c"]);
+        let then = asked(&mut store, 1.);
+        assert!(!then.contains(&n["q"]) && then.contains(&n["f"]), "{model}: {then:?}");
+        assert!(first.iter().chain(&then).any(|q| q.is_expanded()), "{model}: its instance asks");
+    }
+}
+
 /// A query's constant input set by a transaction asks again: the edit
 /// wakes the query as a value a cell wrote would (council review of DS-2).
 #[test]

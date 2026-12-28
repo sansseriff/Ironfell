@@ -31,6 +31,7 @@ pub(crate) struct Host {
     pub emit: Rc<dyn Fn(Value)>,
     pub ask: Rc<dyn Fn(Vec<u8>)>,
     pub live: Rc<dyn Fn() -> Vec<Vec<u8>>>,
+    pub feed: Rc<dyn Fn(&str, Option<(u64, &str, Vec<u8>)>) -> bool>,
 }
 impl Host {
     pub fn emit(&self, event: Value) {
@@ -44,6 +45,11 @@ impl Host {
     /// little if they are at work.
     pub fn live(&self) -> Vec<Vec<u8>> {
         (self.live)()
+    }
+    /// The number of what a feed is asked, its source and its inputs, or that
+    /// it is one no more. False where none can run.
+    pub fn feed(&self, node: &str, ask: Option<(u64, &str, Vec<u8>)>) -> bool {
+        (self.feed)(node, ask)
     }
     pub fn trace_input(&self, start: f64) -> Vec<f64> {
         vec![timestamp() as f64 - now_ms(), start]
@@ -60,7 +66,7 @@ impl Editor {
         ask: impl Fn(Vec<u8>) + 'static,
         live: impl Fn() -> Vec<Vec<u8>> + 'static,
     ) -> Result<Self, String> {
-        let host = Host { emit: Rc::new(emit), ask: Rc::new(ask), live: Rc::new(live) };
+        let host = Host { emit: Rc::new(emit), ask: Rc::new(ask), live: Rc::new(live), feed: Rc::new(|_, _| false) };
         let gpu = panels::Panels::new(host.clone(), instance, surface, size).await?;
         let mut editor = Self::new(host, size, dpr);
         editor.gpu = Some(gpu);
@@ -69,8 +75,8 @@ impl Editor {
 
     /// One that draws nowhere, and its document: for tests of the programs
     /// and the engine together.
-    pub fn unseen(ask: impl Fn(Vec<u8>) + 'static, live: impl Fn() -> Vec<Vec<u8>> + 'static) -> Self {
-        Self::new(Host { emit: Rc::new(|_| {}), ask: Rc::new(ask), live: Rc::new(live) }, [800, 600], 1.)
+    pub fn unseen(ask: impl Fn(Vec<u8>) + 'static, live: impl Fn() -> Vec<Vec<u8>> + 'static, feed: impl Fn(&str, Option<(u64, &str, Vec<u8>)>) -> bool + 'static) -> Self {
+        Self::new(Host { emit: Rc::new(|_| {}), ask: Rc::new(ask), live: Rc::new(live), feed: Rc::new(feed) }, [800, 600], 1.)
     }
     pub fn document(&mut self) -> &mut iron_document::Store {
         &mut self.doc

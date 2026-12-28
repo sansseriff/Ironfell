@@ -293,7 +293,7 @@ enum Gesture {
 }
 /// Tell the code models what changed, which are no longer shown, and which
 /// are not to run yet.
-fn queries(host: &Host, requests: Vec<query::Request>, work: &mut Work) {
+fn queries(host: &Host, doc: &mut Store, requests: Vec<query::Request>, work: &mut Work) {
     work.asks += requests.len() as u64;
     if work.trace.is_some() {
         for r in requests.iter().take(8) {
@@ -305,6 +305,15 @@ fn queries(host: &Host, requests: Vec<query::Request>, work: &mut Work) {
                     r.model.chars().take(48).collect::<String>()
                 )
             });
+        }
+    }
+    for n in doc.ended_feeds() {
+        host.feed(&n.to_string(), None);
+    }
+    let (feeds, requests): (Vec<_>, Vec<_>) = requests.into_iter().partition(|r| *r.model == *query::FEED);
+    for r in feeds {
+        if !host.feed(&r.node.to_string(), Some((r.seq, &r.source, tell_value(&r.input)))) {
+            doc.resolve_query(r.node, r.seq, Err("a feed runs in the web app only, so far".into()));
         }
     }
     if requests.is_empty() {
@@ -886,7 +895,7 @@ impl Editor {
         let now = (now_ms() - self.start + self.ahead) / 1000.;
         let out = self.doc.advance(now);
         self.continuous = out.wake.continuous;
-        queries(&self.host, out.queries, &mut self.work);
+        queries(&self.host, &mut self.doc, out.queries, &mut self.work);
         // One batch of programs is out at a time, and what it answers may be
         // work for others. Go round until none has any, or the host has
         // waited as long as a frame allows and brings nothing.
@@ -902,7 +911,8 @@ impl Editor {
             }
         }
         // What asks a Model of something a program or a drag moved.
-        queries(&self.host, self.doc.advance_queries(now), &mut self.work);
+        let due = self.doc.advance_queries(now);
+        queries(&self.host, &mut self.doc, due, &mut self.work);
         let version = self.doc.authored().version().0;
         let session = self.doc.session_version();
         let authored = version != self.version;
@@ -1481,6 +1491,11 @@ impl Editor {
         let styled = edit.is_some_and(|e| e.style(&mut self.doc, &patch));
         self.changed |= styled;
         styled
+    }
+    /// A feed's next frame (`Store::take_frame`). False: keep it.
+    pub fn take_frame(&mut self, node: &str, seq: u64, bytes: &[u8]) -> bool {
+        // One the host has not heard is gone has nobody to give it to.
+        node.parse().map_or(true, |node| self.doc.take_frame(node, seq, bytes))
     }
     /// Whether the next frame may differ from this one.
     pub fn restless(&self) -> bool {

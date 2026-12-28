@@ -455,6 +455,14 @@ impl Store {
         self.call("resolve_query", |s| s.resolve_query(node, seq, result.clone()))
     }
 
+    pub fn take_frame(&mut self, node: NodeId, seq: u64, bytes: &[u8]) -> bool {
+        self.call("take_frame", |s| s.take_frame(node, seq, bytes))
+    }
+
+    pub fn ended_feeds(&mut self) -> Vec<NodeId> {
+        self.call("ended_feeds", |s| s.ended_feeds())
+    }
+
     pub fn hand_out(&mut self, now: f64) -> Option<programs::Batch> {
         self.call("hand_out", |s| s.hand_out(now))
     }

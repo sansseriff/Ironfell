@@ -22,6 +22,9 @@ pub const LIMIT: usize = 500;
 pub struct LeafDto {
     pub authored: serde_json::Value,
     pub resolved: serde_json::Value,
+    /// Why its formula has no value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 /// One node of a read.
@@ -616,7 +619,7 @@ fn node_dto(store: &StoreCore, id: NodeId, go_in: bool, include_derived: bool, l
                 let Ok(path) = LeafPath::new(kind, field) else { continue };
                 let key = format!("{}.{field}", kind.name());
                 let resolved = if authored_only || authored_fields.contains(&key) { serde_json::Value::Null } else { store.resolved(id, path).map_or(serde_json::Value::Null, |v| crate::query::to_plain(&v)) };
-                out.leaves.insert(key, LeafDto { authored: slot_json(slot), resolved });
+                out.leaves.insert(key, LeafDto { authored: slot_json(slot), resolved, error: store.reactive().errors.get(&crate::expr::Leaf { node: id, path }).cloned() });
             }
         }
     }
@@ -630,8 +633,15 @@ fn parse_id(s: &str) -> Result<NodeId, String> {
 impl StoreCore {
     /// Whether the query `n` (a code model) has work left: an input it has
     /// not asked about, or an answer not yet published. False once its
-    /// status leaves say how it answered its newest input.
+    /// status leaves say how it answered its newest input. A feed goes on by
+    /// itself: only what its source says first is waited for, or told of by an
+    /// edit, whatever its inputs do meanwhile (plans/specs/shared-memory.md §4).
     pub fn query_busy(&self, n: NodeId) -> bool {
+        if self.is_feed(n) {
+            let field = |field| self.resolved(n, LeafPath { facet: FacetKind::Query, field });
+            // One whose input fails is asked nothing. That a program it reads has not answered is no failure.
+            return (field("input").is_some() || self.reads_a_placeholder(n)) && !self.queries.told(n, field("source").as_ref().and_then(crate::Value::as_str).unwrap_or_default());
+        }
         self.queries.busy(n) || self.program_busy(n) || self.reactive.is_woken(n, FacetKind::Query)
     }
 
@@ -642,7 +652,7 @@ impl StoreCore {
             && field("input").is_some()
     }
 
-    /// Whether `n` is a runtime `code_model` the engine steps (in
+    /// Whether `n` is a runtime `code_model` or feed the engine steps (in
     /// `owner_index.query_owner`, live, non-session, and not inside a repeat
     /// template — so never a `library` definition blueprint).
     pub fn is_live_code_model(&self, n: NodeId) -> bool {
@@ -651,7 +661,7 @@ impl StoreCore {
             && doc.is_live(n)
             && !n.is_session()
             && !crate::expand::in_repeat_template(doc, n)
-            && doc.ty_of(n).is_some_and(|t| t.name() == "code_model")
+            && (self.is_program(n) || self.is_feed(n))
     }
 
     /// Every runtime `code_model` the engine steps (authored and derived
@@ -670,7 +680,9 @@ impl StoreCore {
         let mut changes = crate::changes::Changes::default();
         changes.note(self.tree(), &self.docs.gone, tx.ops.iter().chain(&tx.derived_ops), &tx.inverse);
         let nodes = changes.created.into_iter().chain(changes.slots.iter().map(|l| l.node)).collect();
-        self.model_targets(nodes, changes.slots, false)
+        let mut models = self.model_targets(nodes, changes.slots, false);
+        models.retain(|&n| !self.is_feed(n) || self.query_busy(n));
+        models
     }
 
     /// The automatic layout report follows the pending edit, including

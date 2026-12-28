@@ -3748,14 +3748,18 @@ impl StoreCore {
             self.settle(SettleMode::Live { clusters: true });
         }
         let mut trace = self.reactive.frame_trace.take();
+        let mut queries = std::mem::take(&mut self.queries);
         let reactive = &self.reactive;
         let doc = Tree::of(&self.docs);
-        let wanted = |n: NodeId| query::OUTPUTS.iter().any(|f| reactive.is_read(Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: f } }));
-        let ((values, gone), due) = self.queries.advance(doc, &|l| reactive.read(doc, l), &wanted, now, trace.as_mut());
+        // What a definition holds is a blueprint and asks nothing. A feed runs for who sees it: on a hidden page it is not begun.
+        let runs = |n: NodeId| self.owner_index.query_owner.get(&n).is_some_and(|u| self.demand.as_ref().is_none_or(|d| d.contains(u)) || !self.is_feed(n));
+        let wanted = |n: NodeId| runs(n) && query::OUTPUTS.iter().any(|f| reactive.is_read(Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: f } }));
+        let ((values, gone), due) = queries.advance(doc, &|l| reactive.read(doc, l), &wanted, &|n| self.reads_a_placeholder(n), now, trace.as_mut());
         if let Some(t) = &mut trace {
             due.iter().for_each(|r| t.model(doc, r.node, "query", r.seq, "request"));
         }
         self.reactive.frame_trace = trace;
+        self.queries = queries;
         if !values.is_empty() || !gone.is_empty() {
             self.reactive.publish_delta(Tree::of(&self.docs), ProducerId::QUERIES, values, &gone);
             self.settle(SettleMode::Live { clusters: true });
@@ -3772,7 +3776,8 @@ impl StoreCore {
         let leaves = ids.iter().map(|&node| Leaf { node, path }).collect::<Vec<_>>();
         let mut waiting: BTreeSet<_> = ids.iter().copied().collect();
         self.pull_read_inputs(&leaves, Some(&mut waiting));
-        waiting.into_iter().collect()
+        // A feed on the way is waited for only until it has begun.
+        waiting.into_iter().filter(|n| ids.contains(n) || !self.is_feed(*n) || self.query_busy(*n)).collect()
     }
 
     /// Scope a picture to the pages, entities and cross-page reads it shows.
@@ -3801,7 +3806,27 @@ impl StoreCore {
     /// replaced it: the answer is dropped. Shown at the next
     /// `advance_queries`.
     pub fn resolve_query(&mut self, node: NodeId, seq: u64, result: Result<Value, String>) -> bool {
-        self.queries.resolve(node, seq, result)
+        self.queries.resolve(node, seq, result.map(Some))
+    }
+
+    /// The next frame of feed `node`, with the inputs of request `seq`: its
+    /// outputs as `pack.ts` writes a value, or nothing, for it rests until they
+    /// change. False when it was not taken, since nobody sees it now: the host
+    /// keeps it, and the feed rests too. The first with new inputs is taken all
+    /// the same, for the asking is over then. Shown at the next `advance_queries`.
+    pub fn take_frame(&mut self, node: NodeId, seq: u64, bytes: &[u8]) -> bool {
+        let path = LeafPath { facet: FacetKind::Query, field: "value" };
+        if self.tree().is_live(node) && !self.queries.owed(node) && (self.model_asleep(node) || !self.reactive.is_read(Leaf { node, path })) {
+            return false;
+        }
+        let frame = if bytes.is_empty() { Ok(None) } else { query::live::read_value(bytes).map(|data| Some(Value::record("record", [("data", data)]))) };
+        self.queries.resolve(node, seq, frame);
+        true
+    }
+
+    /// Those that are feeds no more since this was last asked: the host ends them.
+    pub fn ended_feeds(&mut self) -> Vec<NodeId> {
+        self.queries.take_ended()
     }
 
     /// The webview running the models has closed, but its document lives on.
@@ -4447,7 +4472,8 @@ impl StoreCore {
                     if self.is_live_code_model(n) {
                         if let Some(ids) = &mut waiting { ids.insert(n); }
                         // Awake it works by itself, but not on outputs nobody follows.
-                        if self.model_asleep(n) || waiting.is_some() { self.look_at_program(n); }
+                        if !self.model_asleep(n) && waiting.is_none() { continue }
+                        if self.is_program(n) { self.look_at_program(n) } else if self.can_request_model(n) { self.queries.look(n, self.reactive.is_woken(n, FacetKind::Query)) }
                     }
                 }
                 return round != 0;
@@ -5141,6 +5167,9 @@ impl StoreCore {
         // observed or pulled, tracked via epoch version stamps (`EN-8a`).
         let continuous = !moving.is_empty() || !running.is_empty() || !stepping.is_empty() || !entering.is_empty() || !ticking.is_empty() || playing;
         let active = continuous || !waiting.is_empty();
+        // While frames come, all that is shown is in motion; when the next
+        // one does, the host says.
+        let continuous = continuous || self.queries.streams;
         let changed = active || read || !was_live.is_empty() || waiting != was_waiting;
         let next = active.then_some(now);
         self.advanced = (live.clone(), waiting);

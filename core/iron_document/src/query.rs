@@ -16,6 +16,12 @@
 //!   failed, with `stale` true while the value answers older input;
 //! - drops an answer to anything but its newest request.
 //!
+//! A **feed** (`shared-memory.md` §4) is a query whose Model goes on answering:
+//! the program in `query.source`, which the host runs beside the engine. It is
+//! asked once for each change of its inputs and gives any number of frames
+//! (`Store::take_frame`), also while it is behind them. It is told its inputs
+//! as a program is, so what is in them stays the kind it is.
+//!
 //! A program (a `code_model`) has the same leaves and is no query: it is a cell of
 //! the graph (`programs.rs`).
 //!
@@ -40,8 +46,13 @@ pub struct Request {
     /// Names this request among the node's: answer with it.
     pub seq: u64,
     pub model: Arc<str>,
+    /// A feed's program, else nothing.
+    pub source: Arc<str>,
     pub input: Value,
 }
+
+/// What `query.model` is for a feed.
+pub const FEED: &str = "feed:js";
 
 /// A code model's action, called by a press or a stroke (`BL-5`): it changes
 /// the program's state, or says which inputs to set.
@@ -77,8 +88,8 @@ pub(crate) fn is_code(doc: crate::Tree<'_>, n: NodeId) -> bool {
     doc.ty_of(n).is_some_and(|t| t.name() == "code_model")
 }
 
-/// What a request asks: the model and its input.
-type Ask = (Arc<str>, Value);
+/// What a request asks: the model, a feed's source, and the input.
+type Ask = (Arc<str>, Arc<str>, Value);
 
 #[derive(Clone, Default)]
 struct State {
@@ -96,6 +107,14 @@ struct State {
     /// published (the SDK's `settled`).
     answered_seq: u64,
     published_seq: u64,
+    /// The newest request, and for a feed the first that its source was asked
+    /// in: a frame of an older source is dropped.
+    newest: u64,
+    since: Option<u64>,
+    /// A feed's source, once it has said something: a frame, that it rests, or why it has none.
+    told: Option<Arc<str>>,
+    /// Someone asked for its answer, whoever sees it: until it has one.
+    looked: bool,
 }
 
 impl State {
@@ -105,8 +124,10 @@ impl State {
         let Some(input) = read(leaf(n, "input")) else { return };
         let v = read(leaf(n, "model"));
         let model = v.as_ref().and_then(Value::as_str).unwrap_or_default();
-        if self.seen.as_ref().is_none_or(|s| *s.0 != *model || s.1 != input) {
-            self.seen = Some((model.into(), input));
+        let v = read(leaf(n, "source")).filter(|_| model == FEED);
+        let source = v.as_ref().and_then(Value::as_str).unwrap_or_default();
+        if self.seen.as_ref().is_none_or(|s| *s.0 != *model || *s.1 != *source || s.2 != input) {
+            self.seen = Some((model.into(), source.into(), input));
             self.changed_at = now;
         }
     }
@@ -125,6 +146,10 @@ pub struct Queries {
     waiting: BTreeSet<NodeId>,
     /// What the queries last published, by leaf.
     shown: BTreeMap<Leaf, Value>,
+    /// Whether a feed's frame was published at the last advance.
+    pub(crate) streams: bool,
+    /// Those that are feeds no more since the host was told.
+    ended: Vec<NodeId>,
 }
 
 /// What the queries show now, and the leaves they no longer say.
@@ -141,26 +166,40 @@ impl Queries {
     /// What changed to publish at `now` (seconds on the host's clock), and
     /// the requests that became due. A request in flight has no work
     /// until an input changes or its host responds.
-    pub(crate) fn advance(&mut self, doc: crate::Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, wanted: &dyn Fn(NodeId) -> bool, now: f64, mut trace: Option<&mut crate::graph::frame_trace::FrameTrace>) -> (Published, Vec<Request>) {
+    pub(crate) fn advance(&mut self, doc: crate::Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, wanted: &dyn Fn(NodeId) -> bool, early: &dyn Fn(NodeId) -> bool, now: f64, mut trace: Option<&mut crate::graph::frame_trace::FrameTrace>) -> (Published, Vec<Request>) {
         let (mut out, mut gone) = (BTreeMap::new(), Vec::new());
         let mut due = Vec::new();
+        self.streams = false;
         for n in std::mem::take(&mut self.dirty) {
             if !doc.is_live(n) {
                 continue;
             }
             let st = self.states.entry(n).or_default();
             st.see(read, n, now);
-            let debounce = read(leaf(n, "debounce")).and_then(|v| v.as_f64()).filter(|d| d.is_finite()).unwrap_or(0.0).max(0.0);
-            let asks = st.asked != st.seen && st.seen.as_ref().is_some_and(|(m, _)| !m.is_empty()) && wanted(n);
-            let rested = st.asked.is_none() || now - st.changed_at >= debounce;
-            if asks && rested {
-                let (model, input) = st.seen.clone().expect("it asks");
-                self.seq += 1;
-                st.pending = Some(self.seq);
-                st.asked = st.seen.clone();
-                due.push(Request { node: n, seq: self.seq, model, input });
+            // It is a feed no more: the host ends it, and it is asked anew if it is one again.
+            if st.since.is_some() && st.seen.as_ref().is_none_or(|s| *s.0 != *FEED) {
+                (st.since, st.pending, st.asked, st.told) = (None, None, None, None);
+                self.ended.push(n);
             }
-            if asks && !rested { self.dirty.insert(n); }
+            let debounce = read(leaf(n, "debounce")).and_then(|v| v.as_f64()).filter(|d| d.is_finite()).unwrap_or(0.0).max(0.0);
+            let looked = std::mem::take(&mut st.looked);
+            let asks = st.asked != st.seen && st.seen.as_ref().is_some_and(|(m, ..)| !m.is_empty()) && (looked || wanted(n));
+            // Asked too early, it would begin with the placeholder of a program that has not answered yet.
+            let rested = (st.asked.is_none() || now - st.changed_at >= debounce) && !(asks && early(n));
+            if asks && rested {
+                let (model, source, input) = st.seen.clone().expect("it asks");
+                self.seq += 1;
+                let same = st.asked.as_ref().is_some_and(|a| a.0 == model && a.1 == source);
+                st.since = st.since.filter(|_| same).or((*model == *FEED).then_some(self.seq));
+                if !same { st.told = None; }
+                (st.pending, st.newest) = (Some(self.seq), self.seq);
+                st.asked = st.seen.clone();
+                due.push(Request { node: n, seq: self.seq, model, source, input });
+            }
+            if asks && !rested {
+                st.looked = looked;
+                self.dirty.insert(n);
+            }
             if st.pending.is_some() || asks && !rested {
                 self.waiting.insert(n);
             } else {
@@ -192,6 +231,7 @@ impl Queries {
                     None => unsized_ = true,
                 }
                 put("value", v);
+                self.streams |= st.since.is_some() && out.contains_key(&leaf(n, "value"));
             }
             if unsized_ && self.shown.remove(&leaf(n, "size")).is_some() {
                 gone.push(leaf(n, "size"));
@@ -200,6 +240,9 @@ impl Queries {
                 t.model(doc, n, "answer", st.answered_seq, if st.error.is_some() { "error" } else if out.contains_key(&leaf(n, "value")) { "changed" } else { "equal" });
             }
             st.published_seq = st.answered_seq;
+            if st.since.is_some_and(|first| st.published_seq >= first) {
+                st.told = st.asked.as_ref().map(|a| a.1.clone());
+            }
         }
         ((out, gone), due)
     }
@@ -217,8 +260,28 @@ impl Queries {
         }
     }
 
+    /// Someone asks for `n`'s answer to its input as it is, if it is not the one it has or waits for;
+    /// `woken`, its input is another than was last seen.
+    pub(crate) fn look(&mut self, n: NodeId, woken: bool) {
+        let st = self.states.entry(n).or_default();
+        if !st.looked && (woken || st.asked.is_none() || st.asked != st.seen) {
+            st.looked = true;
+            self.touch([n]);
+        }
+    }
+
+    /// Whether an answer to what it was last asked is still to come.
+    pub(crate) fn owed(&self, n: NodeId) -> bool {
+        self.states.get(&n).is_some_and(|s| s.pending.is_some())
+    }
+
     pub(crate) fn busy(&self, n: NodeId) -> bool {
         self.dirty.contains(&n) || self.waiting.contains(&n)
+    }
+
+    /// Whether feed `n` has said something, in what was published, from `source`.
+    pub(crate) fn told(&self, n: NodeId, source: &str) -> bool {
+        self.states.get(&n).is_some_and(|s| s.told.as_deref() == Some(source))
     }
 
     /// Visit `nodes` at the next advance.
@@ -239,26 +302,39 @@ impl Queries {
     /// Forget one deleted query node in O(1), returning any leaves it
     /// published so the caller withdraws them (`EN-8b`, replacing O(all) `prune`).
     pub fn forget(&mut self, n: NodeId) -> Vec<Leaf> {
-        self.states.remove(&n);
+        if self.states.remove(&n).is_some_and(|s| s.since.is_some()) {
+            self.ended.push(n);
+        }
         self.waiting.remove(&n);
         self.dirty.remove(&n);
         OUTPUTS.map(|f| leaf(n, f)).into_iter().filter(|l| self.shown.remove(l).is_some()).collect()
     }
 
-    /// The host's answer to request `seq` of `node`. False when it was not
-    /// the node's newest request, and so is dropped.
-    pub fn resolve(&mut self, node: NodeId, seq: u64, result: Result<Value, String>) -> bool {
-        let Some(st) = self.states.get_mut(&node).filter(|s| s.pending == Some(seq)) else { return false };
-        st.pending = None;
-        st.answered_seq = seq;
+    /// Those that are feeds no more since this was last asked.
+    pub(crate) fn take_ended(&mut self) -> Vec<NodeId> {
+        std::mem::take(&mut self.ended)
+    }
+
+    /// The host's answer to request `seq` of `node`: a value, or that the one
+    /// it has stays. False when it was not the node's newest request, and so
+    /// is dropped. A feed answers as often as it likes, also to older ones.
+    pub fn resolve(&mut self, node: NodeId, seq: u64, result: Result<Option<Value>, String>) -> bool {
+        let Some(st) = self.states.get_mut(&node).filter(|s| s.pending == Some(seq) || s.since.is_some_and(|first| (first..=s.newest).contains(&seq))) else { return false };
         self.dirty.insert(node);
+        let newest = seq == st.newest;
+        st.answered_seq = st.answered_seq.max(seq);
+        if newest { st.pending = None; }
         match result {
             Ok(v) => {
-                st.value = Some(v);
+                st.value = v.or(st.value.take());
                 st.error = None;
-                st.answers = st.asked.clone();
+                if newest { st.answers = st.asked.clone(); }
             }
-            Err(e) => st.error = Some(e),
+            Err(e) => {
+                st.error = Some(e);
+                // The last frame of a feed that stands still.
+                if st.since.is_some() { st.answers = None; }
+            }
         }
         true
     }

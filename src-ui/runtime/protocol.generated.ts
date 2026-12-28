@@ -293,7 +293,7 @@ export type EngineEvent =
   | { ty: 'convertQuestion'; question: unknown }
   | { ty: 'clipboard'; text: string }
   | { ty: 'fonts'; fonts: ({ family: string; file: string })[] }
-  | { ty: 'queries'; requests: ({ node: string; seq: number; model: string; source: string; input: unknown; links: { field: string; node: string; path: string[] }[]; action?: { name: string; args: unknown; preview: boolean } })[]; reset: boolean }
+  | { ty: 'queries'; requests: ({ node: string; seq: number; model: string; input: unknown })[]; reset: boolean }
   | { ty: 'textEdit'; active: boolean; node: string; text: string; anchor: number; focus: number; caret: [number, number, number]; seq: number }
   | { ty: 'linkDrop'; spec: string; node: string; x: number; y: number }
   | { ty: 'focus'; panel: string; palette: string; keys: string; commands: string }
@@ -357,7 +357,7 @@ export type Applied = { ok: boolean; version: number; aliases: Record<string, st
 export type Planned = { ok: boolean; version: number; verbs: (string)[]; operations: number };
 export type SceneItem = { id: string; key: string; kind: string; name?: string; meta?: unknown; bounds: [number, number, number, number] | null; drag: boolean };
 export type SceneView = { group: string; model: string | null; models: (string)[]; composition: string; items: (SceneItem)[] };
-export type Leaf = { authored: unknown; resolved: unknown };
+export type Leaf = { authored: unknown; resolved: unknown; error?: string };
 export type NodeDto = { id: string; type: string; parent: string | null; name?: string; page?: string; def?: string; entity?: string; sceneOf?: string; sceneModels?: (string)[]; inputs?: (ModelInput)[]; owners?: (Owner)[]; children?: (string)[]; childCount: number; derivedCount: number; leaves?: Record<string, Leaf>; bounds?: [number, number, number, number] | null };
 export type TreeAnswer = { version: number; nodes: (NodeDto)[]; truncated: boolean; total: number };
 export type ChangeNode = { id: string; type: string; name: string | null; parent: string | null; page: string | null };

@@ -21,8 +21,13 @@ const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
 /** The number of the batch in `bytes`. */
 export const runOf = (bytes: Uint8Array) => new DataView(bytes.buffer, bytes.byteOffset).getUint32(0, true);
 
+type Held = (node: string, output: string, at: number) => unknown;
 /** `held`: one of the typed arrays in an output that is held here. Nothing of the result is in `bytes`. */
-export function unpack(bytes: Uint8Array, held: (node: string, output: string, at: number) => unknown): Batch {
+export const unpack = (bytes: Uint8Array, held: Held): Batch => reader(bytes, held).batch();
+/** One value by itself: the inputs of a feed (`tell_value`). */
+export const unpackValue = (bytes: Uint8Array) => reader(bytes, () => undefined).value();
+
+function reader(bytes: Uint8Array, held: Held) {
   const view = new DataView(bytes.buffer, bytes.byteOffset), texts: string[] = [], shapes: string[][] = [];
   let at = 0;
   const u8 = () => bytes[at++];
@@ -73,5 +78,5 @@ export function unpack(bytes: Uint8Array, held: (node: string, output: string, a
     t.actions = many(() => ({ name: text(), args: JSON.parse(text()) }));
     return t;
   };
-  return { run: int(), gone: many(text), turns: many(turn) };
+  return { value, batch: (): Batch => ({ run: int(), gone: many(text), turns: many(turn) }) };
 }

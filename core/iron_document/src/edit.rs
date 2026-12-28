@@ -184,7 +184,7 @@ pub fn plan_intents(store: &StoreCore, intents: &serde_json::Value) -> Result<Pl
     let mut sources = crate::tables::HashMap::default();
     let mut consts = BTreeMap::new();
     let literal_source = |node: NodeId| store.tree().get::<crate::facet::Query>(node)
-        .filter(|query| query.model.constant().and_then(|value| value.as_str()) == Some("code:js"))
+        .filter(|query| query.model.constant().and_then(|value| value.as_str()).is_some_and(|m| m == "code:js" || m == crate::query::FEED))
         .and_then(|query| query.source.constant()?.as_str().map(str::to_owned));
     // Guards write no element; `kept[i]` is the intent each element came from, for errors.
     let mut kept = Vec::new();
@@ -196,7 +196,7 @@ pub fn plan_intents(store: &StoreCore, intents: &serde_json::Value) -> Result<Pl
             };
             let now = id.parse::<NodeId>().ok().and_then(literal_source).map(|s| source_rev(&s));
             return match now {
-                None => Some(Err(error(format!("{id}: expected a code model with literal source")))),
+                None => Some(Err(error(format!("{id}: expected a code model or feed with literal source")))),
                 Some(now) if now != rev => Some(Err(Failure::Errors(vec![VerbError {
                     op: Some(index), kind: "stale".into(), verb: None,
                     message: format!("{id}: source changed since it was read (rev {rev}, now {now}); reread it and rebuild the edit"),
@@ -218,7 +218,7 @@ pub fn plan_intents(store: &StoreCore, intents: &serde_json::Value) -> Result<Pl
             ["source", "query.source"].iter().any(|key| !other["props"][*key].is_null())) {
             return Err(error(format!("{id}: cannot mix editModel and source replacement")));
         }
-        let original = literal_source(node).ok_or_else(|| error(format!("{id}: expected a code model with literal source")))?;
+        let original = literal_source(node).ok_or_else(|| error(format!("{id}: expected a code model or feed with literal source")))?;
         let source = sources.entry(node).or_insert(original);
         let old = field("old")?;
         let new = field("new")?;

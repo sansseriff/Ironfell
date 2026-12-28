@@ -8,7 +8,8 @@
  * A Model is a URL. The request is a POST of the query's input as JSON; the
  * answer is the response's JSON, whatever its shape (an array of numbers
  * becomes a series, an object a record). A newer request for the same query
- * aborts the one in flight. Runs where the engine runs (the worker), so
+ * aborts the one in flight. A Model that goes on answering, a feed, is no URL
+ * but a program (`feeds.ts`). Runs where the engine runs (the worker), so
  * Model data never crosses the UI thread.
  */
 import type { EngineEvent } from './protocol.generated';

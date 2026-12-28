@@ -13,7 +13,7 @@
  */
 const LOCK = 0, USED = 1, COUNT = 2, OWNER = 3, TURNS = 4;
 const HEADER = 32;
-export const ANSWER_BYTES = 4 << 20;
+export const ANSWER_BYTES = 16 << 20;
 
 export type LiveAnswer = { run: number; bytes: Uint8Array };
 

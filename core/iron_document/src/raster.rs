@@ -20,6 +20,13 @@ fn bytes(c: [f32; 4]) -> [u8; 4] {
     c.map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8)
 }
 
+const COLOURS: usize = 4096;
+
+pub fn premultiplied([r, g, b, a]: [u8; 4]) -> [u8; 4] {
+    let by = |c: u8| ((c as u16 * a as u16 + 127) / 255) as u8;
+    [by(r), by(g), by(b), a]
+}
+
 /// `t` (0–1) along evenly spaced stops, linearly between them.
 fn along(stops: &[[u8; 4]], t: f64) -> [u8; 4] {
     if stops.len() == 1 {
@@ -31,19 +38,33 @@ fn along(stops: &[[u8; 4]], t: f64) -> [u8; 4] {
     std::array::from_fn(|k| (stops[i][k] as f64 + (stops[i + 1][k] as f64 - stops[i][k] as f64) * f).round() as u8)
 }
 
-/// The raster's size in cells and its texels, or `None` when it has no
-/// values. At most 4096 cells a side.
+/// The colour at `t`, premultiplied, within a level of `along`. Out of range is held at the end.
+fn colours(palette: &[[u8; 4]]) -> impl Fn(f64) -> [u8; 4] {
+    // Every colour there is, so that a cell only looks its own up. That is for a palette of which half a step is no more than
+    // half a level of a channel, and which is as see-through all along.
+    let steps = palette.len() - 1;
+    let smooth = palette.array_windows().all(|[a, b]| a[3] == b[3] && (0..3).all(|k| a[k].abs_diff(b[k]) as usize * steps <= COLOURS));
+    let table: Vec<[u8; 4]> = if smooth { (0..=COLOURS).map(|i| premultiplied(along(palette, i as f64 / COLOURS as f64))).collect() } else { Vec::new() };
+    move |t| if smooth { table[((t * COLOURS as f64 + 0.5) as usize).min(COLOURS)] } else { premultiplied(along(palette, t)) }
+}
+
+/// The raster's size in cells and its texels, premultiplied, or `None` when it
+/// has no values. At most 4096 cells a side.
 pub fn rgba(store: &dyn Reads, id: NodeId) -> Option<(u32, u32, Vec<u8>)> {
+    match &store.resolved(id, "raster.values".parse().expect("declared leaf"))? {
+        Value::Array(a) if a.kind() == 0 => texels(store, id, &a.f32s()),
+        v @ (Value::Series { .. } | Value::Array(_)) => texels(store, id, v.numbers().expect("numbers")),
+        Value::List(items) => texels(store, id, &items.iter().map(|v| v.as_f64().unwrap_or(f64::NAN)).collect::<Vec<_>>()),
+        _ => None,
+    }
+}
+
+fn texels<T: Copy + Into<f64>>(store: &dyn Reads, id: NodeId, values: &[T]) -> Option<(u32, u32, Vec<u8>)> {
     let get = |leaf: &str| store.resolved(id, leaf.parse().expect("declared leaf"));
     let num = |leaf: &str| get(leaf).and_then(|v| v.as_f64()).filter(|x| x.is_finite());
-    let values: Vec<f64> = match get("raster.values")? {
-        v @ (Value::Series { .. } | Value::Array(_)) => v.numbers().expect("numbers").to_vec(),
-        Value::List(items) => items.iter().map(|v| v.as_f64().unwrap_or(f64::NAN)).collect(),
-        _ => return None,
-    };
     let cols = num("raster.cols").unwrap_or(1.0).clamp(1.0, 4096.0) as usize;
     let rows = num("raster.rows").unwrap_or((values.len() / cols) as f64).clamp(1.0, 4096.0) as usize;
-    let finite = || values.iter().copied().filter(|x| x.is_finite());
+    let finite = || values.iter().map(|x| (*x).into()).filter(|x: &f64| x.is_finite());
     let lo = num("raster.lo").or_else(|| finite().reduce(f64::min)).unwrap_or(0.0);
     let hi = num("raster.hi").or_else(|| finite().reduce(f64::max)).unwrap_or(1.0);
     let palette: Vec<[u8; 4]> = match get("raster.palette") {
@@ -64,12 +85,28 @@ pub fn rgba(store: &dyn Reads, id: NodeId) -> Option<(u32, u32, Vec<u8>)> {
         palette
     };
     let span = if hi > lo { hi - lo } else { 1.0 };
+    let colour = colours(&palette);
     let mut out = vec![0u8; cols * rows * 4];
-    for (i, px) in out.chunks_exact_mut(4).enumerate() {
-        let v = values.get(i).copied().unwrap_or(f64::NAN);
+    for (px, v) in out.as_chunks_mut().0.iter_mut().zip(values) {
+        let v: f64 = (*v).into();
         if v.is_finite() {
-            px.copy_from_slice(&along(&palette, (v - lo) / span));
+            *px = colour((v - lo) / span);
         }
     }
     Some((cols as u32, rows as u32, out))
+}
+
+#[test]
+fn a_colour_that_is_looked_up_is_within_a_level() {
+    let (black, white) = ([0, 0, 0, 255], [255, 255, 255, 255]);
+    let zebra: Vec<_> = (0..256).map(|i| if i % 2 == 0 { black } else { white }).collect();
+    let palettes = [vec![black], vec![black, white], zebra, vec![[0; 4], [255; 4]], vec![[10, 200, 3, 90], [250, 0, 90, 90], [0, 0, 255, 90]], stops("viridis").iter().map(|&[r, g, b]| [r, g, b, 255]).collect()];
+    for palette in palettes {
+        let colour = colours(&palette);
+        for i in -300..100_300 {
+            let t = i as f64 / 100_000.0 + 0.000_003;
+            let (is, exact) = (colour(t), premultiplied(along(&palette, t)));
+            assert!((0..4).all(|k| is[k].abs_diff(exact[k]) <= 1), "{palette:?} at {t}: {is:?}, {exact:?}");
+        }
+    }
 }

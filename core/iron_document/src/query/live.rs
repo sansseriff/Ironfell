@@ -364,8 +364,7 @@ struct Reader<'a> {
     shapes: Vec<(Arc<RecordShape>, Box<[u16]>, usize)>,
     /// How many values the one being read is in.
     deep: u32,
-    /// The output being read, and its next typed array. Any other value is one
-    /// that is drawn, which has lists.
+    /// The output being read, and its next typed array.
     place: Option<Place>,
 }
 /// More than `data` in `model/live.ts` lets through.
@@ -413,9 +412,8 @@ impl<'a> Reader<'a> {
         let (kind, n) = (self.u8()?, self.int()?);
         let raw = self.take(n.checked_mul(KINDS.get(kind as usize)?.1)?)?;
         let a = Value::Array(Arc::new(Array::new(kind, raw, self.place)?));
-        match &mut self.place {
-            Some(p) => p.at += 1,
-            None => return Some(crate::array::listed(a)),
+        if let Some(p) = &mut self.place {
+            p.at += 1;
         }
         Some(a)
     }
@@ -499,7 +497,7 @@ impl<'a> Reader<'a> {
             // Nothing in place of a value: the program no longer says it.
             Some((l, if self.is(0)? { None } else { Some(self.value()?) }))
         }).collect::<Option<Vec<_>>>()?;
-        Some(Said { leaves, about: if mask & (1 << ABOUT) != 0 { Some(self.value()?) } else { None } })
+        Some(Said { leaves, about: if mask & (1 << ABOUT) != 0 { Some(crate::array::listed(self.value()?)) } else { None } })
     }
     fn item(&mut self) -> Option<(u32, Told)> {
         let n = self.int().filter(|n| *n < 1 << 30)? as u32;
@@ -616,8 +614,13 @@ mod tests {
                 let item = &a.items[n];
                 assert_eq!(super::super::to_plain(&item.about), super::super::to_plain(&super::super::from_plain(&b["about"])));
                 for (path, v) in drawn::kinds()[item.kind].leaves.iter().zip(&item.values) {
-                    let want = b["leaves"].get(path.to_string()).map(|j| crate::graph::as_leaf_kind(*path, super::super::from_plain(j), None).unwrap());
-                    assert_eq!(v, &want, "{path} of {} after packet {i}", item.id);
+                    // JSON has no typed arrays, and a cloud is one.
+                    let dots = |j: &serde_json::Value| j.get("dots").map(|d| {
+                        let raw: Vec<u8> = d.as_array().unwrap().iter().flat_map(|x| (x.as_f64().unwrap() as f32).to_le_bytes()).collect();
+                        Value::record("record", [("dots", Value::Array(Arc::new(Array::new(0, &raw, None).unwrap())))])
+                    });
+                    let want = b["leaves"].get(path.to_string()).map(|j| crate::graph::as_leaf_kind(*path, dots(j).unwrap_or_else(|| super::super::from_plain(j)), None).unwrap());
+                    assert_eq!(v.clone().map(crate::array::listed), want, "{path} of {} after packet {i}", item.id);
                 }
             }
         }

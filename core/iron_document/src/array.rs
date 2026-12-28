@@ -10,6 +10,7 @@ use crate::id::NodeId;
 use crate::units::Dim;
 use crate::value::Value;
 use crate::vm::FuncId;
+use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
 
 /// By their number in a packet (`src-ui/runtime/pack.ts`).
@@ -68,6 +69,14 @@ impl Array {
     }
     pub fn raw(&self) -> &[u8] {
         &self.raw
+    }
+    /// Those of a `Float32Array` as they are.
+    pub fn f32s(&self) -> Cow<'_, [f32]> {
+        // Memory that is shared is aligned well enough, though its type does not say so.
+        match bytemuck::try_cast_slice(&self.raw) {
+            Ok(all) if self.kind == 0 => Cow::Borrowed(all),
+            _ => self.numbers().iter().map(|x| *x as f32).collect(),
+        }
     }
     pub fn len(&self) -> usize {
         self.raw.len() / KINDS[self.kind as usize].1

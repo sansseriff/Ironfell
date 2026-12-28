@@ -63,6 +63,9 @@ const start = (p: Now, at: string, size: string) => { const s = num(p, size), v 
 const corner: Leaf = { of: ['borderRadius', 'rx'], value: (p) => or(p.get('borderRadius') ?? p.get('rx'), 0) };
 const noShort = (p: Props) => { if ('w' in p || 'h' in p) throw new Error('use width / height, not w / h'); };
 
+/** As many points as one cloud may have. */
+export const DOTS = 1_000_000;
+
 /** A path's points as they are, in an array of its own: the program may change its own in place. */
 const points = (v: ArrayLike<number>) => (ArrayBuffer.isView(v) ? (v as Float32Array).slice() : Array.from(v, (x) => (finite(x) ? x : NaN)));
 
@@ -130,12 +133,13 @@ const kinds: Table = {
       'path.d': {
         of: ['xy'], always: true, value: (p) => {
           const xy = p.get('xy');
-          if (!(xy instanceof Float32Array) || xy.length % 2 || xy.length > 200_000) throw new Error('expected Float32Array XY pairs, at most 100000 points');
-          if (!xy.every(Number.isFinite)) throw new Error('finite coordinates required');
+          if (!(xy instanceof Float32Array) || xy.length % 2 || xy.length > 2 * DOTS) throw new Error(`expected Float32Array XY pairs, at most ${DOTS} points`);
+          // Nothing of it stays 0 once one is not finite.
+          let all = 0;
+          for (let i = 0; i < xy.length; i++) all += xy[i] * 0;
+          if (all !== 0) throw new Error('finite coordinates required');
           // With none left, nothing.
-          if (!xy.length) return '';
-          const column = (i: number) => { const out = new Float32Array(xy.length / 2); for (let k = 0; k < out.length; k++) out[k] = xy[2 * k + i]; return out; };
-          return { series: { xs: column(0), ys: column(1), dots: true } };
+          return xy.length ? { dots: xy.slice() } : '';
         },
       },
       'fill.color': { of: [], always: true, value: () => '#00000000' }, 'stroke.color': colour('color', '#495057ff'),

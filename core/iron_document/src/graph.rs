@@ -4446,15 +4446,17 @@ fn resolve_cell_structure(
 /// (`path.d`) becomes geometry (plans/specs/plot.md §2), and a quoted word
 /// on a text leaf is text.
 pub(crate) fn as_leaf_kind(path: crate::facet::LeafPath, v: Value, last: Option<&Value>) -> Result<Value, crate::expr::EvalError> {
-    // What draws a typed array draws its numbers.
-    let v = if path.kind() == crate::value::ValueKind::Any { v } else { crate::array::listed(v) };
+    // What draws a typed array draws its numbers. What holds many has it as it is.
+    let many = |v: &Value| v.field("series").is_some() || v.field("dots").is_some();
+    let kept = path.kind() == crate::value::ValueKind::Any || path.kind() == crate::value::ValueKind::Geometry && many(&v);
+    let v = if kept { v } else { crate::array::listed(v) };
     match v {
-        Value::Record { .. } if path.kind() == crate::value::ValueKind::Geometry && v.field("series").is_some() => {
+        Value::Record { .. } if path.kind() == crate::value::ValueKind::Geometry && many(&v) => {
             let previous = match last {
                 Some(Value::Geometry(g)) => g.series().map(|s| s.as_ref()),
                 _ => None,
             };
-            crate::retained::Series::resolve(v.field("series").unwrap(), previous)
+            crate::retained::Series::resolve(&v, previous)
                 .map(|s| Value::Geometry(std::sync::Arc::new(crate::geometry::Geometry::from_series(s))))
                 .ok_or_else(|| crate::expr::EvalError::Type("Invalid series columns or projection".into()))
         }

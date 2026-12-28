@@ -664,7 +664,7 @@ fn retained_line_reads_named_columns() {
     let id = part(&store, plan.aliases["$line"], "line");
     let g = contour::geometry(&store, id);
     let s = g.series().expect("retained stroke");
-    assert_eq!(&*s.y, &[0., 1., 0., 2.]);
+    assert_eq!(&**s.columns().unwrap()[1], &[0., 1., 0., 2.]);
     for key in ["$dash", "$smooth"] {
         let fallback = contour::geometry(&store, part(&store, plan.aliases[key], "line"));
         assert!(fallback.series().is_none() && fallback.anchor_count() == 4);
@@ -679,7 +679,7 @@ fn retained_line_reads_named_columns() {
     let moved = contour::geometry(&store, id);
     let t = moved.series().unwrap();
     assert_ne!(s.placement, t.placement);
-    assert!(std::sync::Arc::ptr_eq(&s.x, &t.x) && std::sync::Arc::ptr_eq(&s.y, &t.y));
+    assert!(s.columns().unwrap().iter().zip(t.columns().unwrap()).all(|(a, b)| std::sync::Arc::ptr_eq(a, b)));
     assert_eq!(t.pick(t.sample(1).unwrap(), 0.1), Some(1));
 }
 

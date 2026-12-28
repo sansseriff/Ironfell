@@ -55,3 +55,7 @@ test('what a module passes on', () => {
   expect(() => run(`import { x } from 'all'`, two)).toThrow("'all' exports no x; it has y");
   expect(run(`import { y } from 'all'; import d from 'd'; export const out = [y, d];`, two).out).toEqual([2, 5]);
 });
+
+test('an import or an export ends a line', () => {
+  expect(run(`const f = 5\nexport { f }\n[1].map(String)\nconst g = f\nimport 'a'\n[2].map(String)\nexport default function () { return g }\n[3].map(String)`, { a: '' }).f).toBe(5);
+});

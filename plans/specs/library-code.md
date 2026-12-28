@@ -41,6 +41,9 @@ Tokens below the algorithm, the median of three:
   join while those move, and the bookkeeping of which line became which when a tree turns; shapes that keep their place in the pile.
 - **The last column is no fair test.** I wrote those three, having seen the nine. It says what is possible, not what a new agent will do.
 
+**At a whole number `steps` shows exactly what `draw` gives,** whatever was looked at before: a random test compares the two. Between two states a property that
+one does not give counts as what it is when it is not given; what cannot be in between changes at half way. `draw` may read any signal.
+
 ## Trying a program
 
 `iron.trial(node or { source }, { inputs, modules })` runs a program beside the document, for a script to ask: its outputs, its shapes by key in

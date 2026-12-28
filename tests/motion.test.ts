@@ -53,7 +53,7 @@ test('paths and points move too, and what would be lost is said', () => {
   expect(at(0.3).get('d')!['path.d']).toBe('M0 0L10 10');
   expect(JSON.stringify(at(0.3).get('p')!['path.d'])).toContain('10');
   expect(() => play(`[{}]`, `() => [box(ui, 'a', 0, 0), box(ui, 'a', 9, 0)]`)(0)).toThrow('two shapes of one state have the key "a"');
-  expect(() => play(`[1, 2].map((n) => ({ n }))`, `(s) => (s.n === 1 ? box(ui, 'a', 0, 0) : ui.circle({ key: 'a', cx: 0, cy: 0, r: 4 }))`)(0)).toThrow('"a" is a rect and then a circle');
+  expect(() => play(`[1, 2].map((n) => ({ n }))`, `(s) => (s.n === 1 ? box(ui, 'a', 0, 0) : ui.circle({ key: 'a', cx: 0, cy: 0, r: 4 }))`)(0.1)).toThrow('"a" is a rect and then a circle');
 });
 
 test('what draw reads beside its state is followed, arcs keep their flags, and dots move', () => {
@@ -65,4 +65,36 @@ defineModel(({ at, w }, ui) => ({ scene: steps(ui, [same, same, same], at, (s, k
   expect(see({ at: 1 }).slice(0, 2)).toEqual([10, 30]);
   expect(see({ at: 0.29 })[2]).toMatch(/^M0 0 A20 20 0 0 0 20 9\.\d+$/);
   expect(see({ at: 0.3 })).toEqual([5, 30, 'M0 0 A20 20 0 1 1 20 10', [0, 0.5]]);
+});
+
+/** A leaf that says this says nothing. */
+const USUAL: Shape = { 'appearance.opacity': 1, 'stroke.color': '#00000000', 'stroke.width': 1, 'stroke.dash': '', 'font.weight': 400, 'font.size': 14, 'text.anchor': 'start', 'text.baseline': 'alphabetic', 'corners.tl': 0, 'corners.tr': 0, 'corners.br': 0, 'corners.bl': 0 };
+test('at a whole number it is the plain picture, whatever was seen before', () => {
+  let seed = 5; const dice = (n: number) => (seed = (seed * 48271) % 2147483647) % n, pick = <T,>(of: T[]) => of[dice(of.length)];
+  const some = (props: Record<string, unknown[]>) => Object.fromEntries(Object.entries(props).filter(() => dice(2)).map(([k, v]) => [k, pick(v)]));
+  const paint = { fill: ['#ff0000', 'none', '#00ff0080'], stroke: ['#0000ff', 'none'], strokeWidth: [1, 3], opacity: [0.3, 1], strokeDasharray: ['4 4', '6 2'] };
+  let wrong = 0, looks = 0;
+  for (let round = 0; round < 60; round++) {
+    const kinds = [0, 1, 2, 3, 4, 5].map(() => pick(['rect', 'circle', 'text', 'line', 'path', 'polyline']));
+    const states = Array.from({ length: 5 }, () => kinds.map((kind, key) => ({ kind, key, on: dice(4) > 0, n: dice(9), ...some(paint), ...(kind === 'rect' ? some({ rx: [4, 9] }) : kind === 'text' ? some({ fontSize: [9, 20], fontWeight: [400, 600], textAnchor: ['middle', 'end'], dominantBaseline: ['middle', 'hanging'] }) : {}) })).sort(() => dice(3) - 1));
+    const source = (scene: string) => `//@imports ${JSON.stringify({ 'std:motion': motion })}\nimport { steps } from 'std:motion'; const states = ${JSON.stringify(states)}, draw = (ui) => (s) => s.filter((o) => o.on).map(({ on, n, kind, ...o }) => ui[kind]({ ...o, ...({ rect: { x: n, y: 2, width: 20, height: 9 }, circle: { cx: n, cy: 2, r: 5 }, text: { x: n, y: 1, content: 'word ' + n }, line: { x1: n, y1: 0, x2: 9, y2: 9 }, path: { d: n % 2 ? 'M0 0L' + n + ' 5' : 'M1 1H' + n }, polyline: { points: [[0, 0], [n, 9]] } })[kind] }));
+defineModel(({ at }, ui) => ({ scene: ${scene} }));`;
+    const open = (scene: string, at: number) => { const m = wire(compile(source(scene)), { at }); return (x: number) => { m.set({ at: x }); const f = m.flush(); if (f.errors) throw new Error(f.errors.join('; ')); return [...(m as unknown as { records: Map<string, Shape> }).records.values()].map(({ inert: _, ...r }) => r); }; };
+    const see = open('steps(ui, states, at, draw(ui))', 0);
+    for (let i = 0; i < 20; i++) {
+      see(dice(400) / 100);
+      const k = dice(5), told = (all: Shape[]) => JSON.stringify(all.map((r) => Object.entries(r).filter(([n, v]) => v !== USUAL[n] && !(n === 'fill.color' && v === (r.kind === 'text' ? '#111111ff' : '#000000ff'))).sort(([a], [b]) => (a < b ? -1 : 1))));
+      const got = told(see(k)), plain = told(open(`draw(ui)(states[${k}])`, 0)(0));
+      looks++;
+      if (got !== plain && wrong++ < 2) console.log(got, '\n', plain);
+    }
+  }
+  expect([wrong, looks]).toEqual([0, 1200]);
+});
+
+test('what steps cannot move is said', () => {
+  expect(() => play(`[{}]`, `() => [ui.group({ key: 'g', children: [box(ui, 'a', 0, 0)] })]`)(0)).toThrow('no groups');
+  expect(() => play(`[{}]`, `() => [ui.line({ key: 'l', x1: 0, y1: 0, x2: 9, y2: 9, stroke: '#000000' }), box(ui, 'a', 0, 0), join('a', 'l')]`)(0)).toThrow('a join goes to "l", a line');
+  const at = play(`[1, 2]`, `(s) => [join(1, 2), box(ui, 1, 0, 0), box(ui, 2, 90 * s, 0), ui.path({ key: 'p', d: s === 1 ? 'M0 0L5 5' : 'M0 0H9', stroke: '#000000' })]`);
+  expect([at(0.29).get('p')!['path.d'], at(0.9).get('p')!['path.d'], ends(at(1).get('join-1-2')!)]).toEqual(['M0 0L5 5', 'M0 0H9', [20, 10, 180, 10]]);
 });

@@ -51,7 +51,7 @@ pub(crate) fn exported<'a>(doc: Tree<'a>, name: &str) -> Option<&'a str> {
 /// made or gone, or another text or name of one there.
 fn another_library<'a>(doc: Tree<'_>, mut ops: impl Iterator<Item = &'a Op>) -> bool {
     ops.any(|op| match op {
-        Op::Create { ty, .. } => matches!(ty.name(), "code_model" | "definition" | "library"),
+        Op::Create { ty, parent, .. } => ty.name() == "library" || matches!(ty.name(), "code_model" | "definition") && parent.is_some_and(|p| doc.ty_of(p).is_none_or(|t| t.name() == "library") || crate::expand::in_library(doc, p)),
         Op::Reparent { id, .. } => doc.ty_of(*id).is_some_and(|t| matches!(t.name(), "code_model" | "definition")),
         Op::Set { id, path, .. } => matches!((path.facet, path.field), (FacetKind::Query, "source") | (FacetKind::Name, "text")) && crate::expand::in_library(doc, *id),
         _ => false,

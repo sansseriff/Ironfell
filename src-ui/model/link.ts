@@ -60,15 +60,16 @@ function read(text: string, given: string[]): Read {
     if (s.type === 'ImportDeclaration') {
       const of = from(s.source);
       for (const x of s.specifiers) names.push(`const ${x.local.name} = ${x.type === 'ImportNamespaceSpecifier' ? of : `${of}[${JSON.stringify(x.type === 'ImportSpecifier' ? word(x.imported) : 'default')}]`};`);
-      cuts.push([s.start, s.end, '']);
+      cuts.push([s.start, s.end, ';']);
     } else if (s.type === 'ExportAllDeclaration') {
       const of = from(s.source);
       // What a module exports itself goes before what it passes on, and `default` is never passed on.
       if (s.exported) out.push(`${JSON.stringify(word(s.exported))}: ${of}`); else all.push(of);
-      cuts.push([s.start, s.end, '']);
+      cuts.push([s.start, s.end, ';']);
     } else if (s.type === 'ExportDefaultDeclaration') {
       const named = 'id' in s.declaration && /Declaration$/.test(s.declaration.type) ? (s.declaration.id as { name: string } | null)?.name : undefined;
       cuts.push([s.start, s.start + (/^export(?:\s|\/\*[\s\S]*?\*\/|\/\/.*\n)+default\b/.exec(text.slice(s.start))?.[0].length ?? s.declaration.start - s.start), named ? '' : 'const $default = ']);
+      if (!named) cuts.push([s.end, s.end, ';']);
       give('default', named ?? '$default');
     } else if (s.type === 'ExportNamedDeclaration') {
       if (s.declaration) {
@@ -77,7 +78,7 @@ function read(text: string, given: string[]): Read {
       } else {
         const of = s.source ? from(s.source) : null;
         for (const x of s.specifiers) give(word(x.exported), of ? `${of}[${JSON.stringify(word(x.local))}]` : word(x.local));
-        cuts.push([s.start, s.end, '']);
+        cuts.push([s.start, s.end, ';']);
       }
     }
   }

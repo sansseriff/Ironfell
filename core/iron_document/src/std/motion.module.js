@@ -22,7 +22,7 @@ export const join = (from, to, { name = '', ...props } = {}) => ({ kind: 'join',
 const smooth = (f) => f * f * (3 - 2 * f), NUMBER = /-?\d*\.?\d+(?:e[-+]?\d+)?/gi, COLOUR = ['fill', 'stroke', 'color'];
 /** A path's pieces, a letter and its numbers each: the fourth and fifth of an arc's seven say which way it goes, and are 0 or 1. */
 const flag = (piece, i) => /^a/i.test(piece) && (i % 7 === 3 || i % 7 === 4);
-/** What is between two values: numbers, lists of them, and strings that differ only in their numbers, such as a path. Else the first. */
+/** What is between two values: numbers, lists of them, and strings that differ only in their numbers, such as a path. Else the one, and from halfway the other. */
 const between = (a, b, u) => {
   if (a === b || u === 0) return a;
   if (typeof a === 'number' && typeof b === 'number') return a + (b - a) * u;
@@ -32,10 +32,19 @@ const between = (a, b, u) => {
     const pieces = (s) => s.split(/(?=[mlhvcsqtaz])/i), to = pieces(b);
     return pieces(a).map((piece, n) => { const then = to[n].match(NUMBER); let i = 0; return piece.replace(NUMBER, (x) => { const y = then[i]; return flag(piece, i++) ? (u < 0.5 ? x : y) : +x + (y - x) * u; }); }).join('');
   }
-  return a;
+  return u < 0.5 ? a : b;
 };
+/** What a property is that a shape does not give (`drawn.ts`). */
+const plain = ({ kind, closed }, name) => {
+  const open = kind === 'line' || (kind === 'polyline' && !closed), join = kind === 'join';
+  if (name === 'fill') return kind === 'text' ? '#111111' : open || join ? 'none' : '#000000';
+  if (name === 'stroke') return join ? '@muted' : open ? '#000000' : 'none';
+  if (name === 'color') return kind === 'mesh3d' ? '#b0b0b0' : '#495057';
+  return { rx: 0, strokeWidth: join ? 2 : 1 }[name];
+};
+const WITHOUT = ['line', 'polyline', 'path', 'points'];
 /** A shape's middle, and how far it reaches to each side. */
-const middle = (it) => it.r !== undefined ? [it.cx, it.cy, it.r, it.r, 1] : it.width !== undefined ? [it.x + it.width / 2, it.y + it.height / 2, it.width / 2, it.height / 2, 0] : [it.x ?? it.cx, it.y ?? it.cy, it.rx ?? 0, it.ry ?? 0, 0];
+const middle = (it) => WITHOUT.includes(it.kind) ? [0, 0, 0, 0, 0] : it.r !== undefined ? [it.cx, it.cy, it.r, it.r, 1] : it.width !== undefined ? [it.x + it.width / 2, it.y + it.height / 2, it.width / 2, it.height / 2, 0] : [it.x ?? it.cx, it.y ?? it.cy, it.rx ?? 0, it.ry ?? 0, 0];
 /** How far it is from beside a shape's middle to its edge, going [X, Y]. */
 const edge = ([, , w, h, round], X, Y, side) => round ? Math.sqrt(Math.max(0, w * w - side * side))
   : Math.max(0, Math.min(X ? (w - side * Y * Math.sign(X)) / Math.abs(X) : Infinity, Y ? (h + side * X * Math.sign(Y)) / Math.abs(Y) : Infinity));
@@ -47,18 +56,21 @@ export const steps = (ui, states, at, draw, { move = 0.6 } = {}) => {
   // Drawn once each, and again when the state, or anything else that `draw` reads, is another.
   const picture = (k) => (pictures[k] ??= ui.derived(() => {
     const shapes = new Map();
-    for (const it of [draw(all()[k], k)].flat(9).filter(Boolean)) {
-      const key = it.kind === 'join' ? `${it.name || 'join'}-${it.from}-${it.to}` : it.key;
+    for (const one of [draw(all()[k], k)].flat(9).filter(Boolean)) {
+      const it = one.kind === 'join' ? { ...one, from: String(one.from), to: String(one.to) } : one;
+      if (it.kind === 'group') throw new Error('steps moves shapes, and no groups: give what is in it, each with a key');
+      if (it.kind !== 'join' && it.key === undefined) throw new Error(`a ${it.kind} has no key: its key is what says which shape it is in the next state`);
+      const key = it.kind === 'join' ? `${it.name || 'join'}-${it.from}-${it.to}` : String(it.key);
       if (shapes.has(key)) throw new Error(`two shapes of one state have the key "${key}"${it.kind === 'join' ? ': give one of the joins a name' : ''}`);
       shapes.set(key, it);
     }
     return shapes;
   }))();
-  const p = ui.derived(() => Math.min(last(), Math.max(0, at()))), k = ui.derived(() => Math.floor(p()));
+  const p = ui.derived(() => Math.min(last(), Math.max(0, at()))), k = ui.derived(() => Math.floor(p())), rests = ui.derived(() => p() === k());
   const u = ui.derived(() => smooth(Math.min(1, (p() - k()) / move)));
   /** [key, the shape in this state, in the next], what lies under first. */
   const pairs = ui.derived(() => {
-    const a = picture(k()), b = picture(Math.min(k() + 1, last())), then = new Map(), free = new Set([...b.keys()].filter((key) => b.get(key).kind === 'join'));
+    const a = picture(k()), b = rests() ? a : picture(k() + 1), then = new Map(), free = new Set([...b.keys()].filter((key) => b.get(key).kind === 'join'));
     for (const [key, x] of a) if (b.has(key) && b.get(key).kind !== x.kind) throw new Error(`"${key}" is a ${x.kind} and then a ${b.get(key).kind}: give each a key of its own`);
     for (const key of a.keys()) if (b.has(key)) { then.set(key, key); free.delete(key); }
     // Which line is which: the same two, else one that has kept an end.
@@ -76,15 +88,12 @@ export const steps = (ui, states, at, draw, { move = 0.6 } = {}) => {
   const byKey = ui.derived(() => new Map(pairs().map((o) => [o[0], o])));
   /** Where a shape is now, going round another if it has to. */
   const lift = (a, b) => { const along = a?.pass && b ? middle(b)[0] - middle(a)[0] : 0; return along ? Math.sin(Math.PI * u()) * Math.sign(along) * Math.min(48, Math.max(28, Math.abs(along) / 4)) : 0; };
-  const place = (key) => { const [, a, b] = byKey().get(key) ?? (() => { throw new Error(`a join goes to "${key}", and no shape has that key`); })(), at = between(middle(a ?? b), middle(b ?? a), u()); at[1] -= lift(a, b); return at; };
+  const place = (key) => { const [, a, b] = byKey().get(key) ?? (() => { throw new Error(`a join goes to "${key}", and no shape has that key`); })(), at = between(middle(a ?? b), middle(b ?? a), u()); at[1] -= lift(a, b); if (WITHOUT.includes((a ?? b).kind)) throw new Error(`a join goes to "${key}", a ${(a ?? b).kind}: it goes between shapes that have a middle`); return at; };
   const shown = (a, b) => between(a ? a.opacity ?? 1 : 0, b ? b.opacity ?? 1 : 0, u());
   const props = (key, names) => Object.fromEntries(names.map((name) => [name, () => {
-    const [, a, b] = byKey().get(key), from = (a ?? b)[name], to = (b ?? a)[name] ?? from;
-    if (name === 'opacity') return shown(a, b) * ((a ?? b).content === (b ?? a).content ? 1 : Math.abs(1 - 2 * u()));
-    if (from === to) return name === 'y' || name === 'cy' ? from - lift(a, b) : from;
-    if (name === 'content') return u() < 0.5 ? from : to;
-    if (COLOUR.includes(name)) return ui.mix(from ?? 'none', to ?? 'none', u());
-    const now = between(from ?? to, to, u());
+    const [, a, b] = byKey().get(key), x = a ?? b, y = b ?? a, no = name === 'strokeWidth' && x[name] === undefined ? y[name] ?? plain(x, name) : plain(x, name), from = x[name] ?? no, to = y[name] ?? (name === 'strokeWidth' ? from : plain(y, name));
+    if (name === 'opacity') return shown(a, b) * (x.content === y.content ? 1 : Math.abs(1 - 2 * u()));
+    const now = name === 'content' ? (u() < 0.5 ? from : to) : from !== to && COLOUR.includes(name) ? ui.mix(from, to, u()) : between(from, to, u());
     return name === 'y' || name === 'cy' ? now - lift(a, b) : now;
   }]));
   const line = (key) => () => {

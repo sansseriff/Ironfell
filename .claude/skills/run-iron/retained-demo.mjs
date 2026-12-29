@@ -40,8 +40,8 @@ try {
   const named = (ty, name, parent) => Object.keys(doc.nodes).find((k) => doc.nodes[k].ty === ty && doc.facets.name[k]?.text === name && (!parent || doc.nodes[k].parent === parent));
   const value = (id) => page.evaluate(async (n) => (await __iron.code.run(`return (await iron.get('${n}')).leaves['let.value'].resolved`)).returned, id);
   const tabs = await page.evaluate(() => __dock.panels.filter((p) => p.params?.spec?.notation === "composition" && p.params.spec.source.startsWith("#")).map((p) => [p.id, p.params.spec.source]));
-  // The last is tried by hand in diagram.mjs.
-  assert.deepEqual(tabs.map((t) => t[1]), [...DRAGS.map((d) => d[0]), "how iron works"].map((n) => named("composition", n)), "a tab for each page, in order, and none for the 3D scenes inside them");
+  // The last two are tried in diagram.mjs.
+  assert.deepEqual(tabs.map((t) => t[1]), [...DRAGS.map((d) => d[0]), "how iron works", "how programs run"].map((n) => named("composition", n)), "a tab for each page, in order, and none for the 3D scenes inside them");
   for (const [name, param, from, to] of DRAGS) {
     const id = named("composition", name), panel = tabs.find((t) => t[1] === id)[0];
     await page.evaluate((i) => __dock.getPanel(i).api.setActive(), panel);

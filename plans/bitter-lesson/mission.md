@@ -604,6 +604,8 @@ line when it is done or has a plan.
    when an edit changes that query (as before feeds); `iron.index` has it.
 10. **What `iron.get` of a program's shape does not say:** its words and colours. It has its place, kind and key;
     the rest `iron.trial` has.
+11. **The end of a drag works everything beneath it out twice:** the preview is taken off, then the same value is written
+    (`StoreCore::commit_gesture`, `clear_gesture_preview` before `apply`). Found by the review of the diagram.
 
 ### Native agents · integrated
 

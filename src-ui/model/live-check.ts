@@ -66,10 +66,11 @@ export function check(setup: Setup, inputs: Record<string, unknown>): string[] {
   const first = live.flush();
   if (first.errors) return first.errors;
   let was = picture(live), unsure = false;
-  const compare = (after: string, threw?: string) => {
-    const got = threw === undefined ? live.flush() : { errors: [threw] }, fresh = (): { errors: string[] | null; picture: Picture; stop(): void } => {
+  // A value of an input that the program does not take, such as a name that is none of its few: it fails with it from the start.
+  const refused = () => { try { const m = wire(setup, live.now()), { errors } = m.flush(); m.stop(); return !!errors; } catch { return true; } };
+  const compare = (after: string) => {
+    const got = live.flush(), fresh = (): { errors: string[] | null; picture: Picture; stop(): void } => {
       try { const m = wire(setup, live.now(), { states: structuredClone(live.states()) }); const f = m.flush(); return { errors: f.errors, picture: picture(m), stop: m.stop }; }
-      // A value may be wrong for the setup too, such as a name that is none of its few.
       catch (e) { return { errors: [said(e)], picture: was, stop() {} }; }
     };
     const right = fresh();
@@ -88,9 +89,8 @@ export function check(setup: Setup, inputs: Record<string, unknown>): string[] {
     }
     right.stop();
   };
-  const tick = () => { let threw; try { live.tick(1 / 60); } catch (e) { threw = said(e); } compare('a ui.tick', threw); };
-  // Whether it runs may hang on such a value too.
-  const runs = () => { try { return live.running(); } catch { return false; } };
+  const tick = () => { try { live.tick(1 / 60); } catch (e) { if (!refused()) problems.set('ui.tick', `a ui.tick failed: ${said(e)}`); return; } compare('a ui.tick'); };
+  const runs = () => { try { return live.running(); } catch (e) { if (!refused()) problems.set('while', `the \`while\` of a ui.tick failed: ${said(e)}`); return false; } };
   const move = (k: string, v: unknown) => { live.set({ [k]: v }); compare(`${k} went to ${brief(v)}`); };
 
   compare('nothing');
@@ -103,7 +103,7 @@ export function check(setup: Setup, inputs: Record<string, unknown>): string[] {
   if (runs()) for (let i = 0; i < 3; i++) tick();
   // What the person can drag, and every action.
   const attempt = (name: string, args: Parameters<Wired['act']>[1], what: string): boolean => {
-    try { const set = live.act(name, args); if (set) live.set(set); } catch (e) { if (live.flush().errors) return true; problems.set(name, `the action "${name}" failed, ${what}: ${said(e)}`); return false; }
+    try { const set = live.act(name, args); if (set) live.set(set); } catch (e) { if (refused()) return true; problems.set(name, `the action "${name}" failed, ${what}: ${said(e)}`); return false; }
     compare(what);
     return true;
   };

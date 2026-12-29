@@ -1233,3 +1233,18 @@ fn a_clock_that_starts_with_an_answer_asks_for_frames_until_it_stops() {
     let n = c.num("t", "transform2d.x");
     assert_eq!((n, c.e.restless()), (12., false), "after {frames} frames");
 }
+
+/// Its shapes and formulas are worked out as on any page, but no time goes by on it, as for a trace.
+#[test]
+fn a_clock_holds_on_a_page_that_is_drawn_on_demand() {
+    let clock = "({ x }, ui) => { const n = ui.state(0); ui.tick(() => n.set(n() + 1)); return { outputs: { n: () => n(), x: () => x() } }; }";
+    let mut c = Case::made(&(param("x", 1.) + &program("p", "x: $x", clock) + &shows("t", "p", "n") + &shows("u", "p", "x")));
+    c.edit(r#"<set id="$c" composition.run="on_demand"/>"#);
+    c.ticks(20);
+    c.edit(r#"<set id="$x" value="2"/>"#);
+    c.ticks(20);
+    assert_eq!((c.num("t", "transform2d.x"), c.num("u", "transform2d.x"), c.e.restless()), (0., 2., false));
+    c.edit(r#"<set id="$c" composition.run="auto"/>"#);
+    c.ticks(20);
+    assert!(c.num("t", "transform2d.x") > 5. && c.e.restless());
+}

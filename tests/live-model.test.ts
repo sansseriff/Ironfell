@@ -245,3 +245,10 @@ test('an input that is one of a few names may refuse the others, in the setup an
   // `meta` is the key on the keyboard, and not what the shape carries.
   expect(check(one('it.meta.block.length;'), { way: 'up' }).join()).toContain('the action "press" failed');
 });
+
+test('what fails on a value that the program takes is said, though its picture fails too', () => {
+  const of = (body: string) => check(compile(`defineModel(({ x }, ui) => { const n = ui.state(0); ${body} })`), { x: 1 }).join('\n');
+  expect(of(`ui.tick(() => {}, { while: () => running() }); return { outputs: { x: () => x() } };`)).toContain('`while` of a ui.tick failed: running is not defined');
+  expect(of(`ui.tick(() => { nowhere(); }); return { outputs: { x: () => x() } };`)).toContain('a ui.tick failed: nowhere is not defined');
+  expect(of(`return { actions: { spoil() { n.set(1); }, reset() { n.reset(); } }, scene: ui.circle({ key: 'c', cx: 0, cy: 0, r: () => { if (n()) throw new Error('spoilt'); return x(); } }) };`)).toContain('the action "reset" failed');
+});

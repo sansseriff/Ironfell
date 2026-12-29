@@ -154,7 +154,8 @@ export const diagram = (ui, { blocks, links, places, room = {} }, { steps, at, p
     ]),
     l.links.map(({ from, to, points }, k) => { const off = l.missing.has(from) || l.missing.has(to), opacity = off ? 0.5 : 1, both = links[k][2] === 'both'; return [
       ui.path({ key: `link-${from}-${to}`, d: path(points), fill: 'none', stroke: '@axis', strokeWidth: 1.5, opacity, strokeDasharray: off ? '4 4' : '' }), ui.path({ key: `head-${from}-${to}`, d: head(points, 9) + (both ? head([...points].reverse(), 9) : ''), fill: '@axis', stroke: 'none', opacity })]; }),
-    legs(go).map(([a, b]) => { const points = leg(a, b); return [ui.path({ key: `lit-${a}-${b}`, d: path(points), fill: 'none', stroke: '@accent', strokeWidth: 2.5 }), ui.path({ key: `lit-head-${a}-${b}`, d: head(points, 11), fill: '@accent', stroke: 'none' })]; }),
+    // A packet may go the same way twice.
+    legs(go).filter(([a, b], k, all) => all.findIndex((l) => l[0] === a && l[1] === b) === k).map(([a, b]) => { const points = leg(a, b); return [ui.path({ key: `lit-${a}-${b}`, d: path(points), fill: 'none', stroke: '@accent', strokeWidth: 2.5 }), ui.path({ key: `lit-head-${a}-${b}`, d: head(points, 11), fill: '@accent', stroke: 'none' })]; }),
   ];
   const figures = ({ l, rows, marked, lit, tag }) => blocks.map(({ id, name }) => {
     const { x, y, w, h, lines, top } = l.blocks[id], off = l.missing.has(id), on = lit.includes(id), inner = w - 2 * PAD, quiet = off ? { opacity: 0.55 } : {};

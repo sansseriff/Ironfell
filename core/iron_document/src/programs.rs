@@ -276,9 +276,14 @@ impl StoreCore {
     fn program_blocked(&self, n: NodeId) -> Option<&String> {
         self.reactive.errors.get(&leaf(n, "input"))
     }
+    /// Whether time goes on where it is, as for a trace there (`sync_gate`):
+    /// a page that is drawn on demand is worked out, and its clocks hold.
+    fn program_timed(&self, n: NodeId) -> bool {
+        self.program_shown(n) && (self.observe_all || self.owner_index.query_owner.get(&n).is_some_and(|u| self.active_owners.contains(u)))
+    }
     /// Whether it is given time, if its clock runs.
     pub(crate) fn program_ticks(&self, n: NodeId) -> bool {
-        self.program_shown(n) && self.program_blocked(n).is_none() && self.programs.all.get(&n).is_some_and(|p| p.stopped.is_none())
+        self.program_timed(n) && self.program_blocked(n).is_none() && self.programs.all.get(&n).is_some_and(|p| p.stopped.is_none())
     }
     /// Whether time goes on for any of them.
     pub fn programs_tick(&self) -> bool {
@@ -488,7 +493,7 @@ impl StoreCore {
         let source = self.program_source(n).text;
         let mut wants = self.reactive.wanted_of(n);
         let input = self.reactive.input_of(n);
-        let shown = self.program_shown(n);
+        let timed = self.program_timed(n);
         let p = self.programs.all.get_mut(&n).expect("it has work");
         let handed = p.handed;
         let mut fields: Vec<(&'static str, &Value, bool)> = match input {
@@ -519,7 +524,7 @@ impl StoreCore {
         p.since = None;
         let undo = std::mem::take(&mut p.undo);
         // Time slept through is capped where it is given (`ui.tick`).
-        let dt = (p.runs && shown && !anew && p.ticked != Some(now)).then(|| p.ticked.map_or(FRAME, |t| now - t)).filter(|dt| *dt > 0.);
+        let dt = (p.runs && timed && !anew && p.ticked != Some(now)).then(|| p.ticked.map_or(FRAME, |t| now - t)).filter(|dt| *dt > 0.);
         if dt.is_some() {
             p.ticked = Some(now);
         }

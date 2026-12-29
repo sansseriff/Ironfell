@@ -62,6 +62,7 @@ work under a plan gets the next free number.
 | `OG` | [`specs/one-graph.md`](specs/one-graph.md) | `OG-0`–`OG-8` (approved 2026-12-23 after two council rounds, being built on `t3/one-graph`); `OG-9`–`OG-12` (approved whole 2026-12-25 after three more rounds, with the tiny engine as north star, [handoff](notes/handoff-og-9.md); the graph's [history](notes/reactive-graph-history.md)): a direct-wire reactive core in Rust and signals in JavaScript, as one graph |
 | `OG-13` | [`specs/crossing.md`](specs/crossing.md) | built 2026-12-26: a program in the worker is a cell of the document's graph, which alone says when it runs |
 | | [`specs/library-code.md`](specs/library-code.md) | built 2026-12-27: programs import from the library |
+| `MP` | [`specs/iron-map.md`](specs/iron-map.md) | `MP-1` begun 2026-12-29: how Iron works as data that the code is tested against (`map/`), and the pages drawn from it. With `ui.layout`, layout for programs |
 | `NA` | [`specs/native-agents.md`](specs/native-agents.md) | `NA-1`–`NA-7` (drafted 2026-12-14): native CLI agents (Claude Code, Codex, ACP) with Iron's chat and an `iron` MCP server, after T3 Code; supersedes `specs/agent-runtimes.md` |
 | `TD` | [`rendering/implementation/engine-3d-roadmap.md`](rendering/implementation/engine-3d-roadmap.md) | `TD-1`–`TD-12` (designed 2026-12-22; `TD-10` started, the rest wait for the user's go-ahead): the default look, 3D components, a retained 3D scene, materials, lights, simulation systems, glTF, ports in 3D and the native app on iron_engine |
 

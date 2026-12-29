@@ -14,7 +14,7 @@ about memory, data structures and boundaries are made from it. So it has to be t
 | What flows show | **Recorded values**, from a test that runs the real engine and worker, as for "How an update moves between Rust and JavaScript" | Made-up values say what the author thinks happens |
 | What is agreed | **Rules** in the same data: what is always so, why, the code that sees to it, the test that would notice. Each is `built`, `agreed` or `open` | This is where a decision is made: an `open` rule becomes `agreed`, and then `built` |
 | One picture or many | **Many, one inside another.** The whole shows the subsystems. Each opens as a page of its own, in the same document, with the same parts and the same marks | One canvas with everything is a wall. A page for each keeps every page checkable by script, and lets one be redrawn without the rest |
-| Layout | **First, before anything new is drawn** (§3). Not before the content, which does not depend on it | Cards with fields in them are what a flex layout is for; by sums it is a third of the drawing code |
+| Layout | **First, before anything new is drawn** (§3). Not before the content, which does not depend on it | Today's 13 blocks are placed by hand, twice, and hold one line a row. The edge alone has 15 parts with some 90 fields in sentences that wrap. That is what a flex layout is for |
 
 ## 2. Steps
 
@@ -56,15 +56,15 @@ card().name   // { x, y, width, height, lines }
 
 It gives boxes and draws nothing. That suits what programs do: route links between the boxes, move them, draw them in their own way. A name that is not supported is an error that says so.
 
-**What it costs, measured** on 29 December with Iron's own `iron_layout`: 241 KB of wasm, 88 KB zipped; 1,631 boxes with wrapped text in 6.6 ms, of which most is
-measuring words in JavaScript. It runs when a size changes and not in each frame. JavaScriptCore in the app has WebAssembly too, so both hosts can load the same file.
+**What it costs, measured** on 29 December with Iron's own `iron_layout`: 241 KB of wasm, 88 KB zipped; 1,631 boxes with wrapped text in
+19 ms the first time, most of it measuring words, and 4.9 ms after that. It runs when a size changes and not in each frame. JavaScriptCore in the app has WebAssembly too, so both hosts can load the same file.
 
 **The other way,** not taken: shapes of a program in real groups that the document lays out. The program would learn its own boxes one crossing later, and links need them at once.
 Real groups are still to come for what they are for: moving many shapes with one write.
 
 ## 4. What the drawing shares
 
-Now there are three modules in the document (`iron parts`, `story`, `diagram`) and `std:motion`. Of `diagram`'s 198 lines the general half is not the diagram's at all. It becomes:
+Now there are three modules in the document (`iron parts`, `story`, `diagram`) and `std:motion`. Of `diagram` some 40% is general (routing 27%, packets, lines on their way, wrapping). It becomes:
 
 | Module | What | Used by |
 |---|---|---|

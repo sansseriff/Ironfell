@@ -13,7 +13,7 @@ export const blocks = [
   { id: 'picture', name: 'Picture', line: 'The 2D page as drawing orders, in order', holds: { box: 'box: rect 120×40', label: 'label: text', dot: 'dot: circle' },
     about: 'One entry per shape. Only the entry of a shape that changed is made again.' },
   { id: 'scene', name: '3D scene', line: 'Meshes and where they stand', holds: { lens: 'lens: 28 numbers', camera: 'camera: 20 numbers' },
-    about: 'A mesh’s triangles are made once. Its place is 12 numbers, its colour and finish 16; a camera is 20.' },
+    about: 'A mesh’s triangles are made once. 28 numbers say where it stands, where it is cut and how it looks; a camera is 20.' },
   { id: 'a', name: 'Program A', line: 'A signal graph of its own: v = big list from k', holds: { k: 'k 3', v: 'v 100,000 numbers' },
     about: 'Set up once. After that only what reads a changed input runs.' },
   { id: 'b', name: 'Program B', line: 'Draws one dot from A.v', holds: { x: 'dot.cx 172' }, about: 'It reads A’s list where it is: the list never crosses.' },
@@ -40,7 +40,7 @@ export const places = {
     lanes: [
       { id: 'one', name: 'Page', line: 'thread 1: the browser’s main thread', box: [60, 68, 240, 276], head: 260 },
       { id: 'two', name: 'Engine', line: 'thread 2: a worker, Rust compiled to wasm', box: [450, 68, 640, 482] },
-      { id: 'three', name: 'Programs', line: 'thread 3: a worker, JavaScript', box: [1250, 68, 310, 388], foot: 'Between it and the engine: 16 MB of shared memory. The engine sleeps on it (Atomics.wait).' },
+      { id: 'three', name: 'Programs', line: 'thread 3: a worker, JavaScript', box: [1250, 68, 310, 388], foot: 'Between it and the engine: 16 MB of shared memory, on which the engine sleeps (Atomics.wait). Where a page may not share, messages.' },
       { id: 'beside', name: 'Feeds', line: 'a worker for each', box: [1250, 484, 310, 160] },
       { id: 'gpu', name: 'GPU', line: 'WebGPU, one canvas handed to the engine’s worker', box: [60, 582, 1030, 178], head: 214 },
       { id: 'disk', name: 'Disk', line: 'the browser’s private files (OPFS), written by the page', box: [60, 372, 240, 180] },
@@ -78,7 +78,7 @@ export const flows = [
     { go: ['document', 'disk'], packet: 'the transaction', change: { disk: { file: 'main: snapshot + log' } }, say: 'And saved.' },
   ] },
   { id: 'programs', name: 'Programs answer', kind: 'the edge between Rust and JavaScript', lead: 'The same drag once more, now with the two programs that hang on k.', steps: [
-    { in: 'graph', change: { graph: { k: ['k 3 → 4', 'k 4'], w: ['box.w 120 → 160', 'box.w 160'] } }, say: 'Program A reads k. It cannot run here, so the graph notes that it has work, and settles everything else first.' },
+    { in: 'graph', change: { graph: { k: ['k 3 → 4', 'k 4'], w: ['box.w 120 → 160', 'box.w 160'] }, picture: { box: 'box: rect 160×40' }, flat: { box: 'box ▦' } }, say: 'The box follows k as before. Program A reads k too, but cannot run here: the graph notes that it has work, and settles everything else first.' },
     { go: ['graph', 'a'], packet: 'batch 7: k = 4', say: 'All programs that have work and wait for no other go as one batch. Only the inputs that changed are in it.' },
     { in: 'a', change: { a: { k: 'k 4', v: 'v 100,000 numbers' } }, say: 'Its own signals run what reads k.' },
     { go: ['a', 'graph'], packet: 'v: another one', change: { graph: { v: 'A.v → handle (2nd)' } }, say: 'The engine has slept meanwhile, for 8 ms at most. The answer says that v is another, and not what is in it: the list stays.' },
@@ -91,7 +91,7 @@ export const flows = [
   { id: 'slow', name: 'A program is slow', after: 'programs', lead: 'The hand moves on, to 5. This time Program A needs longer than a frame.', steps: [
     { go: ['graph', 'a'], packet: 'batch 9: k = 5', change: { graph: { k: ['k 4 → 5', 'k 5'], w: ['box.w 160 → 200', 'box.w 200'] }, a: { k: 'k 5' } }, say: 'The engine waits.' },
     { in: 'graph', tag: '8 ms', say: 'Then it goes on without, so the page never stands still.' },
-    { go: ['graph', 'picture', 'flat', 'canvas'], packet: 'box.w', change: { picture: { box: 'box: rect 200×40' }, flat: { box: 'box ▦' } }, say: 'What Rust can work out itself is drawn in this frame. The dot is the old one. That Program A is still at work can be read in its status.' },
+    { go: ['graph', 'picture', 'flat', 'canvas'], packet: 'box.w', change: { picture: { box: 'box: rect 200×40' }, flat: { box: 'box ▦' } }, say: 'What Rust can work out itself is drawn in this frame. The dot is the old one. From the next frame on, Program A’s status says that it is pending.' },
     { go: ['a', 'graph'], packet: 'v: another one', change: { a: { v: 'v 100,000 numbers' }, graph: { v: 'A.v → handle (3rd)' } }, say: 'The answer comes when it comes, and is taken in at the next tick.' },
   ] },
   { id: 'feed', name: 'A feed streams', lead: 'A simulation of 100,000 points runs beside all this.', steps: [

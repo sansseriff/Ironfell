@@ -66,16 +66,17 @@ export function check(setup: Setup, inputs: Record<string, unknown>): string[] {
   const first = live.flush();
   if (first.errors) return first.errors;
   let was = picture(live), unsure = false;
-  // A value of an input that the program does not take, such as a name that is none of its few: it fails with it from the start.
-  const refused = () => { try { const m = wire(setup, live.now()), { errors } = m.flush(); m.stop(); return !!errors; } catch { return true; } };
+  // A value of an input that the program does not take, such as a name that is none of its few: it fails with it from the start, and not without it.
+  const bad = (given: Record<string, unknown>) => { try { const m = wire(setup, given), { errors } = m.flush(); if (!errors) m.running(); m.stop(); return !!errors; } catch { return true; } };
+  const refused = () => bad(live.now()) && !bad(inputs);
   const compare = (after: string) => {
     const got = live.flush(), fresh = (): { errors: string[] | null; picture: Picture; stop(): void } => {
       try { const m = wire(setup, live.now(), { states: structuredClone(live.states()) }); const f = m.flush(); return { errors: f.errors, picture: picture(m), stop: m.stop }; }
       catch (e) { return { errors: [said(e)], picture: was, stop() {} }; }
     };
     const right = fresh();
-    // A value the model does not take is no fault of the picture's.
-    if (got.errors && right.errors) return right.stop();
+    // What it did itself, by an action or its clock, may break its picture afresh too.
+    if (got.errors && right.errors && refused()) return right.stop();
     if (got.errors || right.errors) problems.set((got.errors ?? right.errors)![0], `after ${after}: ${(got.errors ?? right.errors)![0]}${got.errors ? '' : ' (set up afresh, though not while it runs)'}`);
     else {
       const mine = picture(live), wrong = differ(mine, right.picture, was);

@@ -250,5 +250,10 @@ test('what fails on a value that the program takes is said, though its picture f
   const of = (body: string) => check(compile(`defineModel(({ x }, ui) => { const n = ui.state(0); ${body} })`), { x: 1 }).join('\n');
   expect(of(`ui.tick(() => {}, { while: () => running() }); return { outputs: { x: () => x() } };`)).toContain('`while` of a ui.tick failed: running is not defined');
   expect(of(`ui.tick(() => { nowhere(); }); return { outputs: { x: () => x() } };`)).toContain('a ui.tick failed: nowhere is not defined');
+  // What it breaks itself.
+  expect(of(`return { actions: { spoil() { n.set(1); } }, scene: ui.circle({ key: 'c', cx: 0, cy: 0, r: () => n() ? missing() : 5 }) };`)).toContain('missing is not defined');
+  expect(of(`ui.tick(() => n.update((v) => v + 1)); const xs = [1, 2]; return { scene: ui.circle({ key: 'c', cx: 0, cy: 0, r: () => xs[n()].toFixed() * 1 }) };`)).toContain('after a ui.tick');
+  // A name that only the clock reads, and that it does not know.
+  expect(check(compile(`defineModel(({ mode }, ui) => { const n = ui.state(0), ends = { slow: { end: 9 } }; ui.tick(() => n.set(n() + 1), { while: () => n() < ends[mode()].end }); return { outputs: { n: () => n() } }; })`), { mode: 'slow' })).toEqual([]);
   expect(of(`return { actions: { spoil() { n.set(1); }, reset() { n.reset(); } }, scene: ui.circle({ key: 'c', cx: 0, cy: 0, r: () => { if (n()) throw new Error('spoilt'); return x(); } }) };`)).toContain('the action "reset" failed');
 });

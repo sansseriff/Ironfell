@@ -5,6 +5,10 @@
 **What it is for.** The diagram "how iron works" becomes the place where it is written down how Iron works, as the user and the agents agree it does. Decisions
 about memory, data structures and boundaries are made from it. So it has to be true, stay true, and go as deep as a decision needs.
 
+**What it has to do** (the user, on seeing the parts and rules as a page of cards): "a giant list of rules and other facts isn't useful to me right now. I want to see events and
+data moving through the diagram of the app and see the rules in action, how they determine what happens and where." So a page shows an event on its way. At each step first what is
+**asked** (who goes now?), who could, what decides, which part decides and by which rule; then what comes of it moves. Fields and rules are looked up from there, and are never the page.
+
 ## 1. Decisions
 
 | Question | Decision | Why |
@@ -22,7 +26,8 @@ about memory, data structures and boundaries are made from it. So it has to be t
 |---|---|---|
 | `MP-1` | The data and its test, with one subsystem whole: the edge between Rust and JavaScript | the test fails for a new field; the user has read it and says what is missing |
 | `MP-2` | `ui.layout` (§3) | a card in a program and the same card in a document stand alike, by a test that compares them |
-| `MP-3` | The library that draws (§4), and the edge's page with it, played from a recording | every step checked by `iron.trial`, as now |
+| `MP-3` | **Before `MP-2`:** the edge as a page that moves, "how programs run", with the modules there are: four recorded stories, 40 steps, each with its question. Built 29 December. Then the library that draws (§4) | every step checked by `iron.trial` (`diagram.mjs`); the user understands the edge better by it |
+| `MP-3b` | The recording made by a test in the repository, and not once by hand | a change of the engine that changes a story fails the test |
 | `MP-4` | From a part to its source (§5) | a press opens the editor at the line, on the web in development and in the app |
 | `MP-5` | The other subsystems: graph, inside a program, document and undo, 2D picture, panels and passes, frames and hosts, 3D, feeds, layout, text, hands, agents, saving. Then the first page is drawn from `whole.js` | each reviewed against the code by someone who did not write it |
 

@@ -94,6 +94,7 @@ export type DocumentCommand =
   | { op: 'inspect_list'; node: string; input: string; edit: string }
   | { op: 'library_list' }
   | { op: 'library_describe'; name: string }
+  | { op: 'trial_source'; node: string; source: string }
   | { op: 'leaf_json'; nodes: (string)[]; leaf: string }
   | { op: 'inspect'; node: string }
   | { op: 'inspect_nodes'; nodes: (string)[] }
@@ -216,6 +217,7 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'inspect_list': return { fn: command.op, args: [command.node, command.input, command.edit] };
     case 'library_list': return { fn: command.op, args: [] };
     case 'library_describe': return { fn: command.op, args: [command.name] };
+    case 'trial_source': return { fn: command.op, args: [command.node, command.source] };
     case 'leaf_json': return { fn: command.op, args: [command.nodes, command.leaf] };
     case 'inspect': return { fn: command.op, args: [command.node] };
     case 'inspect_nodes': return { fn: command.op, args: [command.nodes] };
@@ -364,6 +366,7 @@ export type ChangeNode = { id: string; type: string; name: string | null; parent
 export type ChangeLeaf = { id: string; type: string; name: string | null; leaf: string; before: unknown; after: unknown };
 export type Changes = { since: number; version: number; gap: boolean; leaves: (ChangeLeaf)[]; created: (ChangeNode)[]; deleted: (Gone)[] };
 export type LibraryEntry = { name: string; title: string; about: string };
+export type TrialSource = { source: string; input?: unknown; held?: (string)[] };
 export type Description = { text: string };
 export type Connections = { driven_by?: (unknown)[]; drives?: (unknown)[] };
 export type Figure = { node: string; composition: string | null; name: string | null };
@@ -608,6 +611,7 @@ export interface DocumentReplies {
   inspect_list: DoneReply;
   library_list: Catalogue;
   library_describe: Description;
+  trial_source: TrialSource;
   leaf_json: Leaves;
   inspect: Inspection;
   inspect_nodes: Inspections;

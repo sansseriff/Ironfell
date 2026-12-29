@@ -46,7 +46,7 @@ export interface CodeHost {
 type Box = [number, number, number, number];
 export type LayoutReport = import('../runtime/protocol.generated').LayoutReport;
 export type ApplyReply = DocumentReplies['tx_apply'];
-type CodeCommand = Extract<DocumentCommand, { op: 'version' | 'doc_tree' | 'doc_find' | 'scene_views' | 'doc_changes' | 'leaf_json' | 'settled' | 'model_status' | 'settled_page' | 'library_list' | 'library_describe' | 'tokens' | 'contexts' | 'connections' | 'counterparts' | 'spatial_query' | 'tx_apply' | 'tx_plan' | 'agent_undo' }>;
+type CodeCommand = Extract<DocumentCommand, { op: 'version' | 'doc_tree' | 'doc_find' | 'scene_views' | 'doc_changes' | 'leaf_json' | 'settled' | 'model_status' | 'settled_page' | 'library_list' | 'library_describe' | 'trial_source' | 'tokens' | 'contexts' | 'connections' | 'counterparts' | 'spatial_query' | 'tx_apply' | 'tx_plan' | 'agent_undo' }>;
 /** The person's view of a page at 1:1, px: the presentation frame (capture-frame.ts). */
 const VIEW = PRESENTATION_SIZE;
 type LeafFilter = boolean | string[];
@@ -616,7 +616,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
 
   /** Every authored code model's source, with who owns it, read in one document version. */
   async function sourceEntries(): Promise<{ version: number; entries: SourceEntry[] }> {
-    const data = await inventory({ types: ['code_model', 'query', 'definition', 'template'], leaves: ['query.source', 'query.model', 'import.source'] });
+    const data = await inventory({ types: ['code_model', 'query', 'definition', 'template', 'library'], leaves: ['query.source', 'query.model', 'import.source'] });
     const byId = new Map(data.nodes.map((n) => [n.id, n]));
     const entries: SourceEntry[] = [];
     for (const n of data.nodes) {
@@ -624,6 +624,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       if (typeof source !== 'string' || !runsCode(n)) continue;
       // A kernel sits in its definition, or in the definition's template.
       let up = n.parent ? byId.get(n.parent) : undefined;
+      const module = up?.type === 'library';
       if (up?.type === 'template') up = up.parent ? byId.get(up.parent) : undefined;
       const imported = up?.type === 'definition' ? up.leaves?.['import.source']?.resolved : undefined;
       const owner: SourceOwner = up?.type === 'definition'
@@ -631,7 +632,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
         : { kind: 'page', composition: n.page ?? null };
       const locked = owner.kind === 'definition' && owner.imported;
       entries.push({
-        id: n.id, name: n.name ?? '', kind: owner.kind === 'definition' ? 'kernel' : n.type === 'query' ? 'feed' : 'model', owner, source,
+        id: n.id, name: n.name ?? '', kind: module ? 'module' : owner.kind === 'definition' ? 'kernel' : n.type === 'query' ? 'feed' : 'model', owner, source,
         editable: !locked,
         ...(locked ? { why: `${n.id} is the kernel of imported ${owner.imported}: tx.fork(${JSON.stringify(owner.definition)}, name) makes a local copy to edit` } : {}),
       });
@@ -647,7 +648,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       const limit = Math.max(1, Math.min(200, Math.floor(o.limit ?? 50)));
       if (!Number.isFinite(offset) || !Number.isFinite(limit)) throw new Error('source.list: invalid offset or limit');
       const shown = filtered.slice(offset, offset + limit);
-      const live = shown.filter((e) => e.kind !== 'kernel').map((e) => e.id);
+      const live = shown.filter((e) => e.kind === 'model' || e.kind === 'feed').map((e) => e.id);
       const st = new Map((await status(live).catch(() => [])).map((m) => [m.id, m]));
       return { version, total: filtered.length, ...(offset + limit < filtered.length ? { next: offset + limit } : {}), sources: shown.map((e) => {
         const s = st.get(e.id);
@@ -1034,15 +1035,25 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       this.begin(`override ${of} ${JSON.stringify(part)}`);
       this.push({ op: 'override', of: this.id(of), part, props: formulas(cssProps(props, { three: this.dimsOf(of) === '3d', isUse: true })) });
     }
+    private library() {
+      if (this.libraryId) return this.libraryId;
+      const lib = this.libraryId = this.ref('library');
+      this.create(null, 'library', lib, { name: 'library' });
+      return lib;
+    }
+    /** Code in the document's library, which any model, kernel or feed imports by this name (`link.ts`). */
+    createModule(name: string, source: string) {
+      this.begin(`createModule ${JSON.stringify(name)}`);
+      if (/^std:|['"\n]/.test(name) || !name) throw new Error('createModule: a name without quotes that does not begin with std:');
+      const m = this.ref('code_model');
+      this.create(this.library(), 'code_model', m, { name, model: 'code:js', source });
+      return m;
+    }
     /** Define a reusable component in the document's library (`BL-20`): typed ports, optional JS kernel,
      *  child parts, and slots. Place with `tx.place(comp, parent, { inputs, overrides })`. */
     defineComponent(name: string, spec: ComponentSpec) {
       this.begin(`defineComponent ${JSON.stringify(name)}`);
-      if (!this.libraryId) {
-        const lib = this.ref('library');
-        this.create(null, 'library', lib, { name: 'library' });
-        this.libraryId = lib;
-      }
+      const library = this.library();
       const dims = spec.dims ?? '2d', three = dims === '3d';
       const def = this.ref('definition', dims);
       def.defName = name;
@@ -1174,7 +1185,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       };
       if (spec.build) spec.build(builder);
       body.push(tmplIntent);
-      this.push({ op: 'create', in: this.id(this.libraryId), id: def.alias, ...definition(name, body) });
+      this.push({ op: 'create', in: this.id(library), id: def.alias, ...definition(name, body) });
       for (const [from, to] of links) this.push({ op: 'link', from, to, rel: 'figures' });
       this.defs.set(name, { id: def.alias, inDefaults: def.inDefaults, outSpecs: def.outSpecs });
       return def;
@@ -1577,6 +1588,21 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
     },
     /** The scene items of the code models, with bounds (composition px). */
     sceneItems,
+    /** Run a program beside the document (`trial.ts`): one that is there, with its inputs as they are, or a text. */
+    async trial(what: NodeRef | { source: string }, o: { inputs?: Record<string, unknown>; modules?: Record<string, string> } = {}) {
+      const own = typeof what === 'object' && 'source' in what, unknown = Object.keys(o).filter((k) => !['inputs', 'modules'].includes(k));
+      if (unknown.length) throw new Error(`trial: unknown option ${unknown.join(', ')}; expected inputs or modules`);
+      const node = own ? '' : typeof what === 'string' ? what : what.id;
+      if (!node && !own) throw new Error('trial: commit it first, or give its source: iron.trial({ source }, { inputs })');
+      const [r, theme, { foundIn, trial, withModules }] = await Promise.all([rpc({ op: 'trial_source', node: node ?? '', source: own ? what.source : '' }), rpc({ op: 'tokens' }), import('./trial')]);
+      const missing = (r.held ?? []).filter((k) => !(k in (o.inputs ?? {})));
+      if (missing.length) throw new Error(`trial: ${missing.join(', ')} of ${node} is what another program gives, which stays there. Give it: iron.trial(id, { inputs: { ${missing[0]}: … } }), from (await iron.get('#that')).data`);
+      // What the library has, that only the modules to be tried import.
+      const more = o.modules ? (await rpc({ op: 'trial_source', node: '', source: Object.values(o.modules).join('\n') })).source : '';
+      const { _ui, ...inputs } = (r.input ?? {}) as Record<string, unknown> & { _ui?: { size?: unknown } };
+      const tokens = (theme.tokens ?? []).map((t) => [t.name, theme.dark ? t.dark : t.light] as [string, string]);
+      return trial(withModules(r.source, { ...foundIn(more), ...o.modules }), { ...inputs, ...o.inputs }, { tokens, size: _ui?.size });
+    },
     /** Bound before its first read (`txMeta`): it writes only the instance it read. */
     async tx() {
       const { instance } = await bound();

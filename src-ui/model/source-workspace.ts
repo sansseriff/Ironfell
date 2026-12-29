@@ -39,7 +39,7 @@ export type SourceOwner =
 export interface SourceFile {
   id: string;
   name: string;
-  kind: 'model' | 'feed' | 'kernel';
+  kind: 'model' | 'feed' | 'kernel' | 'module';
   owner: SourceOwner;
   editable: boolean;
   /** Why it is not editable, and what to do instead. */

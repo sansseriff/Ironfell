@@ -28,6 +28,7 @@ pub mod library;
 pub mod work;
 pub mod small_set;
 mod structure;
+mod imports;
 mod remote;
 #[cfg(any(test, feature = "structure-oracle"))]
 pub use structure::silence_for_canary;
@@ -625,6 +626,8 @@ pub struct StoreCore {
     /// Queries to Models (query.rs): presentation state.
     queries: query::Queries,
     programs: programs::Programs,
+    /// How often the library's code has been another (`imports.rs`).
+    library: u64,
     /// Items entering and leaving, by owner (a repeat or a conditional):
     /// presentation state (reactivity.md §13, phase 7).
     presence: work::Counted<BTreeMap<NodeId, Presence>, { work::STORE_PRESENCE }>,
@@ -844,6 +847,7 @@ impl StoreCore {
             theme_maker: self.theme_maker.clone(),
             queries: self.queries.clone(),
             programs: self.programs.clone(),
+            library: self.library,
             presence: self.presence.clone(),
             presence_moving: self.presence_moving.clone(),
             presence_at: self.presence_at,
@@ -923,6 +927,8 @@ impl StoreCore {
     /// Record what `ops`, `inverse`, and virtual view `views` changed in the
     /// pending changes.
     fn note_changes<'a>(&mut self, ops: impl IntoIterator<Item = &'a Op>, inverse: &[Op], views: Option<&engine::views::ViewDelta>) {
+        let ops: Vec<&Op> = ops.into_iter().collect();
+        self.library_changed(&ops, inverse);
         self.pending.note(Tree::of(&self.docs), &self.docs.gone, ops, inverse);
         if let Some(vd) = views {
             self.pending.note_views(vd);
@@ -1025,6 +1031,7 @@ impl StoreCore {
             theme_maker: ThemeMaker::default(),
             queries: query::Queries::default(),
             programs: programs::Programs::default(),
+            library: 0,
             presence: Default::default(),
             presence_moving: BTreeSet::new(),
             presence_at: None,
@@ -3754,7 +3761,7 @@ impl StoreCore {
         // What a definition holds is a blueprint and asks nothing. A feed runs for who sees it: on a hidden page it is not begun.
         let runs = |n: NodeId| self.owner_index.query_owner.get(&n).is_some_and(|u| self.demand.as_ref().is_none_or(|d| d.contains(u)) || !self.is_feed(n));
         let wanted = |n: NodeId| runs(n) && query::OUTPUTS.iter().any(|f| reactive.is_read(Leaf { node: n, path: LeafPath { facet: FacetKind::Query, field: f } }));
-        let ((values, gone), due) = queries.advance(doc, &|l| reactive.read(doc, l), &wanted, &|n| self.reads_a_placeholder(n), now, trace.as_mut());
+        let ((values, gone), due) = queries.advance(doc, &|l| reactive.read(doc, l), &|raw, had| self.with_imports(raw, had), &wanted, &|n| self.reads_a_placeholder(n), now, trace.as_mut());
         if let Some(t) = &mut trace {
             due.iter().for_each(|r| t.model(doc, r.node, "query", r.seq, "request"));
         }

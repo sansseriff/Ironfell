@@ -50,11 +50,11 @@ declare const iron: {
   pick(view: CameraView, pixel: [number, number]): Promise<MeshHit[]>; // geometric hits, not raster visibility
   raycast(comp: string, origin: Vec3, direction: Vec3): Promise<(MeshInfo & { distance: number; point: Vec3; triangle: number })[]>; // nearest triangle per mesh, sorted, two-sided
   index(): Promise<Index>;                    // the outline (also the iron_index tool)
-  library: {                                  // parts to place instead of drawing: sliders, buttons, clocks, plots, readouts…
+  library: {                                  // parts to place instead of drawing: sliders, buttons, clocks, plots, readouts… and code to import: motion between steps…
     list(): Promise<{ name: string; title: string; about: string }[]>;
     describe(name: string): Promise<string>;  // its inputs, outputs, example, AND full template/kernel source
   };
-  /** Code model, feed and component kernel sources, read from the document each time (the node owns its source).
+  /** Code model, feed, module and component kernel sources, read from the document each time (the node owns its source).
    *  Every read gives each source's rev: pass it to tx.editModel / tx.setCodeModel and the commit is refused
    *  if that source changed since (a person's edit, another script). Filter, map and regex the results here,
    *  then put all edits and other changes in ONE tx: preview, commit once. Diffs come back as sources. */
@@ -71,6 +71,10 @@ declare const iron: {
   get(id: string): Promise<any>;              // one node: facets; a code model's source, status, error, data
   query(q: { in?: string; type?: string; name?: string; key?: string; hasMeta?: Record<string, unknown> }): Promise<any[]>;
                                               // nodes, and code models' scene items (type 'scene': id, model, key, meta, bounds)
+  /** Run a program beside the document and ask what it does, at any inputs, with nothing committed: a node's (its inputs as they are, and
+   *  what you give), or a text. Test every step of a walkthrough in one script: const t = await iron.trial(id);
+   *  for (let at = 0; at <= t.outputs.last; at++) { t.set({ at }); if (t.shapes['box' + id].fill !== t.color('@series-1')) ... } */
+  trial(what: NodeRef | { source: string }, o?: { inputs?: Record<string, any>; modules?: Record<string, string> }): Promise<Trial>;  // modules: library code to try with it, by name
   sceneItems(model?: string): Promise<{ id: string; group: string; composition: string; model: string | null; models: string[]; key: string; kind: string; meta?: any; bounds: [number, number, number, number] | null; drag: boolean }[]>;
   humanDelta(): Promise<HumanDelta>;          // what the person did since your last turn (also iron_human_delta)
   tree(scope?: string, o?: ReadOptions): Promise<TreeNode & { truncated: boolean; total: number }>;  // a subtree; at most 500 nodes
@@ -167,8 +171,17 @@ interface Index {
   selection: string[];
 }
 
+interface Trial {                // it throws what the program throws
+  outputs: Record<string, any>;
+  shapes: Record<string, { kind: string; opacity: number; [property: string]: any }>;  // by key, in the program's own words: x, y (a circle's is its middle), width, r, fill '#rrggbbaa', content, d
+  set(inputs: Record<string, any>): Trial;
+  act(action: string, args?: Record<string, any>): Record<string, any>;   // what it writes, which its inputs then have
+  tick(seconds?: number): Trial;   // time for ui.tick, 1/60 s
+  color(c: string): string;        // '@series-1' as shapes have it
+}
+
 interface SourceFile {
-  id: string; name: string; kind: 'model' | 'feed' | 'kernel'; rev: string; lines: number; bytes: number; status?: string; error?: string;
+  id: string; name: string; kind: 'model' | 'feed' | 'kernel' | 'module'; rev: string; lines: number; bytes: number; status?: string; error?: string;
   // A kernel's definition: editing it changes every placed instance (an instance's own inputs: tx.set / tx.override).
   owner: { kind: 'page'; composition: string | null } | { kind: 'definition'; definition: string; name: string; imported?: string };
   editable: boolean; why?: string;          // imported std: kernels are read-only: tx.fork the definition first
@@ -242,6 +255,9 @@ interface Tx {
   createOverrides(parent: NodeRef, name?: string): Ref;
   /** Define a reusable component once (typed ports, optional kernel, child parts, slots), then place it many times with tx.place. */
   defineComponent(name: string, spec: ComponentSpec): Ref;
+  /** Code in the document's library, an ES module: export const snell = (...) => ...; Every model, kernel and feed can
+   *  import { snell } from 'optics'. It is not run or drawn by itself. Read and edit it as any source (iron.source, tx.editModel). */
+  createModule(name: string, source: string): Ref;
   /** Copy a library or placed part into the document's library under name so you can edit its template or kernel.
    *  Forking a placed instance rebinds it to the copy while keeping its ports, overrides, pan/zoom and undo. */
   fork(part: string | Ref, name: string): Ref;
@@ -414,6 +430,7 @@ declare const ui: {
   override(input: string, key: string, field: string): DragTarget;  // field of entry key in the overrides input named input
   input(name: string): DragTarget;                                   // a number param input itself
   fmt(x: number, digits?: number): string;
+  mix(from: string, to: string, t: number): string;  // the colour t of the way between two, tokens too, in the theme shown
   measure(content: string, o?: { fontSize?: number; fontWeight?: number }): { width: number; height: number; ascent: number; lines: number };  // as Iron will draw it
   /** Text items that overlap neither each other nor the avoid boxes: each sits right, left, above or below its
    *  anchor point. Use it for labels on a drawing (pins, vias, curve ends) instead of hand-picked offsets. */

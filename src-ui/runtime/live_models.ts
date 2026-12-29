@@ -51,7 +51,6 @@ export class LiveModels {
   private held = new Map<string, Held>();
   /** What others read here, by whose it is: what Rust was last told. Of one that is made anew, what the last one gave stands until it gives. */
   private given = new Map<string, Held['said']>();
-  private setups = new Map<string, Setup>();
   private pack = new Packer();
 
   private fields(t: Turn, kinds: unknown): Record<string, unknown> {
@@ -77,12 +76,7 @@ export class LiveModels {
     const source = t.source!, kinds = t.fields?._kinds;
     this.held.get(t.node)?.model.stop();
     this.held.delete(t.node);
-    let setup = this.setups.get(source);
-    if (!setup) {
-      if (this.setups.size > 64) this.setups.clear();
-      this.setups.set(source, (setup = compile(source, t.owner)));
-    }
-    const h: Held = { model: wire(setup, this.fields(t, kinds), { owner: t.owner, outputs: false }), kinds, wants: {}, owed: true, stands: false, said: new Map() };
+    const h: Held = { model: wire(compile(source, t.owner), this.fields(t, kinds), { owner: t.owner, outputs: false }), kinds, wants: {}, owed: true, stands: false, said: new Map() };
     this.held.set(t.node, h);
     return h;
   }

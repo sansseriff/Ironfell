@@ -14,7 +14,7 @@ about memory, data structures and boundaries are made from it. So it has to be t
 | What flows show | **Recorded values**, from a test that runs the real engine and worker, as for "How an update moves between Rust and JavaScript" | Made-up values say what the author thinks happens |
 | What is agreed | **Rules** in the same data: what is always so, why, the code that sees to it, the test that would notice. Each is `built`, `agreed` or `open` | This is where a decision is made: an `open` rule becomes `agreed`, and then `built` |
 | One picture or many | **Many, one inside another.** The whole shows the subsystems. Each opens as a page of its own, in the same document, with the same parts and the same marks | One canvas with everything is a wall. A page for each keeps every page checkable by script, and lets one be redrawn without the rest |
-| Layout | **First, before anything new is drawn** (§3). Not before the content, which does not depend on it | Today's 13 blocks are placed by hand, twice, and hold one line a row. The edge alone has 15 parts with some 90 fields in sentences that wrap. That is what a flex layout is for |
+| Layout | **First, before anything new is drawn** (§3). Not before the content, which does not depend on it | Today's 13 blocks are placed by hand, twice, and hold one line a row. The edge alone has 13 parts with 82 fields in sentences that wrap. That is what a flex layout is for |
 
 ## 2. Steps
 

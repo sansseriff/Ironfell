@@ -78,15 +78,15 @@ export const flows = [
     { go: ['document', 'disk'], packet: 'the transaction', change: { disk: { file: 'main: snapshot + log' } }, say: 'And saved.' },
   ] },
   { id: 'programs', name: 'Programs answer', kind: 'the edge between Rust and JavaScript', lead: 'The same drag once more, now with the two programs that hang on k.', steps: [
-    { in: 'graph', change: { graph: { k: ['k 3 → 4', 'k 4'], w: ['box.w 120 → 160', 'box.w 160'] }, picture: { box: 'box: rect 160×40' }, flat: { box: 'box ▦' } }, say: 'The box follows k as before. Program A reads k too, but cannot run here: the graph notes that it has work, and settles everything else first.' },
+    { in: 'graph', change: { graph: { k: ['k 3 → 4', 'k 4'], w: ['box.w 120 → 160', 'box.w 160'] } }, say: 'box.w follows k as before. Program A reads k too, but cannot run here: the graph notes that it has work, and settles everything else first.' },
     { go: ['graph', 'a'], packet: 'batch 7: k = 4', say: 'All programs that have work and wait for no other go as one batch. Only the inputs that changed are in it.' },
     { in: 'a', change: { a: { k: 'k 4', v: 'v 100,000 numbers' } }, say: 'Its own signals run what reads k.' },
     { go: ['a', 'graph'], packet: 'v: another one', change: { graph: { v: 'A.v → handle (2nd)' } }, say: 'The engine has slept meanwhile, for 8 ms at most. The answer says that v is another, and not what is in it: the list stays.' },
     { go: ['graph', 'b'], packet: 'batch 8: v = A’s 2nd', say: 'B reads A.v, so it goes next, never on a mix of old and new.' },
     { in: 'b', change: { b: { x: ['dot.cx 172 → 229', 'dot.cx 229'] } }, say: 'It reads the list in place.' },
     { go: ['b', 'graph'], packet: 'dot.cx = 229', say: 'One number of one shape comes back.' },
-    { go: ['graph', 'picture'], packet: 'dot', change: { picture: { dot: 'dot: circle' } }, say: 'From here it is a shape like any other.' },
-    { go: ['picture', 'flat', 'canvas'], packet: 'dot, some bytes', change: { flat: { dot: 'dot ▦' } }, say: 'Its bytes are overwritten, and the panel is drawn.' },
+    { go: ['graph', 'picture'], packet: 'box.w and dot', change: { picture: { box: 'box: rect 160×40', dot: 'dot: circle' } }, say: 'Only now is the picture brought up to date, with the box and the dot together.' },
+    { go: ['picture', 'flat', 'canvas'], packet: 'both, some bytes', change: { flat: { box: 'box ▦', dot: 'dot ▦' } }, say: 'Their bytes are overwritten, and the panel is drawn.' },
   ] },
   { id: 'slow', name: 'A program is slow', after: 'programs', lead: 'The hand moves on, to 5. This time Program A needs longer than a frame.', steps: [
     { go: ['graph', 'a'], packet: 'batch 9: k = 5', change: { graph: { k: ['k 4 → 5', 'k 5'], w: ['box.w 160 → 200', 'box.w 200'] }, a: { k: 'k 5' } }, say: 'The engine waits.' },

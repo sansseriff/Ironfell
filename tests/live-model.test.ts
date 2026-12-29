@@ -253,6 +253,12 @@ test('what fails on a value that the program takes is said, though its picture f
   // What it breaks itself.
   expect(of(`return { actions: { spoil() { n.set(1); } }, scene: ui.circle({ key: 'c', cx: 0, cy: 0, r: () => n() ? missing() : 5 }) };`)).toContain('missing is not defined');
   expect(of(`ui.tick(() => n.update((v) => v + 1)); const xs = [1, 2]; return { scene: ui.circle({ key: 'c', cx: 0, cy: 0, r: () => xs[n()].toFixed() * 1 }) };`)).toContain('after a ui.tick');
+  // A name that it does not know, written by its own action, and not by the check.
+  expect(check(compile(`defineModel(({ mode }, ui) => { const n = ui.state(0), modes = { small: { r: 1 } }; ui.tick(() => {}, { while: () => modes[mode()].r > 0 }); return { actions: { spoil() { return { set: { mode: 'typo' } }; } }, outputs: { n: () => n() } }; })`), { mode: 'small' }).join()).toContain('`while` of a ui.tick failed');
+  // An action that needs an argument is called without: what comes of that is no fault.
+  expect(check(compile(`defineModel(({ x }, ui) => { const tab = ui.state('a'), T = { a: { r: 1 }, b: { r: 2 } }; return { actions: { choose({ id }) { tab.set(id); } }, scene: ui.circle({ key: 'c', cx: 0, cy: 0, r: () => T[tab()].r * x() }) }; })`), { x: 1 })).toEqual([]);
+  // A name that only a step reads.
+  expect(check(compile(`defineModel(({ mode }, ui) => { const n = ui.state(0), V = { slow: { v: 1 } }; ui.tick(() => { n.set(n() + V[mode()].v); }); return { outputs: { n: () => n() } }; })`), { mode: 'slow' })).toEqual([]);
   // A name that only the clock reads, and that it does not know.
   expect(check(compile(`defineModel(({ mode }, ui) => { const n = ui.state(0), ends = { slow: { end: 9 } }; ui.tick(() => n.set(n() + 1), { while: () => n() < ends[mode()].end }); return { outputs: { n: () => n() } }; })`), { mode: 'slow' })).toEqual([]);
   expect(of(`return { actions: { spoil() { n.set(1); }, reset() { n.reset(); } }, scene: ui.circle({ key: 'c', cx: 0, cy: 0, r: () => { if (n()) throw new Error('spoilt'); return x(); } }) };`)).toContain('the action "reset" failed');

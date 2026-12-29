@@ -66,17 +66,19 @@ export function check(setup: Setup, inputs: Record<string, unknown>): string[] {
   const first = live.flush();
   if (first.errors) return first.errors;
   let was = picture(live), unsure = false;
-  // A value of an input that the program does not take, such as a name that is none of its few: it fails with it from the start, and not without it.
-  const bad = (given: Record<string, unknown>) => { try { const m = wire(setup, given), { errors } = m.flush(); if (!errors) m.running(); m.stop(); return !!errors; } catch { return true; } };
-  const refused = () => bad(live.now()) && !bad(inputs);
+  // What is made up here and no fault of the program's: a value of an input that it does not take, such as a name that is none of its few (it
+  // fails with it from the start, and not without it), and what an action does with arguments, such as how far a stroke goes.
+  let tried = inputs, guessed = false;
+  const bad = (given: Record<string, unknown>) => { try { const m = wire(setup, given); let e = m.flush().errors; if (!e && m.running()) { m.tick(1 / 60); e = m.flush().errors; } m.stop(); return !!e; } catch { return true; } };
+  const refused = () => tried !== inputs && bad(tried) && !bad(inputs);
   const compare = (after: string) => {
     const got = live.flush(), fresh = (): { errors: string[] | null; picture: Picture; stop(): void } => {
       try { const m = wire(setup, live.now(), { states: structuredClone(live.states()) }); const f = m.flush(); return { errors: f.errors, picture: picture(m), stop: m.stop }; }
       catch (e) { return { errors: [said(e)], picture: was, stop() {} }; }
     };
     const right = fresh();
-    // What it did itself, by an action or its clock, may break its picture afresh too.
-    if (got.errors && right.errors && refused()) return right.stop();
+    // What it did itself, by an action or its clock, breaks its picture afresh too.
+    if (got.errors && right.errors && (guessed || refused())) return right.stop();
     if (got.errors || right.errors) problems.set((got.errors ?? right.errors)![0], `after ${after}: ${(got.errors ?? right.errors)![0]}${got.errors ? '' : ' (set up afresh, though not while it runs)'}`);
     else {
       const mine = picture(live), wrong = differ(mine, right.picture, was);
@@ -92,7 +94,7 @@ export function check(setup: Setup, inputs: Record<string, unknown>): string[] {
   };
   const tick = () => { try { live.tick(1 / 60); } catch (e) { if (!refused()) problems.set('ui.tick', `a ui.tick failed: ${said(e)}`); return; } compare('a ui.tick'); };
   const runs = () => { try { return live.running(); } catch (e) { if (!refused()) problems.set('while', `the \`while\` of a ui.tick failed: ${said(e)}`); return false; } };
-  const move = (k: string, v: unknown) => { live.set({ [k]: v }); compare(`${k} went to ${brief(v)}`); };
+  const move = (k: string, v: unknown) => { tried = { ...tried, [k]: v }; live.set({ [k]: v }); compare(`${k} went to ${brief(v)}`); };
 
   compare('nothing');
   for (const k of live.inputs) {
@@ -100,10 +102,11 @@ export function check(setup: Setup, inputs: Record<string, unknown>): string[] {
     move(k, inputs[k]);
   }
   const own = inputs._ui as { size?: number[] } | undefined;
-  for (const size of [[260, 180], [700, 420], own?.size ?? [0, 0]]) { live.set({ _ui: { ...own, size } }); compare(`the box became ${size.join(' × ')}`); }
+  for (const size of [[260, 180], [700, 420], own?.size ?? [0, 0]]) { tried = { ...tried, _ui: { ...own, size } }; live.set({ _ui: { ...own, size } }); compare(`the box became ${size.join(' × ')}`); }
   if (runs()) for (let i = 0; i < 3; i++) tick();
   // What the person can drag, and every action.
   const attempt = (name: string, args: Parameters<Wired['act']>[1], what: string): boolean => {
+    guessed ||= (live.actions[name] as (...a: unknown[]) => unknown).length > 0;
     try { const set = live.act(name, args); if (set) live.set(set); } catch (e) { if (refused()) return true; problems.set(name, `the action "${name}" failed, ${what}: ${said(e)}`); return false; }
     compare(what);
     return true;
@@ -123,7 +126,7 @@ export function check(setup: Setup, inputs: Record<string, unknown>): string[] {
     if (d?.action) {
       stroke(r, [[7, 5], [16, 9]], 'cancel');
       stroke(r, [[-9, -6]], 'end');
-      live.set(inputs);
+      live.set((tried = inputs));
     } else if (d?.input) {
       const now = (live.now() as Record<string, unknown>)[d.input] as Record<string, Record<string, unknown>> | number;
       const put = { ...(d.fx ? { [d.fx]: (d.vx ?? 0) + 3 } : {}), ...(d.fy ? { [d.fy]: (d.vy ?? 0) + 3 } : {}) };

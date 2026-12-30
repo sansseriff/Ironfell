@@ -537,6 +537,8 @@ what is left after either, and are always one's own to edit.
 
 ### 6.4 The narrative clock
 
+**Seconds are given to a step on request, and can be taken off again: [steps-and-time.md](steps-and-time.md) (2026-12-30).**
+
 The narrative clock is the scripted driver for a narrative. **Leaning: define its
 contract now, because it constrains how moves are stored; defer the rest.**
 

@@ -1,0 +1,64 @@
+# Steps, and giving them time
+
+Status: **agreed in outline with the user on 2026-12-30, not built.** Settles how a narrative relates to seconds. Builds on
+[narrative-layer-and-storage-primitives.md](narrative-layer-and-storage-primitives.md) (§3.3 moves, §6.1 moves in moves, §6.4 the narrative clock),
+[setups-lines-and-runs.md](setups-lines-and-runs.md) (§5: presented or played) and the temporal solver of
+[time-machines-and-scenarios.md](time-machines-and-scenarios.md) §4 and vision 04 §4.2. What the user decided is marked (user); the rest is proposed.
+
+## 1. A step
+
+A **step** goes from 0 to 1 (user). It is the arrow of the older notes, not a place to stop. In it are words, changes of values, media, and other steps.
+
+- **Of any size** (user): a word, a phrase, a paragraph, a chapter. Steps hold steps, and the outer one drives the inner ones: `t_inner = f(t_outer)`.
+- **Words are one of the things in a step, not what holds it** (user: "narrative text is just another type of 0→1 sequence"). A step can have none.
+- **Most of the tree comes from the text**: chapter (heading), paragraph, sentence. A person marks only phrases. Steps nest and never overlap by halves.
+- The arrow key goes to the next step of the level one is at. Another key goes in or out a level.
+- A step has an id, so that the text, the timeline and another document can point at the same one. `:go[words]{pitch=3}` is how it is written, not where it is stored.
+
+The text panel and the timeline show the same tree: one as prose, the other as blocks.
+
+## 2. Without time
+
+A new step has order and no seconds. The timeline shows steps as equal blocks. One can move, split and rewrite them.
+Dragging along words works, since that needs a position only. What a press on "next" shows moves at the player's pace, which is no part of the text.
+
+## 3. Giving it time
+
+To the user, a conversion that can be made and unmade (user). In the document, **dimensions added to a sketch**: before, only the order is given; after,
+lengths are. The step, its words and its values are the same objects in both, so whatever is edited in one form is edited in the other.
+
+- **What drives, and what rides along** (user). One thing in a step sets its length. The others are fitted to it.
+- **What has a length of its own**: footage and recorded sound, exactly; words, by a speaking pace, until a voice gives the real times; a number someone typed. A change of a value has none: it stretches.
+- **By default the most rigid one drives**: footage, then a voice, then words, then a change. A person can choose another.
+- **What rides** stretches with the step (the default), keeps its own length, or is tied to something: an edge to a word, an edge to another edge.
+- **Two rigid ones that disagree** (6 s of voice, 8 s of footage) are shown as a conflict, with the ways out: trim, hold the last frame, change the speed, let one run over. Never solved in silence.
+- **Lengths go both ways in the tree**: up (a chapter is as long as what is in it) or down ("this chapter takes 30 s", and what can stretch does).
+- A step without time inside one that has it gets an estimated length, drawn as such, so that any mixture plays.
+- Times count from the step's own beginning. Steps with time can be moved about like others.
+- Taking the time off puts the lengths and ties away and does not delete them. Words that were rewritten are timed anew; ties to words that are still there hold.
+- **Only what can be reached at any time can be given time** (narrative note §6.7). A live simulation, or a person's hand, has to be recorded first. The recording is then footage.
+
+## 4. How a person does it
+
+1. Select a step, in the text or on the timeline, and press **Give it time**. The block widens, and its rows appear: words, changes, media, steps.
+2. The row that drives has a lock, and its length in black. The other lengths are grey and in brackets, as a driven dimension is in CAD.
+3. **Set the length by this**, on any row, moves the lock there. The change can be seen before it is made.
+4. Drag an edge onto a word: it snaps, and a tie is drawn. Drag the end of the step: that is a typed length, and it drives.
+5. **Take the time off** gives the equal block back.
+
+## 5. The solver
+
+Vision 04 and the time-machines note ask for the layout solver on the time axis: `seq` and `par`, fixed lengths, `grow`, least and most. Keep that vocabulary: order is required,
+lengths and ties strong, staying put weak. A tree of steps with ties inside a step needs one pass up and one down, not iteration. `iron_solve` solves positions of shapes by iteration;
+use it here only if ties across the tree turn out to be wanted. The solved times are derived, never stored. Lengths belong to the narrative. The clock that goes through them belongs to a run of it (setups note §5).
+
+## 6. What follows, not to be built now
+
+- **A component can carry its own steps** (user): a laser comes with the story of how it works. Names in a step are found from where it stands, so the same steps play on the instance that was placed.
+- **Footage is a step that comes with its time** (user), so a video editor is this with footage in it. [video-and-media.md](video-and-media.md): a figure with a media fill whose source time is a leaf, which a step takes from 0 to 1.
+  Decoding, sound in step with it, and export are work of their own, and none is built.
+
+## 7. What it changes in the work under way
+
+Stays: values set by name, named values, the state at any position worked out from the order (`reading.rs`), going along the words, narratives written by agents.
+Goes: `dur` and `ease` in the text, and lengths taken from words without being asked for. New: steps with ids, in a tree.

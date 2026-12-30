@@ -1,6 +1,6 @@
 // The JavaScript half of `recorded.json`: the bytes that Rust sent, given to the worker's own code (`LiveModels`) once more, with every signal watched.
 //   replay(moments)  each moment, and after each 'told' a moment 'worker': which signals were written, which computed and effects ran, in order.
-// It throws if the bytes that come back are other than those Rust got.
+// It throws if the bytes that come back are other than those Rust got. It has to be the first in its process to load the worker's code: a test runs it in one of its own.
 import { plugin } from 'bun';
 import * as real from '../node_modules/alien-signals/esm/index.mjs';
 
@@ -36,5 +36,6 @@ export function replay(moments: Moment[]) {
       out.push(m);
     }
   }
+  if (!nodes.length) throw new Error('no signal is watched: the worker\'s code was loaded before map/replay.ts');
   return { moments: out, nodes: nodes.map((n) => ({ ...n, reads: [...n.reads] })), of };
 }

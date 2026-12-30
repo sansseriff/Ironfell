@@ -11,7 +11,10 @@ type Rule = { id: string; is: string; says: string; because: string; code?: stri
 const root = new URL('../', import.meta.url).pathname, texts = new Map<string, string>();
 const read = (file: string) => texts.get(file) ?? (texts.set(file, readFileSync(root + file, 'utf8')), texts.get(file)!);
 const wrong = (ref: string) => { const [file, name] = ref.split('#'); return !existsSync(root + file) ? `${ref}: no such file` : lineOf(file, read(file), name) === null ? `${ref}: ${file} has no ${name}` : null; };
-const { story } = await import('../map/told');
+// In a process of its own, for it watches the signals of the worker's code, which other tests here have loaded without.
+const made = Bun.spawnSync([process.execPath, '-e', `const { tales, MODULES } = await import('${root}src-ui/demo/how-iron-works/iron.ts'); process.stdout.write(JSON.stringify({ tales, MODULES }))`]);
+if (made.exitCode) throw new Error(made.stderr.toString());
+const { tales, MODULES } = JSON.parse(made.stdout.toString()) as { tales: { end: number; clips: { name: string; from: number; to: number }[]; events: { t: number; d: number }[]; signals?: unknown; edges: unknown[] }[]; MODULES: Record<string, string> };
 const files = readdirSync(root + 'map').filter((f) => f.endsWith('.js') && !['code.js', 'whole.js'].includes(f));
 
 test('every place that the subsystems name is there, and each that is said to be described is', () => {
@@ -44,8 +47,8 @@ for (const file of files) test(`${file}: places, fields, links and rules`, async
 });
 
 test('the stories: the worker answers what Rust was told, each clip begins where the one before it ended, and the texts play them all', () => {
-  const clips = ['drag', 'late', 'click'].flatMap((name) => {
-    const s = story(name);
+  const clips = tales.flatMap((s) => {
+    expect(s.edges.map((e) => (e as string[]).join(' > '))).toEqual(['A.pitch > A.v', 'A.gap > A.v', 'A.clicks > A.v', 'A.v > A.width', 'A.width > A.bar', 'A.width > A.bar2', 'A.v > A.out.v', 'B.u > B.w', 'B.u > B.label', 'B.w > B.out.w']);
     s.clips.forEach((c, i) => expect(c.from).toBe(i ? s.clips[i - 1].to : 0));
     expect([s.clips.at(-1)!.to, s.events.every((e) => e.t + e.d <= s.end + 1e-6)]).toEqual([s.end, true]);
     return s.clips.map((c) => c.name);
@@ -54,8 +57,8 @@ test('the stories: the worker answers what Rust was told, each clip begins where
   expect(told).toEqual(clips);
 });
 
-test('the canvas in the demo is made of the source as it is now (else: bun src-ui/demo/how-iron-works/iron.ts)', async () => {
-  const { MODULES } = await import('../src-ui/demo/how-iron-works/iron'), { facets } = JSON.parse(read('src-ui/demo/demo.json'));
+test('the canvas in the demo is made of the source as it is now (else: bun src-ui/demo/how-iron-works/iron.ts)', () => {
+  const { facets } = JSON.parse(read('src-ui/demo/demo.json'));
   for (const [name, text] of Object.entries(MODULES)) {
     const id = Object.keys(facets.query).find((k) => facets.name[k]?.text === name);
     expect([name, facets.query[id!]?.source === text]).toEqual([name, true]);

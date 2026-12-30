@@ -11,7 +11,10 @@ import demo from '../src-ui/demo/demo.json';
 
 type Inputs = Record<string, any>;
 const facets = (demo as any).facets;
-const read = (id: string): string => facets.query[id].source;
+/** The library's modules, by name: they give, and draw nothing. */
+const modules = Object.fromEntries(Object.entries(facets.query as Record<string, any>).filter(([, q]) => /^export /m.test(q.source ?? '')).map(([id, q]) => [facets.name[id].text, q.source]));
+const imports = JSON.stringify({ ...modules, 'std:motion': await Bun.file('core/iron_document/src/std/motion.module.js').text() });
+const read = (id: string): string => { const { source } = facets.query[id]; return /^import /m.test(source) ? `//@imports ${imports}\n${source}` : source; };
 const tokens = [...new Set(JSON.stringify(facets.query).match(/list\('([a-z0-9-]+)', @/g)!.map((m) => m.slice(6, -4))).add('curve')].map((k, i) => [k, [(i * 37 % 256) / 255, (i * 91 % 256) / 255, (i * 53 % 256) / 255, 1]]);
 const _ui = { tokens, size: [0, 0] };
 const plain = (v: any): any => JSON.parse(JSON.stringify(v, (_, x) => (ArrayBuffer.isView(x) ? Array.from(x as any) : x)) ?? 'null');
@@ -140,8 +143,8 @@ test('the demo\'s models pass the check', () => {
     '2J': { P: 5, a: 1.5 }, '2c': { P: 5, a: 1.5 }, '2q': { beam }, '2y': { beam }, 37: { beam, a: 1.5 }, '2R': { beam, a: 1.5 },
     '3o': {}, '3v': { fc: 1000, Q: 0.9, L }, 42: { ctl: { fc: 1000, Q: 0.9, active: null } }, 49: { d, L }, '4G': { d, L }, '4N': { d, L }, '4U': { d, L }, '5U': { peak: 5, cap: 10 }, '6P': { T: 2.2, h: 0, sim }, '6W': { sim }, '8B': {},
     '7c': lens, '7j': { ...lens, rx }, '7q': { D: 16, field: 1.5, rx, tr }, '7x': { rx, tr }, 84: { rx, D: 16 }, '8J': { rx, tr },
-    '8l': cable, '8s': { d: coax }, '8z': { ...cable, d: coax }, '9E': { cable: 0 }, '9J': { t: 1, loss: coax.loss, od: 0 }, AP: { T: coax.T, cable: 0, Th: 60.7, Tc: 16.58, eps: 0.6 } };
-  expect(Object.keys(of).length + 4).toBe(Object.values(facets.query as Record<string, any>).filter((q) => q.source).length);
+    '8l': cable, '8s': { d: coax }, '8z': { ...cable, d: coax }, '9E': { cable: 0 }, '9J': { t: 1, loss: coax.loss, od: 0 }, AP: { T: coax.T, cable: 0, Th: 60.7, Tc: 16.58, eps: 0.6 }, Bq: { flow: 'drag', place: 'web', at: 2.4 } };
+  expect(Object.keys(of).length + 4 + Object.keys(modules).length).toBe(Object.values(facets.query as Record<string, any>).filter((q) => q.source).length);
   for (const id in of) {
     const go = followed(model(id), { ...of[id], _ui: { tokens, size: [900, 700] } });
     go();
@@ -203,7 +206,7 @@ test('any history of a page leaves what a fresh one shows', () => {
     if (r < 0.45) {
       const changed = [pick(Object.keys(values)), pick(Object.keys(values))];
       // The coax's metal is one of two.
-      for (const id of changed) values[id] = id === '#8k' ? Math.floor(random() * 2) : facets.let[id].value * (0.8 + 0.4 * random()) + (facets.let[id].value ? 0 : random() * 4 - 2);
+      for (const id of changed) if (typeof values[id] === 'number') values[id] = id === '#8k' ? Math.floor(random() * 2) : facets.let[id].value * (0.8 + 0.4 * random()) + (facets.let[id].value ? 0 : random() * 4 - 2);
       move(changed);
     } else {
       const [node, name, key] = pick(strokes), at = [600, 400];
@@ -233,4 +236,30 @@ test('a text that begins with a byte order mark keeps it on its way to a program
   // run 1, none gone, one turn: node '#1', no undo, nothing there, one field `s`, no actions.
   const batch = Uint8Array.of(1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 35, 49, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 115, 4, 0, 0, 0, 0, n, 0, 0, 0, ...text, 0, 0, 0, 0);
   expect(unpack(batch, () => null).turns[0].fields).toEqual({ s: '\ufeffab' });
+});
+
+test('an input that is one of a few names may refuse the others, in the setup and on the clock, and an action gets a key', () => {
+  const one = (more: string) => compile(`defineModel(({ way }, ui) => { const step = (w) => ({ up: 1, down: -1 })[w] ?? (() => { throw new Error('no way ' + w); })(), n = ui.state(ui.untrack(() => step(way())));
+    ui.tick(() => { n.update((x) => x + step(way())); }); return { actions: { press: (it) => { ${more} return {}; } }, scene: ui.circle({ key: 'dot-7', cx: 0, cy: 0, r: () => 5 + step(way()), drag: { action: 'press' } }) }; })`);
+  expect(check(one("if (!it.key.startsWith('dot-')) throw new Error('whose?');"), { way: 'up' })).toEqual([]);
+  // `meta` is the key on the keyboard, and not what the shape carries.
+  expect(check(one('it.meta.block.length;'), { way: 'up' }).join()).toContain('the action "press" failed');
+});
+
+test('what fails on a value that the program takes is said, though its picture fails too', () => {
+  const of = (body: string) => check(compile(`defineModel(({ x }, ui) => { const n = ui.state(0); ${body} })`), { x: 1 }).join('\n');
+  expect(of(`ui.tick(() => {}, { while: () => running() }); return { outputs: { x: () => x() } };`)).toContain('`while` of a ui.tick failed: running is not defined');
+  expect(of(`ui.tick(() => { nowhere(); }); return { outputs: { x: () => x() } };`)).toContain('a ui.tick failed: nowhere is not defined');
+  // What it breaks itself.
+  expect(of(`return { actions: { spoil() { n.set(1); } }, scene: ui.circle({ key: 'c', cx: 0, cy: 0, r: () => n() ? missing() : 5 }) };`)).toContain('missing is not defined');
+  expect(of(`ui.tick(() => n.update((v) => v + 1)); const xs = [1, 2]; return { scene: ui.circle({ key: 'c', cx: 0, cy: 0, r: () => xs[n()].toFixed() * 1 }) };`)).toContain('after a ui.tick');
+  // A name that it does not know, written by its own action, and not by the check.
+  expect(check(compile(`defineModel(({ mode }, ui) => { const n = ui.state(0), modes = { small: { r: 1 } }; ui.tick(() => {}, { while: () => modes[mode()].r > 0 }); return { actions: { spoil() { return { set: { mode: 'typo' } }; } }, outputs: { n: () => n() } }; })`), { mode: 'small' }).join()).toContain('`while` of a ui.tick failed');
+  // An action that needs an argument is called without: what comes of that is no fault.
+  expect(check(compile(`defineModel(({ x }, ui) => { const tab = ui.state('a'), T = { a: { r: 1 }, b: { r: 2 } }; return { actions: { choose({ id }) { tab.set(id); } }, scene: ui.circle({ key: 'c', cx: 0, cy: 0, r: () => T[tab()].r * x() }) }; })`), { x: 1 })).toEqual([]);
+  // A name that only a step reads.
+  expect(check(compile(`defineModel(({ mode }, ui) => { const n = ui.state(0), V = { slow: { v: 1 } }; ui.tick(() => { n.set(n() + V[mode()].v); }); return { outputs: { n: () => n() } }; })`), { mode: 'slow' })).toEqual([]);
+  // A name that only the clock reads, and that it does not know.
+  expect(check(compile(`defineModel(({ mode }, ui) => { const n = ui.state(0), ends = { slow: { end: 9 } }; ui.tick(() => n.set(n() + 1), { while: () => n() < ends[mode()].end }); return { outputs: { n: () => n() } }; })`), { mode: 'slow' })).toEqual([]);
+  expect(of(`return { actions: { spoil() { n.set(1); }, reset() { n.reset(); } }, scene: ui.circle({ key: 'c', cx: 0, cy: 0, r: () => { if (n()) throw new Error('spoilt'); return x(); } }) };`)).toContain('the action "reset" failed');
 });

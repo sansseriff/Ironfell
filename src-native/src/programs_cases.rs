@@ -1216,3 +1216,35 @@ fn a_program_imports_what_the_library_has() {
     c.rest();
     assert_eq!(v(&mut c, "p"), "15");
 }
+
+/// A host draws a frame when the engine asks for one or an answer has come, and not else.
+#[test]
+fn a_clock_that_starts_with_an_answer_asks_for_frames_until_it_stops() {
+    let clock = "({ to }, ui) => { const n = ui.state(0); ui.tick(() => n.set(n() + 1), { while: () => n() < to() }); return { outputs: { n: () => n() } }; }";
+    let mut c = Case::new(&(param("to", 0.) + &program("p", "to: $to", clock) + &shows("t", "p", "n")));
+    let mut frames = 0;
+    let mut wait = |c: &mut Case| for _ in 0..150 {
+        if c.e.restless() || c.m.answered() { frames += 1; c.tick(); }
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    wait(&mut c);
+    c.edit(r#"<set id="$to" value="12"/>"#);
+    wait(&mut c);
+    let n = c.num("t", "transform2d.x");
+    assert_eq!((n, c.e.restless()), (12., false), "after {frames} frames");
+}
+
+/// Its shapes and formulas are worked out as on any page, but no time goes by on it, as for a trace.
+#[test]
+fn a_clock_holds_on_a_page_that_is_drawn_on_demand() {
+    let clock = "({ x }, ui) => { const n = ui.state(0); ui.tick(() => n.set(n() + 1)); return { outputs: { n: () => n(), x: () => x() } }; }";
+    let mut c = Case::made(&(param("x", 1.) + &program("p", "x: $x", clock) + &shows("t", "p", "n") + &shows("u", "p", "x")));
+    c.edit(r#"<set id="$c" composition.run="on_demand"/>"#);
+    c.ticks(20);
+    c.edit(r#"<set id="$x" value="2"/>"#);
+    c.ticks(20);
+    assert_eq!((c.num("t", "transform2d.x"), c.num("u", "transform2d.x"), c.e.restless()), (0., 2., false));
+    c.edit(r#"<set id="$c" composition.run="auto"/>"#);
+    c.ticks(20);
+    assert!(c.num("t", "transform2d.x") > 5. && c.e.restless());
+}

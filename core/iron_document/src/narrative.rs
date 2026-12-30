@@ -25,7 +25,7 @@ pub const OBJECT: char = '\u{FFFC}';
 
 pub const KINDS: &[&str] = &["paragraph", "heading", "bullet", "ordered", "quote", "code", "view"];
 
-/// What is set to what, as it is written: `pitch` or `#7.let.value` to `3`; and `time`, `dur`, `ease`.
+/// What is set to what, as it is written: `pitch` or `#7.let.value` to `3`; and `time`, `until`, `as` (`reading.rs`).
 pub type Sets = BTreeMap<String, String>;
 
 /// One mark over a range of a block's text.
@@ -46,7 +46,7 @@ pub struct Mark {
     pub digits: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub href: Option<String>,
-    /// What reading a `go` changes, and how long that takes (`reading.rs`).
+    /// What reading a `go` changes (`reading.rs`).
     #[serde(default, skip_serializing_if = "Sets::is_empty")]
     pub set: Sets,
     /// The nodes a `go` brings into sight.
@@ -343,6 +343,12 @@ fn check(b: &BlockContent) -> Result<(), String> {
         if m.start > m.end || m.end > len {
             return Err(format!("mark {} {}..{} is outside the text ({len})", m.kind, m.start, m.end));
         }
+        if m.kind == "go" && m.start == m.end {
+            return Err("a step has words: :go[]{…} has none".into());
+        }
+        if m.kind == "go" && b.marks.iter().any(|x| x.kind == "go" && m.start < x.start && x.start < m.end && m.end < x.end) {
+            return Err(format!("steps {}..{} overlap by half: one has to be in the other", m.start, m.end));
+        }
     }
     Ok(())
 }
@@ -458,11 +464,35 @@ fn sets_text(sets: &Sets) -> String {
 }
 
 fn attr_value(v: &str) -> String {
-    if !v.is_empty() && v.chars().all(|c| c.is_alphanumeric() || "#._-/".contains(c)) { v.to_owned() } else { format!("\"{}\"", v.replace('\\', "\\\\").replace('"', "\\\"")) }
+    if !v.is_empty() && v.chars().all(|c| c.is_alphanumeric() || "#._-/".contains(c)) { v.to_owned() } else {
+        // A bracket would end the words of a step that this is in.
+        let mut out = String::from("\"");
+        for c in v.chars() {
+            if "\\\"[]{}".contains(c) {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+        out + "\""
+    }
+}
+
+/// The marks with what lies across an edge of a step cut there: written in two parts, bold is bold, and a step would be two.
+fn whole_steps(marks: &[Mark]) -> Vec<Mark> {
+    let edges: Vec<usize> = marks.iter().filter(|m| m.kind == "go").flat_map(|m| [m.start, m.end]).collect();
+    let across = |m: &Mark| marks.iter().any(|g| g.kind == "go" && m.start < g.end && g.start < m.end && !(m.start <= g.start && g.end <= m.end) && !(g.start <= m.start && m.end <= g.end));
+    marks.iter().flat_map(|m| {
+        let mut cuts: Vec<usize> = if m.kind != "go" && m.kind != "value" && across(m) { edges.iter().copied().filter(|e| m.start < *e && *e < m.end).collect() } else { Vec::new() };
+        cuts.extend([m.start, m.end]);
+        cuts.sort_unstable();
+        cuts.dedup();
+        if cuts.len() < 2 { vec![m.clone()] } else { cuts.windows(2).map(|w| Mark { start: w[0], end: w[1], ..m.clone() }).collect() }
+    }).collect()
 }
 
 /// A block's text with its marks as markdown and directives.
 pub fn inline_markdown(text: &str, marks: &[Mark]) -> String {
+    let marks = &whole_steps(marks);
     // Marks by start, longest first, so an outer one opens before an inner.
     let mut order: Vec<usize> = (0..marks.len()).filter(|&i| marks[i].kind != "value").collect();
     order.sort_by_key(|&i| (marks[i].start, std::cmp::Reverse(marks[i].end)));
@@ -659,14 +689,23 @@ fn strip_id(line: &str) -> &str {
 /// escapes and nested pairs.
 fn closing(s: &str, open: char, close: char) -> Option<usize> {
     let mut depth = 0usize;
-    let mut escaped = false;
+    let (mut escaped, mut quoted, mut after, mut last) = (false, false, 0, ' ');
     for (i, c) in s.char_indices() {
-        if escaped {
-            escaped = false;
+        if i < after {
             continue;
         }
-        if c == '\\' {
+        let was = std::mem::replace(&mut last, c);
+        if escaped {
+            escaped = false;
+        } else if c == '\\' {
             escaped = true;
+        } else if open == '{' && c == '"' {
+            // What an attribute is set to may have any sign in it.
+            quoted = !quoted;
+        } else if quoted {
+        } else if open == '[' && c == '{' && was == ']' {
+            // So may the attributes of a step within the words.
+            after = closing(&s[i + 1..], '{', '}').map_or(0, |end| i + end + 2);
         } else if c == open {
             depth += 1;
         } else if c == close {

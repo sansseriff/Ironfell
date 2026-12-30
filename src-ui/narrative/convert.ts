@@ -60,7 +60,7 @@ export function blockOf(node: PMNode): BlockContent {
   let text = '';
   const marks: StoredMark[] = [];
   const open = new Map<string, StoredMark>();
-  const key = (m: PMMark) => `${m.type.name}|${m.attrs.target ?? ''}|${m.attrs.href ?? ''}|${m.attrs.focus ?? ''}|${said(m.attrs.set)}`;
+  const key = (m: PMMark) => `${m.type.name}|${m.attrs.target ?? ''}|${m.attrs.href ?? ''}|${m.attrs.focus ?? ''}|${said(m.attrs.set)}|${m.attrs.n ?? ''}`;
   const closeExcept = (keep: Set<string>) => {
     for (const [k, m] of open) {
       if (!keep.has(k)) {
@@ -137,20 +137,20 @@ function inline(schema: Schema, b: BlockContent, plain: boolean): Fragment {
   }
   const points = [...cuts].sort((a, b) => a - b);
   const out: PMNode[] = [];
+  // Which one it is (`n`) keeps two steps that say the same from running together.
+  const over = (a: number, z: number) => spans.flatMap((m, n) => m.start <= a && m.end >= z
+    ? [schema.marks[m.type].create(m.type === 'link' ? { href: m.href ?? '' } : m.type === 'go' ? { set: m.set ?? {}, focus: m.focus ?? '', n } : m.target ? { target: m.target } : {})] : []);
   for (let i = 0; i + 1 < points.length; i++) {
     const [a, z] = [points[i], points[i + 1]];
     if (a >= z) continue;
     const v = values.get(a);
     if (v && z === a + 1 && text[a] === OBJECT) {
-      out.push(schema.nodes.value.create({ target: v.target ?? '', unit: v.unit ?? null, digits: v.digits ?? null }));
+      out.push(schema.nodes.value.create({ target: v.target ?? '', unit: v.unit ?? null, digits: v.digits ?? null }, null, over(a, z)));
       continue;
     }
     const piece = text.slice(a, z).replaceAll(OBJECT, '');
     if (!piece) continue;
-    const ms = spans
-      .filter((m) => m.start <= a && m.end >= z)
-      .map((m) => schema.marks[m.type].create(m.type === 'link' ? { href: m.href ?? '' } : m.type === 'go' ? { set: m.set ?? {}, focus: m.focus ?? '' } : m.target ? { target: m.target } : {}));
-    out.push(schema.text(piece, ms));
+    out.push(schema.text(piece, over(a, z)));
   }
   return Fragment.from(out);
 }

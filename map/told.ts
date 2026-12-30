@@ -4,7 +4,9 @@
 //         { t, d, run: id }                it is worked out
 //         { t, d, along: [from, to] }      a change goes from one to its reader
 //         { t, d, sends: [from, to], says: [line, …], bytes? }   a message
-// Nothing here says why. What is not in the recording is not shown.
+// Nothing here says why. Recorded are what is held after each step of the engine, which cells and signals ran and in what order, who reads whom, and the bytes of
+// each message. Worked out from that, and not recorded one by one: that a change went along the line from what ran to its reader; that the engine waits from a
+// message on until the answer, or until its next tick when that comes first; and all lengths, for nothing here was timed.
 import recorded from './recorded.json';
 import { replay } from './replay';
 
@@ -71,7 +73,7 @@ export function story(name: string) {
   for (const m of moments) {
     if (['before', 'rest'].includes(m.at)) continue;
     // The next tick began without an answer.
-    if (m.at === 'advance' && has.waits === 'yes') { t += 0.3; set('waits', ''); t += 0.3; clip('8 ms are over'); }
+    if (m.at === 'advance' && has.waits === 'yes') { t += 0.3; set('waits', ''); t += 0.3; clip('the next tick begins'); }
     if (m.at === 'preview') {
       const v = short(m.now!['pitch.let.value']);
       events.push({ t, d: 1.1, sends: ['hand', 'gesture_preview'], says: [`preview(pitch, ${v})`] }); t += 1.1;
@@ -100,7 +102,9 @@ export function story(name: string) {
         for (const a of reads(x.id)) if (did.some((y) => SIGNALS[y.id] === a)) events.push({ t, d: 0.4, along: [a, id] });
         t += 0.4; events.push({ t, d: 0.4, run: id }); if (r.nodes[x.id].kind !== 'effect') set(id, short(x.value), t + 0.1); t += 0.4;
       }
-      const out = did.map((x) => SIGNALS[x.id]).filter((id) => /\.(bar2?|label|out\.\w)$/.test(id)); if (out.length) { for (const id of out) events.push({ t, d: 0.5, along: [id, `${p}.told`] }); t += 0.5; }
+      // What it draws may have run and yet not be in this answer: that is seen from what the engine then took.
+      const took = moments.slice(moments.indexOf(m)).find((x) => x.at === 'take_in')!.now!, sent: Record<string, string> = { 'A.bar': 'bar.size.w', 'A.bar2': 'bar.size.w', 'B.label': 'label.text.content', 'A.out.v': 'A.query.value', 'B.out.w': 'B.query.value' };
+      const out = did.map((x) => SIGNALS[x.id]).filter((id) => sent[id] in took); if (out.length) { for (const id of out) events.push({ t, d: 0.5, along: [id, `${p}.told`] }); t += 0.5; }
       if (did.some((x) => SIGNALS[x.id] === 'A.out.v')) { events.push({ t, d: 0.4, along: ['A.out.v', 'given.A.v'] }); t += 0.4; set('given.A.v', has['A.out.v']); }
       clip(`${p} works`);
     } else if (m.at === 'answer') {

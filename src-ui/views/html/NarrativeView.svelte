@@ -127,9 +127,10 @@
   let steps = $state({ at: -1, of: 0 });
   /** What the timeline shows and does is this text's, once it is looked at. */
   function tell() {
-    if (!editor?.steps.length || !active()) return;
+    if (!active()) return;
+    if (!editor?.steps.length) return telling.leave(source);
     telling.show({ source, steps: editor.steps, changes: editor.changes, parts: editor.outline(), here: editor.here, far: editor.far,
-      go: (n) => void step(n - steps.at, true), stand: (n, far) => void editor?.stand(n, far), until: (n, end) => editor?.until(n, end), step, part });
+      go: (n) => void step(n - steps.at, true), stand: (n, far) => void editor?.stand(n, far), until: (go, end) => editor?.until(go, end), step, part });
   }
   /** The steps of the next paragraph one after another, or back to the end of the one before. */
   async function part(by: 1 | -1) {
@@ -184,6 +185,8 @@
   // ---- the editor's host ----------------------------------------------
   function makeEditor() {
     if (!host) return;
+    playing++;
+    if (editor) telling.leave(editor.source);
     editor?.destroy();
     host.replaceChildren();
     const e = new NarrativeEditor(host, {
@@ -203,7 +206,7 @@
         if (page) showComposition(page);
         if (focus) void doc.command({ op: "focus", node: focus });
       },
-      stop: () => void doc.command({ op: "narrative_stop" }).catch(() => {}),
+      stop: (s) => void doc.command({ op: "narrative_stop", source: s }).catch(() => {}),
       viewName: (show) => titleOf(doc.composition(show)?.name ?? show),
     }, source);
     e.onStatus = (s) => {
@@ -243,6 +246,7 @@
     void loadCompositions().catch(() => {});
   });
   onDestroy(() => {
+    playing++;
     telling.leave(source);
     void editor?.flush();
     editor?.destroy();

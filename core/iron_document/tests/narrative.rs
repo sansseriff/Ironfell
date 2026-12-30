@@ -113,9 +113,9 @@ fn the_model_reads_markdown_with_block_ids() {
 fn page_and_text(text: &str) -> Result<(Store, NodeId), String> {
     let mut store = Store::new();
     let xml = format!(r##"<edit>
-        <composition id="$c" name="springs" dims="2d"><let name="pitch" id="$p" value="2" names='{{"wide": 5}}'/><let name="gap" value="5"/><let name="slow" value="0" pace="2"/><let name="running" id="$run" value="false"/><accumulate id="$angle" name="angle" initial="0" next="{{= $angle + ($run ? 10 : 0) * $angle.accumulate.dt}}"/>
-          <rect name="bar" x="0" y="0" w="10" h="10" color="#000000"/><rect name="ruler" x="0" y="20" w="{{= 40 * $p}}" h="4"/></composition>
-        <clip in="$c" id="$k" name="fall" start="0" prop="transform2d.y"><key t="0" value="0" easing="linear"/><key t="4" value="100"/></clip>
+        <composition id="$c" name="springs" dims="2d"><let name="pitch" id="$p" value="2" names='{{"wide": 5}}'/><let name="gap" value="5"/><let name="word" value="idle"/><let name="slow" value="0" pace="2"/><let name="running" id="$run" value="false"/><accumulate id="$angle" name="angle" initial="0" next="{{= $angle + ($run ? 10 : 0) * $angle.accumulate.dt}}"/>
+          <rect name="bar" id="$bar" x="0" y="0" w="10" h="10" color="#000000"/><rect name="ruler" x="0" y="20" w="{{= 40 * $p}}" h="4"/></composition>
+        <clip in="$c" id="$k" name="fall" start="0" prop="transform2d.y"><key t="0" value="0" easing="linear"/><key t="4" value="100"/></clip><link from="$k" to="$bar" rel="animates"/>
         <narrative id="$n" name="a story"/><write narrative="$n">{text}</write></edit>"##);
     let (tx, _) = iron_document::edit::transaction(&mut store, &xml, "t", Actor::Model)?;
     store.apply(tx).map_err(|e| format!("{e:?}"))?;
@@ -293,4 +293,197 @@ fn a_text_that_speaks_of_what_is_not_there_is_refused_and_says_why() {
     let mut again = narrative::parse_markdown(&md);
     assert_eq!(reading::resolve(store.tree(), &mut again, None, None), Vec::<String>::new());
     assert_eq!(again, ids);
+}
+
+fn id_of(store: &Store, name: &str) -> NodeId {
+    let doc = store.tree();
+    let page = doc.roots_named("springs")[0];
+    let inside = |p: NodeId| doc.children(p).to_vec().into_iter().find(|&c| doc.get::<facet::Name>(c).and_then(|n| n.text.constant()).and_then(Value::as_str) == Some(name));
+    inside(page).or_else(|| doc.children(page).iter().find_map(|&c| inside(c))).unwrap_or_else(|| panic!("{name}"))
+}
+fn edit(store: &mut Store, xml: &str) {
+    let (tx, _) = iron_document::edit::transaction(store, xml, "t", Actor::Model).unwrap();
+    store.apply(tx).unwrap();
+}
+const PITCH: &str = "let.value";
+fn pitch(s: &Store) -> f64 { num(s, "pitch", PITCH) }
+
+#[test]
+fn the_same_place_is_the_same_picture_whatever_way_one_came_and_a_page_gets_its_time_back() {
+    use reading::How;
+    let (mut store, n) = page_and_text("::view{show=springs}\n\n:go[One]{pitch=3} :go[Two]{time=fall}").unwrap();
+    let page = store.tree().roots_named("springs")[0];
+    store.set_playhead(page, 0.75);
+    let y = |s: &Store| num(s, "bar", "transform2d.y");
+    store.read_to(n, 0, How::At(1.)).unwrap();
+    let first = (store.playhead(page), y(&store));
+    store.read_to(n, 1, How::At(1.)).unwrap();
+    assert_eq!((store.playhead(page), y(&store)), (4., 100.));
+    store.read_to(n, 0, How::At(1.)).unwrap();
+    assert_eq!((store.playhead(page), y(&store)), first, "back is back");
+    store.read_to(n, 1, How::At(1.)).unwrap();
+    store.stop_reading();
+    assert_eq!(store.playhead(page), 0.75, "nothing is read: it stands where it did");
+    // Someone moves it meanwhile: then it is theirs.
+    store.read_to(n, 1, How::At(1.)).unwrap();
+    store.set_playhead(page, 2.);
+    assert_eq!(store.playhead(page), 2.);
+    store.stop_reading();
+    assert_eq!(store.playhead(page), 2.);
+}
+
+#[test]
+fn a_text_that_is_edited_while_it_is_read_is_read_as_it_is_now() {
+    use reading::How;
+    let one = "::view{show=springs}\n\n:go[One.]{gap=1}\n\n:go[Two.]{pitch=3}";
+    let write = |s: &mut Store, n: NodeId, text: &str| edit(s, &format!(r#"<edit><write narrative="{n}" after="all">{text}</write></edit>"#));
+    let (mut store, n) = page_and_text(one).unwrap();
+    store.read_to(n, 1, How::At(1.)).unwrap();
+    // Its value is another; the undo brings back the old one.
+    let block = narrative::blocks(store.tree(), n)[2].0;
+    edit(&mut store, &format!(r#"<edit><rewrite block="{block}">:go[Two.]{{pitch=9}}</rewrite></edit>"#));
+    assert_eq!(pitch(&store), 9.);
+    store.undo(0).unwrap().unwrap();
+    assert_eq!(pitch(&store), 3.);
+    // Another step before it: the reader stays with the words they are at.
+    let first = narrative::blocks(store.tree(), n)[0].0;
+    edit(&mut store, &format!(r#"<edit><write narrative="{n}" after="{first}">:go[Zero.]{{bar.x=7}}</write></edit>"#));
+    assert_eq!((store.read_place(n), pitch(&store), num(&store, "bar", "transform2d.x")), (Some((2, 1.)), 3., 7.));
+    // It goes while it plays: what it did goes with it, and nothing goes on.
+    store.read_to(n, 2, How::Play).unwrap();
+    store.advance(1.);
+    store.advance(1.3);
+    assert!(2. < pitch(&store) && pitch(&store) < 3.);
+    edit(&mut store, &format!(r##"<edit><delete id="{block}"/></edit>"##));
+    store.advance(1.4);
+    assert_eq!((pitch(&store), num(&store, "gap", PITCH), store.is_reading()), (2., 1., false));
+    write(&mut store, n, "No steps.");
+    assert_eq!((num(&store, "gap", PITCH), num(&store, "bar", "transform2d.x")), (5., 0.));
+    // The whole text goes.
+    let (mut store, n) = page_and_text(one).unwrap();
+    store.read_to(n, 1, How::Play).unwrap();
+    store.advance(1.);
+    edit(&mut store, &format!(r#"<edit><delete id="{n}"/></edit>"#));
+    store.advance(3.);
+    assert_eq!((pitch(&store), store.read_now()), (2., None));
+    // What it speaks of goes, and comes back.
+    let (mut store, n) = page_and_text("::view{show=springs}\n\n:go[One.]{bar.x=40}").unwrap();
+    store.read_to(n, 0, How::At(1.)).unwrap();
+    let bar = id_of(&store, "bar");
+    edit(&mut store, &format!(r#"<edit><delete id="{bar}"/></edit>"#));
+    let errors = |s: &Store| reading::story(s.tree(), n).steps[0].errors.len();
+    assert_eq!(errors(&store), 1);
+    store.undo(0).unwrap().unwrap();
+    assert_eq!((errors(&store), num(&store, "bar", "transform2d.x")), (0, 40.));
+}
+
+#[test]
+fn a_step_is_played_to_its_end_wherever_what_it_moves_stands() {
+    use reading::How;
+    // A param beside all pages, which is on none.
+    let mut store = Store::new();
+    edit(&mut store, r##"<edit><let id="$h" name="heat" value="0"/><composition name="springs" dims="2d"><rect name="bar" x="{= $h}" y="0" w="1" h="1"/></composition>
+        <narrative id="$n" name="a story"/><write narrative="$n">::view{show=springs}
+
+:go[Up.]{heat=10}</write></edit>"##);
+    let n = narrative::find(store.tree(), "a story").unwrap();
+    assert!(store.read_to(n, 0, How::Play).unwrap().1 > 0.);
+    let mut now = 1.;
+    while store.is_reading() {
+        assert!(store.advance(now).wake.continuous, "another frame is asked for at {now}");
+        now += 0.1;
+        assert!(now < 5.);
+    }
+    let heat = store.tree().roots_named("heat")[0];
+    assert_eq!(store.resolved(heat, PITCH.parse().unwrap()), Some(Value::Number(10.)));
+}
+
+#[test]
+fn what_a_hand_lets_go_of_stays_where_it_was_let_go() {
+    use reading::How;
+    let v: facet::LeafPath = PITCH.parse().unwrap();
+    let drag = |store: &mut Store, to: f64| {
+        let p = id_of(store, "pitch");
+        store.preview(p, v, Value::Number(to));
+        let _ = store.commit_gesture("drag", Actor::Human, 0);
+    };
+    // Over what a view block set, before the first step.
+    let (mut store, n) = page_and_text("::view{show=springs pitch=8}\n\n:go[One.]{gap=1}\n\n:go[Two.]{pitch=6}").unwrap();
+    store.read_to(n, -1, How::At(1.)).unwrap();
+    assert_eq!(pitch(&store), 8.);
+    drag(&mut store, 4.);
+    assert_eq!(pitch(&store), 4.);
+    store.read_to(n, 0, How::At(1.)).unwrap();
+    assert_eq!(pitch(&store), 4.);
+    store.read_to(n, 1, How::At(0.5)).unwrap();
+    assert_eq!(pitch(&store), 5., "a later step takes it from there");
+    // Back to what the document says already, which writes nothing.
+    let (mut store, n) = page_and_text("::view{show=springs}\n\n:go[One.]{pitch=8}").unwrap();
+    store.read_to(n, 0, How::At(1.)).unwrap();
+    drag(&mut store, 2.);
+    assert_eq!(pitch(&store), 2.);
+    store.read_to(n, 0, How::Play).unwrap();
+    store.advance(1.);
+    store.advance(3.);
+    assert_eq!(pitch(&store), 8., "read again, it happens again");
+}
+
+#[test]
+fn what_went_on_until_here_leaves_what_lies_beneath_it_now() {
+    use reading::How;
+    let (mut store, n) = page_and_text("::view{show=springs}\n\n:go[One]{word=warm until=last} :go[Two]{word=hot until=middle} :go[Three]{as=middle} :go[Four]{as=last}").unwrap_or_else(|e| panic!("{e}"));
+    let words: Vec<Value> = (0..4).map(|i| { store.read_to(n, i, How::At(1.)).unwrap(); at(&store, "word", PITCH) }).collect();
+    assert_eq!(words.iter().map(|v| v.as_str().unwrap()).collect::<Vec<_>>(), ["warm", "hot", "warm", "idle"]);
+}
+
+#[test]
+fn a_property_that_a_shape_has_not_got_yet_begins_as_it_is_seen() {
+    use reading::How;
+    let (mut store, n) = page_and_text("::view{show=springs}\n\n:go[Fade.]{bar.opacity=0.25}").unwrap();
+    let mut seen = |far| { store.read_to(n, 0, How::At(far)).unwrap(); store.resolved(id_of(&store, "bar"), "appearance.opacity".parse().unwrap()).and_then(|v| v.as_f64()) };
+    assert_eq!((seen(0.).unwrap_or(1.), seen(0.5), seen(1.)), (1., Some(0.625), Some(0.25)));
+    // Someone gives it one while it is read.
+    let bar = id_of(&store, "bar");
+    edit(&mut store, &format!(r#"<edit><set id="{bar}" opacity="0.9"/></edit>"#));
+    assert_eq!(store.resolved(bar, "appearance.opacity".parse().unwrap()), Some(Value::Number(0.9)));
+}
+
+#[test]
+fn a_clip_can_be_called_something_else_and_any_sign_can_be_in_a_value() {
+    let (mut store, n) = page_and_text("::view{show=springs}\n\n:go[Down.]{time=fall}").unwrap();
+    let clip = id_of(&store, "fall");
+    edit(&mut store, &format!(r#"<edit><set id="{clip}" name="tumble"/></edit>"#));
+    let story = reading::story(store.tree(), n);
+    assert_eq!((story.steps[0].errors.len(), story.changes[0].to.as_str()), (0, "tumble"));
+    assert!(narrative::to_markdown(store.tree(), n, false).contains("time=tumble"));
+    let text = "::view{show=springs}\n\n:go[a :go[b]{word=\"x] {y} \\\"z\\\"\"} c]{gap=1}";
+    let (store, n) = page_and_text(text).unwrap();
+    assert_eq!(reading::story(store.tree(), n).changes[1].to, "x] {y} \"z\"");
+    let md = narrative::to_markdown(store.tree(), n, false);
+    assert_eq!(narrative::parse_markdown(&md)[1], narrative::parse_markdown(text)[1], "{md}");
+    for (text, why) in [
+        (":go[x]{focus=#999}", "#999 is gone"),
+        (":val{#999.let.value}", "is gone"),
+        (":go[x]{time=inf}", "no time in seconds"),
+    ] {
+        let e = page_and_text(&format!("::view{{show=springs}}\n\n{text}")).err().unwrap_or_else(|| panic!("{text} was taken"));
+        assert!(e.contains(why), "{text}: {e}");
+    }
+    let (store, n) = page_and_text("::view{show=springs}\n\n:go[x]{pitch=3 as=me until=me}").unwrap();
+    assert_eq!(reading::story(store.tree(), n).steps[0].errors, ["until=me: that is this step"]);
+}
+
+#[test]
+fn a_step_is_written_as_one_whatever_is_bold_across_its_edge() {
+    let (text, marks) = ("The ball rolls on", vec![
+        narrative::Mark { kind: "strong".into(), start: 0, end: 8, ..Default::default() },
+        narrative::Mark { kind: "go".into(), start: 4, end: 14, set: [("pitch".to_owned(), "3".to_owned())].into(), ..Default::default() },
+    ]);
+    let md = narrative::inline_markdown(text, &marks);
+    assert_eq!(md, "**The **:go[**ball** rolls]{pitch=3} on");
+    let (again, marks) = narrative::parse_inline(&md);
+    assert_eq!((again.as_str(), marks.iter().filter(|m| m.kind == "go").count()), (text, 1));
+    for bad in [":go[]{pitch=3}"] {
+        assert!(page_and_text(&format!("::view{{show=springs}}\n\nx {bad}")).err().unwrap().contains("has words"));
+    }
 }

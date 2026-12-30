@@ -479,7 +479,7 @@ header. All modes retain matching spacing, giving the composer more room.
 How a text relates to seconds is settled in [steps-and-time.md](../notes/steps-and-time.md). This is what is built. It replaces words that played clips of one long timeline (29 December), where the order
 stood twice, in the text and in time, and no story had a beginning of its own.
 
-**A step is a mark that says what changes, and to what**: `:go[The gap closes]{gap=1 bar.fill="#d33"}`. The text is the order. There are no seconds in it.
+**A step is a mark that says what changes, and to what**: `:go[The gap closes]{gap=1 bar.fill=#dd3333}`. The text is the order. There are no seconds in it.
 
 | Question | Decision | Why |
 |---|---|---|
@@ -491,6 +491,9 @@ stood twice, in the text and in time, and no story had a beginning of its own.
 | How long a step is shown to happen | a moment (0.9 s), or as long as the slowest input in it needs, which can have a `pace` | It is not the text's to say |
 | Where it goes in the graph | a producer's signals, above the document and beneath a hand. What someone writes meanwhile is theirs until a later step takes it from there | A reader can try things |
 | A view block | says which page is meant, and what stands there: `::view{show=springs pitch=2}`, at once | A story begins where it says |
+| The text is edited while it is read | the reader stays at the words they were at, and the page has what the text says now. A story is made once, with the nodes it was made of, and made again when a transaction touches one of them; the panel is told where the reader is | One owner of the place: the store |
+| A page's time | one that the text drives begins at 0, goes back with the reader, and gets its playhead back when the text lets go | The same place is the same picture, whatever way one came |
+| A colour of the theme | cannot be set by a step yet, nor taken away from a shape that has one: the error says so | `@accent` is a formula, and signals lie only over values |
 | Reading | scrolling on goes through the steps, back stands at the one before; a press plays; **a drag along the words goes through them**, to and fro, over the end of one into the next | Position in the text is what one scrubs |
 | Names or ids | an agent and markdown use names; the document keeps ids | A thing can be called something else |
 | Two texts of one page | the one read last has the page | |
@@ -501,6 +504,6 @@ Drag a block's end to let it go on until another step. ← → a step, ↑ ↓ a
 **Agents** (`code-tools.ts`): `tx.createNarrative(name, markdown)` in the transaction that makes the page, `tx.setNarrative`, `iron.narrative(name)` with its steps and changes, and
 `tx.preview({ shots: [{ source, narrative, step }] })`, a picture of a step before anything is committed. A name that finds nothing is an error of the commit.
 
-**Used by** the demo's texts over the page "iron" (`map/`). Checked by `iron-map.ts` and `core/iron_document/tests/narrative.rs`.
+**Used by** the demo's texts over the page "iron" (`map/`). Checked by `iron-map.ts`, `steps.ts` (what happens to a reader while things are edited, closed, copied and pulled) and `core/iron_document/tests/narrative.rs`.
 
 **Not built:** giving steps time, ties between lines, sound; making a step from what one just did on the page; claims, goals, observations.

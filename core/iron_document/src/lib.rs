@@ -1601,6 +1601,11 @@ impl StoreCore {
     /// running clips are resampled; leaves whose animated value moved are
     /// reported like any other resolved change.
     pub fn set_playhead(&mut self, page: NodeId, t: f64) {
+        self.time_while_reading(page);
+        self.move_playhead(page, t);
+    }
+
+    fn move_playhead(&mut self, page: NodeId, t: f64) {
         // Taken first, so the op's own sync finds nothing to do and the
         // resample below runs once.
         self.program_event();
@@ -2268,13 +2273,16 @@ impl StoreCore {
         // by the visible mode (timeline.md §12.2), not their authored value,
         // unless the gesture's view records none.
         let unkeyed = gesture.as_ref().is_some_and(|g| g.unkeyed);
+        // Combine live-solve and user-gesture previews (gesture wins) for driven leaves.
+        let mut previewed: BTreeMap<Leaf, Value> = self.reactive.live_solve_preview().clone();
+        previewed.extend(self.reactive.gesture_preview().iter().map(|(l, v)| (*l, v.clone())));
+        // What the hand lets go of is the hand's, also where that is what the
+        // document says already.
+        self.written_while_reading(previewed.keys().copied().filter(|l| self.drivers.contains(l)).collect::<Vec<_>>());
         // A preview of a node that went during the gesture (a copy its
         // owner's expansion removed) commits nothing: the node is not there
         // to write to, whether it is a tombstone or gone outright.
         let gone = |l: &Leaf| !Tree::of(&self.docs).is_live(l.node);
-        // Combine live-solve and user-gesture previews (gesture wins) for driven leaves.
-        let mut previewed: BTreeMap<Leaf, Value> = self.reactive.live_solve_preview().clone();
-        previewed.extend(self.reactive.gesture_preview().iter().map(|(l, v)| (*l, v.clone())));
         let driven: Vec<(Leaf, Value)> = previewed
             .iter()
             .filter(|_| !unkeyed)
@@ -5154,8 +5162,9 @@ impl StoreCore {
         self.sync_gate(now);
         self.check_demand();
         let (moving, running, stepping, queries, entering, played) = self.recorded(|s| (s.advance_motion(now), s.advance_machines(now), s.advance_steps(now), s.advance_queries(now), s.advance_presence(now), s.advance_playheads(now)));
-        let read_on = self.advance_reading(now);
-        let playing = !played.is_empty() || !read_on.is_empty();
+        // Whatever it moves, and wherever that is drawn.
+        let playing = !played.is_empty() || self.is_reading();
+        self.advance_reading(now);
         // What they read of resting cells is pulled, and they run again.
         let read = self.settle_reads();
         if read {
@@ -5175,7 +5184,6 @@ impl StoreCore {
         for page in &played {
             live.extend(self.animated.get(page).into_iter().flatten().copied());
         }
-        live.extend(read_on);
         let (was_live, was_waiting) = std::mem::take(&mut self.advanced);
         // Anything moving keeps time going, whether or not it is drawn in a
         // composition (a trace at the root driving a shape in one; the
@@ -5240,7 +5248,7 @@ impl StoreCore {
                     stop = true;
                 }
             }
-            self.set_playhead(page, t);
+            self.move_playhead(page, t);
             if stop {
                 let _ = self.session_ops(vec![Op::Set { id: clock, path: clock_path("playing"), slot: Slot::Const(Value::Bool(false)) }]);
             }
@@ -6318,12 +6326,10 @@ impl StoreCore {
     /// expansion wrote for it, replaced by the single net before-vs-after
     /// `ViewDelta` once multi-wave expansion and `settle_repeats` finish.
     /// Derived ops are never history: undo, redo and replay re-derive.
-    fn after_transaction(&mut self, tx: &Transaction, _expanded: &mut engine::views::ViewDelta, _full_inverse: &[Op], resolve_live: bool) {
+    fn after_transaction(&mut self, tx: &Transaction, _expanded: &mut engine::views::ViewDelta, full_inverse: &[Op], resolve_live: bool) {
         self.feedback.clear();
         self.restless.clear();
-        if self.reading.is_some() {
-            self.written_while_reading(tx.ops.iter().filter_map(|o| match o { Op::Set { id, path, .. } => Some(Leaf { node: *id, path: *path }), _ => None }));
-        }
+        self.applied_while_reading(&tx.ops);
         let had_live_solve = self.gesture.is_none() && self.drivers.is_empty() && self.fingers.is_empty() && !self.reactive.live_solve_preview().is_empty();
         if had_live_solve {
             self.reactive.clear_live_solve(Tree::of(&self.docs));
@@ -6340,6 +6346,7 @@ impl StoreCore {
         let _ = self.settle_repeats();
         self.sync_clusters();
         self.settle(SettleMode::Live { clusters: resolve_live && had_live_solve });
+        self.read_again(tx.ops.iter().chain(&tx.derived_ops).chain(full_inverse));
     }
 
     /// The authored document: what is saved, and what mints ids. It holds

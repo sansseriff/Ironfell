@@ -259,8 +259,9 @@ async function shoot(
     if (shot.narrative !== undefined) {
       const read = await engine.command({ op: 'narrative_at', source: aliases[shot.narrative] ?? shot.narrative, n: shot.step! - 1, far: 1 });
       if (!read.ok) throw new Error(read.error);
+      if (!read.step && shot.step) throw new Error(`the narrative has no step ${shot.step}`);
       if (read.errors.length) throw new Error(read.errors.join('; '));
-    } else await engine.command({ op: 'narrative_stop' });
+    } else await engine.command({ op: 'narrative_stop', source: '' });
     const picture = await detachedPicture(engine, source, options, textures);
     const { node, frame, pixels, version: _scratchVersion, ...image } = picture;
     const page = frame?.dims === '3d' ? null : await engine.command({ op: 'spatial_query', query: { in: node ?? source, report: size } });

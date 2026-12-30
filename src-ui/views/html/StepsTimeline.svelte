@@ -8,6 +8,7 @@
   // step, ↑ and ↓ a paragraph.
   import { onDestroy } from "svelte";
   import type { Told } from "../../narrative/telling.svelte";
+  import type { Change } from "../../narrative/editor";
 
   let { told }: { told: Told } = $props();
 
@@ -57,11 +58,12 @@
   }
   let track: HTMLDivElement | undefined = $state();
   const scrub = (e: PointerEvent) => track && follow(e, track, (p) => told.stand(p.n, p.far), (p, moved) => moved || told.go(p.n));
-  let pulled: { block: object; end: number } | null = $state(null);
-  const pull = (e: PointerEvent, b: { start: number; end: number }) => {
+  let pulled: { go: number; end: number } | null = $state(null);
+  const pull = (e: PointerEvent, b: Change) => {
     e.stopPropagation();
-    if (track) follow(e, track, (p) => (pulled = { block: b, end: Math.max(b.start, p.n) + 1 }), () => {
-      if (pulled && pulled.end !== b.end) told.until(b.start, pulled.end - 1);
+    const go = b.go;
+    if (track && go !== null) follow(e, track, (p) => (pulled = { go, end: Math.max(b.start, p.n) + 1 }), () => {
+      if (pulled && pulled.end !== b.end) told.until(go, pulled.end - 1);
       pulled = null;
     });
   };
@@ -97,7 +99,7 @@
           <div class="name" title={r.what}><b>{r.thing}</b><span>{r.of}</span></div>
           <div class="lane">
             {#each r.blocks as b (b)}
-              {@const end = pulled?.block === b ? pulled.end : b.end}
+              {@const end = pulled && pulled.go === b.go ? pulled.end : b.end}
               <button class="block" class:held={b.held} class:past={b.end <= told.here} style:left="{b.start * cell + 2}px" style:width="{(end - b.start) * cell - 4}px" title="{b.what} → {b.to}, {end - b.start > 1 ? `from step ${b.start + 1} to the end of ${end}` : `in step ${b.start + 1}`}" onclick={() => told.go(b.start)}>
                 <span>{b.to}</span><span class="end" onpointerdown={(e) => pull(e, b)} onclick={(e) => e.stopPropagation()} title="Drag to let it go on until another step"></span>
               </button>

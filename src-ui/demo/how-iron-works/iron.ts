@@ -4,7 +4,7 @@
 import { createRequire } from 'node:module';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { places } from './places.module.js';
-import { rooms } from './rooms.module.js';
+import { rooms, slot } from './rooms.module.js';
 import { story } from '../../../map/told';
 import { inside } from '../../../map/inside';
 import { thing } from '../../../map/index.mjs';
@@ -12,6 +12,9 @@ import { thing } from '../../../map/index.mjs';
 const here = (f: string) => readFileSync(new URL(f, import.meta.url), 'utf8'), stories = new URL('../../../map/stories/', import.meta.url);
 const THINGS = { StoreCore: 'core/iron_document/src/lib.rs#StoreCore', Document: 'core/iron_document/src/document.rs#Document', History: 'core/iron_document/src/lib.rs#History', Reactive: 'core/iron_document/src/graph.rs#Reactive', Programs: 'core/iron_document/src/programs.rs#Programs', LiveModels: 'src-ui/runtime/live_models.ts#LiveModels' };
 export const tales = ['drag', 'late', 'click'].map((n) => story(n)), insides = ['change', 'unseen', 'formula'].map((n) => inside(n));
+// Each cell's number is where it is in the list, the same in every recording.
+const at = insides[0].at; if (insides.some((s) => JSON.stringify(s.at) !== JSON.stringify(at))) throw new Error('the cells have other numbers from story to story');
+const slots = Object.fromEntries(Object.entries(at).map(([k, n]) => [`slot.${k}`, slot(n)]));
 const told = `// Made by iron.ts from map/recorded.json and the source. Times in seconds; see map/told.ts.
 export const tales = ${JSON.stringify(tales.map(({ clips, end, ...s }) => ({ ...s, signals: s.edges })))};
 export const things = ${JSON.stringify(Object.fromEntries(Object.entries(THINGS).map(([k, ref]) => { const t = thing(ref); return [k, { name: t.name, file: t.file, of: t.fields.length }]; })))};
@@ -28,7 +31,7 @@ const page = tx.createComposition('iron'), inputs = { recording: tx.createParam(
 for (const [name, moments, into] of ${JSON.stringify([...tales, ...insides].map((s) => [s.name, Object.fromEntries(s.clips.map((c) => [c.name, c.to])), 'at' in s]))}) (into ? inner : inputs)[name] = tx.createParam(page, name, 0, { names: moments, pace: 1 });
 const model = tx.createCodeModel(page, { name: 'iron', inputs, source: ${JSON.stringify(here('edge.page.js'))} });
 tx.createCodeModel(page, { name: 'inside the graph', inputs: inner, source: ${JSON.stringify(here('inside.page.js'))} });
-for (const [name, [x, y, width, height]] of ${JSON.stringify(Object.entries({ ...places, ...rooms }))}) tx.createNode(page, 'rect', { name, x, y, width, height, borderRadius: 10, fill: '#00000000' });
+for (const [name, [x, y, width, height]] of ${JSON.stringify(Object.entries({ ...places, ...rooms, ...slots }))}) tx.createNode(page, 'rect', { name, x, y, width, height, borderRadius: 10, fill: '#00000000' });
 for (const [name, text] of texts) tx.createNarrative(name, text);
 const r = await tx.commit('The canvas of Iron'); if (!r.ok || r.codeModels?.some((c) => c.error)) throw new Error(JSON.stringify(r).slice(0, 2000)); return { page: page.id, model: model.id };`;
 

@@ -24,7 +24,7 @@ export type DocumentCommand =
   | { op: 'clock_set'; fields: string }
   | { op: 'narrative_go'; source: string; n: number; how: string }
   | { op: 'narrative_at'; source: string; n: number; far: number }
-  | { op: 'narrative_stop' }
+  | { op: 'narrative_stop'; source: string }
   | { op: 'narrative_probe'; node: string; action: string }
   | { op: 'narrative_targets'; query: string }
   | { op: 'narrative_value'; expression: string }
@@ -150,7 +150,7 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'clock_set': return { fn: command.op, args: [command.fields] };
     case 'narrative_go': return { fn: command.op, args: [command.source, command.n, command.how] };
     case 'narrative_at': return { fn: command.op, args: [command.source, command.n, command.far] };
-    case 'narrative_stop': return { fn: command.op, args: [] };
+    case 'narrative_stop': return { fn: command.op, args: [command.source] };
     case 'narrative_probe': return { fn: command.op, args: [command.node, command.action] };
     case 'narrative_targets': return { fn: command.op, args: [command.query] };
     case 'narrative_value': return { fn: command.op, args: [command.expression] };
@@ -490,10 +490,11 @@ export type NarrativeEntry = { id: string; name: string; blocks: number };
 export type NarrativeList = { ok: Yes; narratives: (NarrativeEntry)[] };
 export type NarrativeMark = { type: string; start: number; end: number; target?: string; unit?: string; digits?: number; href?: string; focus?: string; set?: Record<string, string>; label?: string; stale?: boolean };
 export type NarrativeBlock = { id: string; kind: string; level: number; show: string; focus: string; set?: Record<string, string>; text: string; marks: (NarrativeMark)[] };
-export type NarrativeChange = { what: string; to: string; start: number; end: number; held: boolean };
+export type NarrativeChange = { what: string; to: string; start: number; end: number; held: boolean; go: number | null };
+export type NarrativePlace = { n: number; far: number };
 export type NarrativeStep = { block: string; words: string; says: string; page: string | null; errors: (string)[] };
-export type NarrativeRead = { ok: Yes; id: string; name: string; version: number; blocks: (NarrativeBlock)[]; steps: (NarrativeStep)[]; changes: (NarrativeChange)[] };
-export type NarrativeCame = { ok: Yes; page: string | null; focus: string | null; seconds: number; errors: (string)[] };
+export type NarrativeRead = { ok: Yes; id: string; name: string; version: number; blocks: (NarrativeBlock)[]; steps: (NarrativeStep)[]; changes: (NarrativeChange)[]; reads: (string)[]; at: NarrativePlace | null };
+export type NarrativeCame = { ok: Yes; page: string | null; focus: string | null; seconds: number; step: boolean; errors: (string)[] };
 export type NarrativeEdited = { ok: Yes; version: number; minted: Record<string, string> };
 export type NarrativeMade = { ok: Yes; id: string; version: number };
 export type NarrativeMarkdown = { ok: Yes; name: string; markdown: string };

@@ -552,8 +552,8 @@ const NARRATIVES = `// ---- NARRATIVES -----------------------------------------
 // A narrative is markdown (headings, paragraphs, lists, quotes, code) in a panel beside the pages. It is told in steps: the person goes on with an
 // arrow key, reads or scrolls, or drags along the words, and the page follows. Its order is the order. It says nothing of seconds: there are none in it.
 //   ::view[Caption.]{show=springs pitch=2}      a line of its own: from here on, page 'springs' is meant, with pitch at 2
-//   :go[The gap closes]{gap=1 bar.fill="#d33"}  a step: with these words gap goes to 1 and the bar turns red, together
-//   :go[The ball rolls,]{ball.x=400 until=stops} … :go[turns red,]{ball.fill="#d33"} … :go[and stops.]{as=stops}
+//   :go[The gap closes]{gap=1 bar.fill=#dd3333}  a step: with these words gap goes to 1 and the bar turns red, together
+//   :go[The ball rolls,]{ball.x=400 until=stops} … :go[turns red,]{ball.fill=#dd3333} … :go[and stops.]{as=stops}
 //                                               a change that goes on until a later step, which has a name (as) for it; others happen meanwhile
 //   :go[First :go[one]{a=1}, then :go[two]{b=1}.]{c=5}   steps in a step: c changes across both
 //   :e[the bar]{bar}                            names a thing: pointing at the words lights it up
@@ -561,6 +561,7 @@ const NARRATIVES = `// ---- NARRATIVES -----------------------------------------
 // Names are those of the page: a param by its name, a placed part's input as part.input (laser.power=40), a shape's property as shape.property (bar.x, bar.fill, bar.opacity).
 // focus="bar ruler" on a step brings things into sight. time="name of a clip" (or a number) plays the page's own timeline up to its end.
 // What stands at a step is the document and all that was changed up to there, so say only what changes. Reading writes nothing, and what a formula works out can't be set: set what it reads.
+// A colour of the theme (@accent) is such a formula: a step writes #rrggbb, on a shape whose own colour is #rrggbb. To change between theme colours, set a param they are chosen by.
 // Change what means something, and let the page do the rest: one knob of a component (laser.power) rather than ten colours. If a step needs many values, the page lacks an input.
 // What goes on by itself while the person thinks (a wheel that keeps turning) is no change with an end: let the step switch it on, and say until when:
 // wheel.running=true until=stops. A switch or a word is so for that long, and then as it was. The wheel turns by a clock of its own (ui.tick, std:clock) whatever step is read.

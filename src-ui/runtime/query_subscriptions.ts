@@ -157,10 +157,11 @@ export class QuerySubscriptions {
         const value = query.command.op === 'view' ? serialized : JSON.parse(serialized);
         query.serialized = serialized; query.value = value;
         if (query.command.op === 'narrative_read') {
-          // Blocks, their ordering parent, and labels. Live atoms subscribe separately.
+          // Blocks, their ordering parent, labels, and what the steps speak of. Live atoms subscribe separately.
           const ids = new Set<string>();
           if (value.ok) {
             ids.add(value.id);
+            for (const id of value.reads) ids.add(id);
             for (const block of value.blocks) {
               ids.add(block.id);
               for (const mark of block.marks) if (mark.type === 'mention' && mark.target) ids.add(mark.target);

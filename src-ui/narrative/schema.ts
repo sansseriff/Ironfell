@@ -20,6 +20,12 @@ const block = (tag: string, extra: Partial<NodeSpec> = {}): NodeSpec => ({
   ...extra,
 });
 
+/** What a copy carries along, so that what is pasted still says it. */
+const kept = (of: object) => JSON.stringify(of), found = (el: HTMLElement, key: string) => { try { return JSON.parse(el.dataset[key] ?? '') as Record<string, unknown>; } catch { return false; } };
+/** Which step it is, while it is in the editor (`n`): two that say the same stay two, also when one was pasted beside the other. */
+let pastes = 0;
+export const pasting = () => void pastes++;
+
 const nodes: Record<string, NodeSpec> = {
   doc: { content: 'block+' },
   paragraph: block('p'),
@@ -35,14 +41,19 @@ const nodes: Record<string, NodeSpec> = {
   code_block: block('pre', { content: 'text*', marks: '', code: true, toDOM: () => ['pre', ['code', 0]] }),
   // A view block: its caption is editable inline text; the header (drawn by
   // the node view) names the composition it shows.
-  view: block('div.nb-view', { attrs: { ...id, show: { default: '' }, focus: { default: '' }, set: { default: {} as Record<string, string> } } }),
+  view: block('div', {
+    attrs: { ...id, show: { default: '' }, focus: { default: '' }, set: { default: {} as Record<string, string> } },
+    parseDOM: [{ tag: 'div[data-view]', getAttrs: (el) => found(el, 'view') }],
+    toDOM: (n) => ['div', { class: 'nb-view', 'data-view': kept({ show: n.attrs.show, focus: n.attrs.focus, set: n.attrs.set }) }, 0],
+  }),
   text: { group: 'inline' },
   value: {
     group: 'inline',
     inline: true,
     atom: true,
     attrs: { target: { default: '' }, unit: { default: null as string | null }, digits: { default: null as number | null } },
-    toDOM: (n) => ['span', { class: 'nb-value', 'data-target': n.attrs.target }, '…'],
+    parseDOM: [{ tag: 'span[data-value]', getAttrs: (el) => found(el, 'value') }],
+    toDOM: (n) => ['span', { class: 'nb-value', 'data-value': kept(n.attrs) }, '…'],
   },
 };
 
@@ -50,13 +61,15 @@ const marks: Record<string, MarkSpec> = {
   mention: {
     attrs: { target: { default: '' } },
     inclusive: false,
+    parseDOM: [{ tag: 'span.nb-mention', getAttrs: (el) => ({ target: el.dataset.target ?? '' }) }],
     toDOM: (m) => ['span', { class: 'nb-mention', 'data-target': m.attrs.target }, 0],
   },
   go: {
-    attrs: { set: { default: {} as Record<string, string> }, focus: { default: '' } },
+    attrs: { set: { default: {} as Record<string, string> }, focus: { default: '' }, n: { default: 0 as number | string } },
     inclusive: false,
     excludes: '', // steps in a step
-    toDOM: () => ['span', { class: 'nb-go' }, 0],
+    parseDOM: [{ tag: 'span[data-go]', getAttrs: (el) => { const go = found(el, 'go'); return go && { set: go.set ?? {}, focus: go.focus ?? '', n: `${pastes}~${go.n}` }; } }],
+    toDOM: (m) => ['span', { class: 'nb-go', 'data-go': kept({ set: m.attrs.set, focus: m.attrs.focus, n: m.attrs.n }) }, 0],
   },
   strong: { toDOM: () => ['strong', 0], parseDOM: [{ tag: 'strong' }, { tag: 'b' }] },
   em: { toDOM: () => ['em', 0], parseDOM: [{ tag: 'em' }, { tag: 'i' }] },

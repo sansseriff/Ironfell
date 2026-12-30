@@ -8,7 +8,8 @@ structures and boundaries is decided from here. In the demo: the page "iron", an
 - A **box** is a thing of the source: a struct, a class, a map. Its name, file and number of fields are read from there ([index.mjs](index.mjs)).
 - A **line** between cells or signals is who reads whom. An **arrow with words on it** is a message or a call, with what is in it.
 - A **rule** is never written on the canvas. It is seen: who runs, who waits, what is sent and what is not. The narrative says why.
-- What moves was **recorded**. Nothing is made up, and what the recording does not have is not shown.
+- What moves was **recorded**: what is held after each step, what ran and in what order, and each message. That a change went along a line is worked out from who reads whom and what ran,
+  and how long a thing takes on the canvas says nothing: no time was measured ([told.ts](told.ts)).
 
 | File | What |
 |---|---|

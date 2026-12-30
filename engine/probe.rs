@@ -38,7 +38,7 @@ impl Editor {
         let text = iron_document::narrative::find(self.doc.tree(), source).ok_or_else(|| format!("no narrative {source:?}"))?;
         let (step, seconds) = self.doc.read_to(text, n, how)?;
         let page = step.as_ref().and_then(|s| s.page).map(|p| p.to_string());
-        Ok(json!({"ok":true,"page":page,"focus":step.as_ref().and_then(|s| s.focus.clone()),"seconds":seconds,"errors":step.map(|s| s.errors).unwrap_or_default()}))
+        Ok(json!({"ok":true,"page":page,"focus":step.as_ref().and_then(|s| s.focus.clone()),"seconds":seconds,"step":step.is_some(),"errors":step.map(|s| s.errors).unwrap_or_default()}))
     }
 
     pub(super) fn narrative_probe(&mut self, node: &str, action: &str) -> Value {
@@ -66,10 +66,14 @@ impl Editor {
     /// Cameras are session state, so nothing is edited.
     pub(super) fn focus(&mut self, nodes: &str) -> Result<(), String> {
         let tree = self.doc.tree();
-        let ids = nodes.split_whitespace().map(|n| {
+        let each = |n: &str| {
             let id: NodeId = n.parse().map_err(|_| format!("bad id {n:?}"))?;
             composition::composition_of(tree, id).map(|home| (id, home)).ok_or_else(|| format!("{id} is not in a composition"))
-        }).collect::<Result<Vec<_>, String>>()?;
+        };
+        // One that is gone does not keep the others out of sight.
+        let (ids, wrong): (Vec<_>, Vec<_>) = nodes.split_whitespace().map(each).partition(Result::is_ok);
+        let ids: Vec<_> = ids.into_iter().flatten().collect();
+        if ids.is_empty() && let Some(Err(e)) = wrong.into_iter().next() { return Err(e) }
         let Some(gpu) = &self.gpu else { return Ok(()) };
         for v in &mut self.views {
             // Its own box where it stands on this page: a shape that paints nothing has one too.

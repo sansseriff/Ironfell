@@ -97,10 +97,12 @@
 
   /** The timeline view's box: the overlay this sits in covers it. */
   const area = () => root?.parentElement?.getBoundingClientRect();
+  // Under the timeline of steps nothing of this is seen, so it is not read.
+  const covered = () => !!told || doc.holdsStill(panel);
   let over = false;
   let frame = 0;
   const loop = () => {
-    if (over && !doc.holdsStill(panel)) void read();
+    if (over && !covered()) void read();
     frame = over ? requestAnimationFrame(loop) : 0;
   };
   const onMove = (e: PointerEvent) => {
@@ -111,8 +113,8 @@
   // Polled: the canvas scrolls and the plan changes without telling the
   // shell. Every frame while the pointer is over the timeline, so the rows
   // follow a canvas scroll; a few times a second otherwise.
-  const timer = setInterval(() => !over && !doc.holdsStill(panel) && read(), 250);
-  read();
+  const timer = setInterval(() => !over && !covered() && read(), 250);
+  $effect(() => { if (!told) void read(); });
   window.addEventListener("pointermove", onMove, true);
   onDestroy(() => {
     cancelAnimationFrame(frame);

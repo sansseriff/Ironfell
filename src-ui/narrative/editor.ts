@@ -25,7 +25,7 @@ import { InputRule, inputRules, textblockTypeInputRule } from 'prosemirror-input
 import type { Mark as PMMark, Node as PMNode, NodeType } from 'prosemirror-model';
 import { mount, unmount } from 'svelte';
 import ChevronRight from '@lucide/svelte/icons/chevron-right';
-import { schema, nodeName } from './schema';
+import { schema, nodeName, pasting } from './schema';
 import { blockOf, diff, isTemp, nodeOf, sameContent, valueExpr, type Edit, type StoredBlock } from './convert';
 
 export interface ReadReply {
@@ -37,6 +37,8 @@ export interface ReadReply {
   blocks?: StoredBlock[];
   steps?: StepSaid[];
   changes?: Change[];
+  /** Where the reader is in it, if it is read. */
+  at?: { n: number; far: number } | null;
 }
 
 export interface NarrativeHost {
@@ -53,14 +55,16 @@ export interface NarrativeHost {
   at(source: string, n: number, far: number): Promise<Came>;
   /** Show what a step is about. */
   show(came: Came): void;
-  stop(): void;
+  /** `source` is not read any more; if another is by now, that goes on. */
+  stop(source: string): void;
   /** What a view block calls the composition `show` names by id or name. */
   viewName(show: string): string;
 }
 
 export type StepSaid = { block: string; words: string; says: string; errors: string[] };
 /** `held`: so for that long, and then as it was; it has no progress. */
-export type Change = { what: string; to: string; start: number; end: number; held: boolean };
+/** `go`: which step of the text says it, as `gos` counts them. */
+export type Change = { what: string; to: string; start: number; end: number; held: boolean; go: number | null };
 /** Steps `start` up to `end`, as a chapter or a paragraph has them. */
 export type Part = { title: string; level: number; start: number; end: number };
 export type Came = { ok: boolean; page?: string | null; focus?: string | null; seconds?: number };
@@ -143,6 +147,7 @@ export class NarrativeEditor {
         tempIds(() => `~${++this.temp}`),
         new Plugin({
           props: {
+            transformPastedHTML: (html) => (pasting(), html),
             decorations: (s) => mentionDecorations(s.doc, this.labels, this.shown, this.changed, this.stepDecorations(s.doc)),
             handleDOMEvents: {
               mouseover: (_v, e) => {
@@ -199,7 +204,7 @@ export class NarrativeEditor {
 
   destroy() {
     this.destroyed = true;
-    this.host.stop();
+    this.host.stop(this.source);
     if (this.timer) clearTimeout(this.timer);
     this.visible.disconnect();
     this.view.destroy();
@@ -236,6 +241,9 @@ export class NarrativeEditor {
     this.stored = r.blocks;
     this.steps = r.steps ?? [];
     this.changes = r.changes ?? [];
+    // An edit may have moved the words the reader is at. Who has read nothing here is nowhere in it.
+    if (r.at && this.here >= 0) this.stands(r.at.n, r.at.far, 0);
+    else this.here = Math.min(this.here, this.steps.length - 1);
     this.labels.clear();
     for (const b of r.blocks) for (const m of b.marks) if (m.target && m.label !== undefined) this.labels.set(m.target, { label: m.label, stale: !!m.stale });
     this.reconcile(r.blocks);
@@ -379,7 +387,7 @@ export class NarrativeEditor {
 
   /** Replace the `#query` with a mention of `target` reading `label`; of a clip, with words that play the page's time up to its end. */
   insertMention(q: MentionQuery, target: string, label: string, type?: string | null) {
-    const mark = type === 'clip' ? schema.marks.go.create({ set: { time: label } }) : schema.marks.mention.create({ target });
+    const mark = type === 'clip' ? schema.marks.go.create({ set: { time: target } }) : schema.marks.mention.create({ target });
     const tr = this.view.state.tr.replaceWith(q.from, q.to, [schema.text(label, [mark]), schema.text(' ')]);
     tr.setSelection(TextSelection.create(tr.doc, q.from + label.length + 1));
     this.labels.set(target, { label, stale: false });
@@ -454,16 +462,20 @@ export class NarrativeEditor {
     close(0);
     return out.filter((p) => p.end > p.start);
   }
-  private came(n: number, far: number, seconds: number) {
+  /** The beginning of a step is the end of the one before. */
+  private stands(n: number, far: number, seconds: number) {
     this.here = far > 0 || n < 0 ? n : n - 1;
-    this.far = { to: far, in: seconds };
+    this.far = { to: far || 1, in: seconds };
+  }
+  private came(n: number, far: number, seconds: number) {
+    this.stands(n, far, seconds);
     this.view.dispatch(this.view.state.tr.setMeta('fromStore', true));
     this.onSteps();
   }
 
   /** Read a step. It goes on from where the picture stands when the reader is quicker than it. */
   async go(n: number, how: 'play' | 'on'): Promise<number | undefined> {
-    if (n < 0 || n >= this.steps.length) return;
+    if (n < 0 || n >= this.steps.length || this.destroyed) return;
     const r = await this.host.go(this.source, n, how);
     if (!r.ok || this.destroyed) return;
     this.came(n, 1, r.seconds ?? 0);
@@ -472,6 +484,7 @@ export class NarrativeEditor {
   }
   /** Stand part of the way through a step, or before the first (-1). */
   async stand(n: number, far = 1, show = true) {
+    if (this.destroyed) return;
     const r = await this.host.at(this.source, n, far);
     if (!r.ok || this.destroyed) return;
     this.came(n, far, 0);
@@ -521,9 +534,9 @@ export class NarrativeEditor {
     void this.go(this.along(e.clientX, e.clientY).n, 'play');
   }
 
-  /** Let what step `n` changes go on until the end of step `end`, which gets a name for that if it has none. */
-  until(n: number, end: number) {
-    const all = gos(this.view.state.doc), of = all.filter((g) => g.step === n).at(-1), to = all.filter((g) => g.step + g.long - 1 === end).at(-1), tr = this.view.state.tr;
+  /** Let what the text's `go`th step changes go on until the end of step `end`, which gets a name for that if it has none. */
+  until(go: number, end: number) {
+    const all = gos(this.view.state.doc), of = all[go], n = of?.step, to = all.filter((g) => g.step + g.long - 1 === end).at(-1), tr = this.view.state.tr;
     if (!of || !to || end < n) return;
     const { until: _, ...set } = of.mark.attrs.set as Record<string, string>;
     if (to !== of) {

@@ -776,6 +776,15 @@ pub struct NarrativeChange {
     pub start: usize,
     pub end: usize,
     pub held: bool,
+    /// Which step of the text says it, counted off as they begin, an outer one before those in it.
+    pub go: Option<usize>,
+}
+
+/// Where a text is being read, or will be when the step that plays is over: so far through step `n`.
+#[derive(serde::Deserialize)]
+pub struct NarrativePlace {
+    pub n: usize,
+    pub far: f64,
 }
 
 /// One step of a narrative, in the order they are read (narrative-panel.md §10).
@@ -797,6 +806,9 @@ pub struct NarrativeRead {
     pub blocks: Vec<NarrativeBlock>,
     pub steps: Vec<NarrativeStep>,
     pub changes: Vec<NarrativeChange>,
+    /// The nodes this was made of.
+    pub reads: Vec<String>,
+    pub at: Option<NarrativePlace>,
 }
 
 /// Where a reader has come to: the page to show, what to bring into sight, and how long the step plays.
@@ -806,6 +818,8 @@ pub struct NarrativeCame {
     pub page: Option<String>,
     pub focus: Option<String>,
     pub seconds: f64,
+    /// Whether there is such a step: the end of the text is a place too.
+    pub step: bool,
     pub errors: Vec<String>,
 }
 

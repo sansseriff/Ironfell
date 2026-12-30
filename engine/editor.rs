@@ -1366,8 +1366,14 @@ impl Editor {
                     .unwrap_or_else(|error| json!({"ok":false,"error":error}))
             }
             "narrative_stop" => {
-                self.changed = true;
-                self.doc.stop_reading();
+                let [Value::String(source)] = args else {
+                    return Err("expected one string".into());
+                };
+                // Another panel may be reading by now.
+                if source.is_empty() || iron_document::narrative::find(self.doc.tree(), source) == self.doc.read_now() {
+                    self.changed = true;
+                    self.doc.stop_reading();
+                }
                 json!({"ok":true})
             }
             "narrative_probe" => {

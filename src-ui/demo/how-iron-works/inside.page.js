@@ -1,14 +1,14 @@
 import { insides, things } from 'edge told';
 import { play } from 'graph in time';
 import { head, on, path } from 'lines of iron';
-import { H, PARAM, ROOM, ROW, W, bucket, column, numbers, slot } from 'rooms of iron';
+import { H, PARAM, ROOM, ROW, W, bucket, column, slot } from 'rooms of iron';
 
 // The second region of the map: the inside of `reactive`, with a small graph that stays in Rust. Over it the cells, by height; under them the buckets they
 // wait in; at the bottom the list they are all in, where links are numbers. What they do was recorded from Iron (`graph/shown.rs`, `map/inside.ts`).
 defineModel(({ inside, ...at }, ui) => {
   const tale = ui.derived(() => insides.find((s) => s.name === inside()) ?? insides[0]), time = ui.derived(() => at[tale().name]()), p = play(ui, tale, time);
   const text = (key, x, y, content, props) => ui.text({ key, x, y, content, fontSize: 15, fill: '@ink-2', dominantBaseline: 'middle', inert: true, ...props });
-  const NAMES = Object.keys(numbers), has = (id, x) => p.is(id).split(', ').includes(x), many = (id) => (p.is(id) ? p.is(id).split(', ') : []);
+  const numbers = insides[0].at, NAMES = Object.keys(numbers), has = (id, x) => p.is(id).split(', ').includes(x), many = (id) => (p.is(id) ? p.is(id).split(', ') : []);
   const param = (c) => c === 'a' || c === 'b', X = Object.fromEntries(NAMES.map((c) => [c, ui.derived(() => param(c) ? PARAM : column(p.number(`${c}.height`)))]));
   const asleep = (c) => has(`${c}.flags`, 'ASLEEP');
 

@@ -46,7 +46,7 @@ commands! {
     clock_set(fields: String);
     narrative_go(source: String, n: i64, how: String);
     narrative_at(source: String, n: i64, far: f64);
-    narrative_stop();
+    narrative_stop(source: String);
     narrative_probe(node: String, action: String);
     narrative_targets(query: String);
     narrative_value(expression: String);

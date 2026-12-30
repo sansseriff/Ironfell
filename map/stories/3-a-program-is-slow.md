@@ -4,7 +4,7 @@
 
 :go[The hand moves to 3]{late="the hand moves" focus="Document pitch.let.value ruler.size.w A.query.input"}, :go[the ruler and A's input follow]{late="what reads it runs" focus="pitch.let.value ruler.size.w A.query.input"}, and :go[A is told.]{late="A is told" focus="A.query.input Programs HeldA"} So far all is as before.
 
-:go[A works, and works.]{late="A works" focus="HeldA given"} The engine sleeps until the answer is there, :go[but never longer than 8 ms.]{late="8 ms are over" focus=StoreCore} Then it goes on without. A page with a slow program in it still moves with the hand.
+:go[A works, and works.]{late="A works" focus="HeldA given"} The engine sleeps until the answer is there, but 8 ms at most. :go[Then its next tick begins without.]{late="the next tick begins" focus=StoreCore} A page with a slow program in it still moves with the hand.
 
 :go[The hand is at 4 by now.]{late="the hand moves 2" focus="Document pitch.let.value ruler.size.w A.query.input"} :go[The graph follows]{late="what reads it runs 2" focus="pitch.let.value ruler.size.w A.query.input Programs"}, and A is due again. But a batch is out, and there is one at a time: A has to wait in `work`.
 

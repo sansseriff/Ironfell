@@ -1484,7 +1484,8 @@ fn narrative_read(store: &mut Store, source: String) -> String {
         Ok(
             json!({"ok": true, "id": n.to_string(), "name": iron_document::narrative::name(doc, n), "version": doc.version().0, "blocks": blocks,
                 "steps": story.steps.iter().map(|s| json!({"block": s.block.to_string(), "words": s.words, "says": s.says, "page": s.page.map(|p| p.to_string()), "errors": s.errors})).collect::<Vec<_>>(),
-                "changes": story.changes.iter().map(|c| json!({"what": c.what, "to": c.to, "start": c.start, "end": c.end, "held": c.held})).collect::<Vec<_>>()}),
+                "changes": story.changes.iter().map(|c| json!({"what": c.what, "to": c.to, "start": c.start, "end": c.end, "held": c.held, "go": c.go})).collect::<Vec<_>>(),
+                "reads": story.reads.iter().map(ToString::to_string).collect::<Vec<_>>(), "at": store.read_place(n).map(|(n, far)| json!({"n": n, "far": far}))}),
         )
     })
 }

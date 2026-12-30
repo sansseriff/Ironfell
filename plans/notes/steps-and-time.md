@@ -64,6 +64,21 @@ lengths are. The step, its words and its values are the same objects in both, so
 4. Drag an edge onto a word: it snaps, and a tie is drawn. Drag the end of the step: that is a typed length, and it drives.
 5. **Take the time off** gives the equal block back.
 
+### 4.1 One timeline, with time in places
+
+Raised by the user on 2026-12-30: giving time is a stage of the timeline of steps, not another mode of it. A piece can have true seconds while what is around it has none. The switch
+Steps/Seconds that was built first goes against this and against §3. It does not turn one into the other either: *Seconds* shows the clips of the page in front, which need not have to do with the text. So it goes.
+
+- **One ruler, in stretches.** Steps without time are equal cells with a number. A step with time is as wide as its seconds, with ticks of its own from 0. All stretches with time share one scale (px per second), so they can be compared.
+- **Keys are to be had inside a stretch with time only** (user, earlier).
+- **Seconds count from the beginning of the stretch.** A time since the beginning of everything exists once all before it has time, or by estimates, drawn as such. A film needs that, reading does not.
+- **At the end of a stretch with time** the reader's hand takes over again: it stands at its end until they go on. Going on early goes to its end, as it does with any step today. (proposed)
+- **A change that lies over both kinds** is tied to steps and not to seconds: it stretches, or goes on by itself (§2.1).
+- **Clips of a page that no step speaks of** have their own clock. They are shown when the page is looked at and no text is being read; a step can take one in (`time=`), and is then as long as it is.
+
+**Drawn by the engine**, like the timeline there is (timeline.md §12.3): one generated composition with the names and buttons beside it in HTML. `StepsTimeline.svelte` was made in HTML because that was quickest, not for a
+reason that lasts. It is a second timeline with its own dragging, playhead and scrolling, and keys inside a step would have to be drawn there a second time. It is deleted when the engine draws steps.
+
 ## 5. The solver
 
 Vision 04 and the time-machines note ask for the layout solver on the time axis: `seq` and `par`, fixed lengths, `grow`, least and most. Keep that vocabulary: order is required,

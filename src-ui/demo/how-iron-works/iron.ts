@@ -12,9 +12,9 @@ const THINGS = { StoreCore: 'core/iron_document/src/lib.rs#StoreCore', Document:
 const GAP = 1.5;
 let from = 0;
 export const tales = ['drag', 'late', 'click'].map((n) => { const s = story(n), at = from; from += s.end + GAP; return { ...s, from: at }; });
-const told = `// Made by iron.ts from map/recorded.json and the source. Seconds; see map/told.ts.
+const told = `// Made by iron.ts from map/recorded.json and the source. Times in seconds; see map/told.ts.
 export const tales = ${JSON.stringify(tales.map(({ clips, end, ...s }) => ({ ...s, signals: s.edges })))};
-export const things = ${JSON.stringify(Object.fromEntries(Object.entries(THINGS).map(([k, ref]) => { const t = thing(ref); return [k, { name: t.name, file: t.file, line: t.line, of: t.fields.length }]; })))};
+export const things = ${JSON.stringify(Object.fromEntries(Object.entries(THINGS).map(([k, ref]) => { const t = thing(ref); return [k, { name: t.name, file: t.file, of: t.fields.length }]; })))};
 `;
 export const MODULES = { 'edge told': told, 'graph in time': here('in-time.module.js'), 'places of iron': here('places.module.js') };
 export const script = () => `const modules = ${JSON.stringify(MODULES)}; const old = [...(await iron.index()).compositions.filter((c) => c.name === 'iron' || c.name === 'how programs run'), ...(await iron.source.list({ limit: 200 })).sources.filter((s) => s.kind === 'module' && (s.name in modules || s.name.startsWith('edge ')))];

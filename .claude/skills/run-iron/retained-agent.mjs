@@ -113,7 +113,8 @@ try {
   assert.equal((await page.screenshot({ clip })).toString("base64"), rest);
   assert.equal((await work()).placements, before.placements);
   await cmd({ op: "focus", node: square });
-  await wait();
+  // The view glides there in half a second.
+  await page.waitForTimeout(700);
   const cam = await cmd({ op: "view_camera", panel: "viewer" });
   assert.ok(Math.abs(cam.x - 540) < 6 && Math.abs(cam.y - 460) < 6, JSON.stringify(cam));
 

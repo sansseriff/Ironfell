@@ -53,3 +53,11 @@ test('the stories: the worker answers what Rust was told, each clip begins where
   const told = readdirSync(root + 'map/stories').sort().flatMap((f) => [...read(`map/stories/${f}`).matchAll(/\{clip="([^"]+)"/g)].map((m) => m[1]));
   expect(told).toEqual(clips);
 });
+
+test('the canvas in the demo is made of the source as it is now (else: bun src-ui/demo/how-iron-works/iron.ts)', async () => {
+  const { MODULES } = await import('../src-ui/demo/how-iron-works/iron'), { facets } = JSON.parse(read('src-ui/demo/demo.json'));
+  for (const [name, text] of Object.entries(MODULES)) {
+    const id = Object.keys(facets.query).find((k) => facets.name[k]?.text === name);
+    expect([name, facets.query[id!]?.source === text]).toEqual([name, true]);
+  }
+});

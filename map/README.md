@@ -1,18 +1,23 @@
 # The map of Iron
 
-What Iron is made of, what each part holds, what may never happen, and why. It is the agreement about how Iron works: a change of the design is a change
-here first. The diagrams in the demo are drawn from it, and `tests/map.test.ts` holds it against the code.
+One canvas on which Iron can be watched at work, and texts that walk through it. It is the agreement about how Iron works: what is decided about memory, data
+structures and boundaries is decided from here. In the demo: the page "iron", and the narratives beside it ("a slider is dragged", …).
 
-| | Says |
+**The language of the canvas**
+
+- A **box** is a thing of the source: a struct, a class, a map. Its name, file and number of fields are read from there ([index.mjs](index.mjs)).
+- A **line** between cells or signals is who reads whom. An **arrow with words on it** is a message or a call, with what is in it.
+- A **rule** is never written on the canvas. It is seen: who runs, who waits, what is sent and what is not. The narrative says why.
+- What moves was **recorded**. Nothing is made up, and what the recording does not have is not shown.
+
+| File | What |
 |---|---|
-| `systems` ([whole.js](whole.js)) | the subsystems, one inside another, and which of them are described so far |
-| `parts` | a thing in the code: where it runs, how long it lives, why it is there, and what it **holds**, field by field |
-| `links` | what goes from one part to another, in what form, and which code sends it |
-| `rules` | what is always so, why, the code that sees to it and the test that would notice. `is: 'built'`, `'agreed'` (not built yet) or `'open'` (not decided) |
-| `flows` | what happens, step by step. The values come from a recording of the engine and are not made up |
+| [recorded.json](recorded.json) | what the engine did, moment by moment, for a small document, with every byte that went to the worker and back. Written and checked by `the_picture_of_iron_shows_what_iron_does` (`src-native/src/programs_cases.rs`): the test fails when Iron does something else. `RECORD=1` writes it anew |
+| [replay.ts](replay.ts) | the same bytes given to the worker's own code once more, with every signal watched. It throws if the answers differ |
+| [told.ts](told.ts) | both, as events in time: a value is set, a cell runs, a change goes along a line, a message is sent |
+| [stories/](stories) | the narratives, in the markdown that Iron imports. `:go[words]{clip="drag: A is told" focus="Programs HeldA"}` are words that play a clip and bring things into sight |
+| `src-ui/demo/how-iron-works/` | `iron.ts` puts it all into the demo; `edge.page.js` draws, `places.module.js` says where things stand, `in-time.module.js` what holds at a moment |
+| [edge.js](edge.js), [whole.js](whole.js) | the older data: fields of the parts at the edge with a sentence each, and the subsystems. `tests/map.test.ts` holds them against the code |
 
-**`code: 'path#Name'` or `'path#Name.member'`** names a place in the source. Never a line number: that is looked up when it is asked for (`code.js`).
-
-**What the test sees to:** every place exists; a part with `all: true` names every field of its struct and none besides, so a field that is added to the
-code fails the test until it is explained here; every link and step goes between parts that there are; a rule that is built names its code and its test.
-**What it cannot see:** whether a sentence is true. That is what reviews are for.
+**After a change of the engine** that makes the recording fail: `RECORD=1`, look at the canvas, read the narrative again (it says numbers), then
+`bun src-ui/demo/how-iron-works/iron.ts` and `bun .claude/skills/run-iron/iron-map.ts`.

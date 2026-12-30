@@ -5,7 +5,7 @@
  *
  *   paragraph, heading(level), bullet, ordered, quote, code_block, view(show, focus)
  *   inline: text, value (an atom: a live value, its text derived)
- *   marks: mention(target), strong, em, code, link(href)
+ *   marks: mention(target), go(target, focus): reading it plays a clip, strong, em, code, link(href)
  */
 import { Schema, type NodeSpec, type MarkSpec } from 'prosemirror-model';
 
@@ -51,6 +51,11 @@ const marks: Record<string, MarkSpec> = {
     attrs: { target: { default: '' } },
     inclusive: false,
     toDOM: (m) => ['span', { class: 'nb-mention', 'data-target': m.attrs.target }, 0],
+  },
+  go: {
+    attrs: { target: { default: '' }, focus: { default: '' } },
+    inclusive: false,
+    toDOM: (m) => ['span', { class: 'nb-go', 'data-target': m.attrs.target, 'data-focus': m.attrs.focus }, 0],
   },
   strong: { toDOM: () => ['strong', 0], parseDOM: [{ tag: 'strong' }, { tag: 'b' }] },
   em: { toDOM: () => ['em', 0], parseDOM: [{ tag: 'em' }, { tag: 'i' }] },

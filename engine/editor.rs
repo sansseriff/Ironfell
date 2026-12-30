@@ -52,7 +52,10 @@ pub enum Fit {
     /// its size may change.
     Settling(f64),
     To(Rect),
+    /// On its way to what it was asked to show, since this time (ms).
+    Glide { from: Affine, to: Affine, since: f64 },
 }
+const GLIDE_MS: f64 = 500.;
 
 pub struct Editor {
     host: Host,
@@ -567,6 +570,18 @@ impl Editor {
                 Fit::No => continue,
                 Fit::To(r) => Some(r),
                 Fit::Settling(_) => gpu.extent(v.page),
+                Fit::Glide { from, to, since } => {
+                    let u = iron_document::time::ease("ease_in_out", ((now_ms() - since) / GLIDE_MS).clamp(0., 1.));
+                    // The middle of the view goes straight there, and the zoom evenly.
+                    let c = Point::new(v.rect[2] as f64 / 2., v.rect[3] as f64 / 2.);
+                    let (a, b) = (from.as_coeffs()[0], to.as_coeffs()[0]);
+                    let (p, z) = ((from.inverse() * c).lerp(to.inverse() * c, u), a * (b / a).powf(u));
+                    v.transform = if u < 1. { Affine::translate(c.to_vec2() - p.to_vec2() * z) * Affine::scale(z) } else { to };
+                    v.fit = if u < 1. { v.fit } else { Fit::No };
+                    self.changed = true;
+                    self.continuous |= u < 1.;
+                    continue;
+                }
             };
             let Some(r) = page.filter(|r| r.area() > 0.) else { continue };
             if matches!(v.fit, Fit::Settling(since) if still || now_ms() - since > 2000.) {
@@ -1332,6 +1347,18 @@ impl Editor {
                 let (ticket, cancel) =
                     serde_json::from_value(json!(args)).map_err(|e| e.to_string())?;
                 self.picture_poll(ticket, cancel)
+            }
+            "narrative_go" => {
+                let (clip, how): (String, String) =
+                    serde_json::from_value(json!(args)).map_err(|e| e.to_string())?;
+                let clip = clip.parse().map_err(|_| format!("bad id {clip:?}"))?;
+                match clock::go(&mut self.doc, clip, &how) {
+                    Ok(v) => {
+                        self.changed = true;
+                        v
+                    }
+                    Err(error) => json!({"ok":false,"error":error}),
+                }
             }
             "narrative_probe" => {
                 let (node, action): (String, String) =

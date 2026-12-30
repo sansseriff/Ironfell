@@ -22,6 +22,7 @@ export type DocumentCommand =
   | { op: 'inspect_animate'; node: string; leaf: string; action: string }
   | { op: 'clock_read' }
   | { op: 'clock_set'; fields: string }
+  | { op: 'narrative_go'; clip: string; how: string }
   | { op: 'narrative_probe'; node: string; action: string }
   | { op: 'narrative_targets'; query: string }
   | { op: 'narrative_value'; expression: string }
@@ -145,6 +146,7 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'inspect_animate': return { fn: command.op, args: [command.node, command.leaf, command.action] };
     case 'clock_read': return { fn: command.op, args: [] };
     case 'clock_set': return { fn: command.op, args: [command.fields] };
+    case 'narrative_go': return { fn: command.op, args: [command.clip, command.how] };
     case 'narrative_probe': return { fn: command.op, args: [command.node, command.action] };
     case 'narrative_targets': return { fn: command.op, args: [command.query] };
     case 'narrative_value': return { fn: command.op, args: [command.expression] };
@@ -539,6 +541,7 @@ export interface DocumentReplies {
   inspect_animate: DoneReply;
   clock_read: ClockReply;
   clock_set: unknown;
+  narrative_go: unknown;
   narrative_probe: unknown;
   narrative_targets: NarrativeTargetsReply;
   narrative_value: NarrativeValue;

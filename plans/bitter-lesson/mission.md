@@ -605,7 +605,11 @@ line when it is done or has a plan.
 10. **What `iron.get` of a program's shape does not say:** its words and colours. It has its place, kind and key;
     the rest `iron.trial` has.
 11. **The end of a drag works everything beneath it out twice:** the preview is taken off, then the same value is written
-    (`StoreCore::commit_gesture`, `clear_gesture_preview` before `apply`). Found by the review of the diagram.
+    (`StoreCore::commit_gesture`, `clear_gesture_preview` before `apply`). Found by the review of the diagram; the narrative "the slider is let go" shows it.
+12. **Agents cannot write a narrative or a clip through the SDK** (`MP-6` in [iron-map.md](../specs/iron-map.md)). Narratives are how Iron explains; an agent
+    that builds a page should be able to write the text that walks through it.
+13. **"Seven working models" still only turns pages.** Its paragraphs can now play clips of their pages, and none do.
+14. **The names beside the timeline** are behind while a narrative plays through many moves quickly; they are right when it rests.
 
 ### Native agents · integrated
 

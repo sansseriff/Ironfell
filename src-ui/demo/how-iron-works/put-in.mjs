@@ -1,17 +1,15 @@
-// Makes the demo's pages about Iron itself from the files beside this one: their modules, their programs, and the controls.
+// Makes the demo's page "how iron works" from the files beside this one: its modules, its program, and the controls. (`iron.ts` makes the canvas of Iron and its narratives.)
 //   BASE=http://localhost:5173/Ironfell/ bun src-ui/demo/how-iron-works/put-in.mjs     writes src-ui/demo/demo.json; needs a dev server
 // `script()` is the same as one iron script, for a test or another document.
 import { createRequire } from 'node:module'; import { readFileSync, writeFileSync } from 'node:fs';
 import { flows, places } from './parts.module.js';
 const read = (name) => readFileSync(new URL(name, import.meta.url), 'utf8');
-export const MODULES = { 'iron parts': 'parts', story: 'story', diagram: 'diagram', player: 'player', 'edge recorded': 'edge-recorded', 'edge stories': 'edge-stories' };
+export const MODULES = { 'iron parts': 'parts', story: 'story', diagram: 'diagram', player: 'player' };
 /** `params`: how they begin. `choices`: a row of buttons for a param, [id, label]. `along`: where Play and the slider stand. */
 export const PAGES = {
   'how iron works': { source: 'page.js', params: { flow: 'drag', place: 'web', at: 0 }, along: { x: 60, y: 948, width: 1500 }, choices: [
     { of: 'place', stack: { x: 1366, y: 18, gap: 8 }, options: Object.entries(places).map(([id, p]) => [id, p.name]) },
     { of: 'flow', stack: { x: 60, y: 900, width: 1500, justifyContent: 'space-between' }, options: flows.map((f) => [f.id, f.name]) }] },
-  'how programs run': { source: 'programs.page.js', params: { flow: 'slide', at: 0 }, along: { x: 40, y: 940, width: 1810 }, choices: [
-    { of: 'flow', stack: { x: 40, y: 890, gap: 12 }, options: [...read('edge-stories.module.js').matchAll(/^ {2}(\w+): \{ name: '([^']+)', lead/gm)].map(([, id, name]) => [id, name]) }] },
 };
 
 export const script = () => `const modules = ${JSON.stringify(Object.fromEntries(Object.entries(MODULES).map(([n, f]) => [n, read(`${f}.module.js`)])))}, pages = ${JSON.stringify(Object.entries(PAGES).map(([name, p]) => ({ name, ...p, source: read(p.source) })))}, made = {};

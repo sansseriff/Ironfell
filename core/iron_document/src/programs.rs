@@ -188,6 +188,14 @@ impl Programs {
     pub(crate) fn tick_due(&self) -> bool {
         !self.touched.is_empty() || !self.say.is_empty() || self.debounced || self.out.is_none() && !self.acts.is_empty()
     }
+    /// As it stands, by the names of its fields (`graph/shown.rs`).
+    pub(crate) fn shown(&self, name: &dyn Fn(NodeId) -> String) -> serde_json::Value {
+        use serde_json::json;
+        let names = |s: &BTreeSet<NodeId>| s.iter().map(|n| name(*n)).collect::<Vec<_>>();
+        json!({ "event": self.event, "work": names(&self.work), "above": self.above, "acts": self.acts.iter().map(|a| json!([name(a.node), a.action.name, a.number])).collect::<Vec<_>>(),
+            "out": self.out.as_ref().map(|o| json!({ "run": o.run, "turns": o.turns.iter().map(|n| name(*n)).collect::<Vec<_>>(), "stage": o.stage })),
+            "all": self.all.iter().map(|(n, p)| (name(*n), json!({ "handed": p.handed, "answered": p.answered, "since": p.since.map(|s| [s.oldest, s.newest]), "stopped": p.stopped.map(|s| format!("{s:?}")), "error": p.error }))).collect::<serde_json::Map<_, _>>() })
+    }
     fn is_out(&self, n: NodeId) -> bool {
         self.out.as_ref().is_some_and(|o| o.turns.contains(&n))
     }

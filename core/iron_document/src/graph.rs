@@ -575,6 +575,7 @@ impl<'a> IntoIterator for &'a Errors {
 }
 
 pub(crate) mod frame_trace;
+mod shown;
 
 /// The unneeded cells read from outside the graph since the store last
 /// took them, and how deep the store is in code whose reads it records.

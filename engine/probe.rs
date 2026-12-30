@@ -51,21 +51,32 @@ impl Editor {
         json!({"ok": found || matches!(action, "unhover" | "mark")})
     }
 
-    /// Centre a node in every 2D view that draws it, directly or inside an
-    /// embed. The zoom stays. Cameras are session state, so nothing is edited.
-    pub(super) fn focus(&mut self, node: &str) -> Result<(), String> {
-        let id: NodeId = node.parse().map_err(|_| format!("bad id {node:?}"))?;
-        let home = composition::composition_of(self.doc.tree(), id)
-            .ok_or_else(|| format!("{id} is not in a composition"))?;
+    /// Bring nodes (ids, with spaces between) into sight in every 2D view that
+    /// draws them, directly or inside an embed. A view that shows them all, and
+    /// not small, stays as it is. Else they go to its middle, at its zoom if
+    /// they fit and are not small, or large, up to their own size.
+    /// Cameras are session state, so nothing is edited.
+    pub(super) fn focus(&mut self, nodes: &str) -> Result<(), String> {
+        let tree = self.doc.tree();
+        let ids = nodes.split_whitespace().map(|n| {
+            let id: NodeId = n.parse().map_err(|_| format!("bad id {n:?}"))?;
+            composition::composition_of(tree, id).map(|home| (id, home)).ok_or_else(|| format!("{id} is not in a composition"))
+        }).collect::<Result<Vec<_>, String>>()?;
         let Some(gpu) = &self.gpu else { return Ok(()) };
         for v in &mut self.views {
-            let Some(r) = gpu.bounds(&self.doc, v.page, id, home) else {
-                continue;
-            };
-            let middle = kurbo::Vec2::new(v.rect[2] as f64 / 2., v.rect[3] as f64 / 2.);
-            let shift = middle - (v.transform * r.center()).to_vec2();
-            v.transform = Affine::translate(shift) * v.transform;
-            v.fit = Fit::No;
+            // Its own box where it stands on this page: a shape that paints nothing has one too.
+            let all = ids.iter().filter_map(|&(id, home)| (home == v.page).then(|| select::frame(&self.doc, &self.boxes, &[id], v.page)).flatten().or_else(|| gpu.bounds(&self.doc, v.page, id, home)));
+            let Some(r) = all.reduce(|a, b| a.union(b)) else { continue };
+            // Where it is on its way to counts, not where it has got to.
+            let at = if let Fit::Glide { to, .. } = v.fit { to } else { v.transform };
+            let (w, h, now) = (v.rect[2] as f64, v.rect[3] as f64, at.as_coeffs()[0]);
+            let fills = (r.width() * now / w).max(r.height() * now / h);
+            let seen = at.inverse().transform_rect_bbox(kurbo::Rect::new(0., 0., w, h));
+            if (0.4..=1.).contains(&fills) && ids.len() > 1 && seen.union(r) == seen { continue }
+            let large = (0.9 * (w / r.width()).min(h / r.height())).min(v.dpr);
+            let z = if (0.4..=0.96).contains(&fills) { now } else { large.max(ZOOM.0 * v.dpr) };
+            let to = Affine::translate(kurbo::Vec2::new(w / 2., h / 2.) - r.center().to_vec2() * z) * Affine::scale(z);
+            v.fit = Fit::Glide { from: v.transform, to, since: now_ms() };
         }
         self.changed = true;
         Ok(())

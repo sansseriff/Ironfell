@@ -1,24 +1,23 @@
 # The map of Iron, and what draws it
 
-**Status:** asked for by the user on 29 December 2026. Step 1 is begun on `t3/iron-map`. Prefix `MP`.
+**Status:** asked for by the user on 29 December 2026. The first region and four narratives are built on `t3/iron-map`. Prefix `MP`. How it is kept: [`map/README.md`](../../map/README.md).
 
-**What it is for.** The diagram "how iron works" becomes the place where it is written down how Iron works, as the user and the agents agree it does. Decisions
-about memory, data structures and boundaries are made from it. So it has to be true, stay true, and go as deep as a decision needs.
-
-**What it has to do** (the user, on seeing the parts and rules as a page of cards): "a giant list of rules and other facts isn't useful to me right now. I want to see events and
-data moving through the diagram of the app and see the rules in action, how they determine what happens and where." So a page shows an event on its way. At each step first what is
-**asked** (who goes now?), who could, what decides, which part decides and by which rule; then what comes of it moves. Fields and rules are looked up from there, and are never the page.
+**What it is for,** in the user's words: "a long-lasting canonical semantic source system that codifies how you and I agree about how iron works. In the future, design and
+architecture decisions will come from my understanding of this diagram." "I expect this diagram to be MASSIVE and complex … the canonical understanding substrate for 100s of
+thousands of lines of code." There are 117,000 lines of Rust and 38,000 of TypeScript and Svelte, with 938 structs and enums and 640 types.
 
 ## 1. Decisions
 
 | Question | Decision | Why |
 |---|---|---|
-| What is the source | **Data in the repository, `map/`**, and not a picture. The demo's pages are drawn from it | A picture cannot be checked. An agent can read, change and review data in the same commit as the code |
-| How it stays true | `tests/map.test.ts`: each part names its place in the code, and a struct that is described has **every** field described. A field that is added to the code fails the test until it is explained | A document that nobody has to touch is wrong after a week |
-| What flows show | **Recorded values**, from a test that runs the real engine and worker, as for "How an update moves between Rust and JavaScript" | Made-up values say what the author thinks happens |
-| What is agreed | **Rules** in the same data: what is always so, why, the code that sees to it, the test that would notice. Each is `built`, `agreed` or `open` | This is where a decision is made: an `open` rule becomes `agreed`, and then `built` |
-| One picture or many | **Many, one inside another.** The whole shows the subsystems. Each opens as a page of its own, in the same document, with the same parts and the same marks | One canvas with everything is a wall. A page for each keeps every page checkable by script, and lets one be redrawn without the rest |
-| Layout | **First, before anything new is drawn** (§3). Not before the content, which does not depend on it | Today's 13 blocks are placed by hand, twice, and hold one line a row. The edge alone has 13 parts with 82 fields in sentences that wrap. That is what a flex layout is for |
+| What is a box, what is a line | **Boxes are things of the source, lines are who reads whom, arrows are messages and calls.** No box for an idea, a rule or a function; a function is shown by what it does | The user, on boxes called "Who goes", "Given" and "Graph": "what are these? They aren't functions. Or datastructures" |
+| How a graph is shown | As the graph: each cell, each line, and where the lines go over into JavaScript and come back | "I want to see the actual shape of the graph" |
+| Where the rules are | **Nowhere on the canvas.** One sees who runs and who waits; the narrative says why | "Rules are not boxes. They become evident through watching the animation of a situation unfold" |
+| Where the words are | **In narratives** beside the canvas, not on it: each sentence plays its part of the story ([narrative-panel.md §10](narrative-panel.md#10-moves-words-that-play-the-picture-2026-12-29)) | It is what narratives are for. The canvas stays a picture, and one canvas carries many stories |
+| What flows show | **What was recorded.** `map/recorded.json` is held by a test; the JavaScript half is the worker's own code run again on the same bytes | About ten statements of the first diagram came from memory and were wrong |
+| How it can be massive | **Names, files, fields and types are read from the source**; by hand are only where a thing stands and which stories are recorded | 1,600 types cannot be kept by hand |
+| One picture or many | **One canvas, regions beside and inside one another.** A narrative brings into sight what it speaks of | The user: an infinite canvas |
+| With what | **Iron.** No drawings in HTML first | The user; and what is missing is found that way: moves, focus on several things |
 
 ## 2. Steps
 
@@ -26,8 +25,9 @@ data moving through the diagram of the app and see the rules in action, how they
 |---|---|---|
 | `MP-1` | The data and its test, with one subsystem whole: the edge between Rust and JavaScript | the test fails for a new field; the user has read it and says what is missing |
 | `MP-2` | `ui.layout` (§3) | a card in a program and the same card in a document stand alike, by a test that compares them |
-| `MP-3` | **Before `MP-2`:** the edge as a page that moves, "how programs run", with the modules there are: four recorded stories, 40 steps, each with its question. Built 29 December. Then the library that draws (§4) | every step checked by `iron.trial` (`diagram.mjs`); the user understands the edge better by it |
-| `MP-3b` | The recording made by a test in the repository, and not once by hand | a change of the engine that changes a story fails the test |
+| `MP-3` | **Built 29 December.** The first region: the edge between Rust and JavaScript, as `StoreCore` over `LiveModels` with the graph of a small document going through both. Three recorded stories, 53 clips, four narratives. It replaces the page "how programs run" | `iron-map.ts`; the user understands the edge better by it |
+| `MP-3b` | **Built.** The recording is a test | a change of the engine that changes a story fails it |
+| `MP-6` | Agents write narratives and clips: `tx.createNarrative(name, markdown)`, `tx.createClip(page, …)`. `iron.ts` uses the markup until then | an agent writes a story over a page it made, through the SDK alone |
 | `MP-4` | From a part to its source (§5) | a press opens the editor at the line, on the web in development and in the app |
 | `MP-5` | The other subsystems: graph, inside a program, document and undo, 2D picture, panels and passes, frames and hosts, 3D, feeds, layout, text, hands, agents, saving. Then the first page is drawn from `whole.js` | each reviewed against the code by someone who did not write it |
 

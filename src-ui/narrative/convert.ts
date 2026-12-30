@@ -17,6 +17,8 @@ export interface StoredMark {
   unit?: string;
   digits?: number;
   href?: string;
+  /** The node a `go` brings into sight. */
+  focus?: string;
   /** From `narrative_read`: the target's name, and whether it is gone. */
   label?: string;
   stale?: boolean;
@@ -42,7 +44,7 @@ export function sameContent(a: BlockContent, b: BlockContent): boolean {
 
 export function canonical(b: BlockContent): string {
   const marks = [...b.marks]
-    .map((m) => ({ type: m.type, start: m.start, end: m.end, target: m.target ?? null, unit: m.unit ?? null, digits: m.digits ?? null, href: m.href ?? null }))
+    .map((m) => ({ type: m.type, start: m.start, end: m.end, target: m.target ?? null, unit: m.unit ?? null, digits: m.digits ?? null, href: m.href ?? null, focus: m.focus || null }))
     .sort((x, y) => x.start - y.start || y.end - x.end || x.type.localeCompare(y.type) || String(x.target).localeCompare(String(y.target)));
   return JSON.stringify([b.kind, b.kind === 'heading' ? b.level : 1, b.show, b.focus, b.text, marks]);
 }
@@ -52,7 +54,7 @@ export function blockOf(node: PMNode): BlockContent {
   let text = '';
   const marks: StoredMark[] = [];
   const open = new Map<string, StoredMark>();
-  const key = (m: PMMark) => `${m.type.name}|${m.attrs.target ?? ''}|${m.attrs.href ?? ''}`;
+  const key = (m: PMMark) => `${m.type.name}|${m.attrs.target ?? ''}|${m.attrs.href ?? ''}|${m.attrs.focus ?? ''}`;
   const closeExcept = (keep: Set<string>) => {
     for (const [k, m] of open) {
       if (!keep.has(k)) {
@@ -71,6 +73,7 @@ export function blockOf(node: PMNode): BlockContent {
         const sm: StoredMark = { type: m.type.name, start: text.length, end: text.length };
         if (m.attrs.target) sm.target = m.attrs.target;
         if (m.type.name === 'link') sm.href = m.attrs.href;
+        if (m.attrs.focus) sm.focus = m.attrs.focus;
         open.set(k, sm);
       }
     }
@@ -137,7 +140,7 @@ function inline(schema: Schema, b: BlockContent, plain: boolean): Fragment {
     if (!piece) continue;
     const ms = spans
       .filter((m) => m.start <= a && m.end >= z)
-      .map((m) => schema.marks[m.type].create(m.type === 'link' ? { href: m.href ?? '' } : m.target ? { target: m.target } : {}));
+      .map((m) => schema.marks[m.type].create(m.type === 'link' ? { href: m.href ?? '' } : m.target ? { target: m.target, ...(m.type === 'go' && { focus: m.focus ?? '' }) } : {}));
     out.push(schema.text(piece, ms));
   }
   return Fragment.from(out);

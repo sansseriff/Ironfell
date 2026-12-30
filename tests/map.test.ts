@@ -11,6 +11,7 @@ type Rule = { id: string; is: string; says: string; because: string; code?: stri
 const root = new URL('../', import.meta.url).pathname, texts = new Map<string, string>();
 const read = (file: string) => texts.get(file) ?? (texts.set(file, readFileSync(root + file, 'utf8')), texts.get(file)!);
 const wrong = (ref: string) => { const [file, name] = ref.split('#'); return !existsSync(root + file) ? `${ref}: no such file` : lineOf(file, read(file), name) === null ? `${ref}: ${file} has no ${name}` : null; };
+const { story } = await import('../map/told');
 const files = readdirSync(root + 'map').filter((f) => f.endsWith('.js') && !['code.js', 'whole.js'].includes(f));
 
 test('every place that the subsystems name is there, and each that is said to be described is', () => {
@@ -40,4 +41,15 @@ for (const file of files) test(`${file}: places, fields, links and rules`, async
   }
   expect(new Set([...ids, ...rules.map((r) => r.id)]).size).toBe(ids.length + rules.length);
   expect(out.filter(Boolean)).toEqual([]);
+});
+
+test('the stories: the worker answers what Rust was told, each clip begins where the one before it ended, and the texts play them all', () => {
+  const clips = ['drag', 'late', 'click'].flatMap((name) => {
+    const s = story(name);
+    s.clips.forEach((c, i) => expect(c.from).toBe(i ? s.clips[i - 1].to : 0));
+    expect([s.clips.at(-1)!.to, s.events.every((e) => e.t + e.d <= s.end + 1e-6)]).toEqual([s.end, true]);
+    return s.clips.map((c) => c.name);
+  });
+  const told = readdirSync(root + 'map/stories').sort().flatMap((f) => [...read(`map/stories/${f}`).matchAll(/\{clip="([^"]+)"/g)].map((m) => m[1]));
+  expect(told).toEqual(clips);
 });

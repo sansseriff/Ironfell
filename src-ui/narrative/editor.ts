@@ -45,6 +45,8 @@ export interface NarrativeHost {
   redo(): void;
   probe(node: string, action: 'hover' | 'unhover' | 'select'): void;
   showView(show: string, focus: string): void;
+  /** Play a clip of a page from its beginning ('play') or from where the page stands ('on'), or stand at its beginning or end; and bring `focus` into sight. */
+  go(clip: string, how: 'play' | 'on' | 'start' | 'end', focus: string): void;
   /** What a view block calls the composition `show` names by id or name. */
   viewName(show: string): string;
 }
@@ -87,6 +89,9 @@ export class NarrativeEditor {
   labels = new Map<string, { label: string; stale: boolean }>();
   /** The composition a view block last showed, for its highlight. */
   shown = '';
+  /** Which `go` the reader has come to, from 0; -1: none yet. */
+  here = -1;
+  onHere: (here: number, moves: number) => void = () => {};
   /** Blocks a model turn changed, marked until reviewed. */
   private changed = new Set<string>();
   onMention: (q: MentionQuery | null) => void = () => {};
@@ -118,7 +123,7 @@ export class NarrativeEditor {
         tempIds(() => `~${++this.temp}`),
         new Plugin({
           props: {
-            decorations: (s) => mentionDecorations(s.doc, this.labels, this.shown, this.changed),
+            decorations: (s) => mentionDecorations(s.doc, this.labels, this.shown, this.changed, this.here),
             handleDOMEvents: {
               mouseover: (_v, e) => {
                 const t = (e.target as HTMLElement).closest?.('.nb-mention') as HTMLElement | null;
@@ -131,6 +136,8 @@ export class NarrativeEditor {
                 return false;
               },
               click: (_v, e) => {
+                const move = (e.target as HTMLElement).closest?.('.nb-go');
+                if (move && this.view.state.selection.empty) this.go(this.moves().findIndex((m) => m.parts.includes(move as HTMLElement)), 'play');
                 const t = (e.target as HTMLElement).closest?.('.nb-mention') as HTMLElement | null;
                 if (t?.dataset.target && (e.metaKey || e.ctrlKey || e.altKey)) this.host.probe(t.dataset.target, 'select');
                 return false;
@@ -331,9 +338,9 @@ export class NarrativeEditor {
     });
   }
 
-  /** Replace the `#query` with a mention of `target` reading `label`. */
-  insertMention(q: MentionQuery, target: string, label: string) {
-    const mark = schema.marks.mention.create({ target });
+  /** Replace the `#query` with a mention of `target` reading `label`; of a clip, with words that play it. */
+  insertMention(q: MentionQuery, target: string, label: string, type?: string | null) {
+    const mark = schema.marks[type === 'clip' ? 'go' : 'mention'].create({ target });
     const tr = this.view.state.tr.replaceWith(q.from, q.to, [schema.text(label, [mark]), schema.text(' ')]);
     tr.setSelection(TextSelection.create(tr.doc, q.from + label.length + 1));
     this.labels.set(target, { label, stale: false });
@@ -386,6 +393,28 @@ export class NarrativeEditor {
   /** The view blocks' DOM, for the panel's scroll-to-top observer. */
   viewBlocks(): HTMLElement[] {
     return [...this.view.dom.querySelectorAll<HTMLElement>('.nb-view')];
+  }
+
+  /** The moves in the order they are read. One with other marks in it stands in several parts. */
+  moves(): { target: string; focus: string; parts: HTMLElement[] }[] {
+    const out: { target: string; focus: string; parts: HTMLElement[]; at: number }[] = [];
+    this.eachMove((m, n, pos) => {
+      const part = this.view.nodeDOM(pos)?.parentElement?.closest<HTMLElement>('.nb-go');
+      if (!out[n]) out[n] = { target: m.target, focus: m.focus, parts: [], at: pos };
+      if (part) out[n].parts.push(part);
+    });
+    return out;
+  }
+  private eachMove(f: (m: { target: string; focus: string }, n: number, pos: number) => void) { eachMove(this.view.state.doc, (m, n, pos) => f(m, n, pos)); }
+
+  /** Come to a move. It is played on from where the picture stands when the reader is quicker than it. */
+  go(n: number, how: 'play' | 'on' | 'start' | 'end') {
+    const all = this.moves(), m = all[n];
+    if (!m) return;
+    this.here = how === 'start' ? n - 1 : n;
+    this.host.go(m.target, how, m.focus);
+    this.view.dispatch(this.view.state.tr.setMeta('fromStore', true));
+    this.onHere(this.here, all.length);
   }
 
   /** The stored blocks as last read (for reviews of a model turn). */
@@ -551,8 +580,20 @@ const toParagraphAtStart: Command = (state, dispatch) => {
   return setBlockType(schema.nodes.paragraph)(state, dispatch);
 };
 
+/** Each part of each move, with the number of the move. */
+function eachMove(doc: PMNode, f: (m: { target: string; focus: string }, n: number, pos: number, node: PMNode) => void) {
+  let n = -1, last: { mark: unknown; end: number } | null = null;
+  doc.descendants((node, pos) => {
+    const m = node.isInline ? node.marks.find((x) => x.type === schema.marks.go) : undefined;
+    if (!m) return;
+    if (!last || last.end !== pos || !m.eq(last.mark as typeof m)) n++;
+    last = { mark: m, end: pos + node.nodeSize };
+    f(m.attrs as { target: string; focus: string }, n, pos, node);
+  });
+}
+
 /** Stale mentions struck through; a mention reading its target's name as a chip. */
-function mentionDecorations(doc: PMNode, labels: Map<string, { label: string; stale: boolean }>, shown: string, changed: Set<string>): DecorationSet {
+function mentionDecorations(doc: PMNode, labels: Map<string, { label: string; stale: boolean }>, shown: string, changed: Set<string>, here: number): DecorationSet {
   const decos: Decoration[] = [];
   doc.forEach((node, pos) => {
     if (changed.has(node.attrs.id)) decos.push(Decoration.node(pos, pos + node.nodeSize, { class: 'nb-changed' }));
@@ -565,6 +606,10 @@ function mentionDecorations(doc: PMNode, labels: Map<string, { label: string; st
     const info = labels.get(m.attrs.target);
     const cls = [info?.stale ? 'nb-stale' : '', info && node.text === info.label ? 'nb-chip' : ''].filter(Boolean).join(' ');
     if (cls) decos.push(Decoration.inline(pos, pos + node.nodeSize, { class: cls, title: info?.stale ? `${m.attrs.target} no longer exists` : `${info?.label ?? ''} (${m.attrs.target})` }));
+  });
+  eachMove(doc, (m, n, pos, node) => {
+    const info = labels.get(m.target), cls = [info?.stale && 'nb-stale', n === here && 'nb-here', n < here && 'nb-past'].filter(Boolean).join(' ');
+    decos.push(Decoration.inline(pos, pos + node.nodeSize, { class: cls, title: info?.stale ? `${m.target} no longer exists` : `Play “${info?.label ?? m.target}”` }));
   });
   return DecorationSet.create(doc, decos);
 }

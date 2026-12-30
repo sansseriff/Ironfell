@@ -44,6 +44,7 @@ commands! {
     inspect_animate(node: String, leaf: String, action: String);
     clock_read();
     clock_set(fields: String);
+    narrative_go(clip: String, how: String);
     narrative_probe(node: String, action: String);
     narrative_targets(query: String);
     narrative_value(expression: String);

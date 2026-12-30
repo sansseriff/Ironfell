@@ -5213,7 +5213,12 @@ impl StoreCore {
             let (rate, lo, hi) = (number(self, "rate"), number(self, "loop_in"), number(self, "loop_out"));
             let mut t = self.playhead(page) + dt * rate;
             let mut stop = false;
-            if hi > lo {
+            let until = number(self, "until");
+            if until > 0.0 {
+                if t >= until {
+                    (t, stop) = (until, true);
+                }
+            } else if hi > lo {
                 if t >= hi {
                     t = lo + (t - hi) % (hi - lo);
                 }
@@ -5233,7 +5238,7 @@ impl StoreCore {
             }
             self.set_playhead(page, t);
             if stop {
-                let _ = self.session_ops(vec![Op::Set { id: clock, path: clock_path("playing"), slot: Slot::Const(Value::Bool(false)) }]);
+                let _ = self.session_ops(vec![Op::Set { id: clock, path: clock_path("playing"), slot: Slot::Const(Value::Bool(false)) }, Op::Set { id: clock, path: clock_path("until"), slot: Slot::Const(Value::Number(0.0)) }]);
             }
             played.push(page);
         }

@@ -473,3 +473,33 @@ between Authoring and Hybrid preserves the composer’s width and bottom edge.
 Composer size follow-up: reduce surrounding spacing to 75% of the previous
 values: 15 px sides/bottom, 7.5 px above the composer, and 6 px above the chat
 header. All modes retain matching spacing, giving the composer more room.
+
+## 10. Moves: words that play the picture (2026-12-29)
+
+The narrative note (§5.1 `:go`, §6.4 the clock) had this from the start, and "Seven working models" could not have it: a text could show a page, and nothing on it.
+
+**A move is a mark that names a clip**: `:go[A is told what is new]{#7c focus="#4 #9"}`. The clip is an ordinary one, on the page's own timeline. So the note's
+relation between a span of text and a range of time is stored as an id, and moving or stretching the clip in the timeline moves what the words play. `focus` names
+nodes to bring into sight.
+
+| Question | Decision | Why |
+|---|---|---|
+| What moves the picture | the page's **playhead** (`EN-20`): session state, for each page, never saved or undone | It is a clock already, everything that is keyed on it can be sought, and clips on it drive any leaf. No new layer of overrides |
+| What is a position in the text | the last move above the reading line (42% down the panel) | One number, worked out from the scroll, from which the state follows |
+| Reading on | plays that clip from its beginning; from where the picture stands if the reader was quicker | |
+| Reading back | stands at the end of the move before; before the first, at its beginning | §6.4: scrubbing back is seeking, not playing in reverse |
+| Pressing the words; the two buttons in the header | the same, for one move | A talk is given with the buttons, a text is read with the wheel |
+| Where a clip ends | `clock.until`: the playhead stops there, once | Else it would run on into the next clip |
+| Several clips on one leaf | the one that began last has it | A story is a row of clips on one param |
+| The view | glides (0.5 s) until all of `focus` is in sight; stays when it is, and not small | |
+
+**In terms of [setups, lines and runs](../notes/setups-lines-and-runs.md):** the text is a line, a move is a change, and the reading is a run, which until there are runs
+is the page's own playhead. Two narratives of one page share it. When a run gets its own clock, a move plays there, and what is stored stays the same.
+
+**Making one.** `#` and a clip's name in the editor puts in words that play it. In markdown and for the model as above.
+
+**Used by** the demo's four texts over the page "iron" (`map/`): 53 moves over three recorded stories. Checked by `iron-map.ts`.
+
+**Not built:** claims, goals, observations; several moves at once from one span; a learner's own changes and the way back from them; sound; the column of names in the
+timeline panel is behind while one plays through many moves quickly. **Agents cannot write a narrative or a clip through the SDK** (`iron.tx()` has neither; `iron.ts`
+uses the markup). That is next, or the narratives stay what people write by hand.

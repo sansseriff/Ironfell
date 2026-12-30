@@ -1,0 +1,1314 @@
+{
+  "click": [
+    {
+      "at": "before",
+      "bytes": "0100000000000000010000000000000002000000233500030000000032010000646566696e654d6f64656c28287b2070697463682c20676170207d2c20756929203d3e207b20636f6e737420636c69636b73203d2075692e73746174652830292c2076203d2075692e64657269766564282829203d3e2070697463682829202a206761702829202b20636c69636b732829293b2072657475726e207b206f7574707574733a207b2076207d2c20616374696f6e733a207b206164643a202829203d3e207b20636c69636b732e73657428636c69636b732829202b2031293b2072657475726e207b207365743a207b2070697463683a2070697463682829202b2031207d207d3b207d207d2c207363656e653a2075692e72656374287b206b65793a2027626172272c20783a20302c20793a20302c2077696474683a20762c206865696768743a203130207d29207d3b207d290100000001000000000000000100000076010200000000000000050000007069746368030000000000000040000000000300000067617003000000000000144000000000"
+    },
+    {
+      "at": "before",
+      "bytes": "02000000000000000100000000000000020000002336000300000000af000000646566696e654d6f64656c28287b2075207d2c20756929203d3e207b20636f6e73742077203d2075692e64657269766564282829203d3e20752829202b2031293b2072657475726e207b206f7574707574733a207b2077207d2c207363656e653a2075692e74657874287b206b65793a20276c6162656c272c20783a20302c20793a2032302c20636f6e74656e743a202829203d3e2027412067697665732027202b20752829207d29207d3b207d29020000000100000000000000010000007702010000000000000001000000750b000000000200000023350000000001000000760000000000000000"
+    },
+    {
+      "at": "rest",
+      "cells": [
+        {
+          "formula": true,
+          "height": 0,
+          "name": "ruler.size.w",
+          "readers": [],
+          "stage": 0
+        },
+        {
+          "formula": false,
+          "height": 0,
+          "name": "pitch.let.value",
+          "readers": [
+            "ruler.size.w",
+            "A.query.input"
+          ],
+          "stage": 0
+        },
+        {
+          "formula": true,
+          "height": 0,
+          "name": "A.query.input",
+          "readers": [],
+          "stage": 0
+        },
+        {
+          "formula": false,
+          "height": 0,
+          "name": "gap.let.value",
+          "readers": [
+            "A.query.input"
+          ],
+          "stage": 0
+        },
+        {
+          "formula": false,
+          "height": 0,
+          "name": "A.query.value",
+          "readers": [
+            "B.query.input"
+          ],
+          "stage": 0
+        },
+        {
+          "formula": true,
+          "height": 1,
+          "name": "B.query.input",
+          "readers": [],
+          "stage": 1
+        },
+        {
+          "formula": false,
+          "height": 0,
+          "name": "B.query.value",
+          "readers": [
+            "total.let.value"
+          ],
+          "stage": 0
+        },
+        {
+          "formula": true,
+          "height": 2,
+          "name": "total.let.value",
+          "readers": [
+            "dot.transform2d.x"
+          ],
+          "stage": 2
+        },
+        {
+          "formula": true,
+          "height": 3,
+          "name": "dot.transform2d.x",
+          "readers": [],
+          "stage": 2
+        },
+        {
+          "formula": false,
+          "height": 0,
+          "name": "bar.size.w",
+          "readers": [],
+          "stage": 0
+        },
+        {
+          "formula": false,
+          "height": 0,
+          "name": "label.text.content",
+          "readers": [],
+          "stage": 0
+        }
+      ],
+      "now": {
+        "A.answered": 1,
+        "A.handed": 1,
+        "A.query.input": {
+          "gap": 5.0,
+          "pitch": 2.0
+        },
+        "A.query.value": {
+          "data": {
+            "v": {
+              "there": [
+                "A",
+                "v",
+                1
+              ]
+            }
+          },
+          "scene": [
+            {
+              "id": "bar",
+              "inert": false,
+              "key": "bar",
+              "kind": "rect",
+              "number": 0.0,
+              "of": "#5"
+            }
+          ]
+        },
+        "B.answered": 2,
+        "B.handed": 2,
+        "B.query.input": {
+          "u": {
+            "there": [
+              "A",
+              "v",
+              1
+            ]
+          }
+        },
+        "B.query.value": {
+          "data": {
+            "w": 11.0
+          },
+          "scene": [
+            {
+              "id": "label",
+              "inert": false,
+              "key": "label",
+              "kind": "text",
+              "number": 0.0,
+              "of": "#6"
+            }
+          ]
+        },
+        "above": null,
+        "acts": [],
+        "bar.size.w": 10.0,
+        "docs.pitch": 2.0,
+        "dot.transform2d.x": 22.0,
+        "due": {},
+        "gap.let.value": 5.0,
+        "gesture_preview": {},
+        "given": {
+          "A.v": 1,
+          "B.w": 2
+        },
+        "history.past": 0,
+        "label.text.content": "A gives 10",
+        "out": null,
+        "pitch.let.value": 2.0,
+        "ruler.size.w": 80.0,
+        "total.let.value": 22.0,
+        "work": []
+      }
+    },
+    {
+      "at": "call_action",
+      "now": {
+        "acts": [
+          [
+            "A",
+            "add",
+            2
+          ]
+        ]
+      },
+      "ran": []
+    },
+    {
+      "at": "advance",
+      "now": {},
+      "ran": []
+    },
+    {
+      "at": "hand_out",
+      "now": {
+        "A.handed": 3,
+        "out": {
+          "run": 3,
+          "stage": 0,
+          "turns": [
+            "A"
+          ]
+        }
+      },
+      "ran": []
+    },
+    {
+      "at": "told",
+      "bytes": "0300000000000000010000000000000002000000233500000000000001000000000000000300000061646400000000020000007b7d"
+    },
+    {
+      "at": "answer",
+      "bytes": "00030000000100000000020000002335010000000000000000000000040000000003000000616464000000000b0000007b227069746368223a337d"
+    },
+    {
+      "at": "take_in",
+      "now": {
+        "A.answered": 3,
+        "A.query.input": {
+          "gap": 5.0,
+          "pitch": 3.0
+        },
+        "above": 0,
+        "acts": [],
+        "docs.pitch": 3.0,
+        "due": {
+          "A": [
+            2,
+            2
+          ]
+        },
+        "history.past": 1,
+        "out": null,
+        "pitch.let.value": 3.0,
+        "ruler.size.w": 120.0,
+        "work": [
+          "A"
+        ]
+      },
+      "ran": [
+        "A.query.input",
+        "ruler.size.w"
+      ]
+    },
+    {
+      "at": "hand_out",
+      "now": {
+        "A.handed": 4,
+        "above": null,
+        "due": {},
+        "out": {
+          "run": 4,
+          "stage": 0,
+          "turns": [
+            "A"
+          ]
+        },
+        "work": []
+      },
+      "ran": []
+    },
+    {
+      "at": "told",
+      "bytes": "040000000000000001000000000000000200000023350000010000000000000005000000706974636803000000000000084000000000"
+    },
+    {
+      "at": "answer",
+      "bytes": "0004000000010000000002000000233500000000000000000000000028010000000000000002040000000300000000000030400600000000010000000000000001000000760b"
+    },
+    {
+      "at": "take_in",
+      "now": {
+        "A.answered": 4,
+        "A.query.value": {
+          "data": {
+            "v": {
+              "there": [
+                "A",
+                "v",
+                4
+              ]
+            }
+          },
+          "scene": [
+            {
+              "id": "bar",
+              "inert": false,
+              "key": "bar",
+              "kind": "rect",
+              "number": 0.0,
+              "of": "#5"
+            }
+          ]
+        },
+        "B.query.input": {
+          "u": {
+            "there": [
+              "A",
+              "v",
+              4
+            ]
+          }
+        },
+        "above": 0,
+        "bar.size.w": 16.0,
+        "due": {
+          "B": [
+            2,
+            2
+          ]
+        },
+        "given": {
+          "A.v": 4,
+          "B.w": 2
+        },
+        "out": null
+      },
+      "ran": [
+        "B.query.input"
+      ]
+    },
+    {
+      "at": "hand_out",
+      "now": {
+        "B.handed": 5,
+        "due": {},
+        "out": {
+          "run": 5,
+          "stage": 1,
+          "turns": [
+            "B"
+          ]
+        }
+      },
+      "ran": []
+    },
+    {
+      "at": "told",
+      "bytes": "050000000000000001000000000000000200000023360000010000000000000001000000750b000000000200000023350000000001000000760000000000000000"
+    },
+    {
+      "at": "answer",
+      "bytes": "00050000000100000000020000002336000000000000000000000000280100000000000000021000000004000000000a00000041206769766573203136060000000001000000000000000100000077030000000000003140"
+    },
+    {
+      "at": "take_in",
+      "now": {
+        "B.answered": 5,
+        "B.query.value": {
+          "data": {
+            "w": 17.0
+          },
+          "scene": [
+            {
+              "id": "label",
+              "inert": false,
+              "key": "label",
+              "kind": "text",
+              "number": 0.0,
+              "of": "#6"
+            }
+          ]
+        },
+        "above": 1,
+        "dot.transform2d.x": 34.0,
+        "given": {
+          "A.v": 4,
+          "B.w": 5
+        },
+        "label.text.content": "A gives 16",
+        "out": null,
+        "total.let.value": 34.0
+      },
+      "ran": [
+        "total.let.value",
+        "dot.transform2d.x"
+      ]
+    },
+    {
+      "at": "rests",
+      "now": {
+        "above": null
+      },
+      "ran": []
+    }
+  ],
+  "drag": [
+    {
+      "at": "before",
+      "bytes": "0100000000000000010000000000000002000000233500030000000032010000646566696e654d6f64656c28287b2070697463682c20676170207d2c20756929203d3e207b20636f6e737420636c69636b73203d2075692e73746174652830292c2076203d2075692e64657269766564282829203d3e2070697463682829202a206761702829202b20636c69636b732829293b2072657475726e207b206f7574707574733a207b2076207d2c20616374696f6e733a207b206164643a202829203d3e207b20636c69636b732e73657428636c69636b732829202b2031293b2072657475726e207b207365743a207b2070697463683a2070697463682829202b2031207d207d3b207d207d2c207363656e653a2075692e72656374287b206b65793a2027626172272c20783a20302c20793a20302c2077696474683a20762c206865696768743a203130207d29207d3b207d290100000001000000000000000100000076010200000000000000050000007069746368030000000000000040000000000300000067617003000000000000144000000000"
+    },
+    {
+      "at": "before",
+      "bytes": "02000000000000000100000000000000020000002336000300000000af000000646566696e654d6f64656c28287b2075207d2c20756929203d3e207b20636f6e73742077203d2075692e64657269766564282829203d3e20752829202b2031293b2072657475726e207b206f7574707574733a207b2077207d2c207363656e653a2075692e74657874287b206b65793a20276c6162656c272c20783a20302c20793a2032302c20636f6e74656e743a202829203d3e2027412067697665732027202b20752829207d29207d3b207d29020000000100000000000000010000007702010000000000000001000000750b000000000200000023350000000001000000760000000000000000"
+    },
+    {
+      "at": "rest",
+      "cells": [
+        {
+          "formula": true,
+          "height": 0,
+          "name": "ruler.size.w",
+          "readers": [],
+          "stage": 0
+        },
+        {
+          "formula": false,
+          "height": 0,
+          "name": "pitch.let.value",
+          "readers": [
+            "ruler.size.w",
+            "A.query.input"
+          ],
+          "stage": 0
+        },
+        {
+          "formula": true,
+          "height": 0,
+          "name": "A.query.input",
+          "readers": [],
+          "stage": 0
+        },
+        {
+          "formula": false,
+          "height": 0,
+          "name": "gap.let.value",
+          "readers": [
+            "A.query.input"
+          ],
+          "stage": 0
+        },
+        {
+          "formula": false,
+          "height": 0,
+          "name": "A.query.value",
+          "readers": [
+            "B.query.input"
+          ],
+          "stage": 0
+        },
+        {
+          "formula": true,
+          "height": 1,
+          "name": "B.query.input",
+          "readers": [],
+          "stage": 1
+        },
+        {
+          "formula": false,
+          "height": 0,
+          "name": "B.query.value",
+          "readers": [
+            "total.let.value"
+          ],
+          "stage": 0
+        },
+        {
+          "formula": true,
+          "height": 2,
+          "name": "total.let.value",
+          "readers": [
+            "dot.transform2d.x"
+          ],
+          "stage": 2
+        },
+        {
+          "formula": true,
+          "height": 3,
+          "name": "dot.transform2d.x",
+          "readers": [],
+          "stage": 2
+        },
+        {
+          "formula": false,
+          "height": 0,
+          "name": "bar.size.w",
+          "readers": [],
+          "stage": 0
+        },
+        {
+          "formula": false,
+          "height": 0,
+          "name": "label.text.content",
+          "readers": [],
+          "stage": 0
+        }
+      ],
+      "now": {
+        "A.answered": 1,
+        "A.handed": 1,
+        "A.query.input": {
+          "gap": 5.0,
+          "pitch": 2.0
+        },
+        "A.query.value": {
+          "data": {
+            "v": {
+              "there": [
+                "A",
+                "v",
+                1
+              ]
+            }
+          },
+          "scene": [
+            {
+              "id": "bar",
+              "inert": false,
+              "key": "bar",
+              "kind": "rect",
+              "number": 0.0,
+              "of": "#5"
+            }
+          ]
+        },
+        "B.answered": 2,
+        "B.handed": 2,
+        "B.query.input": {
+          "u": {
+            "there": [
+              "A",
+              "v",
+              1
+            ]
+          }
+        },
+        "B.query.value": {
+          "data": {
+            "w": 11.0
+          },
+          "scene": [
+            {
+              "id": "label",
+              "inert": false,
+              "key": "label",
+              "kind": "text",
+              "number": 0.0,
+              "of": "#6"
+            }
+          ]
+        },
+        "above": null,
+        "acts": [],
+        "bar.size.w": 10.0,
+        "docs.pitch": 2.0,
+        "dot.transform2d.x": 22.0,
+        "due": {},
+        "gap.let.value": 5.0,
+        "gesture_preview": {},
+        "given": {
+          "A.v": 1,
+          "B.w": 2
+        },
+        "history.past": 0,
+        "label.text.content": "A gives 10",
+        "out": null,
+        "pitch.let.value": 2.0,
+        "ruler.size.w": 80.0,
+        "total.let.value": 22.0,
+        "work": []
+      }
+    },
+    {
+      "at": "preview",
+      "now": {
+        "A.query.input": {
+          "gap": 5.0,
+          "pitch": 3.0
+        },
+        "due": {
+          "A": [
+            2,
+            2
+          ]
+        },
+        "gesture_preview": {
+          "pitch.let.value": 3.0
+        },
+        "pitch.let.value": 3.0,
+        "ruler.size.w": 120.0
+      },
+      "ran": [
+        "A.query.input",
+        "ruler.size.w"
+      ]
+    },
+    {
+      "at": "advance",
+      "now": {},
+      "ran": []
+    },
+    {
+      "at": "hand_out",
+      "now": {
+        "A.handed": 3,
+        "due": {},
+        "out": {
+          "run": 3,
+          "stage": 0,
+          "turns": [
+            "A"
+          ]
+        }
+      },
+      "ran": []
+    },
+    {
+      "at": "told",
+      "bytes": "030000000000000001000000000000000200000023350000010000000000000005000000706974636803000000000000084000000000"
+    },
+    {
+      "at": "answer",
+      "bytes": "000300000001000000000200000023350000000000000000000000002801000000000000000204000000030000000000002e400600000000010000000000000001000000760b"
+    },
+    {
+      "at": "take_in",
+      "now": {
+        "A.answered": 3,
+        "A.query.value": {
+          "data": {
+            "v": {
+              "there": [
+                "A",
+                "v",
+                3
+              ]
+            }
+          },
+          "scene": [
+            {
+              "id": "bar",
+              "inert": false,
+              "key": "bar",
+              "kind": "rect",
+              "number": 0.0,
+              "of": "#5"
+            }
+          ]
+        },
+        "B.query.input": {
+          "u": {
+            "there": [
+              "A",
+              "v",
+              3
+            ]
+          }
+        },
+        "above": 0,
+        "bar.size.w": 15.0,
+        "due": {
+          "B": [
+            2,
+            2
+          ]
+        },
+        "given": {
+          "A.v": 3,
+          "B.w": 2
+        },
+        "out": null
+      },
+      "ran": [
+        "B.query.input"
+      ]
+    },
+    {
+      "at": "hand_out",
+      "now": {
+        "B.handed": 4,
+        "due": {},
+        "out": {
+          "run": 4,
+          "stage": 1,
+          "turns": [
+            "B"
+          ]
+        }
+      },
+      "ran": []
+    },
+    {
+      "at": "told",
+      "bytes": "040000000000000001000000000000000200000023360000010000000000000001000000750b000000000200000023350000000001000000760000000000000000"
+    },
+    {
+      "at": "answer",
+      "bytes": "00040000000100000000020000002336000000000000000000000000280100000000000000021000000004000000000a00000041206769766573203135060000000001000000000000000100000077030000000000003040"
+    },
+    {
+      "at": "take_in",
+      "now": {
+        "B.answered": 4,
+        "B.query.value": {
+          "data": {
+            "w": 16.0
+          },
+          "scene": [
+            {
+              "id": "label",
+              "inert": false,
+              "key": "label",
+              "kind": "text",
+              "number": 0.0,
+              "of": "#6"
+            }
+          ]
+        },
+        "above": 1,
+        "dot.transform2d.x": 32.0,
+        "given": {
+          "A.v": 3,
+          "B.w": 4
+        },
+        "label.text.content": "A gives 15",
+        "out": null,
+        "total.let.value": 32.0
+      },
+      "ran": [
+        "total.let.value",
+        "dot.transform2d.x"
+      ]
+    },
+    {
+      "at": "rests",
+      "now": {
+        "above": null
+      },
+      "ran": []
+    },
+    {
+      "at": "commit_gesture",
+      "now": {
+        "docs.pitch": 3.0,
+        "due": {
+          "A": [
+            2,
+            3
+          ]
+        },
+        "gesture_preview": {},
+        "history.past": 1
+      },
+      "ran": [
+        "A.query.input",
+        "ruler.size.w"
+      ]
+    },
+    {
+      "at": "advance",
+      "now": {},
+      "ran": []
+    },
+    {
+      "at": "hand_out",
+      "now": {
+        "A.handed": 5,
+        "due": {},
+        "out": {
+          "run": 5,
+          "stage": 0,
+          "turns": [
+            "A"
+          ]
+        }
+      },
+      "ran": []
+    },
+    {
+      "at": "told",
+      "bytes": "050000000000000001000000000000000200000023350000010000000000000005000000706974636803000000000000084000000000"
+    },
+    {
+      "at": "answer",
+      "bytes": "0005000000010000000002000000233500000000000000000000000000"
+    },
+    {
+      "at": "take_in",
+      "now": {
+        "A.answered": 5,
+        "above": 0,
+        "out": null
+      },
+      "ran": []
+    },
+    {
+      "at": "rests",
+      "now": {
+        "above": null
+      },
+      "ran": []
+    }
+  ],
+  "late": [
+    {
+      "at": "before",
+      "bytes": "0100000000000000010000000000000002000000233500030000000032010000646566696e654d6f64656c28287b2070697463682c20676170207d2c20756929203d3e207b20636f6e737420636c69636b73203d2075692e73746174652830292c2076203d2075692e64657269766564282829203d3e2070697463682829202a206761702829202b20636c69636b732829293b2072657475726e207b206f7574707574733a207b2076207d2c20616374696f6e733a207b206164643a202829203d3e207b20636c69636b732e73657428636c69636b732829202b2031293b2072657475726e207b207365743a207b2070697463683a2070697463682829202b2031207d207d3b207d207d2c207363656e653a2075692e72656374287b206b65793a2027626172272c20783a20302c20793a20302c2077696474683a20762c206865696768743a203130207d29207d3b207d290100000001000000000000000100000076010200000000000000050000007069746368030000000000000040000000000300000067617003000000000000144000000000"
+    },
+    {
+      "at": "before",
+      "bytes": "02000000000000000100000000000000020000002336000300000000af000000646566696e654d6f64656c28287b2075207d2c20756929203d3e207b20636f6e73742077203d2075692e64657269766564282829203d3e20752829202b2031293b2072657475726e207b206f7574707574733a207b2077207d2c207363656e653a2075692e74657874287b206b65793a20276c6162656c272c20783a20302c20793a2032302c20636f6e74656e743a202829203d3e2027412067697665732027202b20752829207d29207d3b207d29020000000100000000000000010000007702010000000000000001000000750b000000000200000023350000000001000000760000000000000000"
+    },
+    {
+      "at": "rest",
+      "cells": [
+        {
+          "formula": true,
+          "height": 0,
+          "name": "ruler.size.w",
+          "readers": [],
+          "stage": 0
+        },
+        {
+          "formula": false,
+          "height": 0,
+          "name": "pitch.let.value",
+          "readers": [
+            "ruler.size.w",
+            "A.query.input"
+          ],
+          "stage": 0
+        },
+        {
+          "formula": true,
+          "height": 0,
+          "name": "A.query.input",
+          "readers": [],
+          "stage": 0
+        },
+        {
+          "formula": false,
+          "height": 0,
+          "name": "gap.let.value",
+          "readers": [
+            "A.query.input"
+          ],
+          "stage": 0
+        },
+        {
+          "formula": false,
+          "height": 0,
+          "name": "A.query.value",
+          "readers": [
+            "B.query.input"
+          ],
+          "stage": 0
+        },
+        {
+          "formula": true,
+          "height": 1,
+          "name": "B.query.input",
+          "readers": [],
+          "stage": 1
+        },
+        {
+          "formula": false,
+          "height": 0,
+          "name": "B.query.value",
+          "readers": [
+            "total.let.value"
+          ],
+          "stage": 0
+        },
+        {
+          "formula": true,
+          "height": 2,
+          "name": "total.let.value",
+          "readers": [
+            "dot.transform2d.x"
+          ],
+          "stage": 2
+        },
+        {
+          "formula": true,
+          "height": 3,
+          "name": "dot.transform2d.x",
+          "readers": [],
+          "stage": 2
+        },
+        {
+          "formula": false,
+          "height": 0,
+          "name": "bar.size.w",
+          "readers": [],
+          "stage": 0
+        },
+        {
+          "formula": false,
+          "height": 0,
+          "name": "label.text.content",
+          "readers": [],
+          "stage": 0
+        }
+      ],
+      "now": {
+        "A.answered": 1,
+        "A.handed": 1,
+        "A.query.input": {
+          "gap": 5.0,
+          "pitch": 2.0
+        },
+        "A.query.value": {
+          "data": {
+            "v": {
+              "there": [
+                "A",
+                "v",
+                1
+              ]
+            }
+          },
+          "scene": [
+            {
+              "id": "bar",
+              "inert": false,
+              "key": "bar",
+              "kind": "rect",
+              "number": 0.0,
+              "of": "#5"
+            }
+          ]
+        },
+        "B.answered": 2,
+        "B.handed": 2,
+        "B.query.input": {
+          "u": {
+            "there": [
+              "A",
+              "v",
+              1
+            ]
+          }
+        },
+        "B.query.value": {
+          "data": {
+            "w": 11.0
+          },
+          "scene": [
+            {
+              "id": "label",
+              "inert": false,
+              "key": "label",
+              "kind": "text",
+              "number": 0.0,
+              "of": "#6"
+            }
+          ]
+        },
+        "above": null,
+        "acts": [],
+        "bar.size.w": 10.0,
+        "docs.pitch": 2.0,
+        "dot.transform2d.x": 22.0,
+        "due": {},
+        "gap.let.value": 5.0,
+        "gesture_preview": {},
+        "given": {
+          "A.v": 1,
+          "B.w": 2
+        },
+        "history.past": 0,
+        "label.text.content": "A gives 10",
+        "out": null,
+        "pitch.let.value": 2.0,
+        "ruler.size.w": 80.0,
+        "total.let.value": 22.0,
+        "work": []
+      }
+    },
+    {
+      "at": "preview",
+      "now": {
+        "A.query.input": {
+          "gap": 5.0,
+          "pitch": 3.0
+        },
+        "due": {
+          "A": [
+            2,
+            2
+          ]
+        },
+        "gesture_preview": {
+          "pitch.let.value": 3.0
+        },
+        "pitch.let.value": 3.0,
+        "ruler.size.w": 120.0
+      },
+      "ran": [
+        "A.query.input",
+        "ruler.size.w"
+      ]
+    },
+    {
+      "at": "advance",
+      "now": {},
+      "ran": []
+    },
+    {
+      "at": "hand_out",
+      "now": {
+        "A.handed": 3,
+        "due": {},
+        "out": {
+          "run": 3,
+          "stage": 0,
+          "turns": [
+            "A"
+          ]
+        }
+      },
+      "ran": []
+    },
+    {
+      "at": "told",
+      "bytes": "030000000000000001000000000000000200000023350000010000000000000005000000706974636803000000000000084000000000"
+    },
+    {
+      "at": "advance",
+      "now": {},
+      "ran": []
+    },
+    {
+      "at": "preview",
+      "now": {
+        "A.query.input": {
+          "gap": 5.0,
+          "pitch": 4.0
+        },
+        "due": {
+          "A": [
+            3,
+            3
+          ]
+        },
+        "gesture_preview": {
+          "pitch.let.value": 4.0
+        },
+        "pitch.let.value": 4.0,
+        "ruler.size.w": 160.0
+      },
+      "ran": [
+        "A.query.input",
+        "ruler.size.w"
+      ]
+    },
+    {
+      "at": "rests",
+      "now": {
+        "due": {},
+        "work": [
+          "A"
+        ]
+      },
+      "ran": []
+    },
+    {
+      "at": "answer",
+      "bytes": "000300000001000000000200000023350000000000000000000000002801000000000000000204000000030000000000002e400600000000010000000000000001000000760b"
+    },
+    {
+      "at": "take_in",
+      "now": {
+        "A.answered": 3,
+        "A.query.value": {
+          "data": {
+            "v": {
+              "there": [
+                "A",
+                "v",
+                3
+              ]
+            }
+          },
+          "scene": [
+            {
+              "id": "bar",
+              "inert": false,
+              "key": "bar",
+              "kind": "rect",
+              "number": 0.0,
+              "of": "#5"
+            }
+          ]
+        },
+        "B.query.input": {
+          "u": {
+            "there": [
+              "A",
+              "v",
+              3
+            ]
+          }
+        },
+        "above": 0,
+        "bar.size.w": 15.0,
+        "due": {
+          "B": [
+            2,
+            2
+          ]
+        },
+        "given": {
+          "A.v": 3,
+          "B.w": 2
+        },
+        "out": null
+      },
+      "ran": [
+        "B.query.input"
+      ]
+    },
+    {
+      "at": "hand_out",
+      "now": {
+        "B.handed": 4,
+        "due": {},
+        "out": {
+          "run": 4,
+          "stage": 1,
+          "turns": [
+            "B"
+          ]
+        }
+      },
+      "ran": []
+    },
+    {
+      "at": "told",
+      "bytes": "040000000000000001000000000000000200000023360000010000000000000001000000750b000000000200000023350000000001000000760000000000000000"
+    },
+    {
+      "at": "answer",
+      "bytes": "00040000000100000000020000002336000000000000000000000000280100000000000000021000000004000000000a00000041206769766573203135060000000001000000000000000100000077030000000000003040"
+    },
+    {
+      "at": "take_in",
+      "now": {
+        "B.answered": 4,
+        "B.query.value": {
+          "data": {
+            "w": 16.0
+          },
+          "scene": [
+            {
+              "id": "label",
+              "inert": false,
+              "key": "label",
+              "kind": "text",
+              "number": 0.0,
+              "of": "#6"
+            }
+          ]
+        },
+        "above": 1,
+        "dot.transform2d.x": 32.0,
+        "given": {
+          "A.v": 3,
+          "B.w": 4
+        },
+        "label.text.content": "A gives 15",
+        "out": null,
+        "total.let.value": 32.0
+      },
+      "ran": [
+        "total.let.value",
+        "dot.transform2d.x"
+      ]
+    },
+    {
+      "at": "hand_out",
+      "now": {
+        "A.handed": 5,
+        "above": null,
+        "out": {
+          "run": 5,
+          "stage": 0,
+          "turns": [
+            "A"
+          ]
+        },
+        "work": []
+      },
+      "ran": []
+    },
+    {
+      "at": "told",
+      "bytes": "050000000000000001000000000000000200000023350000010000000000000005000000706974636803000000000000104000000000"
+    },
+    {
+      "at": "answer",
+      "bytes": "0005000000010000000002000000233500000000000000000000000028010000000000000002040000000300000000000034400600000000010000000000000001000000760b"
+    },
+    {
+      "at": "take_in",
+      "now": {
+        "A.answered": 5,
+        "A.query.value": {
+          "data": {
+            "v": {
+              "there": [
+                "A",
+                "v",
+                5
+              ]
+            }
+          },
+          "scene": [
+            {
+              "id": "bar",
+              "inert": false,
+              "key": "bar",
+              "kind": "rect",
+              "number": 0.0,
+              "of": "#5"
+            }
+          ]
+        },
+        "B.query.input": {
+          "u": {
+            "there": [
+              "A",
+              "v",
+              5
+            ]
+          }
+        },
+        "above": 0,
+        "bar.size.w": 20.0,
+        "due": {
+          "B": [
+            3,
+            3
+          ]
+        },
+        "given": {
+          "A.v": 5,
+          "B.w": 4
+        },
+        "out": null
+      },
+      "ran": [
+        "B.query.input"
+      ]
+    },
+    {
+      "at": "hand_out",
+      "now": {
+        "B.handed": 6,
+        "due": {},
+        "out": {
+          "run": 6,
+          "stage": 1,
+          "turns": [
+            "B"
+          ]
+        }
+      },
+      "ran": []
+    },
+    {
+      "at": "told",
+      "bytes": "060000000000000001000000000000000200000023360000010000000000000001000000750b000000000200000023350000000001000000760000000000000000"
+    },
+    {
+      "at": "answer",
+      "bytes": "00060000000100000000020000002336000000000000000000000000280100000000000000021000000004000000000a00000041206769766573203230060000000001000000000000000100000077030000000000003540"
+    },
+    {
+      "at": "take_in",
+      "now": {
+        "B.answered": 6,
+        "B.query.value": {
+          "data": {
+            "w": 21.0
+          },
+          "scene": [
+            {
+              "id": "label",
+              "inert": false,
+              "key": "label",
+              "kind": "text",
+              "number": 0.0,
+              "of": "#6"
+            }
+          ]
+        },
+        "above": 1,
+        "dot.transform2d.x": 42.0,
+        "given": {
+          "A.v": 5,
+          "B.w": 6
+        },
+        "label.text.content": "A gives 20",
+        "out": null,
+        "total.let.value": 42.0
+      },
+      "ran": [
+        "total.let.value",
+        "dot.transform2d.x"
+      ]
+    },
+    {
+      "at": "rests",
+      "now": {
+        "above": null
+      },
+      "ran": []
+    }
+  ]
+}

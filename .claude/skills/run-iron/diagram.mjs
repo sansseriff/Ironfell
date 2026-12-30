@@ -77,17 +77,6 @@ say(r.wrong.texts, 'no text leaves its block or lies over another');
 say(r.wrong.links, 'no link runs through a block'); say(r.wrong.words, 'no link and no packet runs over words');
 say(r.wrong.packets, 'each packet runs between the blocks that its step names'); say(r.wrong.lit, 'the blocks and links of a step are lit, and no other');
 say(r.wrong.marks, 'what a step changes is marked, and nothing else'); say(r.wrong.again, 'a position is the same from wherever one comes'); say(r.did, 'drag, play, step, choose and press');
-// How programs run: every step of its four stories, with its words, its packet and where it is decided.
-const edge = await run(`const t = await iron.trial('${made['how programs run'].model}'), ruler = await iron.trial({ source: 'defineModel(({ of }, ui) => ({ outputs: { w: () => ui.measure(of().content, of()).width }, scene: [] }))' }, { inputs: { of: { content: '' } } }), wrong = []; let n = 0;
-  const wide = (s) => ruler.set({ of: { content: s.content, fontSize: s.fontSize, fontWeight: s.fontWeight ?? 400 } }).outputs.w, ends = { '-who': 155, '-why': 345, '-so': 400 };
-  for (const flow of ['slide', 'late', 'click', 'hang']) { t.set({ flow, at: 0 }); for (let k = 1; k <= t.outputs.last; k++) for (const at of [k - 0.3, k]) { n++;
-    t.set({ at }); const s = t.shapes, L = t.outputs.layout.blocks, st = t.outputs.state, P = t.outputs.packet, say = (x) => wrong.push(flow + ' ' + at + ' ' + x);
-    for (const [key, x] of Object.entries(s)) if (x.kind === 'text' && x.content && x.opacity > 0) { const w = wide(x), id = key.match(/^(?:name|line|text)-([a-z]+)/)?.[1], end = Object.keys(ends).find((e) => key.endsWith(e)); if (id && L[id] && x.x + w > L[id].x + L[id].w - 6) say(key + ' sticks out'); if (end && w > ends[end] || key === 'rule' && w > 915) say(key + ' is too long'); }
-    if (!st.ask || !st.rule || !(st.of.length > 0) || !L[st.by]) say('asks nothing, or nobody decides');
-    if (!!P !== !!st.go || P && P.lines.join(' ') !== st.packet) say('the packet: ' + P?.lines);
-  } }
-  return { n, wrong };`);
-say(edge.wrong, `how programs run: ${edge.n} moments, words, packets and what is decided`);
 // The page as it is saved in the demo, with a hand: it moves though the pointer stands still, and rests when it has come.
 const hand = [], check = (ok, what) => { if (!ok) hand.push(what); };
 await p.setViewportSize({ width: 1680, height: 1000 }); await p.goto(BASE + '?demo&layout=default'); await p.waitForFunction(() => window.__documentOpened);

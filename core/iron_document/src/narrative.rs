@@ -8,7 +8,7 @@
 //! blocks, plans block-level edits as ops, keeps the span index (which
 //! blocks mention which nodes), and converts to and from markdown with
 //! generic directives (`:e[words]{#id}`, `:val{#id.facet.field}`,
-//! `::view{show=name}`), the exchange form for import, export and the model.
+//! `:go[words]{#clip focus=#id}`, `::view{show=name}`), the exchange form for import, export and the model.
 
 use crate::Tree;
 use crate::facet::{Block, Facet, LeafStruct, Name, RichText};
@@ -28,12 +28,12 @@ pub const KINDS: &[&str] = &["paragraph", "heading", "bullet", "ordered", "quote
 /// One mark over a range of a block's text.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mark {
-    /// `mention`, `value`, `strong`, `em`, `code` or `link`.
+    /// `mention`, `value`, `go`, `strong`, `em`, `code` or `link`.
     #[serde(rename = "type")]
     pub kind: String,
     pub start: usize,
     pub end: usize,
-    /// A mention's node (`#4`), or a value's leaf (`#4.size.w`).
+    /// A mention's node (`#4`), a value's leaf (`#4.size.w`), or the clip that reading a `go` plays.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
     /// A value's display unit and digits (`fmt(target, unit, digits)`).
@@ -43,6 +43,9 @@ pub struct Mark {
     pub digits: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub href: Option<String>,
+    /// The node a `go` brings into sight.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<String>,
 }
 
 /// What a block holds, as the editor and edits exchange it.
@@ -438,6 +441,7 @@ pub fn inline_markdown(text: &str, marks: &[Mark]) -> String {
         "em" => out.push('*'),
         "code" => out.push('`'),
         "mention" => out.push_str(&format!("]{{{}}}", m.target.as_deref().unwrap_or(""))),
+        "go" => out.push_str(&format!("]{{{}{}}}", m.target.as_deref().unwrap_or(""), m.focus.as_deref().map(|f| format!(" focus={}", attr_value(f))).unwrap_or_default())),
         "link" => out.push_str(&format!("]({})", m.href.as_deref().unwrap_or(""))),
         _ => {}
     };
@@ -446,6 +450,7 @@ pub fn inline_markdown(text: &str, marks: &[Mark]) -> String {
         "em" => out.push('*'),
         "code" => out.push('`'),
         "mention" => out.push_str(":e["),
+        "go" => out.push_str(":go["),
         "link" => out.push('['),
         _ => {}
     };
@@ -688,7 +693,7 @@ fn parse_attrs(s: &str) -> Attrs {
 }
 
 /// Inline markdown to text and marks: `**strong**`, `*em*`, `` `code` ``,
-/// `[words](href)`, `:e[words]{#id}`, `:val{#id.facet.field unit=… digits=…}`,
+/// `[words](href)`, `:e[words]{#id}`, `:go[words]{#clip focus=#id}`, `:val{#id.facet.field unit=… digits=…}`,
 /// and `\` escapes. Unclosed emphasis ends with the text.
 pub fn parse_inline(s: &str) -> (String, Vec<Mark>) {
     let mut text = String::new();
@@ -744,7 +749,7 @@ fn inline_into(s: &str, text: &mut String, marks: &mut Vec<Mark>) {
             i += end + 2;
             continue;
         }
-        if let Some(r) = rest.strip_prefix(":e[")
+        if let Some((kind, r)) = rest.strip_prefix(":e[").map(|r| ("mention", r)).or_else(|| rest.strip_prefix(":go[").map(|r| ("go", r)))
             && let Some(close) = closing(r, '[', ']')
             && r[close + 1..].starts_with('{')
             && let Some(attr_end) = closing(&r[close + 2..], '{', '}')
@@ -752,8 +757,9 @@ fn inline_into(s: &str, text: &mut String, marks: &mut Vec<Mark>) {
             let start = utf16_len(text);
             inline_into(&r[..close], text, marks);
             let attrs = parse_attrs(&r[close + 2..close + 2 + attr_end]);
-            marks.push(Mark { kind: "mention".into(), start, end: utf16_len(text), target: attrs.id.or_else(|| attrs.named.get("ref").cloned()), ..Default::default() });
-            i += 3 + close + 2 + attr_end + 1;
+            let focus = attrs.named.get("focus").filter(|_| kind == "go").cloned();
+            marks.push(Mark { kind: kind.into(), start, end: utf16_len(text), target: attrs.id.or_else(|| attrs.named.get("ref").cloned()), focus, ..Default::default() });
+            i += rest.len() - r.len() + close + 2 + attr_end + 1;
             continue;
         }
         if let Some(r) = rest.strip_prefix(":val{")
@@ -806,6 +812,7 @@ mod tests {
         for md in [
             "We have a :e[10 mW laser]{#4} feeding **the** fiber.",
             "Ours is :val{#9.size.w unit=mm digits=1} wide, *about* `w0`.",
+            "Then :go[the lens *slides* in]{#7c focus=#4}, and :go[it stops]{#7d}.",
             "See [the datasheet](https://example.com/sm980) and :e[**bold** words]{#1c}.",
             "Escapes: \\*not em\\*, \\[not a link\\], a time 10\\:e\\[x\\] stays.",
         ] {

@@ -27,6 +27,8 @@
   import Download from "@lucide/svelte/icons/download";
   import Upload from "@lucide/svelte/icons/upload";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
+  import StepBack from "@lucide/svelte/icons/step-back";
+  import StepForward from "@lucide/svelte/icons/step-forward";
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import Check from "@lucide/svelte/icons/check";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
@@ -120,6 +122,18 @@
   let narratives: { id: string; name: string; blocks: number }[] = $state([]);
   let outline: { id: string; text: string; level: number; view: boolean }[] = $state([]);
   let follow = $state(true);
+  // ---- moves: words that play a clip of a page (§10) -------------------
+  let moves = $state({ at: -1, of: 0 });
+  function step(by: 1 | -1) {
+    if (!editor) return;
+    const to = moves.at + by;
+    if (to < 0) editor.go(0, "start");
+    else editor.go(to, by > 0 ? "play" : "end");
+    stepping = performance.now();
+    editor.moves()[Math.max(0, to)]?.parts[0]?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }
+  /** While a step scrolls to its words, the scroll says nothing of its own. */
+  let stepping = -1e9;
 
   // ---- the mention menu ----------------------------------------------
   let mention: MentionQuery | null = $state(null);
@@ -143,7 +157,7 @@
   function choose(i: number) {
     const t = targets[i];
     if (!t || !mention || !editor) return;
-    editor.insertMention(mention, t.id, t.name);
+    editor.insertMention(mention, t.id, t.name, t.type);
     mention = null;
   }
 
@@ -163,13 +177,20 @@
         showComposition(show);
         if (focus) void doc.command({ op: "focus", node: focus });
       },
+      go: (clip, how, focus) => void doc.command({ op: "narrative_go", clip, how }).then((r) => {
+        const { ok, page } = r as { ok: boolean; page?: string };
+        if (ok && page) showComposition(page);
+        if (ok && focus) void doc.command({ op: "focus", node: focus });
+      }),
       viewName: (show) => titleOf(doc.composition(show)?.name ?? show),
     }, source);
     e.onStatus = (s) => {
       status = s;
       missing = !!s.error && /no narrative/.test(s.error);
       outline = readOutline(e);
+      moves = { at: e.here, of: e.moves().length };
     };
+    e.onHere = (at, of) => (moves = { at, of });
     e.onCursor = (c) => (cursor = c);
     e.onMention = (q) => (mention = q);
     e.mentionKeys = (ev) => {
@@ -270,16 +291,30 @@
       for (let i = lo; i < blocks.length && blocks[i].getBoundingClientRect().top <= bottom; i++) result.add(blocks[i]);
       return result;
     };
-    let visible = inZone();
+    // The last move above the line that is being read.
+    const read = () => {
+      const all = currentEditor.moves(), line = root.getBoundingClientRect().top + root.clientHeight * 0.42;
+      let n = -1;
+      while (n + 1 < all.length && (all[n + 1].parts[0]?.getBoundingClientRect().bottom ?? Infinity) <= line) n++;
+      return n;
+    };
+    let visible = inZone(), reached = read();
     let width = root.clientWidth, height = root.clientHeight;
     const resize = new ResizeObserver(() => {
       width = root.clientWidth;
       height = root.clientHeight;
       visible = inZone();
+      reached = read();
     });
     resize.observe(root);
     const scroll = () => {
-      const next = inZone();
+      const next = inZone(), at = read();
+      if (at !== reached && performance.now() - stepping > 700) {
+        if (at > reached) currentEditor.go(at, "on");
+        else if (at < 0) currentEditor.go(0, "start");
+        else currentEditor.go(at, "end");
+      }
+      reached = at;
       if (root.clientWidth === width && root.clientHeight === height) {
         for (const el of next) {
           if (!visible.has(el) && el.dataset.show && currentEditor.shown !== el.dataset.show) currentEditor.showView(el.dataset.show, el.dataset.focus ?? "");
@@ -417,6 +452,8 @@
       editor: () => editor,
       mode: (m?: Mode) => (m ? (mode = m) : mode),
       flush: () => editor?.flush(),
+      step,
+      moves: () => ({ ...moves }),
       status: () => ({ ...status, missing, cursor: { ...cursor }, target: targetLabel, shown: editor?.shown ?? "" }),
     };
   }
@@ -454,6 +491,13 @@
       {#if status.error && !missing}<span class="err"><TriangleAlert size={12} strokeWidth={1.75} /> {status.error}</span>{:else if status.pending}saving…{:else}saved{/if}
     </span>
     <span class="ui-spacer"></span>
+    {#if moves.of}
+      <span class="moves">
+        <IconButton icon={StepBack} label="One step back" disabled={moves.at < 0} onclick={() => step(-1)} />
+        <span class="count">{moves.at + 1} / {moves.of}</span>
+        <IconButton icon={StepForward} label="One step on" disabled={moves.at + 1 >= moves.of} onclick={() => step(1)} />
+      </span>
+    {/if}
     <!-- The shared segmented look (Segmented.svelte) with each mode's
          `data-mode-button`, which the driver's scripts click. -->
     <ToggleGroup.Root type="single" class="ui-segmented is-inline modes" aria-label="Layout" value={mode} onValueChange={(v) => v && (mode = v as Mode)}>
@@ -609,6 +653,19 @@
   }
   .bar :global(.modes) {
     flex: none;
+  }
+  .moves {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    gap: 2px;
+  }
+  .count {
+    min-width: 4.5ch;
+    text-align: center;
+    color: var(--fg-muted);
+    font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
   }
   .err {
     display: inline-flex;
@@ -777,6 +834,20 @@
   }
   .narrative .editor :global(.nb-mention:hover) {
     background: var(--accent-soft);
+  }
+  /* Words that play the picture: a line under them, and a ground when it is their turn. */
+  .narrative .editor :global(.nb-go) {
+    border-bottom: 1.5px solid color-mix(in srgb, var(--accent) 45%, transparent);
+    border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+    cursor: pointer;
+  }
+  .narrative .editor :global(.nb-go:hover),
+  .narrative .editor :global(.nb-go .nb-here),
+  .narrative .editor :global(.nb-go.nb-here) {
+    background: var(--accent-soft);
+  }
+  .narrative .editor :global(.nb-past) {
+    color: var(--fg-muted);
   }
   .narrative .editor :global(.nb-stale) {
     color: var(--fg-faint);

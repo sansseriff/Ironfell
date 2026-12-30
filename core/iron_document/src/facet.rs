@@ -801,6 +801,9 @@ facets! {
         rate: Number = Value::Number(1.0),
         loop_in: Number = Value::Number(0.0),
         loop_out: Number = Value::Number(0.0),
+        // Where it stops while it plays, once (0: at the end of its last
+        // clip): a narrative plays one clip at a time.
+        until: Number = Value::Number(0.0),
     }
 
     /// How a projection is being looked at along one axis (timeline.md

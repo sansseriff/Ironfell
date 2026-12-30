@@ -13,11 +13,11 @@ thousands of lines of code." There are 117,000 lines of Rust and 38,000 of TypeS
 | What is a box, what is a line | **Boxes are things of the source, lines are who reads whom, arrows are messages and calls.** No box for an idea, a rule or a function; a function is shown by what it does | The user, on boxes called "Who goes", "Given" and "Graph": "what are these? They aren't functions. Or datastructures" |
 | How a graph is shown | As the graph: each cell, each line, and where the lines go over into JavaScript and come back | "I want to see the actual shape of the graph" |
 | Where the rules are | **Nowhere on the canvas.** One sees who runs and who waits; the narrative says why | "Rules are not boxes. They become evident through watching the animation of a situation unfold" |
-| Where the words are | **In narratives** beside the canvas, not on it: each sentence plays its part of the story ([narrative-panel.md §10](narrative-panel.md#10-moves-words-that-play-the-picture-2026-12-29)) | It is what narratives are for. The canvas stays a picture, and one canvas carries many stories |
+| Where the words are | **In narratives** beside the canvas, not on it: each sentence is a step of the story ([narrative-panel.md §10](narrative-panel.md#10-steps-words-that-change-the-picture-2026-12-30)) | It is what narratives are for. The canvas stays a picture, and one canvas carries many stories |
 | What flows show | **What was recorded.** `map/recorded.json` is held by a test; the JavaScript half is the worker's own code run again on the same bytes | About ten statements of the first diagram came from memory and were wrong |
 | How it can be massive | **Names, files, fields and types are read from the source**; by hand are only where a thing stands and which stories are recorded | 1,600 types cannot be kept by hand |
 | One picture or many | **One canvas, regions beside and inside one another.** A narrative brings into sight what it speaks of | The user: an infinite canvas |
-| With what | **Iron.** No drawings in HTML first | The user; and what is missing is found that way: moves, focus on several things |
+| With what | **Iron.** No drawings in HTML first | The user; and what is missing is found that way: steps, focus on several things |
 
 ## 2. Steps
 
@@ -25,9 +25,9 @@ thousands of lines of code." There are 117,000 lines of Rust and 38,000 of TypeS
 |---|---|---|
 | `MP-1` | The data and its test, with one subsystem whole: the edge between Rust and JavaScript | the test fails for a new field; the user has read it and says what is missing |
 | `MP-2` | `ui.layout` (§3) | a card in a program and the same card in a document stand alike, by a test that compares them |
-| `MP-3` | **Built 29 December.** The first region: the edge between Rust and JavaScript, as `StoreCore` over `LiveModels` with the graph of a small document going through both. Three recorded stories, 53 clips, four narratives. It replaces the page "how programs run" | `iron-map.ts`; the user understands the edge better by it |
+| `MP-3` | **Built 29 December.** The first region: the edge between Rust and JavaScript, as `StoreCore` over `LiveModels` with the graph of a small document going through both. Three recorded stories, 53 steps, four narratives. It replaces the page "how programs run" | `iron-map.ts`; the user understands the edge better by it |
 | `MP-3b` | **Built.** The recording is a test | a change of the engine that changes a story fails it |
-| `MP-6` | Agents write narratives and clips: `tx.createNarrative(name, markdown)`, `tx.createClip(page, …)`. `iron.ts` uses the markup until then | an agent writes a story over a page it made, through the SDK alone |
+| `MP-6` | **Built 30 December.** Agents write narratives: `tx.createNarrative(name, markdown)`. `iron.ts` makes the canvas and its texts with it, in one transaction | an agent writes a story over a page it made, through the SDK alone |
 | `MP-4` | From a part to its source (§5) | a press opens the editor at the line, on the web in development and in the app |
 | `MP-5` | The other subsystems: graph, inside a program, document and undo, 2D picture, panels and passes, frames and hosts, 3D, feeds, layout, text, hands, agents, saving. Then the first page is drawn from `whole.js` | each reviewed against the code by someone who did not write it |
 

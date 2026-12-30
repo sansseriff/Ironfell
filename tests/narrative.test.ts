@@ -18,9 +18,9 @@ test('a block survives the editor unchanged', () => {
       ],
     }),
     block('#2', 'A heading', { kind: 'heading', level: 2 }),
-    block('#3', 'The bench', { kind: 'view', show: 'bench', focus: '#9' }),
+    block('#3', 'The bench', { kind: 'view', show: 'bench', focus: '#9', set: { '#7c.let.value': '1' } }),
     block('#4', 'let x = 1;\nlet y = 2;', { kind: 'code' }),
-    block('#6', 'Then the lens slides in.', { marks: [{ type: 'go', start: 5, end: 24, target: '#7c', focus: '#4 #9' }, { type: 'em', start: 14, end: 20 }] }),
+    block('#6', 'Then the lens slides in.', { marks: [{ type: 'go', start: 5, end: 24, set: { '#7c.let.value': '3', dur: '2' }, focus: '#4 #9' }, { type: 'em', start: 14, end: 20 }] }),
     block('#5', 'µ😀 overlapping', { marks: [{ type: 'strong', start: 0, end: 7 }, { type: 'link', start: 4, end: 15, href: 'https://x' }] }),
   ];
   for (const b of samples) {

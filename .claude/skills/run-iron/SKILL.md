@@ -113,7 +113,7 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `bun .claude/skills/run-iron/library-code.mjs` (BASE) | ~5 s. Code in the library: a module that a program, a component and a feed import, edited, undone, and what is wrong said. Ends with `PASS library code` |
 | `bun .claude/skills/run-iron/trial.mjs` (BASE) | ~4 s. `iron.trial`: walkthroughs of a red-black tree and a cache checked at every step by a script, data and picture, with nothing committed. Ends with `PASS trial` |
 | `bun .claude/skills/run-iron/diagram.mjs` (BASE) | ~15 s. The demo's page "how iron works": every step of every flow asked by `iron.trial`, then the saved page played, stepped, pressed, dragged and undone by hand. After an edit of `src-ui/demo/how-iron-works/`, first `put-in.mjs` there. Ends with `PASS diagram` |
-| `bun .claude/skills/run-iron/iron-map.ts` (BASE) | ~17 s. The demo's canvas "iron" and the four narratives over it: every moment holds what was recorded, every word that points finds what it means, 53 moves play every clip once; then the wheel, a press and the step buttons play "a slider is dragged", back too, and nothing is written. Expect PASS iron map. |
+| `bun .claude/skills/run-iron/iron-map.ts` (BASE) | ~50 s. The demo's canvas "iron" and the narratives over it: every moment holds what was recorded, every word that points finds what it means, the steps go through every moment once; then a hand reads "a slider is dragged": wheel, press, buttons, a drag along the words, the timeline of steps with its keys, forth and back, and nothing is written; then an agent makes a page with its text and pictures of its steps. Expect PASS iron map. |
 | `bun .claude/skills/run-iron/feed.mjs` (BASE, N=100000) | ~15 s. A feed of N particles: they move, a new input shows, undo brings back the input and not them, a hidden page rests, an error or a loop without end holds nothing up, and a deleted one's worker ends. Ends with `PASS a feed`. |
 | `bun .claude/skills/run-iron/live-models.mjs` (BASE, DPR=1 or 2, `SHOTS=<dir>` keeps the pictures that differ and the hung model's) | ~48 s per density; both can run at once. Three walks through the demo's seven pages at the same time. After every stroke, undo, native drag, button and edit from another page, the screen is compared with a second window that has just loaded the document. Then the Ising page's clock, pause, brush and rest, and a model that never ends stopped alone. Expect only `ok` lines and PASS live models. |
 | native `IRON_NATIVE_SCRIPT=src-native/test/live.js` ([command](../../../src-native/README.md)) | ~40 s, one window that must stay in front. Expect `"passed":29` with `checks` empty, and `late: 0` on every page |
@@ -3022,13 +3022,9 @@ lines:
 "x is now shown as 612"
 "active tab: pendulum; panel shows pendulum"
 "hybrid: editor shown, outline hidden, target \"Writes at the cursor\"; exploration: editor hidden, outline shown, target \"Conversation only\"; authoring: editor shown, outline hidden, target \"Writes at the cursor\""
-"model turn ok true, changed 1 block(s), marked 1"
 "hybrid"
-"reverted: reverted; model paragraph gone true"
 "stale mentions: [\"shadow\"]"
-"markdown: The :e[square]{#ID} sits at x = :val{#ID.transform2d.x digit"
-"typed in scope Demo"
-"after reload the heading reads \"A tour of the demo (kept)\""
+"markdown: The :e[square]{square} sits at x = :val{square.x digits=0}. "
 (no page errors)
 ```
 

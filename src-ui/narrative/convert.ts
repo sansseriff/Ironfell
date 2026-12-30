@@ -19,6 +19,8 @@ export interface StoredMark {
   href?: string;
   /** The node a `go` brings into sight. */
   focus?: string;
+  /** What a `go` changes, and to what: `pitch: '3'`; until which step (`until`), and its own name (`as`). */
+  set?: Record<string, string>;
   /** From `narrative_read`: the target's name, and whether it is gone. */
   label?: string;
   stale?: boolean;
@@ -29,6 +31,7 @@ export interface BlockContent {
   level: number;
   show: string;
   focus: string;
+  set?: Record<string, string>;
   text: string;
   marks: StoredMark[];
 }
@@ -42,11 +45,14 @@ export function sameContent(a: BlockContent, b: BlockContent): boolean {
   return canonical(a) === canonical(b);
 }
 
+/** In one order, as text; nothing when there is nothing. */
+const said = (set?: Record<string, string>) => set && Object.keys(set).length ? JSON.stringify(Object.entries(set).sort(([a], [b]) => (a < b ? -1 : 1))) : '';
+
 export function canonical(b: BlockContent): string {
   const marks = [...b.marks]
-    .map((m) => ({ type: m.type, start: m.start, end: m.end, target: m.target ?? null, unit: m.unit ?? null, digits: m.digits ?? null, href: m.href ?? null, focus: m.focus || null }))
+    .map((m) => ({ type: m.type, start: m.start, end: m.end, target: m.target ?? null, unit: m.unit ?? null, digits: m.digits ?? null, href: m.href ?? null, focus: m.focus || null, set: said(m.set) }))
     .sort((x, y) => x.start - y.start || y.end - x.end || x.type.localeCompare(y.type) || String(x.target).localeCompare(String(y.target)));
-  return JSON.stringify([b.kind, b.kind === 'heading' ? b.level : 1, b.show, b.focus, b.text, marks]);
+  return JSON.stringify([b.kind, b.kind === 'heading' ? b.level : 1, b.show, b.focus, said(b.set), b.text, marks]);
 }
 
 /** The store's content of one top-level editor node. */
@@ -54,7 +60,7 @@ export function blockOf(node: PMNode): BlockContent {
   let text = '';
   const marks: StoredMark[] = [];
   const open = new Map<string, StoredMark>();
-  const key = (m: PMMark) => `${m.type.name}|${m.attrs.target ?? ''}|${m.attrs.href ?? ''}|${m.attrs.focus ?? ''}`;
+  const key = (m: PMMark) => `${m.type.name}|${m.attrs.target ?? ''}|${m.attrs.href ?? ''}|${m.attrs.focus ?? ''}|${said(m.attrs.set)}`;
   const closeExcept = (keep: Set<string>) => {
     for (const [k, m] of open) {
       if (!keep.has(k)) {
@@ -74,6 +80,7 @@ export function blockOf(node: PMNode): BlockContent {
         if (m.attrs.target) sm.target = m.attrs.target;
         if (m.type.name === 'link') sm.href = m.attrs.href;
         if (m.attrs.focus) sm.focus = m.attrs.focus;
+        if (said(m.attrs.set)) sm.set = m.attrs.set;
         open.set(k, sm);
       }
     }
@@ -94,6 +101,7 @@ export function blockOf(node: PMNode): BlockContent {
     level: node.type.name === 'heading' ? node.attrs.level : 1,
     show: node.attrs.show ?? '',
     focus: node.attrs.focus ?? '',
+    ...(said(node.attrs.set) && { set: node.attrs.set }),
     text,
     marks,
   };
@@ -107,6 +115,7 @@ export function nodeOf(schema: Schema, b: StoredBlock | (BlockContent & { id?: s
   if (type.name === 'view') {
     attrs.show = b.show;
     attrs.focus = b.focus;
+    attrs.set = b.set ?? {};
   }
   return type.create(attrs, inline(schema, b, type.name === 'code_block'));
 }
@@ -140,7 +149,7 @@ function inline(schema: Schema, b: BlockContent, plain: boolean): Fragment {
     if (!piece) continue;
     const ms = spans
       .filter((m) => m.start <= a && m.end >= z)
-      .map((m) => schema.marks[m.type].create(m.type === 'link' ? { href: m.href ?? '' } : m.target ? { target: m.target, ...(m.type === 'go' && { focus: m.focus ?? '' }) } : {}));
+      .map((m) => schema.marks[m.type].create(m.type === 'link' ? { href: m.href ?? '' } : m.type === 'go' ? { set: m.set ?? {}, focus: m.focus ?? '' } : m.target ? { target: m.target } : {}));
     out.push(schema.text(piece, ms));
   }
   return Fragment.from(out);

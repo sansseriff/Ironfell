@@ -33,6 +33,14 @@ fn lit(doc: iron_document::Tree<'_>, picked: impl IntoIterator<Item = NodeId>) -
 }
 
 impl Editor {
+    pub(super) fn narrative_go(&mut self, source: &str, n: i64, how: iron_document::reading::How) -> Result<Value, String> {
+        self.changed = true;
+        let text = iron_document::narrative::find(self.doc.tree(), source).ok_or_else(|| format!("no narrative {source:?}"))?;
+        let (step, seconds) = self.doc.read_to(text, n, how)?;
+        let page = step.as_ref().and_then(|s| s.page).map(|p| p.to_string());
+        Ok(json!({"ok":true,"page":page,"focus":step.as_ref().and_then(|s| s.focus.clone()),"seconds":seconds,"errors":step.map(|s| s.errors).unwrap_or_default()}))
+    }
+
     pub(super) fn narrative_probe(&mut self, node: &str, action: &str) -> Value {
         let tree = self.doc.tree();
         let live: Vec<NodeId> = node

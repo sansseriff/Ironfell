@@ -34,14 +34,14 @@ const field = (k: string, v: any): string => {
 };
 const LEAF = /\.(let|size|query|transform2d|text)\./, isCell = (k: string) => LEAF.test(k);
 
-export function story(name: string, titles: Record<string, string> = {}) {
+export function story(name: string) {
   const r = replay((recorded as any)[name]), moments = r.moments as Moment[], first = moments.find((m) => m.at === 'rest')!;
   const readers = Object.fromEntries(first.cells!.map((c) => [c.name, c.readers])), who = Object.fromEntries(Object.keys(r.of).map((id, i) => [id, 'AB'[i]]));
   const reads = (id: number) => r.nodes[id].reads.map((n) => SIGNALS[n]).filter(Boolean);
   const events: Event[] = [], clips: { name: string; from: number; to: number }[] = [], count: Record<string, number> = {};
   let t = 0.6, from = 0;
   const has: Record<string, string> = {}, set = (id: string, to: string, at = t, d = 0.35) => { if (has[id] === to) return; has[id] = to; events.push({ t: at, d, set: id, to }); };
-  const clip = (what: string) => { t += 0.35; count[what] = (count[what] ?? 0) + 1; clips.push({ name: `${titles[name] ?? name}: ${what}${count[what] > 1 ? ` ${count[what]}` : ''}`, from: +from.toFixed(2), to: +t.toFixed(2) }); from = t; };
+  const clip = (what: string) => { t += 0.35; count[what] = (count[what] ?? 0) + 1; clips.push({ name: `${what}${count[what] > 1 ? ` ${count[what]}` : ''}`, from: +from.toFixed(2), to: +t.toFixed(2) }); from = t; };
   const show = (now: Record<string, any>, but: (k: string) => boolean = () => false) => { for (const [k, v] of Object.entries(now)) if (!but(k)) set(k, isCell(k) ? short(v) : field(k, v)); };
   /** What the person sees changes when a frame is drawn. */
   const seen = { 'seen.pitch': 'pitch.let.value', 'seen.ruler': 'ruler.size.w', 'seen.bar': 'bar.size.w', 'seen.label': 'label.text.content', 'seen.dot': 'dot.transform2d.x' };
@@ -116,6 +116,6 @@ export function story(name: string, titles: Record<string, string> = {}) {
       if (ran.length) { runs(m); clip('what reads it runs'); }
     } else if (m.at === 'rests') { show(m.now!); draw(); if (from !== t || events.at(-1)!.t >= t) { t += 0.4; clips.at(-1)!.to = +t.toFixed(2); from = t; } }
   }
-  return { name, title: titles[name] ?? name, rest, clips, events: events.map((e) => ({ ...e, t: +e.t.toFixed(3) })), end: +t.toFixed(2), readers,
+  return { name, rest, clips, events: events.map((e) => ({ ...e, t: +e.t.toFixed(3) })), end: +t.toFixed(2), readers,
     edges: r.nodes.flatMap((n, i) => SIGNALS[i] ? reads(i).map((a) => [a, SIGNALS[i]]) : []) };
 }

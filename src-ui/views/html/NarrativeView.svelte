@@ -11,7 +11,7 @@
   // The composer shows where the model will write ("at the cursor, after
   // §…", or "conversation only"); a model turn's changes to the narrative are
   // marked for review, each kept or reverted (§7 item 6).
-  import { getContext, onDestroy, onMount } from "svelte";
+  import { getContext, onDestroy, onMount, untrack } from "svelte";
   import { Button as BitsButton, DropdownMenu, ToggleGroup } from "bits-ui";
   import Pilcrow from "@lucide/svelte/icons/pilcrow";
   import Heading1 from "@lucide/svelte/icons/heading-1";
@@ -48,6 +48,7 @@
   import { controllerManager } from "../../controller-manager.svelte";
   import { titleOf, type ViewSpec } from "../views";
   import { showComposition } from "../workspace";
+  import { telling } from "../../narrative/telling.svelte";
   import { NarrativeEditor, type CursorInfo, type MentionQuery, type ReadReply } from "../../narrative/editor";
 
   let { spec, panel }: { spec: ViewSpec; panel?: string } = $props();
@@ -122,15 +123,34 @@
   let narratives: { id: string; name: string; blocks: number }[] = $state([]);
   let outline: { id: string; text: string; level: number; view: boolean }[] = $state([]);
   let follow = $state(true);
-  // ---- moves: words that play a clip of a page (§10) -------------------
-  let moves = $state({ at: -1, of: 0 });
-  function step(by: 1 | -1) {
+  // ---- steps: words that change what a page shows (§10) -------------------
+  let steps = $state({ at: -1, of: 0 });
+  /** What the timeline shows and does is this text's, once it is looked at. */
+  function tell() {
+    if (!editor?.steps.length || !active()) return;
+    telling.show({ source, steps: editor.steps, changes: editor.changes, parts: editor.outline(), here: editor.here, far: editor.far,
+      go: (n) => void step(n - steps.at, true), stand: (n, far) => void editor?.stand(n, far), until: (n, end) => editor?.until(n, end), step, part });
+  }
+  /** The steps of the next paragraph one after another, or back to the end of the one before. */
+  async function part(by: 1 | -1) {
     if (!editor) return;
-    const to = moves.at + by;
-    if (to < 0) editor.go(0, "start");
-    else editor.go(to, by > 0 ? "play" : "end");
+    const all = editor.outline().filter((p) => p.level === 7), now = steps.at;
+    if (by < 0) return void step((all.findLast((p) => p.end - 1 < now)?.end ?? 0) - 1 - now, false);
+    const to = all.find((p) => p.end - 1 > now), run = ++playing;
+    for (let n = now + 1; to && n < to.end && run === playing; n++) {
+      await step(1, true, run);
+      await new Promise((r) => setTimeout(r, editor!.far.in * 1000 + 250));
+    }
+  }
+  let playing = 0;
+  async function step(by: number, play = by > 0, run = ++playing) {
+    if (!editor || run !== playing) return;
+    const to = steps.at + by;
+    if (to >= steps.of) return;
     stepping = performance.now();
-    editor.moves()[Math.max(0, to)]?.parts[0]?.scrollIntoView({ block: "center", behavior: "smooth" });
+    if (play) await editor.go(to, "play");
+    else await editor.stand(Math.max(-1, to));
+    editor.parts()[Math.max(0, to)]?.[0]?.scrollIntoView({ block: "center", behavior: "smooth" });
   }
   /** While a step scrolls to its words, the scroll says nothing of its own. */
   let stepping = -1e9;
@@ -177,20 +197,24 @@
         showComposition(show);
         if (focus) void doc.command({ op: "focus", node: focus });
       },
-      go: (clip, how, focus) => void doc.command({ op: "narrative_go", clip, how }).then((r) => {
-        const { ok, page } = r as { ok: boolean; page?: string };
-        if (ok && page) showComposition(page);
-        if (ok && focus) void doc.command({ op: "focus", node: focus });
-      }),
+      go: (source, n, how) => doc.command({ op: "narrative_go", source, n, how }),
+      at: (source, n, far) => doc.command({ op: "narrative_at", source, n, far }),
+      show: ({ page, focus }) => {
+        if (page) showComposition(page);
+        if (focus) void doc.command({ op: "focus", node: focus });
+      },
+      stop: () => void doc.command({ op: "narrative_stop" }).catch(() => {}),
       viewName: (show) => titleOf(doc.composition(show)?.name ?? show),
     }, source);
     e.onStatus = (s) => {
       status = s;
       missing = !!s.error && /no narrative/.test(s.error);
       outline = readOutline(e);
-      moves = { at: e.here, of: e.moves().length };
     };
-    e.onHere = (at, of) => (moves = { at, of });
+    e.onSteps = () => {
+      steps = { at: e.here, of: e.steps.length };
+      tell();
+    };
     e.onCursor = (c) => (cursor = c);
     e.onMention = (q) => (mention = q);
     e.mentionKeys = (ev) => {
@@ -219,11 +243,15 @@
     void loadCompositions().catch(() => {});
   });
   onDestroy(() => {
+    telling.leave(source);
     void editor?.flush();
     editor?.destroy();
     registry.delete(panel ?? source);
   });
 
+  $effect(() => {
+    if (active() && editor) untrack(tell);
+  });
   $effect(() => {
     void doc.generation;
     const current = editor;
@@ -293,9 +321,9 @@
     };
     // The last move above the line that is being read.
     const read = () => {
-      const all = currentEditor.moves(), line = root.getBoundingClientRect().top + root.clientHeight * 0.42;
+      const all = currentEditor.parts(), line = root.getBoundingClientRect().top + root.clientHeight * 0.42;
       let n = -1;
-      while (n + 1 < all.length && (all[n + 1].parts[0]?.getBoundingClientRect().bottom ?? Infinity) <= line) n++;
+      while (n + 1 < all.length && (all[n + 1]?.[0]?.getBoundingClientRect().bottom ?? Infinity) <= line) n++;
       return n;
     };
     let visible = inZone(), reached = read();
@@ -310,14 +338,13 @@
     const scroll = () => {
       const next = inZone(), at = read();
       if (at !== reached && performance.now() - stepping > 700) {
-        if (at > reached) currentEditor.go(at, "on");
-        else if (at < 0) currentEditor.go(0, "start");
-        else currentEditor.go(at, "end");
+        if (at > reached) void currentEditor.go(at, "on");
+        else void currentEditor.stand(at);
       }
       reached = at;
       if (root.clientWidth === width && root.clientHeight === height) {
         for (const el of next) {
-          if (!visible.has(el) && el.dataset.show && currentEditor.shown !== el.dataset.show) currentEditor.showView(el.dataset.show, el.dataset.focus ?? "");
+          if (!visible.has(el) && el.dataset.show && currentEditor.shown !== el.dataset.show) currentEditor.showView(el.dataset.show, el.dataset.focus ?? "", el);
         }
       }
       width = root.clientWidth;
@@ -453,7 +480,7 @@
       mode: (m?: Mode) => (m ? (mode = m) : mode),
       flush: () => editor?.flush(),
       step,
-      moves: () => ({ ...moves }),
+      steps: () => ({ ...steps }),
       status: () => ({ ...status, missing, cursor: { ...cursor }, target: targetLabel, shown: editor?.shown ?? "" }),
     };
   }
@@ -491,11 +518,11 @@
       {#if status.error && !missing}<span class="err"><TriangleAlert size={12} strokeWidth={1.75} /> {status.error}</span>{:else if status.pending}saving…{:else}saved{/if}
     </span>
     <span class="ui-spacer"></span>
-    {#if moves.of}
-      <span class="moves">
-        <IconButton icon={StepBack} label="One step back" disabled={moves.at < 0} onclick={() => step(-1)} />
-        <span class="count">{moves.at + 1} / {moves.of}</span>
-        <IconButton icon={StepForward} label="One step on" disabled={moves.at + 1 >= moves.of} onclick={() => step(1)} />
+    {#if steps.of}
+      <span class="steps">
+        <IconButton icon={StepBack} label="One step back" disabled={steps.at < 0} onclick={() => step(-1)} />
+        <span class="count">{steps.at + 1} / {steps.of}</span>
+        <IconButton icon={StepForward} label="One step on" disabled={steps.at + 1 >= steps.of} onclick={() => step(1)} />
       </span>
     {/if}
     <!-- The shared segmented look (Segmented.svelte) with each mode's
@@ -632,6 +659,12 @@
 </section>
 
 <style>
+  /* How far the line under a move's words is filled. */
+  @property --far {
+    syntax: "<number>";
+    inherits: false;
+    initial-value: 0;
+  }
   .narrative {
     padding: 0 !important;
     gap: 0 !important;
@@ -654,7 +687,7 @@
   .bar :global(.modes) {
     flex: none;
   }
-  .moves {
+  .steps {
     display: inline-flex;
     align-items: center;
     flex: none;
@@ -835,16 +868,28 @@
   .narrative .editor :global(.nb-mention:hover) {
     background: var(--accent-soft);
   }
-  /* Words that play the picture: a line under them, and a ground when it is their turn. */
+  /* Steps with others in them: their own words take no turn. */
+  .narrative .editor :global(.nb-outer) {
+    border-bottom: 1px dotted var(--border-strong);
+    padding-bottom: 5px;
+  }
+  /* Words that change the picture: a line under them, and a ground when it is their turn. */
   .narrative .editor :global(.nb-go) {
-    border-bottom: 1.5px solid color-mix(in srgb, var(--accent) 45%, transparent);
-    border-radius: var(--radius-sm) var(--radius-sm) 0 0;
     cursor: pointer;
   }
-  .narrative .editor :global(.nb-go:hover),
-  .narrative .editor :global(.nb-go .nb-here),
-  .narrative .editor :global(.nb-go.nb-here) {
-    background: var(--accent-soft);
+  .narrative .editor :global(.nb-far) {
+    padding-bottom: 2px;
+    background: linear-gradient(var(--accent), var(--accent)) 0 100% / calc(var(--far) * 100%) 1.5px no-repeat,
+      linear-gradient(var(--border-strong), var(--border-strong)) 0 100% / 100% 1.5px no-repeat;
+    transition: --far var(--far-in) linear var(--far-after);
+  }
+  .narrative .editor :global(.nb-scrubbing),
+  .narrative .editor :global(.nb-scrubbing .nb-go) {
+    cursor: ew-resize;
+  }
+  .narrative .editor :global(.nb-far:hover),
+  .narrative .editor :global(.nb-far.nb-here) {
+    background-color: var(--accent-soft);
   }
   .narrative .editor :global(.nb-past) {
     color: var(--fg-muted);

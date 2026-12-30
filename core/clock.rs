@@ -40,29 +40,6 @@ pub fn end_of_clips(store: &Store) -> f64 {
     page(store).map_or(0.0, |p| iron_document::timeline_view::clips_end(store, p))
 }
 
-/// Play one clip of its page, from its beginning to its end, or stand at one
-/// of the two: what reading a `go` does (narrative-panel.md §10).
-pub fn go(store: &mut Store, clip: NodeId, how: &str) -> Result<serde_json::Value, String> {
-    let doc = store.tree();
-    if !doc.live(clip).is_some_and(|n| n.ty.name() == "clip") {
-        return Err(format!("{clip} is no clip"));
-    }
-    let page = iron_document::composition::composition_of(doc, clip).ok_or("the clip is on no page")?;
-    let start = iron_document::time::start(doc, clip);
-    let end = start + iron_document::time::length(&iron_document::time::keys(doc, clip));
-    let n = Value::Number;
-    let (t, plays) = match how {
-        "play" => (start, end > start),
-        // The reader is quicker than the picture: it catches up.
-        "on" => (Some(store.playhead(page)).filter(|t| *t < end).unwrap_or(start), end > start),
-        "start" => (start, false),
-        "end" => (end, false),
-        _ => return Err(format!("unknown way to go {how:?}: play, on, start or end")),
-    };
-    set_on(store, page, &[("playing", Value::Bool(plays)), ("until", n(if plays { end } else { 0. })), ("t", n(t))])?;
-    Ok(serde_json::json!({"ok": true, "page": page.to_string(), "start": start, "end": end}))
-}
-
 /// Set fields of the timeline page's clock as one session op batch
 /// (creating the clock if needed).
 pub fn set(store: &mut Store, fields: &[(&str, Value)]) -> Result<(), String> {
@@ -138,10 +115,6 @@ pub fn clock_set(store: &mut Store, fields: &str) -> Result<serde_json::Value, S
             _ => return Err(format!("clock_set: bad field {k} = {v}")),
         };
         out.push((k.as_str(), value));
-    }
-    // Whoever plays or stops it here plays it on.
-    if map.contains_key("playing") {
-        out.push(("until", iron_document::Value::Number(0.0)));
     }
     self::set(store, &out)?;
     let t = self::page(store).map_or(0.0, |p| store.playhead(p));

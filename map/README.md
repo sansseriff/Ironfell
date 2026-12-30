@@ -15,7 +15,7 @@ structures and boundaries is decided from here. In the demo: the page "iron", an
 | [recorded.json](recorded.json) | what the engine did, moment by moment, for a small document, with every byte that went to the worker and back. Written and checked by `the_picture_of_iron_shows_what_iron_does` (`src-native/src/programs_cases.rs`): the test fails when Iron does something else. `RECORD=1` writes it anew |
 | [replay.ts](replay.ts) | the same bytes given to the worker's own code once more, with every signal watched. It throws if the answers differ |
 | [told.ts](told.ts) | both, as events in time: a value is set, a cell runs, a change goes along a line, a message is sent |
-| [stories/](stories) | the narratives, in the markdown that Iron imports. `:go[words]{clip="drag: A is told" focus="Programs HeldA"}` are words that play a clip and bring things into sight |
+| [stories/](stories) | the narratives, in the markdown that Iron imports. `:go[words]{drag="A is told" focus="Programs HeldA"}` takes the recording `drag` to that moment and brings things into sight |
 | `src-ui/demo/how-iron-works/` | `iron.ts` puts it all into the demo; `edge.page.js` draws, `places.module.js` says where things stand, `in-time.module.js` what holds at a moment |
 | [edge.js](edge.js), [whole.js](whole.js) | the older data: fields of the parts at the edge with a sentence each, and the subsystems. `tests/map.test.ts` holds them against the code |
 

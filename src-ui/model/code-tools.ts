@@ -46,7 +46,7 @@ export interface CodeHost {
 type Box = [number, number, number, number];
 export type LayoutReport = import('../runtime/protocol.generated').LayoutReport;
 export type ApplyReply = DocumentReplies['tx_apply'];
-type CodeCommand = Extract<DocumentCommand, { op: 'version' | 'doc_tree' | 'doc_find' | 'scene_views' | 'doc_changes' | 'leaf_json' | 'settled' | 'model_status' | 'settled_page' | 'library_list' | 'library_describe' | 'trial_source' | 'tokens' | 'contexts' | 'connections' | 'counterparts' | 'spatial_query' | 'tx_apply' | 'tx_plan' | 'agent_undo' }>;
+type CodeCommand = Extract<DocumentCommand, { op: 'version' | 'doc_tree' | 'doc_find' | 'scene_views' | 'doc_changes' | 'leaf_json' | 'settled' | 'model_status' | 'settled_page' | 'library_list' | 'library_describe' | 'trial_source' | 'tokens' | 'contexts' | 'connections' | 'counterparts' | 'spatial_query' | 'tx_apply' | 'tx_plan' | 'agent_undo' | 'narrative_list' | 'narrative_read' | 'narrative_markdown' }>;
 /** The person's view of a page at 1:1, px: the presentation frame (capture-frame.ts). */
 const VIEW = PRESENTATION_SIZE;
 type LeafFilter = boolean | string[];
@@ -152,7 +152,7 @@ type Align = 'flex-start' | 'start' | 'center' | 'flex-end' | 'end' | 'stretch';
 type Justify = 'flex-start' | 'start' | 'center' | 'flex-end' | 'end' | 'space-between';
 type LayoutItemOpts = { flexGrow?: number; alignSelf?: Align | 'auto'; position?: 'absolute'; gridColumn?: number | string; gridRow?: number | string; slot?: string };
 type BoxOpts = { x?: number; y?: number; width?: number; height?: number; name?: string } & LayoutItemOpts;
-type PortSpecDef = { type?: string; default: unknown; group?: string; show?: 'pin' | 'auto' | 'settings' };
+type PortSpecDef = { type?: string; default: unknown; group?: string; show?: 'pin' | 'auto' | 'settings'; names?: Record<string, number | string>; pace?: number };
 type Pose3 = { position?: number[]; rotation?: number[]; scale?: number[] };
 type PlacementOpts = Omit<BoxOpts, 'position'> & (Pose3 | { position?: 'absolute' });
 interface ComponentSpec {
@@ -671,10 +671,11 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
   };
 
   async function index() {
-    const [data, groups] = await Promise.all([
+    const [data, groups, texts] = await Promise.all([
       inventory({ types: ['composition', 'let', 'slider', 'code_model', 'query', 'accumulate', 'use', 'entity'], pageChildren: true,
         leaves: ['composition.dims', 'let.value', 'slider.value', 'slider.min', 'slider.max', 'query.source', 'query.model', 'accumulate.value', 'args'] }),
       sceneViews(),
+      rpc({ op: 'narrative_list' }),
     ]);
     const [comps, lets, sliders, clocks, uses, entities] = ['composition', 'let', 'slider', 'accumulate', 'use', 'entity']
       .map(type => ({ nodes: data.nodes.filter(n => n.type === type) }));
@@ -710,6 +711,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
         const s = st.get(m.id);
         return { id: m.id, name: m.name ?? '', composition: m.page ?? null, inputs: m.inputs ?? [], status: s?.status, ...(s?.error ? { error: s.error } : {}), dataKeys: s?.dataKeys ?? [], sceneItems: s?.sceneItems ?? 0, sourceLines: String(value(m, 'query.source') ?? '').split('\n').length };
       }),
+      narratives: texts.ok ? texts.narratives : [],
       otherNodes: other, otherNodesTotal: other.length, selection: selection(),
     };
   }
@@ -942,11 +944,24 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       this.create(null, 'composition', r, { name, dims });
       return r;
     }
-    createParam(parent: NodeRef, name: string, value: number | string | boolean) {
+    createParam(parent: NodeRef, name: string, value: number | string | boolean, o: { names?: Record<string, number | string>; pace?: number } = {}) {
       this.begin(`createParam ${JSON.stringify(name)}`);
       const r = this.ref('let');
-      this.create(parent, 'let', r, { name, value });
+      this.create(parent, 'let', r, { name, value, ...(o.names ? { names: JSON.stringify(o.names) } : {}), ...(o.pace ? { pace: o.pace } : {}) });
       return r;
+    }
+    /** A text that walks through pages: markdown whose words change what is shown (narrative-panel.md §10). */
+    createNarrative(name: string, markdown: string) {
+      this.begin(`createNarrative ${JSON.stringify(name)}`);
+      const r = this.ref('narrative');
+      this.create(null, 'narrative', r, { name });
+      this.push({ op: 'narrate', narrative: r.alias, text: markdown });
+      return r;
+    }
+    /** Replace all that a narrative says. */
+    setNarrative(narrative: NodeRef, markdown: string) {
+      this.begin(`setNarrative ${narrative}`);
+      this.push({ op: 'narrate', narrative: narrative.toString(), text: markdown });
     }
     createOverrides(parent: NodeRef, name = 'overrides') {
       this.begin(`createOverrides ${JSON.stringify(name)}`);
@@ -1072,7 +1087,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
         inAliases.set(k, pr.alias);
         def.inDefaults[k] = p.default;
         body.push(inputPort(k, toSlot(p.default), {
-          id: pr.alias, ...(p.type ? { datatype: p.type } : {}), ...(p.group ? { group: p.group } : {}), ...(p.show ? { show: p.show } : {}),
+          id: pr.alias, ...(p.type ? { datatype: p.type } : {}), ...(p.group ? { group: p.group } : {}), ...(p.show ? { show: p.show } : {}), ...(p.names ? { names: JSON.stringify(p.names) } : {}), ...(p.pace ? { pace: p.pace } : {}),
         }));
       }
       for (const [k, dtype] of Object.entries(spec.outputs ?? {})) {
@@ -1358,7 +1373,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       return [...new Set(errors.map((e) => say(e.op === null || e.op === undefined ? e.message : `${this.calls[e.op] ?? `intent ${e.op}`}: ${e.message}`)))];
     }
     /** Apply once in a throwaway worker. Preview aliases never bind live refs. */
-    async preview(o: { composition?: NodeRef; theme?: 'light' | 'dark'; shots?: ({ source: NodeRef } & Pick<CaptureOptions, 'region' | 'density' | 'theme'>)[]; width?: number; height?: number }) {
+    async preview(o: { composition?: NodeRef; theme?: 'light' | 'dark'; shots?: ({ source: NodeRef; narrative?: NodeRef; step?: number } & Pick<CaptureOptions, 'region' | 'density' | 'theme'>)[]; width?: number; height?: number }) {
       if (!!o?.composition === (o?.shots !== undefined)) throw new Error('preview: pass { composition } or { shots }');
       if (o.shots && o.theme !== undefined) throw new Error('preview: give each shot its theme');
       const common = { intents: JSON.stringify(this.intents), width: o.width, height: o.height };
@@ -1368,7 +1383,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       await ready();
       const r = await host.preview(o.composition
         ? { ...common, composition: String(o.composition), ...(o.theme !== undefined ? { theme: o.theme } : {}) }
-        : { ...common, shots: o.shots!.map(s => ({ ...s, source: String(s.source) })) });
+        : { ...common, shots: o.shots!.map(({ narrative, ...s }) => ({ ...s, source: String(s.source), ...(narrative !== undefined ? { narrative: String(narrative) } : {}) })) });
       // Preserve an explicit cancellation without attaching any obsolete shots.
       if (ctx.signal?.aborted && !r.ok && r.errors?.length)
         return { ok: false, version: r.version, errors: this.say(r.errors) };
@@ -1642,6 +1657,15 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       live();
       ctx.images.push(image);
       return { node, frame: presented(frame), pixels, version, image };
+    },
+    /** A narrative as it is written, and its steps in the order they are read. */
+    async narrative(name: NodeRef) {
+      const text = await rpc({ op: 'narrative_markdown', source: String(name) });
+      const r = await rpc({ op: 'narrative_read', source: String(name) });
+      if (!text.ok) throw new Error(text.error);
+      if (!r.ok) throw new Error(r.error);
+      return { id: r.id, name: r.name, markdown: text.markdown, steps: r.steps.map((s, i) => ({ step: i + 1, words: s.words, changes: s.says, ...(s.errors.length ? { errors: s.errors } : {}) })),
+        changes: r.changes.filter((c) => c.end > c.start).map((c) => ({ what: c.what, to: c.to, steps: [c.start + 1, c.end] })) };
     },
     fromPixel,
     toPixel,

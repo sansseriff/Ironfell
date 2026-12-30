@@ -539,6 +539,11 @@ facets! {
         value: Any = Value::Number(f64::NAN),
         keep: Enum = Value::Enum("document".to_owned()) => ["document", "session"],
         provide: Enum = Value::Enum("no".to_owned()) => ["no", "yes", "default"],
+        // Values of it that have a name, JSON `{"melting": 1687}`: what a
+        // narrative sets it to by that name (narrative-panel.md §10), and how
+        // many of its units a second a narrative takes it through (0: any).
+        names: Str = Value::Str(String::new()),
+        pace: Number = Value::Number(0.0),
     }
 
     /// What the viewer has selected, for bindings to read (reactivity.md
@@ -801,9 +806,6 @@ facets! {
         rate: Number = Value::Number(1.0),
         loop_in: Number = Value::Number(0.0),
         loop_out: Number = Value::Number(0.0),
-        // Where it stops while it plays, once (0: at the end of its last
-        // clip): a narrative plays one clip at a time.
-        until: Number = Value::Number(0.0),
     }
 
     /// How a projection is being looked at along one axis (timeline.md
@@ -839,19 +841,21 @@ facets! {
     /// One block of a narrative (narrative-panel.md §7.1): a paragraph, a
     /// heading of `level`, a list item, a quote, code, or a view block that
     /// shows the composition `show` (an id or a name), framing `focus` (a
-    /// node, optional) when clicked or scrolled to.
+    /// node, optional) when clicked or scrolled to. `set` is JSON,
+    /// `{"#7.let.value":"3"}`: how what follows finds the page (`reading.rs`).
     Block / "block" => Block {
         kind: Enum = Value::Enum("paragraph".to_owned()) => ["paragraph", "heading", "bullet", "ordered", "quote", "code", "view"],
         level: Number = Value::Number(1.0),
         show: Str = Value::Str(String::new()),
         focus: Str = Value::Str(String::new()),
+        set: Str = Value::Str(String::new()),
     }
 
     /// A block's words and their marks (narrative-panel.md §7.1). `marks`
     /// is JSON, `[{"type":"mention","start":0,"end":5,"target":"#4"}]`,
     /// offsets in UTF-16 code units of `text`: `mention` (a node), `value`
     /// (an atom over one U+FFFC; `target` a leaf, `fmt` optional), `strong`,
-    /// `em`, `code`, `link` (`href`).
+    /// `em`, `code`, `link` (`href`), `go` (`set`: what reading it changes).
     RichText / "richtext" => RichText {
         text: Str = Value::Str(String::new()),
         marks: Str = Value::Str(String::new()),
@@ -1003,6 +1007,9 @@ facets! {
         // (only in the inspector); and the group it folds into.
         show: Enum = Value::Enum("auto".to_owned()) => ["auto", "pin", "settings"],
         group: Str = Value::Str(String::new()),
+        // As a `let`'s.
+        names: Str = Value::Str(String::new()),
+        pace: Number = Value::Number(0.0),
     }
 
     /// A behaviour equation of a definition or entity (ECM §6.1): `lhs` and

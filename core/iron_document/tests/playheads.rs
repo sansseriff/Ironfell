@@ -128,9 +128,8 @@ fn a_timeline_and_a_clip_have_their_places() {
     assert!(inside.contains("a timeline goes directly in a page"), "{inside}");
 }
 
-/// A narrative plays one clip at a time (narrative-panel.md §10).
 #[test]
-fn a_playhead_stops_where_it_was_told_and_of_two_clips_the_later_has_the_leaf() {
+fn of_two_clips_on_a_leaf_the_one_that_began_last_has_it() {
     let mut store = two_pages();
     let (a, ra) = (named(&store, "A"), named(&store, "ra"));
     // The later one in time is made first, so it has the lower id.
@@ -148,14 +147,4 @@ fn a_playhead_stops_where_it_was_told_and_of_two_clips_the_later_has_the_leaf() 
     assert!((x(&store, ra) - 60.0).abs() < 1e-9, "the one that began last");
     store.set_playhead(a, 5.0);
     assert!((x(&store, ra) - 50.0).abs() < 1e-9, "the one before it holds until it begins");
-    let clock = store.ensure_clock(a).unwrap();
-    let set = |f: &str, v: Value| Op::Set { id: clock, path: format!("clock.{f}").parse().unwrap(), slot: Slot::Const(v) };
-    store.set_playhead(a, 3.0);
-    store.apply_session(vec![set("playing", Value::Bool(true)), set("until", Value::Number(4.0))]).unwrap();
-    for k in 0..40 {
-        store.advance(10.0 + k as f64 * 0.05);
-    }
-    assert_eq!(store.playhead(a), 4.0, "it stops there, though a later clip goes on");
-    assert_eq!(store.resolved(clock, "clock.playing".parse().unwrap()), Some(Value::Bool(false)));
-    assert_eq!(store.resolved(clock, "clock.until".parse().unwrap()), Some(Value::Number(0.0)), "once");
 }

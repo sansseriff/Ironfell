@@ -39,6 +39,9 @@ export interface PreviewShot {
   density?: number;
   /** The theme to picture it in (`CaptureOptions.theme`); default light. */
   theme?: 'light' | 'dark';
+  /** As the reader of this narrative (id, name or alias) sees it after `step` of its steps; 0: before the first. */
+  narrative?: string;
+  step?: number;
 }
 export interface PreviewBatchRequest {
   intents: string;
@@ -85,7 +88,7 @@ export function previewSize(width?: number, height?: number): [number, number] {
 
 const SINGLE_KEYS = new Set(['intents', 'composition', 'theme', 'width', 'height']);
 const BATCH_KEYS = new Set(['intents', 'shots', 'width', 'height']);
-const SHOT_KEYS = new Set(['source', 'region', 'density', 'theme']);
+const SHOT_KEYS = new Set(['source', 'region', 'density', 'theme', 'narrative', 'step']);
 const unknownKeys = (o: object, allowed: Set<string>) =>
   Object.entries(o).filter(([k, v]) => v !== undefined && !allowed.has(k)).map(([k]) => k);
 const isBatch = (r: unknown): r is PreviewBatchRequest =>
@@ -118,7 +121,7 @@ export function previewProblems(request: PreviewRequest | PreviewBatchRequest): 
     const at = `shots[${i}]`;
     if (!shot || typeof shot !== 'object' || Array.isArray(shot)) return problems.push(`${at}: pass { source, region?, density? }`);
     for (const k of unknownKeys(shot, SHOT_KEYS)) {
-      problems.push(`${at}: unknown option ${JSON.stringify(k)} (a shot takes source, region, density, theme${k === 'time' ? '; time is not supported yet' : ''})`);
+      problems.push(`${at}: unknown option ${JSON.stringify(k)} (a shot takes source, region, density, theme, narrative, step${k === 'time' ? '; time is not supported yet' : ''})`);
     }
     if (typeof shot.source !== 'string' || !shot.source) problems.push(`${at}.source: pass a composition id, name or alias`);
     const r = shot.region;
@@ -127,6 +130,7 @@ export function previewProblems(request: PreviewRequest | PreviewBatchRequest): 
     }
     const d = shot.density;
     if (d !== undefined && !(typeof d === 'number' && Number.isFinite(d) && d > 0)) problems.push(`${at}.density: pass a finite number > 0`);
+    if ((shot.narrative === undefined) !== (shot.step === undefined) || (shot.step !== undefined && !(Number.isInteger(shot.step) && shot.step >= 0))) problems.push(`${at}: narrative and step go together; step is how many of its steps have been read, from 0`);
     if (badTheme(shot.theme)) problems.push(`${at}.theme: pass 'light' or 'dark'`);
   });
   return problems;
@@ -252,6 +256,11 @@ async function shoot(
       ...(shot.density !== undefined ? { density: shot.density } : {}),
       theme: shot.theme ?? 'light',
     };
+    if (shot.narrative !== undefined) {
+      const read = await engine.command({ op: 'narrative_at', source: aliases[shot.narrative] ?? shot.narrative, n: shot.step! - 1, far: 1 });
+      if (!read.ok) throw new Error(read.error);
+      if (read.errors.length) throw new Error(read.errors.join('; '));
+    } else await engine.command({ op: 'narrative_stop' });
     const picture = await detachedPicture(engine, source, options, textures);
     const { node, frame, pixels, version: _scratchVersion, ...image } = picture;
     const page = frame?.dims === '3d' ? null : await engine.command({ op: 'spatial_query', query: { in: node ?? source, report: size } });

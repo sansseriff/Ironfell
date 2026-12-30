@@ -65,7 +65,9 @@ impl ProducerId {
     pub const EVENTS: ProducerId = ProducerId(11);
     /// What code models say of the shapes they draw (drawn.rs).
     pub const PROGRAMS: ProducerId = ProducerId(12);
-    pub const FIRST_HOST: ProducerId = ProducerId(13);
+    /// What reading a narrative changes (reading.rs).
+    pub const READING: ProducerId = ProducerId(13);
+    pub const FIRST_HOST: ProducerId = ProducerId(14);
 }
 
 /// Which of two producers asking for one leaf drives it: the lower rank
@@ -86,10 +88,12 @@ fn rank(p: ProducerId) -> (u8, u32) {
         ProducerId::MACHINES => 6,
         ProducerId::STEPS => 7,
         ProducerId::PRESENCE => 8,
-        ProducerId::CLIPS => 9,
-        ProducerId::QUERIES => 10,
-        ProducerId::EVENTS => 11,
-        _ => return (12, p.0),
+        // Who reads is told what a page does by the text, over its clips.
+        ProducerId::READING => 9,
+        ProducerId::CLIPS => 10,
+        ProducerId::QUERIES => 11,
+        ProducerId::EVENTS => 12,
+        _ => return (13, p.0),
     };
     (r, 0)
 }

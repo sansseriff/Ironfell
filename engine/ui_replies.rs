@@ -746,6 +746,10 @@ pub struct NarrativeMark {
     #[serde(default)]
     pub href: Option<String>,
     #[serde(default)]
+    pub focus: Option<String>,
+    #[serde(default)]
+    pub set: Option<BTreeMap<String,String>>,
+    #[serde(default)]
     pub label: Option<String>,
     #[serde(default)]
     pub stale: Option<bool>,
@@ -758,8 +762,30 @@ pub struct NarrativeBlock {
     pub level: u32,
     pub show: String,
     pub focus: String,
+    #[serde(default)]
+    pub set: Option<BTreeMap<String,String>>,
     pub text: String,
     pub marks: Vec<NarrativeMark>,
+}
+
+/// One change of a narrative, across its steps from `start` up to `end`; of a view block, at once.
+#[derive(serde::Deserialize)]
+pub struct NarrativeChange {
+    pub what: String,
+    pub to: String,
+    pub start: usize,
+    pub end: usize,
+    pub held: bool,
+}
+
+/// One step of a narrative, in the order they are read (narrative-panel.md §10).
+#[derive(serde::Deserialize)]
+pub struct NarrativeStep {
+    pub block: String,
+    pub words: String,
+    pub says: String,
+    pub page: Option<String>,
+    pub errors: Vec<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -769,7 +795,23 @@ pub struct NarrativeRead {
     pub name: String,
     pub version: u64,
     pub blocks: Vec<NarrativeBlock>,
+    pub steps: Vec<NarrativeStep>,
+    pub changes: Vec<NarrativeChange>,
 }
+
+/// Where a reader has come to: the page to show, what to bring into sight, and how long the step plays.
+#[derive(serde::Deserialize)]
+pub struct NarrativeCame {
+    pub ok: Yes,
+    pub page: Option<String>,
+    pub focus: Option<String>,
+    pub seconds: f64,
+    pub errors: Vec<String>,
+}
+
+// replies: narrative_go narrative_at
+// ts: NarrativeCame | Refusal
+pub type NarrativeCameReply = NarrativeCame;
 
 // replies: narrative_read
 // ts: NarrativeRead | Refusal

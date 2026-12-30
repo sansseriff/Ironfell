@@ -78,6 +78,8 @@ pub fn validate(name: &str, text: &str) -> Result<(), String> {
         "timeline_axis" => check::<crate::ui_replies::AxisReply>(text),
         "timeline_rows" => check::<crate::ui_replies::TimelineRowsReply>(text),
         "narrative_list" => check::<crate::ui_replies::NarrativeListReply>(text),
+        "narrative_go" => check::<crate::ui_replies::NarrativeCameReply>(text),
+        "narrative_at" => check::<crate::ui_replies::NarrativeCameReply>(text),
         "narrative_read" => check::<crate::ui_replies::NarrativeReadReply>(text),
         "narrative_edit" => check::<crate::ui_replies::NarrativeEditReply>(text),
         "narrative_create" => check::<crate::ui_replies::NarrativeCreateReply>(text),

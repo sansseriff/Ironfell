@@ -268,6 +268,14 @@ impl Store {
         self.call("set_playhead", |s| s.set_playhead(page, t))
     }
 
+    pub fn read_to(&mut self, narrative: NodeId, n: i64, how: crate::reading::How) -> Result<(Option<crate::reading::Step>, f64), String> {
+        self.call("read_to", |s| s.read_to(narrative, n, how))
+    }
+
+    pub fn stop_reading(&mut self) {
+        self.call("stop_reading", |s| s.stop_reading())
+    }
+
     pub fn ensure_clock(&mut self, page: NodeId) -> Result<NodeId, ApplyError> {
         self.call("ensure_clock", |s| s.ensure_clock(page))
     }

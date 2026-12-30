@@ -40,7 +40,7 @@ spec, but the user chose it as the direction: where it disagrees with older note
 `specs/patches.md` (decks, takes, ghosts) or vision 05 and 09, it wins. Those documents
 carry a banner saying what it revises.
 How a narrative's steps relate to seconds: [`notes/steps-and-time.md`](notes/steps-and-time.md)
-(agreed in outline 2026-12-30, not built).
+(agreed in outline 2026-12-30; steps are built, time is not).
 
 ## Work keys
 

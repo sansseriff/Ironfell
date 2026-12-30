@@ -1349,16 +1349,26 @@ impl Editor {
                 self.picture_poll(ticket, cancel)
             }
             "narrative_go" => {
-                let (clip, how): (String, String) =
+                use iron_document::reading::How;
+                let (source, n, how): (String, i64, String) =
                     serde_json::from_value(json!(args)).map_err(|e| e.to_string())?;
-                let clip = clip.parse().map_err(|_| format!("bad id {clip:?}"))?;
-                match clock::go(&mut self.doc, clip, &how) {
-                    Ok(v) => {
-                        self.changed = true;
-                        v
-                    }
-                    Err(error) => json!({"ok":false,"error":error}),
+                match how.as_str() {
+                    "play" => self.narrative_go(&source, n, How::Play),
+                    "on" => self.narrative_go(&source, n, How::On),
+                    _ => Err(format!("a step is come to by play or on, not {how:?}")),
                 }
+                .unwrap_or_else(|error| json!({"ok":false,"error":error}))
+            }
+            "narrative_at" => {
+                let (source, n, far): (String, i64, f64) =
+                    serde_json::from_value(json!(args)).map_err(|e| e.to_string())?;
+                self.narrative_go(&source, n, iron_document::reading::How::At(far))
+                    .unwrap_or_else(|error| json!({"ok":false,"error":error}))
+            }
+            "narrative_stop" => {
+                self.changed = true;
+                self.doc.stop_reading();
+                json!({"ok":true})
             }
             "narrative_probe" => {
                 let (node, action): (String, String) =

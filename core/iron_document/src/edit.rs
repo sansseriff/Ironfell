@@ -22,7 +22,7 @@
 //!   <context name="…">…</context>
 //!   <import-svg in="#4" x="100" y="50"><svg …>…</svg></import-svg>
 //!   <link-figures a="#l" b="#Q" keep="#v"/>
-//!   <write narrative="#N" after="#B">markdown</write>
+//!   <write narrative="#N" after="#B">markdown</write>   (after="all": in place of what it says)
 //!   <rewrite block="#B">markdown</rewrite>
 //! </edit>
 //! ```
@@ -357,8 +357,12 @@ pub(crate) fn intent(v: &serde_json::Value, top: bool, verb: usize, consts: &mut
             }
             return Ok(El { name: op.to_owned(), attrs, inner, ..El::default() });
         }
+        "narrate" => {
+            let (to, body) = text("narrative").zip(text("text")).ok_or("narrate needs narrative and text")?;
+            return Ok(El { name: "write".into(), attrs: vec![("narrative".into(), to.to_owned()), ("after".into(), "all".into())], text: body.to_owned(), closed: true, ..El::default() });
+        }
         "token" => ("set-token".to_owned(), &["name", "light", "dark"]),
-        other => return Err(format!("unknown op {other:?}; ops: create, set, add, delete, reparent, place, link, override, fork, token, context")),
+        other => return Err(format!("unknown op {other:?}; ops: create, set, add, delete, reparent, place, link, override, fork, token, context, narrate")),
     };
     let mut attrs = Vec::new();
     for k in keys {
@@ -1694,17 +1698,28 @@ impl Planner<'_, '_> {
             let mut prev = match after.as_deref().unwrap_or("end") {
                 "" => None,
                 "end" => doc.children(n).last().map(|b| b.to_string()),
+                "all" => None,
                 a => Some(a.to_owned()),
             };
             let mut edits = Vec::new();
             let mut keys = Vec::new();
-            for (k, block) in narrative::parse_markdown(&body).into_iter().enumerate() {
+            let all = after.as_deref() == Some("all");
+            if all {
+                edits.extend(doc.children(n).iter().map(|b| Edit::Delete { id: b.to_string() }));
+                prev = None;
+            }
+            let mut blocks = narrative::parse_markdown(&body);
+            let wrong = crate::reading::resolve(doc, &mut blocks, narrative::shown_at(doc, n, if all { None } else { prev.as_deref() }), (!all).then_some(n));
+            if !wrong.is_empty() {
+                return Err(wrong.join("; "));
+            }
+            for (k, block) in blocks.into_iter().enumerate() {
                 let key = format!("w{k}");
                 edits.push(Edit::Insert { key: key.clone(), after: prev.clone(), block });
                 keys.push(key.clone());
                 prev = Some(key);
             }
-            if edits.is_empty() {
+            if keys.is_empty() {
                 return Err("nothing to write: the markdown has no blocks".into());
             }
             (n, edits, keys)
@@ -1715,7 +1730,13 @@ impl Planner<'_, '_> {
             let mut edits = Vec::new();
             let mut keys = Vec::new();
             let mut prev = block.to_owned();
-            for (k, b) in narrative::parse_markdown(&body).into_iter().enumerate() {
+            let mut blocks = narrative::parse_markdown(&body);
+            let before = doc.children(n).iter().take_while(|b| **b != id).last().map(|b| b.to_string());
+            let wrong = crate::reading::resolve(doc, &mut blocks, narrative::shown_at(doc, n, before.as_deref()), Some(n));
+            if !wrong.is_empty() {
+                return Err(wrong.join("; "));
+            }
+            for (k, b) in blocks.into_iter().enumerate() {
                 if k == 0 {
                     edits.push(Edit::Set { id: block.to_owned(), block: b });
                     keys.push(block.to_owned());

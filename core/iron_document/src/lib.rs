@@ -96,6 +96,7 @@ pub mod variation;
 pub mod promote;
 pub mod table;
 pub mod tables;
+pub mod reading;
 pub mod time;
 pub mod palette;
 pub mod types;
@@ -553,6 +554,9 @@ pub struct StoreCore {
     history: History,
     recent_keys: VecDeque<(String, Version)>,
     reactive: graph::Reactive,
+    /// What reading a narrative changes, and how far that is (reading.rs):
+    /// session state, never saved.
+    reading: Option<reading::Reading>,
     /// Each page's playhead, in seconds (`EN-20`), as its clock last
     /// read: what its clips were sampled at. Runtime state, never saved.
     times: BTreeMap<NodeId, f64>,
@@ -816,6 +820,7 @@ impl StoreCore {
             recent_keys: VecDeque::new(),
             reactive,
             times: self.times.clone(),
+            reading: self.reading.clone(),
             playhead_epoch: self.playhead_epoch,
             time_errors: self.time_errors.clone(),
             clusters: self.clusters.clone(),
@@ -1002,6 +1007,7 @@ impl StoreCore {
             recent_keys: VecDeque::new(),
             reactive: graph::Reactive::default(),
             times: BTreeMap::new(),
+            reading: None,
             playhead_epoch: 0,
             time_errors: Default::default(),
             clusters: Default::default(),
@@ -1843,6 +1849,7 @@ impl StoreCore {
             ProducerId::CLIPS => "clips".to_owned(),
             ProducerId::NETWORK => "network".to_owned(),
             ProducerId::LAYOUT => "layout".to_owned(),
+            ProducerId::READING => "the narrative that is being read".to_owned(),
             p => self.producers.get(&p).cloned().unwrap_or_else(|| format!("producer {}", p.0)),
         }
     }
@@ -5147,7 +5154,8 @@ impl StoreCore {
         self.sync_gate(now);
         self.check_demand();
         let (moving, running, stepping, queries, entering, played) = self.recorded(|s| (s.advance_motion(now), s.advance_machines(now), s.advance_steps(now), s.advance_queries(now), s.advance_presence(now), s.advance_playheads(now)));
-        let playing = !played.is_empty();
+        let read_on = self.advance_reading(now);
+        let playing = !played.is_empty() || !read_on.is_empty();
         // What they read of resting cells is pulled, and they run again.
         let read = self.settle_reads();
         if read {
@@ -5167,6 +5175,7 @@ impl StoreCore {
         for page in &played {
             live.extend(self.animated.get(page).into_iter().flatten().copied());
         }
+        live.extend(read_on);
         let (was_live, was_waiting) = std::mem::take(&mut self.advanced);
         // Anything moving keeps time going, whether or not it is drawn in a
         // composition (a trace at the root driving a shape in one; the
@@ -5213,12 +5222,7 @@ impl StoreCore {
             let (rate, lo, hi) = (number(self, "rate"), number(self, "loop_in"), number(self, "loop_out"));
             let mut t = self.playhead(page) + dt * rate;
             let mut stop = false;
-            let until = number(self, "until");
-            if until > 0.0 {
-                if t >= until {
-                    (t, stop) = (until, true);
-                }
-            } else if hi > lo {
+            if hi > lo {
                 if t >= hi {
                     t = lo + (t - hi) % (hi - lo);
                 }
@@ -5238,7 +5242,7 @@ impl StoreCore {
             }
             self.set_playhead(page, t);
             if stop {
-                let _ = self.session_ops(vec![Op::Set { id: clock, path: clock_path("playing"), slot: Slot::Const(Value::Bool(false)) }, Op::Set { id: clock, path: clock_path("until"), slot: Slot::Const(Value::Number(0.0)) }]);
+                let _ = self.session_ops(vec![Op::Set { id: clock, path: clock_path("playing"), slot: Slot::Const(Value::Bool(false)) }]);
             }
             played.push(page);
         }
@@ -6317,6 +6321,9 @@ impl StoreCore {
     fn after_transaction(&mut self, tx: &Transaction, _expanded: &mut engine::views::ViewDelta, _full_inverse: &[Op], resolve_live: bool) {
         self.feedback.clear();
         self.restless.clear();
+        if self.reading.is_some() {
+            self.written_while_reading(tx.ops.iter().filter_map(|o| match o { Op::Set { id, path, .. } => Some(Leaf { node: *id, path: *path }), _ => None }));
+        }
         let had_live_solve = self.gesture.is_none() && self.drivers.is_empty() && self.fingers.is_empty() && !self.reactive.live_solve_preview().is_empty();
         if had_live_solve {
             self.reactive.clear_live_solve(Tree::of(&self.docs));

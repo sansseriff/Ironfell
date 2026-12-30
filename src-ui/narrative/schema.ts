@@ -3,9 +3,9 @@
  * §3, §7.1). Each top-level node is one `block` node in the store, its id in
  * the `id` attribute; inline marks are the block's `richtext` marks.
  *
- *   paragraph, heading(level), bullet, ordered, quote, code_block, view(show, focus)
+ *   paragraph, heading(level), bullet, ordered, quote, code_block, view(show, focus, set)
  *   inline: text, value (an atom: a live value, its text derived)
- *   marks: mention(target), go(target, focus): reading it plays a clip, strong, em, code, link(href)
+ *   marks: mention(target), go(set, focus): reading it changes what `set` says, strong, em, code, link(href)
  */
 import { Schema, type NodeSpec, type MarkSpec } from 'prosemirror-model';
 
@@ -35,7 +35,7 @@ const nodes: Record<string, NodeSpec> = {
   code_block: block('pre', { content: 'text*', marks: '', code: true, toDOM: () => ['pre', ['code', 0]] }),
   // A view block: its caption is editable inline text; the header (drawn by
   // the node view) names the composition it shows.
-  view: block('div.nb-view', { attrs: { ...id, show: { default: '' }, focus: { default: '' } } }),
+  view: block('div.nb-view', { attrs: { ...id, show: { default: '' }, focus: { default: '' }, set: { default: {} as Record<string, string> } } }),
   text: { group: 'inline' },
   value: {
     group: 'inline',
@@ -53,9 +53,10 @@ const marks: Record<string, MarkSpec> = {
     toDOM: (m) => ['span', { class: 'nb-mention', 'data-target': m.attrs.target }, 0],
   },
   go: {
-    attrs: { target: { default: '' }, focus: { default: '' } },
+    attrs: { set: { default: {} as Record<string, string> }, focus: { default: '' } },
     inclusive: false,
-    toDOM: (m) => ['span', { class: 'nb-go', 'data-target': m.attrs.target, 'data-focus': m.attrs.focus }, 0],
+    excludes: '', // steps in a step
+    toDOM: () => ['span', { class: 'nb-go' }, 0],
   },
   strong: { toDOM: () => ['strong', 0], parseDOM: [{ tag: 'strong' }, { tag: 'b' }] },
   em: { toDOM: () => ['em', 0], parseDOM: [{ tag: 'em' }, { tag: 'i' }] },

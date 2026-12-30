@@ -20,6 +20,9 @@
   import { controllerManager } from "../../controller-manager.svelte";
   import IconButton from "../../lib/ui/IconButton.svelte";
   import TimelineTransport from "./TimelineTransport.svelte";
+  import StepsTimeline from "./StepsTimeline.svelte";
+  import { telling } from "../../narrative/telling.svelte";
+  import ListOrdered from "@lucide/svelte/icons/list-ordered";
   import StateEditor from "./StateEditor.svelte";
   import PromoteDialog from "./PromoteDialog.svelte";
   import WandSparkles from "@lucide/svelte/icons/wand-sparkles";
@@ -35,6 +38,10 @@
   type Rows = { ok: boolean; rows: Row[]; y0: number; zoom: number; label_w: number; ruler_h: number; row_h: number; top: number; inset: number; inside: Inside | null };
   let layout: Rows = $state({ ok: false, rows: [], y0: 0, zoom: 1, label_w: 160, ruler_h: 56, row_h: 22, top: 0, inset: 0, inside: null });
   let root: HTMLDivElement | undefined = $state();
+  // A text that is being read has steps, and its timeline counts those. The
+  // page's own, in seconds, is one press away.
+  let seconds = $state(false);
+  const told = $derived(seconds || machines.editing ? null : telling.now);
 
   // Document px to this column's CSS px: the canvas view's zoom is CSS px
   // per document px (the engine applies the display's pixel ratio), so no
@@ -197,10 +204,12 @@
   </div>
   <div class="corner" style:height="{css(layout.ruler_h)}px">
     {#if inside}<span class="corner-label">Part · property</span>
-    {:else}<TimelineTransport {area} over={() => over} />{/if}
+    {:else if !told}<TimelineTransport {area} over={() => over} />{/if}
+    {#if seconds && telling.now && !inside}<IconButton icon={ListOrdered} size={14} class="to-steps" label="Show the steps of the text" onclick={() => (seconds = false)} />{/if}
   </div>
 </div>
 <PromoteDialog entity={promoting?.entity ?? null} label={promoting?.label ?? ""} onClose={() => { promoting = null; void read(); }} />
+{#if told}<StepsTimeline {told} onSeconds={() => (seconds = true)} />{/if}
 {#if machines.editing}
   <StateEditor zoom={layout.zoom} inside={layout.inside} {panel} />
 {/if}
@@ -227,6 +236,11 @@
     right: 0;
     top: 0;
     border-bottom: 1px solid var(--border);
+  }
+  .corner :global(.to-steps) {
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
   }
   .rows {
     position: absolute;

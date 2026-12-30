@@ -4,8 +4,8 @@ import { BOX, CELL, H, SIGNAL, SIZE, W, mid, size } from 'places of iron';
 
 // The region of the map where the graph of Iron goes over into JavaScript and back. The boxes are things of the source, with their fields; the cells and
 // lines are those of a small document (`programs_cases.rs#Told`), and what they do was recorded from Iron (`map/told.ts`).
-defineModel(({ at }, ui) => {
-  const tale = ui.derived(() => tales.findLast((s) => s.from <= at()) ?? tales[0]), time = ui.derived(() => at() - tale().from), p = play(ui, tale, time);
+defineModel(({ recording, ...at }, ui) => {
+  const tale = ui.derived(() => tales.find((s) => s.name === recording()) ?? tales[0]), time = ui.derived(() => at[tale().name]()), p = play(ui, tale, time);
   const JS = '@series-2';
   const text = (key, x, y, content, props) => ui.text({ key, x, y, content, fontSize: 15, fill: '@ink-2', dominantBaseline: 'middle', inert: true, ...props });
   const tint = (of, much) => () => ui.mix('@surface', of, much);
@@ -94,7 +94,7 @@ defineModel(({ at }, ui) => {
 
   const docs = [['docs.pitch', 'pitch'], ['gap.let.value', 'gap']], written = [['ruler.size.w', '40 * pitch'], ['A.query.input', 'record(pitch, gap)'], ['B.query.input', 'record(u: A.v)'], ['total', '2 * B.w'], ['dot.x', 'total']];
   return {
-    outputs: { tale: () => tale().title, holds: p.all },
+    outputs: { tale: () => tale().name, holds: p.all },
     scene: [
       ui.rect({ key: 'ground', x: 0, y: 0, width: 2540, height: 1620, fill: tint('@grid', 0.3), inert: true }),
       between, box('StoreCore', 'StoreCore', '', { fill: tint('@grid', 0.16) }), box('Document', 'Document', 'docs.authored'), box('History', 'History', 'history'), box('Reactive', 'Reactive', 'reactive'), box('Programs', 'Programs', 'programs'),

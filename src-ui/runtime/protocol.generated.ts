@@ -22,7 +22,9 @@ export type DocumentCommand =
   | { op: 'inspect_animate'; node: string; leaf: string; action: string }
   | { op: 'clock_read' }
   | { op: 'clock_set'; fields: string }
-  | { op: 'narrative_go'; clip: string; how: string }
+  | { op: 'narrative_go'; source: string; n: number; how: string }
+  | { op: 'narrative_at'; source: string; n: number; far: number }
+  | { op: 'narrative_stop' }
   | { op: 'narrative_probe'; node: string; action: string }
   | { op: 'narrative_targets'; query: string }
   | { op: 'narrative_value'; expression: string }
@@ -146,7 +148,9 @@ export function documentArguments(command: DocumentCommand): { fn: string; args:
     case 'inspect_animate': return { fn: command.op, args: [command.node, command.leaf, command.action] };
     case 'clock_read': return { fn: command.op, args: [] };
     case 'clock_set': return { fn: command.op, args: [command.fields] };
-    case 'narrative_go': return { fn: command.op, args: [command.clip, command.how] };
+    case 'narrative_go': return { fn: command.op, args: [command.source, command.n, command.how] };
+    case 'narrative_at': return { fn: command.op, args: [command.source, command.n, command.far] };
+    case 'narrative_stop': return { fn: command.op, args: [] };
     case 'narrative_probe': return { fn: command.op, args: [command.node, command.action] };
     case 'narrative_targets': return { fn: command.op, args: [command.query] };
     case 'narrative_value': return { fn: command.op, args: [command.expression] };
@@ -413,6 +417,7 @@ export type ClockReply = Clock | Refusal;
 export type AxisReply = Axis | Refusal;
 export type TimelineRowsReply = TimelineRows | Refusal;
 export type NarrativeListReply = NarrativeList | Refusal;
+export type NarrativeCameReply = NarrativeCame | Refusal;
 export type NarrativeReadReply = NarrativeRead | Refusal;
 export type NarrativeEditReply = NarrativeEdited | Refusal;
 export type NarrativeCreateReply = NarrativeMade | Refusal;
@@ -483,9 +488,12 @@ export type TimelineInside = { from: string; to: string; own: boolean; secs: num
 export type TimelineRows = { ok: Yes; rows: (TimelineRow)[]; y0: number; zoom: number; label_w: number; ruler_h: number; row_h: number; top: number; inset: number; inside: TimelineInside | null };
 export type NarrativeEntry = { id: string; name: string; blocks: number };
 export type NarrativeList = { ok: Yes; narratives: (NarrativeEntry)[] };
-export type NarrativeMark = { type: string; start: number; end: number; target?: string; unit?: string; digits?: number; href?: string; label?: string; stale?: boolean };
-export type NarrativeBlock = { id: string; kind: string; level: number; show: string; focus: string; text: string; marks: (NarrativeMark)[] };
-export type NarrativeRead = { ok: Yes; id: string; name: string; version: number; blocks: (NarrativeBlock)[] };
+export type NarrativeMark = { type: string; start: number; end: number; target?: string; unit?: string; digits?: number; href?: string; focus?: string; set?: Record<string, string>; label?: string; stale?: boolean };
+export type NarrativeBlock = { id: string; kind: string; level: number; show: string; focus: string; set?: Record<string, string>; text: string; marks: (NarrativeMark)[] };
+export type NarrativeChange = { what: string; to: string; start: number; end: number; held: boolean };
+export type NarrativeStep = { block: string; words: string; says: string; page: string | null; errors: (string)[] };
+export type NarrativeRead = { ok: Yes; id: string; name: string; version: number; blocks: (NarrativeBlock)[]; steps: (NarrativeStep)[]; changes: (NarrativeChange)[] };
+export type NarrativeCame = { ok: Yes; page: string | null; focus: string | null; seconds: number; errors: (string)[] };
 export type NarrativeEdited = { ok: Yes; version: number; minted: Record<string, string> };
 export type NarrativeMade = { ok: Yes; id: string; version: number };
 export type NarrativeMarkdown = { ok: Yes; name: string; markdown: string };
@@ -541,7 +549,9 @@ export interface DocumentReplies {
   inspect_animate: DoneReply;
   clock_read: ClockReply;
   clock_set: unknown;
-  narrative_go: unknown;
+  narrative_go: NarrativeCameReply;
+  narrative_at: NarrativeCameReply;
+  narrative_stop: unknown;
   narrative_probe: unknown;
   narrative_targets: NarrativeTargetsReply;
   narrative_value: NarrativeValue;

@@ -14,7 +14,7 @@ const wrong = (ref: string) => { const [file, name] = ref.split('#'); return !ex
 // In a process of its own, for it watches the signals of the worker's code, which other tests here have loaded without.
 const made = Bun.spawnSync([process.execPath, '-e', `const { tales, MODULES } = await import('${root}src-ui/demo/how-iron-works/iron.ts'); process.stdout.write(JSON.stringify({ tales, MODULES }))`]);
 if (made.exitCode) throw new Error(made.stderr.toString());
-const { tales, MODULES } = JSON.parse(made.stdout.toString()) as { tales: { end: number; clips: { name: string; from: number; to: number }[]; events: { t: number; d: number }[]; signals?: unknown; edges: unknown[] }[]; MODULES: Record<string, string> };
+const { tales, MODULES } = JSON.parse(made.stdout.toString()) as { tales: { name: string; end: number; clips: { name: string; from: number; to: number }[]; events: { t: number; d: number }[]; signals?: unknown; edges: unknown[] }[]; MODULES: Record<string, string> };
 const files = readdirSync(root + 'map').filter((f) => f.endsWith('.js') && !['code.js', 'whole.js'].includes(f));
 
 test('every place that the subsystems name is there, and each that is said to be described is', () => {
@@ -46,14 +46,14 @@ for (const file of files) test(`${file}: places, fields, links and rules`, async
   expect(out.filter(Boolean)).toEqual([]);
 });
 
-test('the stories: the worker answers what Rust was told, each clip begins where the one before it ended, and the texts play them all', () => {
+test('the stories: the worker answers what Rust was told, each moment begins where the one before it ended, and the texts go through them all', () => {
   const clips = tales.flatMap((s) => {
     expect(s.edges.map((e) => (e as string[]).join(' > '))).toEqual(['A.pitch > A.v', 'A.gap > A.v', 'A.clicks > A.v', 'A.v > A.width', 'A.width > A.bar', 'A.width > A.bar2', 'A.v > A.out.v', 'B.u > B.w', 'B.u > B.label', 'B.w > B.out.w']);
     s.clips.forEach((c, i) => expect(c.from).toBe(i ? s.clips[i - 1].to : 0));
     expect([s.clips.at(-1)!.to, s.events.every((e) => e.t + e.d <= s.end + 1e-6)]).toEqual([s.end, true]);
-    return s.clips.map((c) => c.name);
+    return s.clips.map((c) => `${s.name}: ${c.name}`);
   });
-  const told = readdirSync(root + 'map/stories').sort().flatMap((f) => [...read(`map/stories/${f}`).matchAll(/\{clip="([^"]+)"/g)].map((m) => m[1]));
+  const told = readdirSync(root + 'map/stories').sort().flatMap((f) => [...read(`map/stories/${f}`).matchAll(/:go\[[^\]]+\]\{(\w+)=(?:"([^"]+)"|(\S+))/g)].map((m) => `${m[1]}: ${m[2] ?? m[3]}`));
   expect(told).toEqual(clips);
 });
 

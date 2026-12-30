@@ -1461,6 +1461,7 @@ fn narrative_read(store: &mut Store, source: String) -> String {
                     .unwrap_or_else(|| node.ty.name().to_owned()),
             }
         };
+        let story = iron_document::reading::story(doc, n);
         let blocks: Vec<Json> = iron_document::narrative::blocks(doc, n)
             .into_iter()
             .map(|(id, c)| {
@@ -1481,7 +1482,9 @@ fn narrative_read(store: &mut Store, source: String) -> String {
             })
             .collect();
         Ok(
-            json!({"ok": true, "id": n.to_string(), "name": iron_document::narrative::name(doc, n), "version": doc.version().0, "blocks": blocks}),
+            json!({"ok": true, "id": n.to_string(), "name": iron_document::narrative::name(doc, n), "version": doc.version().0, "blocks": blocks,
+                "steps": story.steps.iter().map(|s| json!({"block": s.block.to_string(), "words": s.words, "says": s.says, "page": s.page.map(|p| p.to_string()), "errors": s.errors})).collect::<Vec<_>>(),
+                "changes": story.changes.iter().map(|c| json!({"what": c.what, "to": c.to, "start": c.start, "end": c.end, "held": c.held})).collect::<Vec<_>>()}),
         )
     })
 }
@@ -1522,9 +1525,11 @@ fn narrative_create(store: &mut Store, name: String, markdown: String, actor: St
         if blocks.is_empty() {
             blocks.push(iron_document::narrative::BlockContent::default());
         }
+        // What is imported may speak of what is not here: it stays as it is written.
+        let problems = iron_document::reading::resolve(store.tree(), &mut blocks, None, None);
         let (id, ops) = iron_document::narrative::create_ops(store.tree(), &name, &blocks);
         let version = apply_ops(store, &format!("add narrative {name}"), &actor, ops)?;
-        Ok(json!({"ok": true, "id": id.to_string(), "version": version}))
+        Ok(json!({"ok": true, "id": id.to_string(), "version": version, "problems": problems}))
     })
 }
 

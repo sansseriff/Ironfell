@@ -1,9 +1,19 @@
 # Steps, and giving them time
 
-Status: **agreed in outline with the user on 2026-12-30, not built.** Settles how a narrative relates to seconds. Builds on
+Status: **agreed in outline with the user on 2026-12-30. Steps without time are built ([narrative-panel.md §10](../specs/narrative-panel.md)), time is not.** Settles how a narrative relates to seconds. Builds on
 [narrative-layer-and-storage-primitives.md](narrative-layer-and-storage-primitives.md) (§3.3 moves, §6.1 moves in moves, §6.4 the narrative clock),
 [setups-lines-and-runs.md](setups-lines-and-runs.md) (§5: presented or played) and the temporal solver of
 [time-machines-and-scenarios.md](time-machines-and-scenarios.md) §4 and vision 04 §4.2. What the user decided is marked (user); the rest is proposed.
+
+## 0. The model
+
+1. **Everything that moves has a line of its own, and a hand on it.** A change is a short line from 0 to 1, an engine an endless one of turns, a sentence one of words. None is special: the master timeline is the outermost.
+2. **Who moves the hand?** The reader (arrow keys, along the words), a motor (its own clock, which can be paused or put elsewhere), or another line (a step in a step). One at a time, and it can be another later.
+3. **A tie holds two lines together at a point**: this point here and that point there happen together (user). Between ties, lines stretch. While nothing has seconds a tie means *wait for each other*; once things have, it is an
+   equation for the solver (§5), which moves the moment or changes a speed. On an endless line a tie can be at a phase ("piston at the top"), and the next one counts.
+
+A step in a step is tied to it at both ends, so ties are drawn by hand only between things that are not one in the other.
+Built: lines, the three movers, and steps in steps. Not built: ties between other lines, and the solver.
 
 ## 1. A step
 
@@ -13,7 +23,7 @@ A **step** goes from 0 to 1 (user). It is the arrow of the older notes, not a pl
 - **Words are one of the things in a step, not what holds it** (user: "narrative text is just another type of 0→1 sequence"). A step can have none.
 - **Most of the tree comes from the text**: chapter (heading), paragraph, sentence. A person marks only phrases. Steps nest and never overlap by halves.
 - The arrow key goes to the next step of the level one is at. Another key goes in or out a level.
-- A step has an id, so that the text, the timeline and another document can point at the same one. `:go[words]{pitch=3}` is how it is written, not where it is stored.
+- A step is written and stored as a mark in the text, `:go[words]{pitch=3}`. Others point at it by a name (`as=`). It becomes a node of its own when it gets time, or is used without its words.
 
 The text panel and the timeline show the same tree: one as prose, the other as blocks.
 
@@ -21,6 +31,14 @@ The text panel and the timeline show the same tree: one as prose, the other as b
 
 A new step has order and no seconds. The timeline shows steps as equal blocks. One can move, split and rewrite them.
 Dragging along words works, since that needs a position only. What a press on "next" shows moves at the player's pace, which is no part of the text.
+
+### 2.1 What goes on by itself
+
+An engine runs while a clutch is explained (user). That is no change with a progress: nothing in it is on its way to an end. The text says from where to where it is **on**
+(`engine.running=true until=off`), and it turns by a clock of its own, whatever step is read and while the reader waits. An on/off value or a word with an `until` is so for that long, and
+then as it was. Going back brings back everything but where the engine has turned to. Once the steps under it have time, that too is a function of time: seconds since it began.
+
+To do: draw such a block so that it is seen to go on (it is hatched now); a button that holds all of it still while one works.
 
 ## 3. Giving it time
 

@@ -8,7 +8,7 @@
 //! blocks, plans block-level edits as ops, keeps the span index (which
 //! blocks mention which nodes), and converts to and from markdown with
 //! generic directives (`:e[words]{#id}`, `:val{#id.facet.field}`,
-//! `:go[words]{#clip focus=#id}`, `::view{show=name}`), the exchange form for import, export and the model.
+//! `:go[words]{pitch=3 focus=#id}`, `::view{show=name}`), the exchange form for import, export and the model.
 
 use crate::Tree;
 use crate::facet::{Block, Facet, LeafStruct, Name, RichText};
@@ -25,6 +25,9 @@ pub const OBJECT: char = '\u{FFFC}';
 
 pub const KINDS: &[&str] = &["paragraph", "heading", "bullet", "ordered", "quote", "code", "view"];
 
+/// What is set to what, as it is written: `pitch` or `#7.let.value` to `3`; and `time`, `dur`, `ease`.
+pub type Sets = BTreeMap<String, String>;
+
 /// One mark over a range of a block's text.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mark {
@@ -33,7 +36,7 @@ pub struct Mark {
     pub kind: String,
     pub start: usize,
     pub end: usize,
-    /// A mention's node (`#4`), a value's leaf (`#4.size.w`), or the clip that reading a `go` plays.
+    /// A mention's node (`#4`), or a value's leaf (`#4.size.w`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
     /// A value's display unit and digits (`fmt(target, unit, digits)`).
@@ -43,7 +46,10 @@ pub struct Mark {
     pub digits: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub href: Option<String>,
-    /// The node a `go` brings into sight.
+    /// What reading a `go` changes, and how long that takes (`reading.rs`).
+    #[serde(default, skip_serializing_if = "Sets::is_empty")]
+    pub set: Sets,
+    /// The nodes a `go` brings into sight.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub focus: Option<String>,
 }
@@ -58,6 +64,9 @@ pub struct BlockContent {
     pub show: String,
     #[serde(default)]
     pub focus: String,
+    /// A view block's: how what follows finds the page.
+    #[serde(default, skip_serializing_if = "Sets::is_empty")]
+    pub set: Sets,
     #[serde(default)]
     pub text: String,
     #[serde(default)]
@@ -70,7 +79,7 @@ fn one() -> u32 {
 
 impl Default for BlockContent {
     fn default() -> Self {
-        BlockContent { kind: "paragraph".into(), level: 1, show: String::new(), focus: String::new(), text: String::new(), marks: Vec::new() }
+        BlockContent { kind: "paragraph".into(), level: 1, show: String::new(), focus: String::new(), set: Sets::new(), text: String::new(), marks: Vec::new() }
     }
 }
 
@@ -86,22 +95,28 @@ impl BlockContent {
         b.level = Slot::Const(Value::Number(self.level as f64));
         b.show = Slot::Const(Value::Str(self.show.clone()));
         b.focus = Slot::Const(Value::Str(self.focus.clone()));
+        b.set = Slot::Const(Value::Str(sets_json(&self.set)));
         let mut r = RichText::default();
         r.text = Slot::Const(Value::Str(self.text.clone()));
         r.marks = Slot::Const(Value::Str(marks_json(&self.marks)));
         vec![b.wrap(), r.wrap()]
     }
 
-    fn leaves(&self) -> [(&'static str, Value); 6] {
+    fn leaves(&self) -> [(&'static str, Value); 7] {
         [
             ("block.kind", Value::Enum(self.kind.clone())),
             ("block.level", Value::Number(self.level as f64)),
             ("block.show", Value::Str(self.show.clone())),
             ("block.focus", Value::Str(self.focus.clone())),
+            ("block.set", Value::Str(sets_json(&self.set))),
             ("richtext.text", Value::Str(self.text.clone())),
             ("richtext.marks", Value::Str(marks_json(&self.marks))),
         ]
     }
+}
+
+fn sets_json(sets: &Sets) -> String {
+    if sets.is_empty() { String::new() } else { serde_json::to_string(sets).expect("strings serialise") }
 }
 
 fn marks_json(marks: &[Mark]) -> String {
@@ -148,6 +163,7 @@ pub fn content(doc: Tree<'_>, id: NodeId) -> Option<BlockContent> {
         level: b.level.constant().and_then(|v| v.as_f64()).map_or(1, |l| l.clamp(1.0, 6.0) as u32),
         show: str_of(&b.show),
         focus: str_of(&b.focus),
+        set: serde_json::from_str(&str_of(&b.set)).unwrap_or_default(),
         text: str_of(&r.text),
         marks,
     })
@@ -156,6 +172,14 @@ pub fn content(doc: Tree<'_>, id: NodeId) -> Option<BlockContent> {
 /// A narrative's blocks in order.
 pub fn blocks(doc: Tree<'_>, narrative: NodeId) -> Vec<(NodeId, BlockContent)> {
     doc.children(narrative).iter().filter_map(|&b| content(doc, b).map(|c| (b, c))).collect()
+}
+
+/// The page that is shown once `after` (a block's id; none: the beginning) has been read.
+pub(crate) fn shown_at(doc: Tree<'_>, narrative: NodeId, after: Option<&str>) -> Option<NodeId> {
+    let after: NodeId = after?.parse().ok()?;
+    let blocks = blocks(doc, narrative);
+    let end = blocks.iter().position(|(b, _)| *b == after)? + 1;
+    blocks[..end].iter().rev().find(|(_, c)| c.kind == "view").and_then(|(_, c)| crate::reading::page(doc, &c.show))
 }
 
 /// The ops creating a narrative root named `name` holding `blocks`, with
@@ -382,7 +406,11 @@ pub fn value_expr(m: &Mark) -> Option<String> {
 /// block's first line starts `[#B] ` (the model's view).
 pub fn to_markdown(doc: Tree<'_>, narrative: NodeId, ids: bool) -> String {
     let mut out = String::new();
-    for (id, c) in blocks(doc, narrative) {
+    let (all, mut said): (Vec<_>, Vec<_>) = blocks(doc, narrative).into_iter().unzip();
+    if !ids {
+        crate::reading::speak(doc, &mut said);
+    }
+    for (id, c) in all.into_iter().zip(said) {
         if !out.is_empty() {
             out.push('\n');
         }
@@ -408,6 +436,7 @@ pub fn block_markdown(c: &BlockContent) -> String {
             if !c.focus.is_empty() {
                 attrs.push_str(&format!(" focus={}", attr_value(&c.focus)));
             }
+            attrs.push_str(&sets_text(&c.set));
             let caption = inline();
             if caption.is_empty() { format!("::view{{{attrs}}}") } else { format!("::view[{caption}]{{{attrs}}}") }
         }
@@ -420,6 +449,12 @@ pub fn block_markdown(c: &BlockContent) -> String {
             }
         }
     }
+}
+
+fn sets_text(sets: &Sets) -> String {
+    // What changes comes first, then how.
+    let how = |k: &str| crate::reading::WORDS.contains(&k);
+    sets.iter().filter(|(k, _)| !how(k)).chain(sets.iter().filter(|(k, _)| how(k))).map(|(k, v)| format!(" {k}={}", attr_value(v))).collect()
 }
 
 fn attr_value(v: &str) -> String {
@@ -441,7 +476,7 @@ pub fn inline_markdown(text: &str, marks: &[Mark]) -> String {
         "em" => out.push('*'),
         "code" => out.push('`'),
         "mention" => out.push_str(&format!("]{{{}}}", m.target.as_deref().unwrap_or(""))),
-        "go" => out.push_str(&format!("]{{{}{}}}", m.target.as_deref().unwrap_or(""), m.focus.as_deref().map(|f| format!(" focus={}", attr_value(f))).unwrap_or_default())),
+        "go" => out.push_str(&format!("]{{{}}}", format!("{}{}", sets_text(&m.set), m.focus.as_deref().map(|f| format!(" focus={}", attr_value(f))).unwrap_or_default()).trim_start())),
         "link" => out.push_str(&format!("]({})", m.href.as_deref().unwrap_or(""))),
         _ => {}
     };
@@ -569,6 +604,7 @@ pub fn parse_markdown(md: &str) -> Vec<BlockContent> {
                 kind: "view".into(),
                 show: attrs.named.get("show").cloned().unwrap_or_default(),
                 focus: attrs.named.get("focus").cloned().or(attrs.id.clone()).unwrap_or_default(),
+                set: attrs.sets(&["show", "focus"]),
                 text,
                 marks,
                 ..Default::default()
@@ -646,10 +682,18 @@ fn closing(s: &str, open: char, close: char) -> Option<usize> {
 #[derive(Default, Debug)]
 struct Attrs {
     id: Option<String>,
+    /// A word that is no `key=value`, or all there is in quotes: a name.
+    word: Option<String>,
     named: BTreeMap<String, String>,
 }
 
-/// `#id key=value key="quoted value"`.
+impl Attrs {
+    fn sets(&self, but: &[&str]) -> Sets {
+        self.named.iter().filter(|(k, _)| !but.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()
+    }
+}
+
+/// `#id key=value key="quoted value"`; or a name, `the bar`.
 fn parse_attrs(s: &str) -> Attrs {
     let mut a = Attrs::default();
     let chars: Vec<char> = s.chars().collect();
@@ -687,13 +731,15 @@ fn parse_attrs(s: &str) -> Attrs {
             a.named.insert(word, value);
         } else if word.starts_with('#') && a.id.is_none() {
             a.id = Some(word);
+        } else if !word.is_empty() {
+            a.word = Some(a.word.map_or(word.clone(), |w| format!("{w} {word}")).trim_matches('"').to_owned());
         }
     }
     a
 }
 
 /// Inline markdown to text and marks: `**strong**`, `*em*`, `` `code` ``,
-/// `[words](href)`, `:e[words]{#id}`, `:go[words]{#clip focus=#id}`, `:val{#id.facet.field unit=… digits=…}`,
+/// `[words](href)`, `:e[words]{#id}`, `:go[words]{pitch=3 focus=#id}`, `:val{#id.facet.field unit=… digits=…}`,
 /// and `\` escapes. Unclosed emphasis ends with the text.
 pub fn parse_inline(s: &str) -> (String, Vec<Mark>) {
     let mut text = String::new();
@@ -757,8 +803,11 @@ fn inline_into(s: &str, text: &mut String, marks: &mut Vec<Mark>) {
             let start = utf16_len(text);
             inline_into(&r[..close], text, marks);
             let attrs = parse_attrs(&r[close + 2..close + 2 + attr_end]);
-            let focus = attrs.named.get("focus").filter(|_| kind == "go").cloned();
-            marks.push(Mark { kind: kind.into(), start, end: utf16_len(text), target: attrs.id.or_else(|| attrs.named.get("ref").cloned()), focus, ..Default::default() });
+            let mark = Mark { kind: kind.into(), start, end: utf16_len(text), ..Default::default() };
+            marks.push(match kind {
+                "go" => Mark { focus: attrs.named.get("focus").cloned(), set: attrs.sets(&["focus"]), ..mark },
+                _ => Mark { target: attrs.id.or(attrs.word), ..mark },
+            });
             i += rest.len() - r.len() + close + 2 + attr_end + 1;
             continue;
         }
@@ -772,7 +821,7 @@ fn inline_into(s: &str, text: &mut String, marks: &mut Vec<Mark>) {
                 kind: "value".into(),
                 start,
                 end: start + 1,
-                target: attrs.id,
+                target: attrs.id.or(attrs.word),
                 unit: attrs.named.get("unit").cloned(),
                 digits: attrs.named.get("digits").and_then(|d| d.parse().ok()),
                 ..Default::default()
@@ -812,7 +861,7 @@ mod tests {
         for md in [
             "We have a :e[10 mW laser]{#4} feeding **the** fiber.",
             "Ours is :val{#9.size.w unit=mm digits=1} wide, *about* `w0`.",
-            "Then :go[the lens *slides* in]{#7c focus=#4}, and :go[it stops]{#7d}.",
+            "Then :go[the lens *slides* in]{dur=2 lens.x=40 focus=\"#4 #9\"}, and :go[it stops]{#7.let.value=\"at rest\"}.",
             "See [the datasheet](https://example.com/sm980) and :e[**bold** words]{#1c}.",
             "Escapes: \\*not em\\*, \\[not a link\\], a time 10\\:e\\[x\\] stays.",
         ] {

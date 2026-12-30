@@ -92,6 +92,7 @@ declare const iron: {
    *  what that panel shows of it now; density = PNG px per composition px (default 1, a panel's screen px).
    *  { theme: 'dark' } (or 'light') pictures it in that theme from a throwaway copy: check both before finishing.
    *  No overlays either way. Over 1568 px a side, or a bad region, is refused: crop smaller or lower density. */
+  narrative(name: NodeRef): Promise<{ id: string; name: string; markdown: string; steps: { step: number; words: string; changes: string; errors?: string[] }[]; changes: { what: string; to: string; steps: [number, number] }[] }>;   // errors: what it speaks of is gone, or can't be set any more
   capture(source: string, options?: CaptureOptions): Promise<{ version: number; node?: string; frame?: CaptureFrame; pixels: CapturePixels; image: { name: string; mediaType: string; data: string } }>;
   fromPixel(frame: CaptureFrame, pixel: [number, number]): [number, number]; // capture px → composition px (2D frames only)
   toPixel(frame: CaptureFrame, point: [number, number]): [number, number];   // composition px → capture px (2D frames only)
@@ -167,6 +168,7 @@ interface Index {
   placed: { id: string; def: string; name: string; entity: string; inputs: Record<string, unknown> }[];   // other placed parts
   overrides: { id: string; name: string; entries: Record<string, Record<string, number>> }[];
   codeModels: { id: string; name: string; composition: string; inputs: ModelInput[]; status: 'ready' | 'error' | 'pending' | 'idle'; error?: string; dataKeys: string[]; sceneItems: number }[];
+  narratives: { id: string; name: string; blocks: number }[];
   otherNodes: { id: string; type: string; name?: string; parent: string }[];   // text, shapes, buttons, annotations…
   selection: string[];
 }
@@ -250,7 +252,12 @@ interface Tx {
   defineContext(name: string, spec: ContextSpec): void;
   setViewContext(page: NodeRef, name: string): void;
   createComposition(name: string, dims?: '2d' | '3d'): Ref;
-  createParam(parent: NodeRef, name: string, value: number | string | boolean): Ref;
+  /** names: values that mean something, by name: { names: { melting: 1687 } }. A narrative sets the param to them by that name.
+   *  pace: how many of its units a second a narrative takes it through, evenly; else a step takes a moment. */
+  createParam(parent: NodeRef, name: string, value: number | string | boolean, o?: { names?: Record<string, number | string>; pace?: number }): Ref;
+  /** A text beside the pages that plays them as it is read (see NARRATIVES). It can speak of what this same transaction makes, by name. */
+  createNarrative(name: string, markdown: string): Ref;
+  setNarrative(narrative: NodeRef, markdown: string): void;   // replaces all of it: change iron.narrative(name).markdown and pass it back
   /** A record of manual adjustments: { [itemKey]: { [field]: number } }, written by drags; starts {}. */
   createOverrides(parent: NodeRef, name?: string): Ref;
   /** Define a reusable component once (typed ports, optional kernel, child parts, slots), then place it many times with tx.place. */
@@ -327,8 +334,10 @@ interface Tx {
    *  iron_run attaches the image. Width and height set the 2D layout report viewport, not the PNG dimensions. */
   preview(o: { composition: NodeRef; theme?: 'light' | 'dark'; width?: number; height?: number }): Promise<PreviewShot & { version?: number; sources?: SourceDiff[] }>;
   // 1–8 ordered compositions or cameras, including refs made in this transaction. One isolated copy.
+  // narrative and step: as its reader sees the page once that many of its steps were read (0: before the first).
+  // An empty transaction pictures what is committed: (await iron.tx()).preview({ shots: [{ source: 'springs', narrative: 'why it slips', step: 2 }] }).
   // Region and density are 2D only. Successful images survive individual failures. Running clocks may advance.
-  preview(o: { shots: { source: NodeRef; region?: [number,number,number,number]; density?: number; theme?: 'light' | 'dark' }[]; width?: number; height?: number }): Promise<{ ok: boolean; version?: number; shots?: PreviewShot[]; errors?: string[]; sources?: SourceDiff[] }>;
+  preview(o: { shots: { source: NodeRef; region?: [number,number,number,number]; density?: number; theme?: 'light' | 'dark'; narrative?: NodeRef; step?: number }[]; width?: number; height?: number }): Promise<{ ok: boolean; version?: number; shots?: PreviewShot[]; errors?: string[]; sources?: SourceDiff[] }>;
   /** Applies everything atomically. Waits for affected models. If timedOut, the edit succeeded but results may still be pending. Do not repeat the edit.
    *  version is the one your commit made. codeModels and layout were read after it, as of observedVersion: when that is
    *  greater, the person or another script edited meanwhile and these may show their edits too; your commit still succeeded.
@@ -518,6 +527,45 @@ ${LIVE_EXAMPLES[1].source}
 ${'`'} });
 sim.place('std:button', stage, { x: 40, y: 32, width: 90, inputs: { label: gas.out('label'), model: gas, action: 'toggle' } });
 console.log(await sim.commit('Add a gas'));
+
+// ---- IDIOM 7: a narrative: a text whose words move the page (NARRATIVES) ------
+const why = await iron.tx();
+const oven = why.createComposition('Oven', '2d');
+const heat = why.createParam(oven, 'heat', 300, { names: { melting: 1687 } });   // °C
+why.createNode(oven, 'rect', { name: 'crystal', x: 200, y: 160, width: { bind: ${'`'}200 + 0.05 * ${'$'}{heat}${'`'} }, height: 60, fill: '#4e79a7' });
+const text = why.createNarrative('Why it lets go', ${'`'}# Why it lets go
+
+::view[A crystal in an oven.]{show=Oven heat=300}
+
+The crystal is clamped at one end. :go[Turn the oven up,]{heat=900} and it grows.
+
+:go[At its melting point]{heat=melting focus=crystal} it :go[lets go.]{crystal.fill="#e15759" crystal.y=220}
+${'`'});
+const seen = await why.preview({ shots: [1, 3].map(step => ({ source: oven, narrative: text, step })) });   // look before you commit
+if (!seen.ok) return seen;
+return await why.commit('Tell why it lets go');   // a name that finds nothing, or a value that can't be set, is an error here
+
+`;
+
+/** How a narrative is written (narrative-panel.md §10). */
+const NARRATIVES = `// ---- NARRATIVES ------------------------------------------------------------
+// A narrative is markdown (headings, paragraphs, lists, quotes, code) in a panel beside the pages. It is told in steps: the person goes on with an
+// arrow key, reads or scrolls, or drags along the words, and the page follows. Its order is the order. It says nothing of seconds: there are none in it.
+//   ::view[Caption.]{show=springs pitch=2}      a line of its own: from here on, page 'springs' is meant, with pitch at 2
+//   :go[The gap closes]{gap=1 bar.fill="#d33"}  a step: with these words gap goes to 1 and the bar turns red, together
+//   :go[The ball rolls,]{ball.x=400 until=stops} … :go[turns red,]{ball.fill="#d33"} … :go[and stops.]{as=stops}
+//                                               a change that goes on until a later step, which has a name (as) for it; others happen meanwhile
+//   :go[First :go[one]{a=1}, then :go[two]{b=1}.]{c=5}   steps in a step: c changes across both
+//   :e[the bar]{bar}                            names a thing: pointing at the words lights it up
+//   :val{gap digits=1}                          the value as it is now
+// Names are those of the page: a param by its name, a placed part's input as part.input (laser.power=40), a shape's property as shape.property (bar.x, bar.fill, bar.opacity).
+// focus="bar ruler" on a step brings things into sight. time="name of a clip" (or a number) plays the page's own timeline up to its end.
+// What stands at a step is the document and all that was changed up to there, so say only what changes. Reading writes nothing, and what a formula works out can't be set: set what it reads.
+// Change what means something, and let the page do the rest: one knob of a component (laser.power) rather than ten colours. If a step needs many values, the page lacks an input.
+// What goes on by itself while the person thinks (a wheel that keeps turning) is no change with an end: let the step switch it on, and say until when:
+// wheel.running=true until=stops. A switch or a word is so for that long, and then as it was. The wheel turns by a clock of its own (ui.tick, std:clock) whatever step is read.
+// A number that means nothing to a reader should have a name: createParam(page, 'heat', 300, { names: { melting: 1687 } }), then heat=melting.
+// Write words a person wants to read. A step lies on the words that say the same; most sentences have none.
 `;
 
 export const CODE_RULE = `FORMULA OR CODE: a formula ({ bind }) only wires values, or follows a drag or the cursor in the same frame (a part's x bound to a param, a colour to a token). Anything that is an algorithm (loops, searches, fits, layout, scales, ticks, path generation, statistics, colour maps, solvers) goes in a code model's source.
@@ -534,6 +582,7 @@ TOOLS
 - iron_index / iron_library / iron_human_delta: shortcuts for iron.index() / iron.library.list() and describe(name) / iron.humanDelta().
 
 ${IRON_D_TS}
+${NARRATIVES}
 ${IDIOMS}
 RULE
 ${CODE_RULE}`;

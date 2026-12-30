@@ -3104,7 +3104,7 @@ summary bar spans all its keys (display only).
 ```
 "{}"
 "clock at 0, auto-keyframe false, last key at 4; rows [\"o:torus\",\"p:rot\",\"o:square\",\"p:x\"]"
-"scrubbed to 2.60 s; square at x 700; version 1"
+"scrubbed to 2.60 s; square at x 700; version 2"
 "slide: start=\"1.5\""
 "over the last key: cursor trim-end"
 "keys after the drag: [\"0\",\"2.5\"]"

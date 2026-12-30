@@ -75,6 +75,10 @@ const ruler = p.locator('[data-steps-timeline] .ruler'), cells = (await ruler.bo
 await p.mouse.click(cells.x + w * 4.2, cells.y + 10); await comes(4, 'a press on the ruler goes to its step');
 await p.keyboard.press('ArrowRight'); await comes(5, 'an arrow key goes a step on'); await p.keyboard.press('ArrowLeft'); await comes(4, 'and one back');
 await p.keyboard.press('ArrowDown'); await comes(5, 'another goes through the next paragraph'); await p.keyboard.press('Home'); await comes(-1, 'Home is before the first');
+// Seconds and back: the switch stays where it is, on both sides.
+const side = (n: string) => p.getByRole('radio', { name: n, exact: true }), stood = JSON.stringify(await side('Steps').boundingBox());
+await side('Seconds').click(); await ruler.waitFor({ state: 'detached' }); check(JSON.stringify(await side('Steps').boundingBox()) === stood, 'the switch to seconds stays in its place');
+await side('Steps').click(); check(await ruler.isVisible(), 'and leads back to the steps');
 check((await command({ op: 'version' })).version === version, 'reading writes nothing');
 say(hand, 'a hand can read it: scroll, press, step, drag along the words and the ruler, forth and back');
 

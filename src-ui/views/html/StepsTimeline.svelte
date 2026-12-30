@@ -8,9 +8,8 @@
   // step, ↑ and ↓ a paragraph.
   import { onDestroy } from "svelte";
   import type { Told } from "../../narrative/telling.svelte";
-  import Segmented from "../../lib/ui/Segmented.svelte";
 
-  let { told, onSeconds }: { told: Told; onSeconds: () => void } = $props();
+  let { told }: { told: Told } = $props();
 
   const NAMES = 160, ROW = 26;
   let width = $state(0), scroller: HTMLDivElement | undefined = $state();
@@ -86,7 +85,7 @@
   <div class="scroll" bind:this={scroller}>
     <div class="all" style:width="{NAMES + cell * count + 12}px">
       <div class="top">
-        <div class="corner"><Segmented inline label="What the timeline counts" items={[{ value: "steps", label: "Steps" }, { value: "seconds", label: "Seconds" }]} value="steps" onChange={(v) => v === "seconds" && onSeconds()} /></div>
+        <div class="corner"></div>
         <div class="ruler" bind:this={track} onpointerdown={scrub}>
           {#each told.steps as s, n (n)}
             <span class="tick" class:here={n === told.here} class:wrong={s.errors.length} style:left="{n * cell}px" style:width="{cell}px" title={s.errors.length ? s.errors.join("\n") : s.words}><b>{n + 1}</b><span>{s.words}</span></span>
@@ -159,6 +158,9 @@
   }
   .parts {
     bottom: 0;
+    /* As high as the panel's switch, which stands at its left end. */
+    min-height: 37px;
+    box-sizing: border-box;
     padding: 4px 0;
   }
   .grow {

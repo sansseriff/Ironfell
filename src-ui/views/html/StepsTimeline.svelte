@@ -58,12 +58,12 @@
   }
   let track: HTMLDivElement | undefined = $state();
   const scrub = (e: PointerEvent) => track && follow(e, track, (p) => told.stand(p.n, p.far), (p, moved) => moved || told.go(p.n));
-  let pulled: { go: number; end: number } | null = $state(null);
+  let pulled: { go: string; end: number } | null = $state(null);
   const pull = (e: PointerEvent, b: Change) => {
     e.stopPropagation();
     const go = b.go;
     if (track && go !== null) follow(e, track, (p) => (pulled = { go, end: Math.max(b.start, p.n) + 1 }), () => {
-      if (pulled && pulled.end !== b.end) told.until(go, pulled.end - 1);
+      if (pulled && pulled.end !== b.end) told.until(go, told.steps[pulled.end - 1].id);
       pulled = null;
     });
   };

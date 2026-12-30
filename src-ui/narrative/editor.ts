@@ -25,7 +25,7 @@ import { InputRule, inputRules, textblockTypeInputRule } from 'prosemirror-input
 import type { Mark as PMMark, Node as PMNode, NodeType } from 'prosemirror-model';
 import { mount, unmount } from 'svelte';
 import ChevronRight from '@lucide/svelte/icons/chevron-right';
-import { schema, nodeName, pasting } from './schema';
+import { schema, nodeName, pasting, stepId } from './schema';
 import { blockOf, diff, isTemp, nodeOf, sameContent, valueExpr, type Edit, type StoredBlock } from './convert';
 
 export interface ReadReply {
@@ -61,10 +61,10 @@ export interface NarrativeHost {
   viewName(show: string): string;
 }
 
-export type StepSaid = { block: string; words: string; says: string; errors: string[] };
+export type StepSaid = { id: string; block: string; words: string; says: string; errors: string[] };
 /** `held`: so for that long, and then as it was; it has no progress. */
-/** `go`: which step of the text says it, as `gos` counts them. */
-export type Change = { what: string; to: string; start: number; end: number; held: boolean; go: number | null };
+/** `go`: the step that says it. */
+export type Change = { what: string; to: string; start: number; end: number; held: boolean; go: string | null };
 /** Steps `start` up to `end`, as a chapter or a paragraph has them. */
 export type Part = { title: string; level: number; start: number; end: number };
 export type Came = { ok: boolean; page?: string | null; focus?: string | null; seconds?: number };
@@ -87,6 +87,9 @@ export interface CursorInfo {
 }
 
 const PAUSE_MS = 400;
+/** The text that has the page: the one that asked for a step last. There is one reader at a time, in the store as here. */
+let reader: NarrativeEditor | null = null;
+const open = new Set<NarrativeEditor>();
 
 export class NarrativeEditor {
   readonly view: EditorView;
@@ -124,10 +127,13 @@ export class NarrativeEditor {
   onCursor: (c: CursorInfo) => void = () => {};
   onStatus: (s: { pending: boolean; error: string; version: number; blocks: number }) => void = () => {};
   private version = 0;
+  /** The narrative's id: `source` may be its name, which can be another. */
+  private id = '';
   private error = '';
 
   constructor(mount: HTMLElement, readonly host: NarrativeHost, public source: string) {
     const editor = this;
+    open.add(this);
     const state = EditorState.create({
       doc: schema.nodes.doc.create(null, [schema.nodes.paragraph.create()]),
       plugins: [
@@ -204,7 +210,12 @@ export class NarrativeEditor {
 
   destroy() {
     this.destroyed = true;
-    this.host.stop(this.source);
+    open.delete(this);
+    if (reader === this) {
+      // Another panel with the same text goes on with it.
+      reader = [...open].find((e) => e.id && e.id === this.id) ?? null;
+      if (!reader) this.host.stop(this.id || this.source);
+    }
     if (this.timer) clearTimeout(this.timer);
     this.visible.disconnect();
     this.view.destroy();
@@ -233,16 +244,20 @@ export class NarrativeEditor {
     }
     if (!r.ok || !r.blocks) {
       this.error = r.error ?? 'unreadable';
+      this.steps = this.changes = [];
+      this.here = -1;
       this.status();
+      this.onSteps();
       return;
     }
     this.error = '';
     this.version = r.version ?? 0;
+    this.id = r.id ?? '';
     this.stored = r.blocks;
     this.steps = r.steps ?? [];
     this.changes = r.changes ?? [];
-    // An edit may have moved the words the reader is at. Who has read nothing here is nowhere in it.
-    if (r.at && this.here >= 0) this.stands(r.at.n, r.at.far, 0);
+    // An edit may have moved the words the reader is at. While another text is read, this is where one was in it.
+    if (r.at) this.stands(r.at.n, r.at.far, 0);
     else this.here = Math.min(this.here, this.steps.length - 1);
     this.labels.clear();
     for (const b of r.blocks) for (const m of b.marks) if (m.target && m.label !== undefined) this.labels.set(m.target, { label: m.label, stale: !!m.stale });
@@ -387,7 +402,7 @@ export class NarrativeEditor {
 
   /** Replace the `#query` with a mention of `target` reading `label`; of a clip, with words that play the page's time up to its end. */
   insertMention(q: MentionQuery, target: string, label: string, type?: string | null) {
-    const mark = type === 'clip' ? schema.marks.go.create({ set: { time: target } }) : schema.marks.mention.create({ target });
+    const mark = type === 'clip' ? schema.marks.go.create({ set: { time: target }, id: stepId() }) : schema.marks.mention.create({ target });
     const tr = this.view.state.tr.replaceWith(q.from, q.to, [schema.text(label, [mark]), schema.text(' ')]);
     tr.setSelection(TextSelection.create(tr.doc, q.from + label.length + 1));
     this.labels.set(target, { label, stale: false });
@@ -398,7 +413,7 @@ export class NarrativeEditor {
   /** A live value of `leaf` (`#4.size.w`) at the cursor. */
   insertValue(target: string, unit: string | null, digits: number | null) {
     const node = schema.nodes.value.create({ target, unit, digits });
-    this.view.dispatch(this.view.state.tr.replaceSelectionWith(node, false));
+    this.view.dispatch(this.view.state.tr.replaceSelectionWith(node, true));
     this.view.focus();
     void this.flush();
   }
@@ -468,16 +483,21 @@ export class NarrativeEditor {
     this.far = { to: far || 1, in: seconds };
   }
   private came(n: number, far: number, seconds: number) {
-    this.stands(n, far, seconds);
-    this.view.dispatch(this.view.state.tr.setMeta('fromStore', true));
-    this.onSteps();
+    for (const e of open) if (e === this || (this.id && e.id === this.id)) {
+      e.stands(n, far, seconds);
+      e.view.dispatch(e.view.state.tr.setMeta('fromStore', true));
+      e.onSteps();
+    }
   }
+  /** Whether this text has the page. */
+  get reads() { return reader === this; }
 
   /** Read a step. It goes on from where the picture stands when the reader is quicker than it. */
   async go(n: number, how: 'play' | 'on'): Promise<number | undefined> {
     if (n < 0 || n >= this.steps.length || this.destroyed) return;
+    reader = this;
     const r = await this.host.go(this.source, n, how);
-    if (!r.ok || this.destroyed) return;
+    if (!r.ok || !this.reads) return;
     this.came(n, 1, r.seconds ?? 0);
     this.host.show(r);
     return r.seconds ?? 0;
@@ -485,8 +505,9 @@ export class NarrativeEditor {
   /** Stand part of the way through a step, or before the first (-1). */
   async stand(n: number, far = 1, show = true) {
     if (this.destroyed) return;
+    reader = this;
     const r = await this.host.at(this.source, n, far);
-    if (!r.ok || this.destroyed) return;
+    if (!r.ok || !this.reads) return;
     this.came(n, far, 0);
     if (show) this.host.show(r);
   }
@@ -534,14 +555,14 @@ export class NarrativeEditor {
     void this.go(this.along(e.clientX, e.clientY).n, 'play');
   }
 
-  /** Let what the text's `go`th step changes go on until the end of step `end`, which gets a name for that if it has none. */
-  until(go: number, end: number) {
-    const all = gos(this.view.state.doc), of = all[go], n = of?.step, to = all.filter((g) => g.step + g.long - 1 === end).at(-1), tr = this.view.state.tr;
-    if (!of || !to || end < n) return;
+  /** Let what one step changes go on until the end of another, which gets a name for that if it has none. */
+  until(go: string, end: string) {
+    const all = gos(this.view.state.doc), of = all.find((g) => g.mark.attrs.id === go), to = all.find((g) => g.mark.attrs.id === end), tr = this.view.state.tr;
+    if (!of || !to || to.step < of.step) return;
     const { until: _, ...set } = of.mark.attrs.set as Record<string, string>;
     if (to !== of) {
       const taken = new Set(all.map((g) => g.mark.attrs.set.as));
-      let name = to.mark.attrs.set.as ?? (this.steps[end].words.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.slice(0, 3).join('-') || 'here');
+      let name = to.mark.attrs.set.as ?? (this.view.state.doc.textBetween(to.from, to.to).toLowerCase().match(/[\p{L}\p{N}]+/gu)?.slice(0, 3).join('-') || 'here');
       if (!to.mark.attrs.set.as) {
         while (taken.has(name)) name += '-2';
         const mark = schema.marks.go.create({ ...to.mark.attrs, set: { ...to.mark.attrs.set, as: name } });
@@ -605,12 +626,12 @@ export class NarrativeEditor {
     this.valueViews.delete(v.dom);
     v.show(false);
   }
-  /** Show a view block's page, as it stands there in the text. */
-  showView(show: string, focus: string, el?: HTMLElement) {
+  /** Show a view block's page, as it stands there in the text; when the text scrolls past it, only if the reader is not further. */
+  showView(show: string, focus: string, el?: HTMLElement, pressed = false) {
     this.shown = show;
     this.host.showView(show, focus);
     const before = el ? this.parts().filter(([p]) => p && p.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).length : 0;
-    if (el && this.here < before) void this.stand(before, 0, false);
+    if (el && (pressed || this.here < before)) void this.stand(before, 0, false);
     this.view.dispatch(this.view.state.tr.setMeta('fromStore', true));
   }
 }
@@ -673,7 +694,7 @@ class ViewBlockView implements NodeView {
     this.header.contentEditable = 'false';
     this.header.type = 'button';
     this.header.addEventListener('mousedown', (e) => e.preventDefault());
-    this.header.addEventListener('click', () => this.editor.showView(this.node.attrs.show, this.node.attrs.focus, this.dom));
+    this.header.addEventListener('click', () => this.editor.showView(this.node.attrs.show, this.node.attrs.focus, this.dom, true));
     this.chevron = mount(ChevronRight, { target: this.header, props: { size: 12, strokeWidth: 1.75 } });
     this.label = document.createElement('span');
     this.header.append(this.label);
@@ -714,10 +735,32 @@ function tempIds(next: () => string) {
         if (!id || seen.has(id)) tr.setNodeMarkup(pos, undefined, { ...n.attrs, id: next() });
         else seen.add(id);
       });
+      wholeSteps(tr);
       if (!tr.docChanged) return null;
       const fromStore = trs.every((t) => t.getMeta('fromStore'));
       return fromStore ? tr.setMeta('fromStore', true) : tr;
     },
+  });
+}
+
+/** A step is one stretch of one block: what was put into it is in it, and the half that went into another block is another step. */
+function wholeSteps(tr: Transaction) {
+  const seen = new Set<string>();
+  tr.doc.forEach((block, at) => {
+    const here = new Map<string, { mark: PMMark; from: number; to: number; whole: boolean }>();
+    block.forEach((node, off) => {
+      const from = at + 1 + off, to = from + node.nodeSize;
+      for (const mark of node.marks) if (mark.type === schema.marks.go) {
+        const g = here.get(mark.attrs.id);
+        if (g) { g.whole &&= g.to === from; g.to = to; } else here.set(mark.attrs.id, { mark, from, to, whole: true });
+      }
+    });
+    for (const [id, g] of here) {
+      const own = id && !seen.has(id) ? id : stepId();
+      seen.add(own);
+      if (own !== id) tr.removeMark(g.from, g.to, g.mark);
+      if (own !== id || !g.whole) tr.addMark(g.from, g.to, schema.marks.go.create({ ...g.mark.attrs, id: own }));
+    }
   });
 }
 

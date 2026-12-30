@@ -31,6 +31,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// What a step says of itself, and not of a thing on the page.
 pub const WORDS: [&str; 2] = ["until", "as"];
+/// What has a meaning of its own between a step's braces: a thing with such a name is written by its id.
+const RESERVED: [&str; 5] = ["until", "as", "time", "focus", "show"];
 /// How long a step is shown to happen, where nothing in it says how fast it can go.
 const STEP: f64 = 0.9;
 
@@ -51,6 +53,8 @@ enum Key {
 /// One step, as the reader comes to it: with no other inside.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Step {
+    /// Its own in the narrative, wherever it is moved.
+    pub id: String,
     pub block: NodeId,
     pub words: String,
     pub page: Option<NodeId>,
@@ -69,8 +73,8 @@ pub struct Change {
     pub what: String,
     /// To what, as it is written.
     pub to: String,
-    /// Which `go` of the text says it, counted off as they begin, an outer one before those in it; of a view block, none.
-    pub go: Option<usize>,
+    /// The id of the step that says it, which may have others in it; of a view block, none.
+    pub go: Option<String>,
     key: Key,
     value: Value,
     /// It has nothing between, and says how long it is so: a thing goes on for that long, by a clock of its own, and is then as it was.
@@ -94,6 +98,13 @@ pub struct Story {
 struct Place {
     n: usize,
     far: f64,
+}
+
+impl Place {
+    /// As one number, along the whole text.
+    fn along(self) -> f64 {
+        self.n as f64 + self.far
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -204,8 +215,7 @@ fn leaf(book: &Book<'_>, page: Option<NodeId>, key: &str) -> Result<Leaf, String
             t => Err(format!("{key} is a {t}: say which of its properties, as {key}.x")),
         };
     };
-    let attr = CSS.iter().find(|(c, _)| *c == attr).map_or(attr, |(_, ours)| ours);
-    // A placed part's inputs are its entity's.
+    // A placed part's inputs are its entity's, whatever they are called.
     if ty.name() == "use"
         && let Some(entity) = crate::expand::use_entity(doc, node)
         && let Some(def) = crate::expand::linked_definition(doc, entity)
@@ -214,9 +224,18 @@ fn leaf(book: &Book<'_>, page: Option<NodeId>, key: &str) -> Result<Leaf, String
     {
         return Ok(Leaf { node: entity, path: LeafPath::new(FacetKind::Args, &i.name).map_err(|e| e.to_string())? });
     }
+    let attr = CSS.iter().find(|(c, _)| *c == attr).map_or(attr, |(_, ours)| ours);
     let dims = page.or_else(|| composition::composition_of(doc, node)).and_then(|p| composition::dims(doc, p)).unwrap_or(composition::Dims::Two);
     let (kind, field) = markup::leaf(ty, attr, dims)?;
     Ok(Leaf { node, path: LeafPath::new(kind, &field).map_err(|e| e.to_string())? })
+}
+
+fn finite(v: &Value) -> bool {
+    match v {
+        Value::Vec2(all) => all.iter().all(|x| x.is_finite()),
+        Value::Vec3(all) => all.iter().all(|x| x.is_finite()),
+        v => v.as_f64().is_none_or(f64::is_finite),
+    }
 }
 
 /// The values of a leaf that have a name, and its pace.
@@ -243,10 +262,12 @@ fn value(doc: Tree<'_>, leaf: Leaf, raw: &str) -> Result<Value, String> {
         _ => markup::kind_of(leaf.path.facet, leaf.path.field),
     };
     let known = || if names.is_empty() { String::new() } else { format!("; its values with a name: {}", names.keys().map(String::as_str).collect::<Vec<_>>().join(", ")) };
-    if raw.starts_with('@') {
-        return Err("a colour of the theme (@name) is worked out by the theme: write it as #rrggbb".into());
+    let slot = markup::slot(kind, names.get(raw).map_or(raw, String::as_str), &Names::default());
+    if kind == crate::value::ValueKind::Color && !matches!(slot, Ok(Slot::Const(_))) {
+        return Err(format!("{raw:?}: a step sets a colour as #rrggbb or #rrggbbaa, not by a name or one of the theme{}", known()));
     }
-    match markup::slot(kind, names.get(raw).map_or(raw, String::as_str), &Names::default()).map_err(|e| e + &known())? {
+    match slot.map_err(|e| e + &known())? {
+        Slot::Const(v) if !finite(&v) => Err(format!("{raw:?} is no number to go to")),
         Slot::Const(v) => Ok(v),
         _ => Err(format!("{raw:?} is a formula: a text sets values")),
     }
@@ -296,14 +317,14 @@ pub(crate) fn page(doc: Tree<'_>, show: &str) -> Option<NodeId> {
 /// A narrative as steps.
 pub fn story(doc: Tree<'_>, narrative: NodeId) -> Story {
     let (mut out, mut shown, mut wrong) = (Story::default(), None, Vec::new());
-    let (book, mut go) = (Book::of(doc), 0);
+    let book = Book::of(doc);
     out.reads.insert(narrative);
     // Where the steps with a name end, and which changes go on until one of them.
     let (mut names, mut until) = (BTreeMap::new(), Vec::new());
     for (block, c) in narrative::blocks(doc, narrative) {
         out.reads.insert(block);
-        let say = |shown, key: &str, raw: &str, span: (usize, usize), go: Option<usize>, out: &mut Story, wrong: &mut Vec<String>| match change(&book, shown, key, raw, &mut out.reads) {
-            Ok((key, value, what, pace)) => out.changes.push(Change { start: span.0, end: span.1, what, to: if matches!(key, Key::Time(_)) { spoken(doc, shown, raw) } else { raw.to_owned() }, go, key, value, held: false, pace }),
+        let say = |shown, key: &str, raw: &str, span: (usize, usize), go: Option<&String>, out: &mut Story, wrong: &mut Vec<String>| match change(&book, shown, key, raw, &mut out.reads) {
+            Ok((key, value, what, pace)) => out.changes.push(Change { start: span.0, end: span.1, what, to: if matches!(key, Key::Time(_)) { spoken(doc, shown, raw) } else { raw.to_owned() }, go: go.cloned(), key, value, held: false, pace }),
             Err(e) => wrong.push(format!("{key}={raw}: {e}")),
         };
         if c.kind == "view" {
@@ -326,7 +347,7 @@ pub fn story(doc: Tree<'_>, narrative: NodeId) -> Story {
             let long = if inner(m, i) { gos[i + 1..].iter().enumerate().filter(|(j, x)| x.end <= m.end && !inner(x, i + 1 + j)).count() } else { 1 };
             let (first, mut errors) = (out.changes.len(), std::mem::take(&mut wrong));
             for (k, v) in m.set.iter().filter(|(k, _)| !WORDS.contains(&k.as_str())) {
-                say(shown, k, v, (n, n + long), Some(go + i), &mut out, &mut errors);
+                say(shown, k, v, (n, n + long), m.id.as_ref(), &mut out, &mut errors);
             }
             for id in m.focus.iter().flat_map(|f| f.split_whitespace()).filter_map(id_in) {
                 out.reads.insert(id);
@@ -342,13 +363,14 @@ pub fn story(doc: Tree<'_>, narrative: NodeId) -> Story {
             } else if let Some(to) = m.set.get("until") {
                 until.push((first..out.changes.len(), to.clone(), n));
             }
+            // What a step brings into sight, those in it do too, but for what they say themselves.
+            let around: Vec<_> = gos[..=i].iter().filter(|x| x.start <= m.start && m.end <= x.end && x.focus.is_some()).collect();
             if long == 1 && !inner(m, i) {
-                out.steps.push(Step { block, words: String::from_utf16_lossy(units.get(m.start..m.end).unwrap_or_default()), page: shown, focus: m.focus.clone(), says: String::new(), errors });
+                out.steps.push(Step { id: m.id.clone().unwrap_or_default(), block, words: String::from_utf16_lossy(units.get(m.start..m.end).unwrap_or_default()), page: shown, focus: around.last().and_then(|m| m.focus.clone()), says: String::new(), errors });
             } else {
                 wrong = errors;
             }
         }
-        go += gos.len();
     }
     for (changes, to, n) in until {
         match names.get(&to) {
@@ -377,7 +399,9 @@ pub fn story(doc: Tree<'_>, narrative: NodeId) -> Story {
 /// The names in `blocks` as ids, so that they still say the same when a thing is called something else, and what cannot be found or set.
 pub fn resolve(doc: Tree<'_>, blocks: &mut [BlockContent], mut shown: Option<NodeId>, within: Option<NodeId>) -> Vec<String> {
     let (book, mut wrong) = (Book::of(doc), Vec::new());
-    let there_is = |id: &str| id_in(id).filter(|&n| doc.is_live(n)).map(drop).ok_or_else(|| format!("{id} is gone, or no id"));
+    let there_is = |id: &str| id.parse().ok().filter(|&n| doc.is_live(n)).map(drop).ok_or_else(|| format!("{id} is gone, or no id"));
+    // Also what no text can set: `#7.query.value`.
+    let shows = |id: &str| id.split_once('.').and_then(|(n, path)| Some((n.parse::<NodeId>().ok()?, path.parse::<LeafPath>().ok()?))).is_some_and(|(n, path)| doc.live(n).is_some_and(|n| n.ty.spec().allows(path.facet)));
     let there: Vec<BlockContent> = within.map(|n| narrative::blocks(doc, n).into_iter().map(|(_, c)| c).collect()).unwrap_or_default();
     let known: BTreeSet<String> = there.iter().chain(blocks.iter()).flat_map(|c| &c.marks).filter_map(|m| m.set.get("as").cloned()).collect();
     for c in blocks {
@@ -421,7 +445,7 @@ pub fn resolve(doc: Tree<'_>, blocks: &mut [BlockContent], mut shown: Option<Nod
                 sets(shown, &mut m.set, &mut wrong);
             }
             if let Some(t) = m.target.as_mut().filter(|_| m.kind == "value") {
-                match if t.starts_with('#') { there_is(t).map(|()| t.clone()) } else { leaf(&book, shown, t).map(|l| l.to_string()) } {
+                match if shows(t) { Ok(t.clone()) } else { leaf(&book, shown, t).map(|l| l.to_string()) } {
                     Ok(l) => *t = l,
                     Err(e) => wrong.push(e),
                 }
@@ -432,7 +456,7 @@ pub fn resolve(doc: Tree<'_>, blocks: &mut [BlockContent], mut shown: Option<Nod
 }
 
 fn name(book: &Book<'_>, page: Option<NodeId>, n: NodeId) -> String {
-    called_so(book.doc, n).filter(|s| !s.is_empty() && !s.contains(char::is_whitespace) && book.named(page, s) == Ok(n)).map_or(n.to_string(), str::to_owned)
+    called_so(book.doc, n).filter(|s| !s.is_empty() && !s.contains(char::is_whitespace) && !RESERVED.contains(s) && book.named(page, s) == Ok(n)).map_or(n.to_string(), str::to_owned)
 }
 
 /// What `time` is set to, as people read it: a clip by its name, where that finds it.
@@ -523,19 +547,19 @@ impl Story {
         from.and_then(|a| time::lerp(&a, &c.value, u)).or_else(|| Some(c.value.clone()))
     }
 
-    /// The same place once the text is `new`, by the words, for a text that is written anew has new blocks: what stands before what was edited, and after it, is where it was; within it, so many steps in.
+    /// The same place once the text is `new`: in the step the reader is in, wherever that is now, or else at the end of the last one before it that is still there.
     fn moved(&self, new: &Story, at: Place) -> Place {
-        let same = |(a, b): &(&Step, &Step)| a.words == b.words;
-        let (old, now) = (self.steps.len(), new.steps.len());
-        let head = self.steps.iter().zip(&new.steps).take_while(same).count();
-        let tail = self.steps[head..].iter().rev().zip(new.steps[head..].iter().rev()).take_while(same).count();
-        if at.n < head || at.n < now - tail && at.n < old - tail { at } else if at.n >= old - tail { Place { n: at.n + now - old, ..at } } else { Place { n: now - tail, far: 0. } }
+        let now = |n: usize| self.steps.get(n).and_then(|s| new.steps.iter().position(|x| x.id == s.id));
+        match now(at.n).filter(|_| at.far > 0.) {
+            Some(n) => Place { n, ..at },
+            None => Place { n: (0..at.n).rev().find_map(now).map_or(0, |n| n + 1), far: 0. },
+        }
     }
 
     /// How long step `n` is shown to happen: as long as what is slowest in it.
-    fn seconds(&self, n: usize, was: &dyn Fn(Key) -> Option<Value>) -> f64 {
+    fn seconds(&self, n: usize, theirs: &BTreeMap<Key, Place>, was: &dyn Fn(Key) -> Option<Value>) -> f64 {
         let slow = self.changes.iter().filter(|c| c.pace > 0. && c.start <= n && c.end > n).filter_map(|c| {
-            let at = |far| self.worth(c.key, Place { n, far }, None, self.changes.len(), &|| was(c.key)).or_else(|| was(c.key))?.as_f64();
+            let at = |far| self.worth(c.key, Place { n, far }, theirs.get(&c.key).copied(), self.changes.len(), &|| was(c.key)).or_else(|| was(c.key))?.as_f64();
             Some((at(1.)? - at(0.)?).abs() / c.pace)
         });
         slow.fold(0., f64::max).max(if self.changes.iter().any(|c| c.pace <= 0. && c.end > c.start && c.start <= n && c.end > n) { STEP } else { 0. })
@@ -551,39 +575,44 @@ impl StoreCore {
                 // A facet it has not got: as it would be with it.
                 None => l.path.facet.default_facet().get(l.path.field).and_then(|s| s.constant().cloned()),
             },
-            Key::Time(_) => Some(Value::Number(0.)),
+            // Where someone put it, once they have: the next change takes it from there.
+            Key::Time(p) => Some(Value::Number(self.reading.as_ref().filter(|r| r.theirs.contains_key(&key)).map_or(0., |r| r.times.get(&p).map_or_else(|| self.playhead(p), |t| t.0)))),
         }
     }
 
     /// Come to step `n` of a narrative: −1 is before the first, one past the last is the end. The step, if it is one, and how many seconds it takes.
     pub fn read_to(&mut self, narrative: NodeId, n: i64, how: How) -> Result<(Option<Step>, f64), String> {
-        let known = self.read_now() == Some(narrative);
-        let mut r = match self.reading.take_if(|_| known) {
-            Some(r) => r,
-            None => Reading { narrative, story: story(Tree::of(&self.docs), narrative), at: Place { n: 0, far: 0. }, going: None, theirs: BTreeMap::new(), times: BTreeMap::new() },
+        let new = match &self.reading {
+            Some(r) if r.narrative == narrative => None,
+            _ => Some(story(Tree::of(&self.docs), narrative)),
         };
-        let all = r.story.steps.len();
+        let story = new.as_ref().or(self.reading.as_ref().map(|r| &r.story)).expect("one of them");
+        let all = story.steps.len();
         if n > all as i64 {
-            if known {
-                self.reading = Some(r);
-            }
             return Err(format!("{narrative} has {all} steps"));
         }
-        self.stop_reading(); // another one
         let to = usize::try_from(n).unwrap_or(0);
-        let step = usize::try_from(n).ok().and_then(|n| r.story.steps.get(n).cloned());
-        let secs = if step.is_some() { r.story.seconds(to, &|k| self.unread(k)) } else { 0. };
-        (r.at, r.going) = match how {
-            How::At(far) => (Place { n: to, far: if n < 0 { 0. } else { far.clamp(0., 1.) } }, None),
-            _ if step.is_none() => (Place { n: to, far: 0. }, None),
-            _ => {
-                let here = if how == How::On && r.at < (Place { n: to, far: 1. }) { r.at } else { Place { n: to, far: 0. } };
-                if secs > 0. { (here, Some((here.n as f64 + here.far, n as f64 + 1., secs, None))) } else { (Place { n: to, far: 1. }, None) }
-            }
+        let step = usize::try_from(n).ok().and_then(|n| story.steps.get(n).cloned());
+        if let Some(story) = new {
+            self.stop_reading();
+            self.reading = Some(Reading { narrative, story, at: Place { n: 0, far: 0. }, going: None, theirs: BTreeMap::new(), times: BTreeMap::new() });
+        }
+        let r = self.reading.as_mut().expect("just set");
+        let end = Place { n: to, far: 1. };
+        r.at = match how {
+            How::At(far) => Place { n: to, far: if n < 0 { 0. } else { far.clamp(0., 1.) } },
+            How::On if step.is_some() && r.at < end => r.at,
+            _ => Place { n: to, far: 0. },
         };
+        r.going = None;
         let at = r.at;
         r.theirs.retain(|_, written| *written <= at);
-        self.reading = Some(r);
+        let r = self.reading.as_ref().expect("just set");
+        let secs = if step.is_some() { r.story.seconds(to, &r.theirs, &|k| self.unread(k)) } else { 0. };
+        if step.is_some() && !matches!(how, How::At(_)) {
+            let r = self.reading.as_mut().expect("just set");
+            if secs > 0. { r.going = Some((at.along(), end.along(), secs, None)) } else { r.at = end }
+        }
         self.show_reading();
         Ok((step, secs))
     }
@@ -714,13 +743,13 @@ impl StoreCore {
         }
         let new = story(doc, r.narrative);
         let to = |at| r.story.moved(&new, at);
-        // On its way to a step that is still there, it goes on.
-        r.going = r.going.and_then(|(from, end, secs, began)| {
-            let (was, now) = (end as usize - 1, to(Place { n: end as usize - 1, far: 1. }));
-            let by = now.n as f64 - was as f64;
-            (now.far == 1. && now.n < new.steps.len()).then_some(((from + by).max(0.), end + by, secs, began))
+        let at = to(r.at);
+        // On its way to a step that is still there, it goes on from where it is, in the time that is left.
+        r.going = r.going.and_then(|(from, end, secs, _)| {
+            let goal = Some(to(Place { n: end as usize - 1, far: 1. })).filter(|p| p.far == 1.)?;
+            (at < goal).then_some((at.along(), goal.along(), secs * (end - r.at.along()) / (end - from), None))
         });
-        r.at = to(r.at);
+        r.at = at;
         r.theirs = std::mem::take(&mut r.theirs).into_iter().map(|(k, at)| (k, to(at))).collect();
         r.story = new;
         self.show_reading();

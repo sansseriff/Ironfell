@@ -292,6 +292,9 @@ fn a_text_that_speaks_of_what_is_not_there_is_refused_and_says_why() {
     assert_eq!(md.trim_end(), STORY, "it reads as it was written");
     let mut again = narrative::parse_markdown(&md);
     assert_eq!(reading::resolve(store.tree(), &mut again, None, None), Vec::<String>::new());
+    // But for which step each is, which the document gives them.
+    let mut ids = ids;
+    ids.iter_mut().flat_map(|c| &mut c.marks).for_each(|m| m.id = None);
     assert_eq!(again, ids);
 }
 
@@ -486,4 +489,107 @@ fn a_step_is_written_as_one_whatever_is_bold_across_its_edge() {
     for bad in [":go[]{pitch=3}"] {
         assert!(page_and_text(&format!("::view{{show=springs}}\n\nx {bad}")).err().unwrap().contains("has words"));
     }
+}
+
+#[test]
+fn a_reader_stays_in_their_step_wherever_the_text_moves_it() {
+    use reading::How;
+    let text = "::view{show=springs}\n\n:go[One.]{pitch=3}\n\n:go[Two.]{pitch=7}\n\n:go[Three.]{pitch=11}";
+    let (mut store, n) = page_and_text(text).unwrap();
+    let blocks: Vec<NodeId> = narrative::blocks(store.tree(), n).into_iter().map(|(b, _)| b).collect();
+    let send = |store: &mut Store, edits: Vec<Edit>| {
+        let ops = narrative::plan(store.tree(), n, &edits).unwrap().ops;
+        store.apply(TransactionInput { label: "edit".into(), actor: Actor::Human, ts: 0, idempotency_key: None, ops, exact: false }).unwrap();
+    };
+    store.read_to(n, 1, How::At(1.)).unwrap();
+    send(&mut store, vec![Edit::Move { id: blocks[2].to_string(), after: Some(blocks[0].to_string()) }]);
+    assert_eq!((store.read_place(n), pitch(&store)), (Some((0, 1.)), 7.));
+    store.undo(0).unwrap().unwrap();
+    assert_eq!((store.read_place(n), pitch(&store)), (Some((1, 1.)), 7.));
+    // The same text written anew has the same steps.
+    edit(&mut store, &format!(r#"<edit><write narrative="{n}" after="all">::view{{show=springs}}
+
+:go[Zero.]{{gap=1}}
+
+:go[One.]{{pitch=3}}
+
+:go[Two.]{{pitch=8}}</write></edit>"#));
+    assert_eq!((store.read_place(n), pitch(&store)), (Some((2, 1.)), 8.));
+    store.undo(0).unwrap().unwrap();
+    // All steps go, and come back: the reader is where there was nothing yet, and so is the page.
+    edit(&mut store, &format!(r#"<edit><write narrative="{n}" after="all">Nothing.</write></edit>"#));
+    assert_eq!((store.read_place(n), pitch(&store)), (Some((0, 0.)), 2.));
+    store.undo(0).unwrap().unwrap();
+    assert_eq!((store.read_place(n), pitch(&store)), (Some((0, 0.)), 2.));
+    // A step is written between where the reader is and where they are on the way to: it goes on from there.
+    store.read_to(n, 0, How::At(1.)).unwrap();
+    store.read_to(n, 2, How::On).unwrap();
+    store.advance(1.);
+    store.advance(1.2);
+    let before = pitch(&store);
+    edit(&mut store, &format!(r#"<edit><write narrative="{n}" after="{}">:go[Between.]{{gap=9}}</write></edit>"#, blocks[2]));
+    assert_eq!(pitch(&store), before);
+    store.advance(1.201);
+    store.advance(1.21);
+    assert!((pitch(&store) - before).abs() < 0.5, "{before} {}", pitch(&store));
+    store.advance(3.);
+    assert_eq!((pitch(&store), store.read_place(n)), (11., Some((3, 1.))));
+}
+
+#[test]
+fn a_page_s_time_is_taken_from_where_someone_put_it() {
+    use reading::How;
+    let (mut store, n) = page_and_text("::view{show=springs}\n\n:go[One.]{time=1}\n\n:go[Two.]{time=4}\n\n:go[Three.]{slow=4}").unwrap();
+    let page = store.tree().roots_named("springs")[0];
+    store.read_to(n, 0, How::At(1.)).unwrap();
+    store.set_playhead(page, 2.);
+    let mut t = |far| { store.read_to(n, 1, How::At(far)).unwrap(); store.playhead(page) };
+    assert_eq!((t(0.), t(0.5), t(1.), t(0.5)), (2., 3., 4., 3.));
+    assert_eq!(store.read_to(n, 1, How::Play).unwrap().1, 2., "as long as it takes from there");
+    // What was read is read again as it was.
+    store.read_to(n, 0, How::At(0.5)).unwrap();
+    assert_eq!(store.playhead(page), 0.5);
+    store.stop_reading();
+    assert_eq!(store.playhead(page), 2.);
+}
+
+#[test]
+fn a_text_that_is_read_out_and_written_again_says_the_same() {
+    use reading::How;
+    // Two steps with the same words, one in the other.
+    let text = "::view{show=springs}\n\n:go[:go[One]{pitch=3}]{pitch=4}";
+    let (mut store, n) = page_and_text(text).unwrap();
+    let mut end = |s: &mut Store| { s.read_to(n, 0, How::At(1.)).unwrap(); pitch(s) };
+    let md = narrative::to_markdown(store.tree(), n, false);
+    assert_eq!(md.trim_end(), text);
+    assert_eq!(end(&mut store), 3.);
+    let again = page_and_text(&md).unwrap().0;
+    assert_eq!(narrative::to_markdown(again.tree(), n, false), md);
+    // A param that is called as a word of the braces is.
+    let id = id_of(&store, "pitch");
+    edit(&mut store, &format!(r#"<edit><set id="{id}" name="time"/></edit>"#));
+    let md = narrative::to_markdown(store.tree(), n, false);
+    assert!(md.contains(&format!("{{{id}=")), "{md}");
+    // The words of a step are around code, whatever comes first in the block.
+    let mark = |kind: &str| narrative::Mark { kind: kind.into(), start: 0, end: 1, ..Default::default() };
+    assert_eq!(narrative::inline_markdown("x", &[mark("code"), mark("go")]), ":go[`x`]{}");
+}
+
+#[test]
+fn a_step_shows_what_the_one_around_it_is_about_and_goes_to_numbers_only() {
+    let (store, n) = page_and_text("::view{show=springs}\n\n:go[First :go[one]{gap=1} and :go[two]{gap=2 focus=ruler}.]{focus=bar}").unwrap();
+    let focus: Vec<_> = reading::story(store.tree(), n).steps.into_iter().map(|s| s.focus.unwrap()).collect();
+    assert_eq!(focus, [id_of(&store, "bar").to_string(), id_of(&store, "ruler").to_string()]);
+    let id = id_of(&store, "bar");
+    for (text, why) in [
+        (":go[x]{slow=inf}".to_owned(), "is no number to go to"),
+        (":go[x]{pitch=NaN}".into(), "is no number to go to"),
+        (":go[x]{bar.fill=red}".into(), "a step sets a colour as #rrggbb"),
+        (format!(":val{{{id}.no.such}}"), "no facet"),
+        (format!(":go[x]{{focus={id}.no.such}}"), "is gone, or no id"),
+    ] {
+        let e = page_and_text(&format!("::view{{show=springs}}\n\n{text}")).err().unwrap_or_else(|| panic!("{text} was taken"));
+        assert!(e.contains(why), "{text}: {e}");
+    }
+    assert!(page_and_text("::view{show=springs}\n\n:go[x]{word=\"@home\"} :val{angle.accumulate.value}").is_ok());
 }

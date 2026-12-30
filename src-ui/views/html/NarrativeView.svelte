@@ -141,6 +141,8 @@
     for (let n = now + 1; to && n < to.end && run === playing; n++) {
       await step(1, true, run);
       await new Promise((r) => setTimeout(r, editor!.far.in * 1000 + 250));
+      // Another text has the page by now, or this one is closed.
+      if (!editor?.reads) return;
     }
   }
   let playing = 0;

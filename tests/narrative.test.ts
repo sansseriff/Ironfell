@@ -22,7 +22,7 @@ test('a block survives the editor unchanged', () => {
     block('#4', 'let x = 1;\nlet y = 2;', { kind: 'code' }),
     block('#6', 'Then the lens slides in.', { marks: [{ type: 'go', start: 5, end: 24, set: { '#7c.let.value': '3', until: 'later' }, focus: '#4 #9' }, { type: 'em', start: 14, end: 20 }] }),
     block('#7', `Width ${OBJECT} now`, { marks: [{ type: 'go', start: 0, end: 11, set: { '#7c.let.value': '4' } }, { type: 'value', start: 6, end: 7, target: '#7c.let.value' }] }),
-    block('#8', `${OBJECT}Go on.Go on.`, { marks: [{ type: 'go', start: 0, end: 1, set: { time: '#9' } }, { type: 'value', start: 0, end: 1, target: '#4.size.w' }, ...[1, 7].map((start) => ({ type: 'go', start, end: start + 6, set: { '#7c.let.value': '1' } }))] }),
+    block('#8', `${OBJECT}Go on.Go on.`, { marks: [{ type: 'go', start: 0, end: 1, set: { time: '#9' } }, { type: 'value', start: 0, end: 1, target: '#4.size.w' }, ...[1, 7].map((start) => ({ type: 'go', id: `s${start}`, start, end: start + 6, set: { '#7c.let.value': '1' } }))] }),
     block('#5', 'µ😀 overlapping', { marks: [{ type: 'strong', start: 0, end: 7 }, { type: 'link', start: 4, end: 15, href: 'https://x' }] }),
   ];
   for (const b of samples) {

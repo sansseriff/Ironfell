@@ -1483,7 +1483,7 @@ fn narrative_read(store: &mut Store, source: String) -> String {
             .collect();
         Ok(
             json!({"ok": true, "id": n.to_string(), "name": iron_document::narrative::name(doc, n), "version": doc.version().0, "blocks": blocks,
-                "steps": story.steps.iter().map(|s| json!({"block": s.block.to_string(), "words": s.words, "says": s.says, "page": s.page.map(|p| p.to_string()), "errors": s.errors})).collect::<Vec<_>>(),
+                "steps": story.steps.iter().map(|s| json!({"id": s.id, "block": s.block.to_string(), "words": s.words, "says": s.says, "page": s.page.map(|p| p.to_string()), "errors": s.errors})).collect::<Vec<_>>(),
                 "changes": story.changes.iter().map(|c| json!({"what": c.what, "to": c.to, "start": c.start, "end": c.end, "held": c.held, "go": c.go})).collect::<Vec<_>>(),
                 "reads": story.reads.iter().map(ToString::to_string).collect::<Vec<_>>(), "at": store.read_place(n).map(|(n, far)| json!({"n": n, "far": far}))}),
         )
@@ -1525,6 +1525,9 @@ fn narrative_create(store: &mut Store, name: String, markdown: String, actor: St
         let mut blocks = iron_document::narrative::parse_markdown(&markdown);
         if blocks.is_empty() {
             blocks.push(iron_document::narrative::BlockContent::default());
+        }
+        for b in &blocks {
+            iron_document::narrative::check(b)?;
         }
         // What is imported may speak of what is not here: it stays as it is written.
         let problems = iron_document::reading::resolve(store.tree(), &mut blocks, None, None);

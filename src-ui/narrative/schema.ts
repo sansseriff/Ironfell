@@ -5,7 +5,7 @@
  *
  *   paragraph, heading(level), bullet, ordered, quote, code_block, view(show, focus, set)
  *   inline: text, value (an atom: a live value, its text derived)
- *   marks: mention(target), go(set, focus): reading it changes what `set` says, strong, em, code, link(href)
+ *   marks: mention(target), go(set, focus, id): reading it changes what `set` says, strong, em, code, link(href)
  */
 import { Schema, type NodeSpec, type MarkSpec } from 'prosemirror-model';
 
@@ -22,9 +22,12 @@ const block = (tag: string, extra: Partial<NodeSpec> = {}): NodeSpec => ({
 
 /** What a copy carries along, so that what is pasted still says it. */
 const kept = (of: object) => JSON.stringify(of), found = (el: HTMLElement, key: string) => { try { return JSON.parse(el.dataset[key] ?? '') as Record<string, unknown>; } catch { return false; } };
-/** Which step it is, while it is in the editor (`n`): two that say the same stay two, also when one was pasted beside the other. */
-let pastes = 0;
-export const pasting = () => void pastes++;
+/** An id for a step: its own in the narrative, whatever is written into it and wherever it is moved. */
+export const stepId = () => Math.random().toString(36).slice(2, 10);
+/** What is pasted is another step than what was copied, though all parts of one are one. */
+let pasted = new Map<string, string>();
+export const pasting = () => { pasted = new Map(); };
+const another = (id: string) => { if (!pasted.has(id)) pasted.set(id, stepId()); return pasted.get(id)!; };
 
 const nodes: Record<string, NodeSpec> = {
   doc: { content: 'block+' },
@@ -65,15 +68,15 @@ const marks: Record<string, MarkSpec> = {
     toDOM: (m) => ['span', { class: 'nb-mention', 'data-target': m.attrs.target }, 0],
   },
   go: {
-    attrs: { set: { default: {} as Record<string, string> }, focus: { default: '' }, n: { default: 0 as number | string } },
+    attrs: { set: { default: {} as Record<string, string> }, focus: { default: '' }, id: { default: '' } },
     inclusive: false,
     excludes: '', // steps in a step
-    parseDOM: [{ tag: 'span[data-go]', getAttrs: (el) => { const go = found(el, 'go'); return go && { set: go.set ?? {}, focus: go.focus ?? '', n: `${pastes}~${go.n}` }; } }],
-    toDOM: (m) => ['span', { class: 'nb-go', 'data-go': kept({ set: m.attrs.set, focus: m.attrs.focus, n: m.attrs.n }) }, 0],
+    parseDOM: [{ tag: 'span[data-go]', getAttrs: (el) => { const go = found(el, 'go'); return go && { set: go.set ?? {}, focus: go.focus ?? '', id: another(String(go.id)) }; } }],
+    toDOM: (m) => ['span', { class: 'nb-go', 'data-go': kept({ set: m.attrs.set, focus: m.attrs.focus, id: m.attrs.id }) }, 0],
   },
   strong: { toDOM: () => ['strong', 0], parseDOM: [{ tag: 'strong' }, { tag: 'b' }] },
   em: { toDOM: () => ['em', 0], parseDOM: [{ tag: 'em' }, { tag: 'i' }] },
-  code: { toDOM: () => ['code', 0], parseDOM: [{ tag: 'code' }], excludes: '_' },
+  code: { toDOM: () => ['code', 0], parseDOM: [{ tag: 'code' }], excludes: 'strong em code link mention' },
   link: {
     attrs: { href: { default: '' } },
     inclusive: false,

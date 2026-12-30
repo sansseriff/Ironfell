@@ -18,7 +18,7 @@ use crate::order::OrderKey;
 use crate::registry::TypeId;
 use crate::value::{Slot, Value};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The character a value atom occupies in `richtext.text`.
 pub const OBJECT: char = '\u{FFFC}';
@@ -36,6 +36,9 @@ pub struct Mark {
     pub kind: String,
     pub start: usize,
     pub end: usize,
+    /// Which step a `go` is, its own in the narrative, whatever is written into it and wherever it is moved (`own_steps`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     /// A mention's node (`#4`), or a value's leaf (`#4.size.w`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
@@ -185,6 +188,8 @@ pub(crate) fn shown_at(doc: Tree<'_>, narrative: NodeId, after: Option<&str>) ->
 /// The ops creating a narrative root named `name` holding `blocks`, with
 /// ids from `first` on (the root first). Ordered after `order`.
 pub fn create_ops(doc: Tree<'_>, name: &str, blocks: &[BlockContent]) -> (NodeId, Vec<Op>) {
+    let mut blocks = blocks.to_vec();
+    own_steps(&[], &[], blocks.iter_mut());
     let ids = doc.next_ids(blocks.len() + 1);
     let order = doc.last_root().and_then(|r| doc.live(r)).map_or_else(OrderKey::first, |n| OrderKey::after(&n.order));
     let mut nm = Name::default();
@@ -196,6 +201,34 @@ pub fn create_ops(doc: Tree<'_>, name: &str, blocks: &[BlockContent]) -> (NodeId
         key = OrderKey::after(&key);
     }
     (ids[0], ops)
+}
+
+/// Gives each step in `new` that has no id one of its own: that of a step in `old`, which `new` replaces, with the same words, or another.
+/// `kept`: the blocks that stay.
+fn own_steps<'a>(kept: &[BlockContent], old: &[BlockContent], new: impl Iterator<Item = &'a mut BlockContent>) {
+    let steps = |c: &BlockContent| { let c = c.clone(); let units: Vec<u16> = c.text.encode_utf16().collect(); c.marks.into_iter().filter(|m| m.kind == "go").map(move |m| (m.id.unwrap_or_default(), units.get(m.start..m.end).unwrap_or_default().to_vec())) };
+    let mut used: BTreeSet<String> = kept.iter().flat_map(steps).map(|(id, _)| id).collect();
+    let mut gone: Vec<(String, Vec<u16>)> = old.iter().flat_map(steps).collect();
+    let mut next = 1 + used.iter().chain(gone.iter().map(|(id, _)| id)).filter_map(|id| id.parse::<u64>().ok()).max().unwrap_or(0);
+    let mut without = Vec::new();
+    for c in new {
+        let units: Vec<u16> = c.text.encode_utf16().collect();
+        for m in c.marks.iter_mut().filter(|m| m.kind == "go") {
+            if !m.id.as_ref().is_some_and(|id| !id.is_empty() && used.insert(id.clone())) {
+                without.push((units.get(m.start..m.end).unwrap_or_default().to_vec(), m));
+            }
+        }
+    }
+    gone.retain(|(id, _)| !used.contains(id));
+    for (words, m) in without {
+        let same = gone.iter().position(|(_, w)| *w == words).map(|i| gone.remove(i).0);
+        m.id = Some(same.unwrap_or_else(|| {
+            while !used.insert(next.to_string()) {
+                next += 1;
+            }
+            next.to_string()
+        }));
+    }
 }
 
 // ---- edits --------------------------------------------------------------
@@ -242,12 +275,17 @@ pub fn plan(doc: Tree<'_>, narrative: NodeId, edits: &[Edit]) -> Result<Planned,
         let id = s.parse::<NodeId>().map_err(|_| format!("{s:?} is not a block id"))?;
         if current.contains(&id) { Ok(id) } else { Err(format!("{s} is not a block of {narrative}")) }
     };
+    let edits = &mut edits.to_vec();
+    let replaced: BTreeSet<&str> = edits.iter().filter_map(|e| match e { Edit::Set { id, .. } | Edit::Delete { id } => Some(id.as_str()), _ => None }).collect();
+    let (old, kept): (Vec<_>, Vec<_>) = blocks(doc, narrative).into_iter().partition(|(id, _)| replaced.contains(id.to_string().as_str()));
+    let [old, kept] = [old, kept].map(|all| all.into_iter().map(|(_, c)| c).collect::<Vec<_>>());
+    own_steps(&kept, &old, edits.iter_mut().filter_map(|e| match e { Edit::Insert { block, .. } | Edit::Set { block, .. } => Some(block), _ => None }));
     let inserts = edits.iter().filter(|e| matches!(e, Edit::Insert { .. })).count();
     let mut fresh = doc.next_ids(inserts).into_iter();
     let mut out = Planned::default();
     // The final sequence, by id; moved and inserted ones get new keys.
     let mut seq: Vec<NodeId> = current.clone();
-    let mut placed: std::collections::BTreeSet<NodeId> = Default::default();
+    let mut placed: BTreeSet<NodeId> = Default::default();
     let mut created: BTreeMap<NodeId, BlockContent> = BTreeMap::new();
     let resolve = |s: &str, minted: &BTreeMap<String, NodeId>| -> Result<NodeId, String> {
         if let Some(id) = minted.get(s) {
@@ -261,7 +299,7 @@ pub fn plan(doc: Tree<'_>, narrative: NodeId, edits: &[Edit]) -> Result<Planned,
             Some(a) => seq.iter().position(|&x| x == a).map(|i| i + 1).ok_or_else(|| format!("{a} is not in the narrative")),
         }
     };
-    for e in edits {
+    for e in edits.iter() {
         match e {
             Edit::Insert { key, after, block } => {
                 check(block)?;
@@ -334,7 +372,7 @@ pub fn plan(doc: Tree<'_>, narrative: NodeId, edits: &[Edit]) -> Result<Planned,
     Ok(out)
 }
 
-fn check(b: &BlockContent) -> Result<(), String> {
+pub fn check(b: &BlockContent) -> Result<(), String> {
     if !KINDS.contains(&b.kind.as_str()) {
         return Err(format!("unknown block kind {:?} ({})", b.kind, KINDS.join(", ")));
     }
@@ -493,9 +531,9 @@ fn whole_steps(marks: &[Mark]) -> Vec<Mark> {
 /// A block's text with its marks as markdown and directives.
 pub fn inline_markdown(text: &str, marks: &[Mark]) -> String {
     let marks = &whole_steps(marks);
-    // Marks by start, longest first, so an outer one opens before an inner.
+    // Marks by start, longest first, so an outer one opens before an inner; of the same words a step is around the others, and code within all.
     let mut order: Vec<usize> = (0..marks.len()).filter(|&i| marks[i].kind != "value").collect();
-    order.sort_by_key(|&i| (marks[i].start, std::cmp::Reverse(marks[i].end)));
+    order.sort_by_key(|&i| (marks[i].start, std::cmp::Reverse(marks[i].end), marks[i].kind != "go", marks[i].kind == "code"));
     let values: BTreeMap<usize, &Mark> = marks.iter().filter(|m| m.kind == "value").map(|m| (m.start, m)).collect();
     let mut out = String::new();
     let mut open: Vec<usize> = Vec::new();
@@ -839,11 +877,12 @@ fn inline_into(s: &str, text: &mut String, marks: &mut Vec<Mark>) {
             && r[close + 1..].starts_with('{')
             && let Some(attr_end) = closing(&r[close + 2..], '{', '}')
         {
-            let start = utf16_len(text);
+            // Before what is in it, also where that has the same words.
+            let (start, at) = (utf16_len(text), marks.len());
             inline_into(&r[..close], text, marks);
             let attrs = parse_attrs(&r[close + 2..close + 2 + attr_end]);
             let mark = Mark { kind: kind.into(), start, end: utf16_len(text), ..Default::default() };
-            marks.push(match kind {
+            marks.insert(at, match kind {
                 "go" => Mark { focus: attrs.named.get("focus").cloned(), set: attrs.sets(&["focus"]), ..mark },
                 _ => Mark { target: attrs.id.or(attrs.word), ..mark },
             });

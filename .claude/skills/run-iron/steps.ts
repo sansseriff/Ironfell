@@ -64,5 +64,37 @@ await editor('one', (e) => e.stand(-1, 1)); const ruler = (await p.locator('[dat
 const during = await now(); await close('one'); await rest(200); const closed = await now(); await rest(2500);
 same([during.gap !== 4, closed, await now()], [true, { pitch: 2, gap: 4, depth: 0 }, { pitch: 2, gap: 4, depth: 0 }], 'a text that is closed while it plays lets go of the page for good');
 
+// What is done with the keys inside a step stays in it: a value put in, code over all of it, and two paragraphs made one.
+const text = async (name: string, md: string) => { await run(`const tx = await iron.tx(); tx.createNarrative(${JSON.stringify(name)}, ${JSON.stringify('::view{show=Tank}\n\n' + md)}); await tx.commit('a text');`); await open(name); await rest(150); };
+const type = (name: string, f: (v: any, e: any, S: any) => void) => p.evaluate(([n, f]: any) => { const e = __narrative.get(`text ${n}`).editor(), v = e.view; (0, eval)(`(${f})`)(v, e, v.state.selection.constructor); return e.flush(); }, [name, f.toString()] as any);
+const body = async (name: string) => (await said(name)).split('\n\n').slice(1).join(' | ');
+await text('three', ':go[Depth.]{depth=3}\n\n:go[One]{pitch=3}\n\n:go[Two]{pitch=3}');
+const depth = `#${(made.depth as string).replace('#', '')}.let.value`;
+await p.evaluate((d: string) => { const e = __narrative.get('text three').editor(), v = e.view, S = v.state.selection.constructor; let at = 0; v.state.doc.descendants((n: any, pos: number) => { if (n.isText && n.text === 'Depth.') at = pos; }); v.dispatch(v.state.tr.setSelection(S.create(v.state.doc, at + 2))); e.insertValue(d, null, null); return e.flush(); }, depth); await rest(200);
+same((await body('three')).split(' | ')[0], ':go[De:val{depth}pth.]{depth=3}', 'a value put into a step is in it');
+await type('three', (v, e, S) => { let at = 0; v.state.doc.descendants((n: any, pos: number) => { if (n.isText && n.text === 'One') at = pos; }); v.dispatch(v.state.tr.setSelection(S.create(v.state.doc, at, at + 3))); e.toggle('code'); });
+same((await body('three')).split(' | ')[1], ':go[`One`]{pitch=3}', 'a step whose words are code is a step');
+await type('three', (v) => { let at = 0; v.state.doc.forEach((n: any, pos: number) => { if (n.textContent === 'Two') at = pos; }); v.dispatch(v.state.tr.join(at)); });
+same((await body('three')).split(' | ')[1], ':go[`One`]{pitch=3}:go[Two]{pitch=3}', 'two paragraphs made one keep both steps'); await close('three');
+
+// A block is pulled before the store has heard of what was typed.
+await text('four', ':go[A]{gap=1}\n\n:go[B]{gap=2}\n\n:go[C]{gap=3}\n\n:go[D]{gap=5}');
+await editor('four', (e) => { const v = e.view, [b, c] = [e.steps[1].id, e.steps[2].id]; let at = 0, size = 0; v.state.doc.forEach((n: any, pos: number) => { if (n.textContent === 'A') { at = pos; size = n.nodeSize; } }); v.dispatch(v.state.tr.delete(at, at + size)); e.until(b, c); return e.flush(); }); await rest(200);
+same(await body('four'), ':go[B]{gap=2 until=c} | :go[C]{gap=3 as=c} | :go[D]{gap=5}', 'a block that is pulled while the text is typed in is the one that changes');
+// A view block takes the reader to where it stands.
+await editor('four', (e) => e.stand(1, 1)); await rest(100); const later = (await now()).gap; await p.locator('.nb-view-header:visible').first().click(); await rest(300);
+same([later, (await now()).gap], [3, 4], 'a press on a view block goes back to it'); await close('four');
+
+// A paragraph plays, and someone reads another text: the page is theirs.
+await open('one'); await editor('one', (e) => e.stand(-1, 1)); await rest(100); { const r = (await p.locator('[data-steps-timeline] .ruler').boundingBox())!; await p.mouse.move(r.x + 5, r.y + 10); await p.keyboard.press('ArrowDown'); } await rest(500);
+await open('two', 'text one'); await editor('two', (e) => e.stand(0, 1)); const theirs = await now(); await rest(2500); same(await now(), theirs, 'a paragraph that plays stops when another text is read'); await close('one');
+// A second panel with the same text, closed; the text called something else, and closed; the text deleted.
+await p.evaluate(() => { __dock.addPanel({ id: 'text again', component: 'view', title: 'again', params: { spec: { source: 'two', notation: 'narrative' } } }).api.setActive(); }); await p.waitForFunction(() => __narrative.get('text again')?.steps().of);
+await close('again'); await rest(200); same(await now(), theirs, 'a second panel with the same text is closed, and the reader stays');
+await run(`const i = await iron.index(), tx = await iron.tx(); tx.set(i.narratives.find((n) => n.name === 'two').id, { name: 'zwei' }); await tx.commit('another name');`); await close('two'); await rest(200);
+same(await now(), { pitch: 2, gap: 4, depth: 0 }, 'a text with another name lets go of the page like any');
+await text('five', ':go[A]{gap=1} :go[B]{gap=2}'); await editor('five', (e) => e.stand(1, 1)); await run(`const i = await iron.index(), tx = await iron.tx(); tx.delete(i.narratives.find((n) => n.name === 'five').id); await tx.commit('gone');`); await rest(400);
+same([await now(), await editor('five', (e) => [e.here, e.steps.length]), await p.locator('[data-steps-timeline]').count()], [{ pitch: 2, gap: 4, depth: 0 }, [-1, 0], 0], 'a text that is deleted lets go of the page and of the timeline'); await close('five');
+
 same((await run(`const tx = await iron.tx(); const r = await tx.preview({ shots: [{ source: 'Tank', narrative: 'one', step: 5 }] }); return r.shots[0].errors;`)), ['the narrative has no step 5'], 'a picture of a step that is not there is an error');
 await b.close(); console.log(wrong.length ? `FAIL ${wrong.join('; ')}` : 'PASS steps'); process.exit(wrong.length ? 1 : 0);

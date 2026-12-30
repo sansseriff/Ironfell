@@ -737,6 +737,9 @@ pub struct NarrativeMark {
     pub kind: String,
     pub start: u64,
     pub end: u64,
+    /// Which step a `go` is.
+    #[serde(default)]
+    pub id: Option<String>,
     #[serde(default)]
     pub target: Option<String>,
     #[serde(default)]
@@ -776,8 +779,8 @@ pub struct NarrativeChange {
     pub start: usize,
     pub end: usize,
     pub held: bool,
-    /// Which step of the text says it, counted off as they begin, an outer one before those in it.
-    pub go: Option<usize>,
+    /// The id of the step that says it; of a view block, none.
+    pub go: Option<String>,
 }
 
 /// Where a text is being read, or will be when the step that plays is over: so far through step `n`.
@@ -790,6 +793,7 @@ pub struct NarrativePlace {
 /// One step of a narrative, in the order they are read (narrative-panel.md §10).
 #[derive(serde::Deserialize)]
 pub struct NarrativeStep {
+    pub id: String,
     pub block: String,
     pub words: String,
     pub says: String,

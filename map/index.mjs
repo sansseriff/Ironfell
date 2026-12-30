@@ -11,7 +11,8 @@ export const thing = (ref) => {
   const field = rust ? /^ {4}(?:pub(?:\([^)]*\))? )?(\w+): (.*?),?$/ : /^ {2}(?:private |public |readonly )*(\w+)(?:\?)?(?:: ([^=;]+?))?(?: = (.*?))?;/, fields = [];
   for (let i = at + 1; i < lines.length && !/^}/.test(lines[i]); i++) {
     const m = lines[i].match(field);
-    if (m && !/^\s*(return|const|let)\b/.test(lines[i])) fields.push({ name: m[1], type: (m[2] ?? m[3]?.match(/^new (\w+(?:<.*>)?)\(/)?.[1] ?? '').trim(), says: above(lines, i) });
+    // What only tests have is no part of it.
+    if (m && !/^\s*(return|const|let)\b/.test(lines[i]) && !/#\[cfg\(test\)\]/.test(lines[i - 1])) fields.push({ name: m[1], type: (m[2] ?? m[3]?.match(/^new (\w+(?:<.*>)?)\(/)?.[1] ?? '').trim(), says: above(lines, i) });
   }
   return { name, file, line: at + 1, says: above(lines, at), fields };
 };

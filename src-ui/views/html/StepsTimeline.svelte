@@ -33,6 +33,13 @@
     if (x < el.scrollLeft || x > el.scrollLeft + seen - cell) el.scrollTo({ left: Math.max(0, x - seen / 3), behavior: told.far.in ? "smooth" : "auto" });
   });
 
+  // A step plays from its own beginning, wherever the last one had come to.
+  let head: HTMLDivElement | undefined = $state();
+  $effect(() => {
+    const to = `translateX(${at}px)`;
+    head?.animate([{ transform: told.far.in ? `translateX(${told.here * cell}px)` : to }, { transform: to }], { duration: told.far.in * 1000, fill: "forwards" });
+  });
+
   const place = (e: PointerEvent, el: Element) => {
     const x = Math.max(0, Math.min(count - 1e-6, (e.clientX - el.getBoundingClientRect().left) / cell));
     return { n: Math.floor(x), far: x % 1 };
@@ -112,7 +119,7 @@
           {/each}
         </div>
       </div>
-      <div class="head" style:left="{NAMES}px" style:transform="translateX({at}px)" style:transition-duration="{told.far.in}s"></div>
+      <div class="head" bind:this={head} style:left="{NAMES}px"></div>
     </div>
   </div>
 </div>
@@ -303,7 +310,6 @@
     z-index: 1;
     width: 0;
     border-left: 1.5px solid var(--accent);
-    transition: transform 0s linear;
     pointer-events: none;
   }
 </style>

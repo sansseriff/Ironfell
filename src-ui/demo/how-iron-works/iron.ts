@@ -4,27 +4,31 @@
 import { createRequire } from 'node:module';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { places } from './places.module.js';
+import { rooms } from './rooms.module.js';
 import { story } from '../../../map/told';
+import { inside } from '../../../map/inside';
 import { thing } from '../../../map/index.mjs';
 
 const here = (f: string) => readFileSync(new URL(f, import.meta.url), 'utf8'), stories = new URL('../../../map/stories/', import.meta.url);
 const THINGS = { StoreCore: 'core/iron_document/src/lib.rs#StoreCore', Document: 'core/iron_document/src/document.rs#Document', History: 'core/iron_document/src/lib.rs#History', Reactive: 'core/iron_document/src/graph.rs#Reactive', Programs: 'core/iron_document/src/programs.rs#Programs', LiveModels: 'src-ui/runtime/live_models.ts#LiveModels' };
-export const tales = ['drag', 'late', 'click'].map((n) => story(n));
+export const tales = ['drag', 'late', 'click'].map((n) => story(n)), insides = ['change', 'unseen', 'formula'].map((n) => inside(n));
 const told = `// Made by iron.ts from map/recorded.json and the source. Times in seconds; see map/told.ts.
 export const tales = ${JSON.stringify(tales.map(({ clips, end, ...s }) => ({ ...s, signals: s.edges })))};
 export const things = ${JSON.stringify(Object.fromEntries(Object.entries(THINGS).map(([k, ref]) => { const t = thing(ref); return [k, { name: t.name, file: t.file, of: t.fields.length }]; })))};
+export const insides = ${JSON.stringify(insides.map(({ clips, end, ...s }) => s))};
 `;
-export const MODULES = { 'edge told': told, 'graph in time': here('in-time.module.js'), 'places of iron': here('places.module.js') };
+export const MODULES = { 'edge told': told, 'graph in time': here('in-time.module.js'), 'places of iron': here('places.module.js'), 'rooms of iron': here('rooms.module.js'), 'lines of iron': here('lines.module.js') };
 const texts = readdirSync(stories).filter((f) => f.endsWith('.md')).sort().map((f) => [f.replace(/^\d+-|\.md$/g, '').replaceAll('-', ' '), readFileSync(new URL(f, stories), 'utf8')]);
 /** What an agent would write: all of it, the texts too, in one transaction. What is there already is replaced. */
 export const script = () => `const modules = ${JSON.stringify(MODULES)}, texts = ${JSON.stringify(texts)}, was = await iron.index();
 const old = [...was.compositions.filter((c) => c.name === 'iron'), ...was.narratives.filter((n) => texts.some(([name]) => name === n.name)), ...(await iron.source.list({ limit: 200 })).sources.filter((s) => s.kind === 'module' && s.name in modules)];
 if (old.length) { const gone = await iron.tx(); for (const { id } of old) gone.delete(id); const r = await gone.commit('Take them out'); if (!r.ok) throw new Error(JSON.stringify(r).slice(0, 1500)); }
 const tx = await iron.tx(); for (const n in modules) tx.createModule(n, modules[n]);
-const page = tx.createComposition('iron'), inputs = { recording: tx.createParam(page, 'recording', 'drag') };
-for (const [name, moments] of ${JSON.stringify(tales.map((s) => [s.name, Object.fromEntries(s.clips.map((c) => [c.name, c.to]))]))}) inputs[name] = tx.createParam(page, name, 0, { names: moments, pace: 1 });
+const page = tx.createComposition('iron'), inputs = { recording: tx.createParam(page, 'recording', 'drag') }, inner = { inside: tx.createParam(page, 'inside', 'change') };
+for (const [name, moments, into] of ${JSON.stringify([...tales, ...insides].map((s) => [s.name, Object.fromEntries(s.clips.map((c) => [c.name, c.to])), 'at' in s]))}) (into ? inner : inputs)[name] = tx.createParam(page, name, 0, { names: moments, pace: 1 });
 const model = tx.createCodeModel(page, { name: 'iron', inputs, source: ${JSON.stringify(here('edge.page.js'))} });
-for (const [name, [x, y, width, height]] of ${JSON.stringify(Object.entries(places))}) tx.createNode(page, 'rect', { name, x, y, width, height, borderRadius: 10, fill: '#00000000' });
+tx.createCodeModel(page, { name: 'inside the graph', inputs: inner, source: ${JSON.stringify(here('inside.page.js'))} });
+for (const [name, [x, y, width, height]] of ${JSON.stringify(Object.entries({ ...places, ...rooms }))}) tx.createNode(page, 'rect', { name, x, y, width, height, borderRadius: 10, fill: '#00000000' });
 for (const [name, text] of texts) tx.createNarrative(name, text);
 const r = await tx.commit('The canvas of Iron'); if (!r.ok || r.codeModels?.some((c) => c.error)) throw new Error(JSON.stringify(r).slice(0, 2000)); return { page: page.id, model: model.id };`;
 

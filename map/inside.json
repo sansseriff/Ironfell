@@ -1,0 +1,1632 @@
+{
+  "change": [
+    {
+      "at": "rest",
+      "cells": {
+        "a": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 1,
+          "readers": [
+            "sum",
+            "twice",
+            "big",
+            "far"
+          ],
+          "value": 2.0
+        },
+        "b": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 2,
+          "readers": [
+            "sum"
+          ],
+          "value": 3.0
+        },
+        "big": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 5,
+          "readers": [
+            "colour"
+          ],
+          "value": 0.0
+        },
+        "both": {
+          "error": null,
+          "flags": [],
+          "height": 1,
+          "n": 4,
+          "readers": [],
+          "value": 9.0
+        },
+        "colour": {
+          "error": null,
+          "flags": [],
+          "height": 1,
+          "n": 6,
+          "readers": [],
+          "value": 10.0
+        },
+        "far": {
+          "error": null,
+          "flags": [
+            "ASLEEP"
+          ],
+          "height": 0,
+          "n": 7,
+          "readers": [
+            "further"
+          ],
+          "value": 6.0
+        },
+        "further": {
+          "error": null,
+          "flags": [
+            "ASLEEP"
+          ],
+          "height": 1,
+          "n": 8,
+          "readers": [],
+          "value": 7.0
+        },
+        "sum": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 0,
+          "readers": [
+            "both"
+          ],
+          "value": 5.0
+        },
+        "twice": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 3,
+          "readers": [
+            "both"
+          ],
+          "value": 4.0
+        }
+      },
+      "did": []
+    },
+    {
+      "at": "preview(a, 3)",
+      "cells": {
+        "a": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 1,
+          "readers": [
+            "sum",
+            "twice",
+            "big",
+            "far"
+          ],
+          "value": 3.0
+        },
+        "b": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 2,
+          "readers": [
+            "sum"
+          ],
+          "value": 3.0
+        },
+        "big": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 5,
+          "readers": [
+            "colour"
+          ],
+          "value": 0.0
+        },
+        "both": {
+          "error": null,
+          "flags": [],
+          "height": 1,
+          "n": 4,
+          "readers": [],
+          "value": 12.0
+        },
+        "colour": {
+          "error": null,
+          "flags": [],
+          "height": 1,
+          "n": 6,
+          "readers": [],
+          "value": 10.0
+        },
+        "far": {
+          "error": null,
+          "flags": [
+            "ASLEEP",
+            "CHANGED"
+          ],
+          "height": 0,
+          "n": 7,
+          "readers": [
+            "further"
+          ],
+          "value": 6.0
+        },
+        "further": {
+          "error": null,
+          "flags": [
+            "ASLEEP",
+            "MAYBE"
+          ],
+          "height": 1,
+          "n": 8,
+          "readers": [],
+          "value": 7.0
+        },
+        "sum": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 0,
+          "readers": [
+            "both"
+          ],
+          "value": 6.0
+        },
+        "twice": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 3,
+          "readers": [
+            "both"
+          ],
+          "value": 6.0
+        }
+      },
+      "did": [
+        [
+          "readers",
+          "a",
+          0
+        ],
+        [
+          "bucket",
+          "sum",
+          0
+        ],
+        [
+          "bucket",
+          "twice",
+          0
+        ],
+        [
+          "bucket",
+          "big",
+          0
+        ],
+        [
+          "CHANGED",
+          "far",
+          0
+        ],
+        [
+          "MAYBE",
+          "further",
+          0
+        ],
+        [
+          "take",
+          "big",
+          0
+        ],
+        [
+          "ran",
+          "big",
+          0
+        ],
+        [
+          "take",
+          "twice",
+          0
+        ],
+        [
+          "ran",
+          "twice",
+          1
+        ],
+        [
+          "readers",
+          "twice",
+          0
+        ],
+        [
+          "bucket",
+          "both",
+          1
+        ],
+        [
+          "take",
+          "sum",
+          0
+        ],
+        [
+          "ran",
+          "sum",
+          1
+        ],
+        [
+          "readers",
+          "sum",
+          0
+        ],
+        [
+          "is queued",
+          "both",
+          0
+        ],
+        [
+          "take",
+          "both",
+          1
+        ],
+        [
+          "ran",
+          "both",
+          1
+        ],
+        [
+          "readers",
+          "both",
+          0
+        ]
+      ]
+    }
+  ],
+  "formula": [
+    {
+      "at": "rest",
+      "cells": {
+        "a": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 1,
+          "readers": [
+            "sum",
+            "twice",
+            "big",
+            "far"
+          ],
+          "value": 2.0
+        },
+        "b": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 2,
+          "readers": [
+            "sum"
+          ],
+          "value": 3.0
+        },
+        "big": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 5,
+          "readers": [
+            "colour"
+          ],
+          "value": 0.0
+        },
+        "both": {
+          "error": null,
+          "flags": [],
+          "height": 1,
+          "n": 4,
+          "readers": [],
+          "value": 9.0
+        },
+        "colour": {
+          "error": null,
+          "flags": [],
+          "height": 1,
+          "n": 6,
+          "readers": [],
+          "value": 10.0
+        },
+        "far": {
+          "error": null,
+          "flags": [
+            "ASLEEP"
+          ],
+          "height": 0,
+          "n": 7,
+          "readers": [
+            "further"
+          ],
+          "value": 6.0
+        },
+        "further": {
+          "error": null,
+          "flags": [
+            "ASLEEP"
+          ],
+          "height": 1,
+          "n": 8,
+          "readers": [],
+          "value": 7.0
+        },
+        "sum": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 0,
+          "readers": [
+            "both"
+          ],
+          "value": 5.0
+        },
+        "twice": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 3,
+          "readers": [
+            "both"
+          ],
+          "value": 4.0
+        }
+      },
+      "did": []
+    },
+    {
+      "at": "sum = colour + b",
+      "cells": {
+        "a": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 1,
+          "readers": [
+            "far",
+            "twice",
+            "big"
+          ],
+          "value": 2.0
+        },
+        "b": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 2,
+          "readers": [
+            "sum"
+          ],
+          "value": 3.0
+        },
+        "big": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 5,
+          "readers": [
+            "colour"
+          ],
+          "value": 0.0
+        },
+        "both": {
+          "error": null,
+          "flags": [],
+          "height": 3,
+          "n": 4,
+          "readers": [],
+          "value": 17.0
+        },
+        "colour": {
+          "error": null,
+          "flags": [],
+          "height": 1,
+          "n": 6,
+          "readers": [
+            "sum"
+          ],
+          "value": 10.0
+        },
+        "far": {
+          "error": null,
+          "flags": [
+            "ASLEEP"
+          ],
+          "height": 0,
+          "n": 7,
+          "readers": [
+            "further"
+          ],
+          "value": 6.0
+        },
+        "further": {
+          "error": null,
+          "flags": [
+            "ASLEEP"
+          ],
+          "height": 1,
+          "n": 8,
+          "readers": [],
+          "value": 7.0
+        },
+        "sum": {
+          "error": null,
+          "flags": [],
+          "height": 2,
+          "n": 0,
+          "readers": [
+            "both"
+          ],
+          "value": 13.0
+        },
+        "twice": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 3,
+          "readers": [
+            "both"
+          ],
+          "value": 4.0
+        }
+      },
+      "did": [
+        [
+          "height",
+          "sum",
+          2
+        ],
+        [
+          "height",
+          "both",
+          3
+        ],
+        [
+          "bucket",
+          "sum",
+          2
+        ],
+        [
+          "readers",
+          "sum",
+          0
+        ],
+        [
+          "bucket",
+          "both",
+          3
+        ],
+        [
+          "take",
+          "sum",
+          2
+        ],
+        [
+          "ran",
+          "sum",
+          1
+        ],
+        [
+          "readers",
+          "sum",
+          0
+        ],
+        [
+          "is queued",
+          "both",
+          0
+        ],
+        [
+          "take",
+          "both",
+          3
+        ],
+        [
+          "ran",
+          "both",
+          1
+        ],
+        [
+          "readers",
+          "both",
+          0
+        ]
+      ]
+    },
+    {
+      "at": "big = both > 9 ? 1 : 0",
+      "cells": {
+        "a": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 1,
+          "readers": [
+            "far",
+            "twice",
+            "big"
+          ],
+          "value": 2.0
+        },
+        "b": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 2,
+          "readers": [
+            "sum"
+          ],
+          "value": 3.0
+        },
+        "big": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 5,
+          "readers": [
+            "colour"
+          ],
+          "value": 0.0
+        },
+        "both": {
+          "error": null,
+          "flags": [],
+          "height": 3,
+          "n": 4,
+          "readers": [],
+          "value": 17.0
+        },
+        "colour": {
+          "error": null,
+          "flags": [],
+          "height": 1,
+          "n": 6,
+          "readers": [
+            "sum"
+          ],
+          "value": 10.0
+        },
+        "far": {
+          "error": null,
+          "flags": [
+            "ASLEEP"
+          ],
+          "height": 0,
+          "n": 7,
+          "readers": [
+            "further"
+          ],
+          "value": 6.0
+        },
+        "further": {
+          "error": null,
+          "flags": [
+            "ASLEEP"
+          ],
+          "height": 1,
+          "n": 8,
+          "readers": [],
+          "value": 7.0
+        },
+        "sum": {
+          "error": null,
+          "flags": [],
+          "height": 2,
+          "n": 0,
+          "readers": [
+            "both"
+          ],
+          "value": 13.0
+        },
+        "twice": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 3,
+          "readers": [
+            "both"
+          ],
+          "value": 4.0
+        }
+      },
+      "did": [],
+      "refused": "op 0 (set #7): binding #7.size.w would depend on itself"
+    },
+    {
+      "at": "preview(a, 3)",
+      "cells": {
+        "a": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 1,
+          "readers": [
+            "far",
+            "twice",
+            "big"
+          ],
+          "value": 3.0
+        },
+        "b": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 2,
+          "readers": [
+            "sum"
+          ],
+          "value": 3.0
+        },
+        "big": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 5,
+          "readers": [
+            "colour"
+          ],
+          "value": 0.0
+        },
+        "both": {
+          "error": null,
+          "flags": [],
+          "height": 3,
+          "n": 4,
+          "readers": [],
+          "value": 19.0
+        },
+        "colour": {
+          "error": null,
+          "flags": [],
+          "height": 1,
+          "n": 6,
+          "readers": [
+            "sum"
+          ],
+          "value": 10.0
+        },
+        "far": {
+          "error": null,
+          "flags": [
+            "ASLEEP",
+            "CHANGED"
+          ],
+          "height": 0,
+          "n": 7,
+          "readers": [
+            "further"
+          ],
+          "value": 6.0
+        },
+        "further": {
+          "error": null,
+          "flags": [
+            "ASLEEP",
+            "MAYBE"
+          ],
+          "height": 1,
+          "n": 8,
+          "readers": [],
+          "value": 7.0
+        },
+        "sum": {
+          "error": null,
+          "flags": [],
+          "height": 2,
+          "n": 0,
+          "readers": [
+            "both"
+          ],
+          "value": 13.0
+        },
+        "twice": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 3,
+          "readers": [
+            "both"
+          ],
+          "value": 6.0
+        }
+      },
+      "did": [
+        [
+          "readers",
+          "a",
+          0
+        ],
+        [
+          "CHANGED",
+          "far",
+          0
+        ],
+        [
+          "MAYBE",
+          "further",
+          0
+        ],
+        [
+          "bucket",
+          "twice",
+          0
+        ],
+        [
+          "bucket",
+          "big",
+          0
+        ],
+        [
+          "take",
+          "big",
+          0
+        ],
+        [
+          "ran",
+          "big",
+          0
+        ],
+        [
+          "take",
+          "twice",
+          0
+        ],
+        [
+          "ran",
+          "twice",
+          1
+        ],
+        [
+          "readers",
+          "twice",
+          0
+        ],
+        [
+          "bucket",
+          "both",
+          3
+        ],
+        [
+          "take",
+          "both",
+          3
+        ],
+        [
+          "ran",
+          "both",
+          1
+        ],
+        [
+          "readers",
+          "both",
+          0
+        ]
+      ]
+    }
+  ],
+  "unseen": [
+    {
+      "at": "rest",
+      "cells": {
+        "a": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 1,
+          "readers": [
+            "sum",
+            "twice",
+            "big",
+            "far"
+          ],
+          "value": 2.0
+        },
+        "b": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 2,
+          "readers": [
+            "sum"
+          ],
+          "value": 3.0
+        },
+        "big": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 5,
+          "readers": [
+            "colour"
+          ],
+          "value": 0.0
+        },
+        "both": {
+          "error": null,
+          "flags": [],
+          "height": 1,
+          "n": 4,
+          "readers": [],
+          "value": 9.0
+        },
+        "colour": {
+          "error": null,
+          "flags": [],
+          "height": 1,
+          "n": 6,
+          "readers": [],
+          "value": 10.0
+        },
+        "far": {
+          "error": null,
+          "flags": [
+            "ASLEEP"
+          ],
+          "height": 0,
+          "n": 7,
+          "readers": [
+            "further"
+          ],
+          "value": 6.0
+        },
+        "further": {
+          "error": null,
+          "flags": [
+            "ASLEEP"
+          ],
+          "height": 1,
+          "n": 8,
+          "readers": [],
+          "value": 7.0
+        },
+        "sum": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 0,
+          "readers": [
+            "both"
+          ],
+          "value": 5.0
+        },
+        "twice": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 3,
+          "readers": [
+            "both"
+          ],
+          "value": 4.0
+        }
+      },
+      "did": []
+    },
+    {
+      "at": "preview(a, 3)",
+      "cells": {
+        "a": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 1,
+          "readers": [
+            "sum",
+            "twice",
+            "big",
+            "far"
+          ],
+          "value": 3.0
+        },
+        "b": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 2,
+          "readers": [
+            "sum"
+          ],
+          "value": 3.0
+        },
+        "big": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 5,
+          "readers": [
+            "colour"
+          ],
+          "value": 0.0
+        },
+        "both": {
+          "error": null,
+          "flags": [],
+          "height": 1,
+          "n": 4,
+          "readers": [],
+          "value": 12.0
+        },
+        "colour": {
+          "error": null,
+          "flags": [],
+          "height": 1,
+          "n": 6,
+          "readers": [],
+          "value": 10.0
+        },
+        "far": {
+          "error": null,
+          "flags": [
+            "ASLEEP",
+            "CHANGED"
+          ],
+          "height": 0,
+          "n": 7,
+          "readers": [
+            "further"
+          ],
+          "value": 6.0
+        },
+        "further": {
+          "error": null,
+          "flags": [
+            "ASLEEP",
+            "MAYBE"
+          ],
+          "height": 1,
+          "n": 8,
+          "readers": [],
+          "value": 7.0
+        },
+        "sum": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 0,
+          "readers": [
+            "both"
+          ],
+          "value": 6.0
+        },
+        "twice": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 3,
+          "readers": [
+            "both"
+          ],
+          "value": 6.0
+        }
+      },
+      "did": [
+        [
+          "readers",
+          "a",
+          0
+        ],
+        [
+          "bucket",
+          "sum",
+          0
+        ],
+        [
+          "bucket",
+          "twice",
+          0
+        ],
+        [
+          "bucket",
+          "big",
+          0
+        ],
+        [
+          "CHANGED",
+          "far",
+          0
+        ],
+        [
+          "MAYBE",
+          "further",
+          0
+        ],
+        [
+          "take",
+          "big",
+          0
+        ],
+        [
+          "ran",
+          "big",
+          0
+        ],
+        [
+          "take",
+          "twice",
+          0
+        ],
+        [
+          "ran",
+          "twice",
+          1
+        ],
+        [
+          "readers",
+          "twice",
+          0
+        ],
+        [
+          "bucket",
+          "both",
+          1
+        ],
+        [
+          "take",
+          "sum",
+          0
+        ],
+        [
+          "ran",
+          "sum",
+          1
+        ],
+        [
+          "readers",
+          "sum",
+          0
+        ],
+        [
+          "is queued",
+          "both",
+          0
+        ],
+        [
+          "take",
+          "both",
+          1
+        ],
+        [
+          "ran",
+          "both",
+          1
+        ],
+        [
+          "readers",
+          "both",
+          0
+        ]
+      ]
+    },
+    {
+      "at": "preview(a, 4)",
+      "cells": {
+        "a": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 1,
+          "readers": [
+            "sum",
+            "twice",
+            "big",
+            "far"
+          ],
+          "value": 4.0
+        },
+        "b": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 2,
+          "readers": [
+            "sum"
+          ],
+          "value": 3.0
+        },
+        "big": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 5,
+          "readers": [
+            "colour"
+          ],
+          "value": 0.0
+        },
+        "both": {
+          "error": null,
+          "flags": [],
+          "height": 1,
+          "n": 4,
+          "readers": [],
+          "value": 15.0
+        },
+        "colour": {
+          "error": null,
+          "flags": [],
+          "height": 1,
+          "n": 6,
+          "readers": [],
+          "value": 10.0
+        },
+        "far": {
+          "error": null,
+          "flags": [
+            "ASLEEP",
+            "CHANGED"
+          ],
+          "height": 0,
+          "n": 7,
+          "readers": [
+            "further"
+          ],
+          "value": 6.0
+        },
+        "further": {
+          "error": null,
+          "flags": [
+            "ASLEEP",
+            "MAYBE"
+          ],
+          "height": 1,
+          "n": 8,
+          "readers": [],
+          "value": 7.0
+        },
+        "sum": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 0,
+          "readers": [
+            "both"
+          ],
+          "value": 7.0
+        },
+        "twice": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 3,
+          "readers": [
+            "both"
+          ],
+          "value": 8.0
+        }
+      },
+      "did": [
+        [
+          "readers",
+          "a",
+          0
+        ],
+        [
+          "bucket",
+          "sum",
+          0
+        ],
+        [
+          "bucket",
+          "twice",
+          0
+        ],
+        [
+          "bucket",
+          "big",
+          0
+        ],
+        [
+          "take",
+          "big",
+          0
+        ],
+        [
+          "ran",
+          "big",
+          0
+        ],
+        [
+          "take",
+          "twice",
+          0
+        ],
+        [
+          "ran",
+          "twice",
+          1
+        ],
+        [
+          "readers",
+          "twice",
+          0
+        ],
+        [
+          "bucket",
+          "both",
+          1
+        ],
+        [
+          "take",
+          "sum",
+          0
+        ],
+        [
+          "ran",
+          "sum",
+          1
+        ],
+        [
+          "readers",
+          "sum",
+          0
+        ],
+        [
+          "is queued",
+          "both",
+          0
+        ],
+        [
+          "take",
+          "both",
+          1
+        ],
+        [
+          "ran",
+          "both",
+          1
+        ],
+        [
+          "readers",
+          "both",
+          0
+        ]
+      ]
+    },
+    {
+      "at": "preview(a, 5)",
+      "cells": {
+        "a": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 1,
+          "readers": [
+            "sum",
+            "twice",
+            "big",
+            "far"
+          ],
+          "value": 5.0
+        },
+        "b": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 2,
+          "readers": [
+            "sum"
+          ],
+          "value": 3.0
+        },
+        "big": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 5,
+          "readers": [
+            "colour"
+          ],
+          "value": 0.0
+        },
+        "both": {
+          "error": null,
+          "flags": [],
+          "height": 1,
+          "n": 4,
+          "readers": [],
+          "value": 18.0
+        },
+        "colour": {
+          "error": null,
+          "flags": [],
+          "height": 1,
+          "n": 6,
+          "readers": [],
+          "value": 10.0
+        },
+        "far": {
+          "error": null,
+          "flags": [
+            "ASLEEP",
+            "CHANGED"
+          ],
+          "height": 0,
+          "n": 7,
+          "readers": [
+            "further"
+          ],
+          "value": 6.0
+        },
+        "further": {
+          "error": null,
+          "flags": [
+            "ASLEEP",
+            "MAYBE"
+          ],
+          "height": 1,
+          "n": 8,
+          "readers": [],
+          "value": 7.0
+        },
+        "sum": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 0,
+          "readers": [
+            "both"
+          ],
+          "value": 8.0
+        },
+        "twice": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 3,
+          "readers": [
+            "both"
+          ],
+          "value": 10.0
+        }
+      },
+      "did": [
+        [
+          "readers",
+          "a",
+          0
+        ],
+        [
+          "bucket",
+          "sum",
+          0
+        ],
+        [
+          "bucket",
+          "twice",
+          0
+        ],
+        [
+          "bucket",
+          "big",
+          0
+        ],
+        [
+          "take",
+          "big",
+          0
+        ],
+        [
+          "ran",
+          "big",
+          0
+        ],
+        [
+          "take",
+          "twice",
+          0
+        ],
+        [
+          "ran",
+          "twice",
+          1
+        ],
+        [
+          "readers",
+          "twice",
+          0
+        ],
+        [
+          "bucket",
+          "both",
+          1
+        ],
+        [
+          "take",
+          "sum",
+          0
+        ],
+        [
+          "ran",
+          "sum",
+          1
+        ],
+        [
+          "readers",
+          "sum",
+          0
+        ],
+        [
+          "is queued",
+          "both",
+          0
+        ],
+        [
+          "take",
+          "both",
+          1
+        ],
+        [
+          "ran",
+          "both",
+          1
+        ],
+        [
+          "readers",
+          "both",
+          0
+        ]
+      ]
+    },
+    {
+      "at": "another page is shown",
+      "cells": {
+        "a": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 1,
+          "readers": [
+            "sum",
+            "twice",
+            "big",
+            "far"
+          ],
+          "value": 5.0
+        },
+        "b": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 2,
+          "readers": [
+            "sum"
+          ],
+          "value": 3.0
+        },
+        "big": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 5,
+          "readers": [
+            "colour"
+          ],
+          "value": 0.0
+        },
+        "both": {
+          "error": null,
+          "flags": [],
+          "height": 1,
+          "n": 4,
+          "readers": [],
+          "value": 18.0
+        },
+        "colour": {
+          "error": null,
+          "flags": [],
+          "height": 1,
+          "n": 6,
+          "readers": [],
+          "value": 10.0
+        },
+        "far": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 7,
+          "readers": [
+            "further"
+          ],
+          "value": 15.0
+        },
+        "further": {
+          "error": null,
+          "flags": [],
+          "height": 1,
+          "n": 8,
+          "readers": [],
+          "value": 16.0
+        },
+        "sum": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 0,
+          "readers": [
+            "both"
+          ],
+          "value": 8.0
+        },
+        "twice": {
+          "error": null,
+          "flags": [],
+          "height": 0,
+          "n": 3,
+          "readers": [
+            "both"
+          ],
+          "value": 10.0
+        }
+      },
+      "did": [
+        [
+          "wake",
+          "far",
+          0
+        ],
+        [
+          "bucket",
+          "far",
+          0
+        ],
+        [
+          "wake",
+          "further",
+          0
+        ],
+        [
+          "take",
+          "far",
+          0
+        ],
+        [
+          "ran",
+          "far",
+          1
+        ],
+        [
+          "readers",
+          "far",
+          0
+        ],
+        [
+          "bucket",
+          "further",
+          1
+        ],
+        [
+          "take",
+          "further",
+          1
+        ],
+        [
+          "ran",
+          "further",
+          1
+        ],
+        [
+          "readers",
+          "further",
+          0
+        ]
+      ]
+    }
+  ]
+}

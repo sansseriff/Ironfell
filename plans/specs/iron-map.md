@@ -1,6 +1,6 @@
 # The map of Iron, and what draws it
 
-**Status:** asked for by the user on 29 December 2026. The first region and four narratives are built on `t3/iron-map`. Prefix `MP`. How it is kept: [`map/README.md`](../../map/README.md).
+**Status:** asked for by the user on 29 December 2026. Two regions and seven narratives are built on `t3/iron-map`. Prefix `MP`. How it is kept: [`map/README.md`](../../map/README.md).
 
 **What it is for,** in the user's words: "a long-lasting canonical semantic source system that codifies how you and I agree about how iron works. In the future, design and
 architecture decisions will come from my understanding of this diagram." "I expect this diagram to be MASSIVE and complex … the canonical understanding substrate for 100s of
@@ -26,10 +26,11 @@ thousands of lines of code." There are 117,000 lines of Rust and 38,000 of TypeS
 | `MP-1` | The data and its test, with one subsystem whole: the edge between Rust and JavaScript | the test fails for a new field; the user has read it and says what is missing |
 | `MP-2` | `ui.layout` (§3) | a card in a program and the same card in a document stand alike, by a test that compares them |
 | `MP-3` | **Built 29 December.** The first region: the edge between Rust and JavaScript, as `StoreCore` over `LiveModels` with the graph of a small document going through both. Three recorded stories, 53 steps, four narratives. It replaces the page "how programs run" | `iron-map.ts`; the user understands the edge better by it |
+| `MP-5a` | **Built 30 December.** The second region: the inside of `reactive`. A small graph that stays in Rust, each cell over the bucket of its height, and the list all cells are in, with links as numbers. Three recorded stories (`graph/shown.rs`), 17 steps, three narratives | `iron-map.ts`; the user knows why `both` runs once |
 | `MP-3b` | **Built.** The recording is a test | a change of the engine that changes a story fails it |
 | `MP-6` | **Built 30 December.** Agents write narratives: `tx.createNarrative(name, markdown)`. `iron.ts` makes the canvas and its texts with it, in one transaction | an agent writes a story over a page it made, through the SDK alone |
 | `MP-4` | From a part to its source (§5) | a press opens the editor at the line, on the web in development and in the app |
-| `MP-5` | The other subsystems: graph, inside a program, document and undo, 2D picture, panels and passes, frames and hosts, 3D, feeds, layout, text, hands, agents, saving. Then the first page is drawn from `whole.js` | each reviewed against the code by someone who did not write it |
+| `MP-5` | The other subsystems: inside a program, document and undo, 2D picture, panels and passes, frames and hosts, 3D, feeds, layout, text, hands, agents, saving. Then the first page is drawn from `whole.js` | each reviewed against the code by someone who did not write it |
 
 Budget without the data: 700 lines for `MP-2` to `MP-4`, and some 200 of `diagram.module.js` go. Past 1,000: ask.
 

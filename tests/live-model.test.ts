@@ -144,7 +144,7 @@ test('the demo\'s models pass the check', () => {
     '2J': { P: 5, a: 1.5 }, '2c': { P: 5, a: 1.5 }, '2q': { beam }, '2y': { beam }, 37: { beam, a: 1.5 }, '2R': { beam, a: 1.5 },
     '3o': {}, '3v': { fc: 1000, Q: 0.9, L }, 42: { ctl: { fc: 1000, Q: 0.9, active: null } }, 49: { d, L }, '4G': { d, L }, '4N': { d, L }, '4U': { d, L }, '5U': { peak: 5, cap: 10 }, '6P': { T: 2.2, h: 0, sim }, '6W': { sim }, '8B': {},
     '7c': lens, '7j': { ...lens, rx }, '7q': { D: 16, field: 1.5, rx, tr }, '7x': { rx, tr }, 84: { rx, D: 16 }, '8J': { rx, tr },
-    '8l': cable, '8s': { d: coax }, '8z': { ...cable, d: coax }, '9E': { cable: 0 }, '9J': { t: 1, loss: coax.loss, od: 0 }, AP: { T: coax.T, cable: 0, Th: 60.7, Tc: 16.58, eps: 0.6 }, Bt: { flow: 'drag', place: 'web', at: 2.4 }, [named('iron')]: { recording: 'drag', drag: 7.4, late: 9, click: 3 } };
+    '8l': cable, '8s': { d: coax }, '8z': { ...cable, d: coax }, '9E': { cable: 0 }, '9J': { t: 1, loss: coax.loss, od: 0 }, AP: { T: coax.T, cable: 0, Th: 60.7, Tc: 16.58, eps: 0.6 }, Bt: { flow: 'drag', place: 'web', at: 2.4 }, [named('iron')]: { recording: 'drag', drag: 7.4, late: 9, click: 3 }, [named('inside the graph')]: { inside: 'formula', change: 3, unseen: 20, formula: 4 } };
   expect(Object.keys(of).length + 4 + Object.keys(modules).length).toBe(Object.values(facets.query as Record<string, any>).filter((q) => q.source).length);
   for (const id in of) {
     const go = followed(model(id), { ...of[id], _ui: { tokens, size: [900, 700] } });

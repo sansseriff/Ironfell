@@ -1,5 +1,6 @@
 import { tales, things } from 'edge told';
 import { play } from 'graph in time';
+import { head, on, path } from 'lines of iron';
 import { BOX, CELL, H, SIGNAL, SIZE, W, mid, size } from 'places of iron';
 
 // The region of the map where the graph of Iron goes over into JavaScript and back. The boxes are things of the source, with their fields; the cells and
@@ -36,8 +37,6 @@ defineModel(({ recording, ...at }, ui) => {
     const end = (id, [x, y], [X, Y]) => { const [w, h] = size(id) ?? (id === 'given.A.v' ? [170, 38] : [0, 0]), up = upright(id) || over || !wide, s = Math.sign(up ? Y - y : X - x) || 1; return up ? [[x, y + s * h / 2], [x, y + s * (h / 2 + Math.min(260, Math.abs(Y - y) * 0.45))]] : [[x + s * w / 2, y], [x + s * (w / 2 + Math.min(110, Math.abs(X - x) * 0.4)), y]]; };
     const [p, q] = end(a, A, B), [v, u] = end(b, B, A); return [p, q, u, v];
   };
-  const on = ([a, b, c, d], u) => [0, 1].map((i) => (1 - u) ** 3 * a[i] + 3 * (1 - u) ** 2 * u * b[i] + 3 * (1 - u) * u * u * c[i] + u ** 3 * d[i]);
-  const path = ([a, b, c, d]) => `M${a}C${b} ${c} ${d}`, head = ([, , c, d], n = 9) => { const t = Math.atan2(d[1] - c[1], d[0] - c[0]), q = (o) => `${d[0] - n * Math.cos(t + o)} ${d[1] - n * Math.sin(t + o)}`; return `M${d}L${q(0.42)}L${q(-0.42)}Z`; };
 
   // Who reads whom: in Rust as recorded, in JavaScript as the signals were watched.
   const EDGES = [...Object.entries(tales[0].readers).flatMap(([a, rs]) => rs.map((b) => [a, b])), ...tales[0].signals, ['A.out.v', 'given.A.v'], ['given.A.v', 'B.u'], ['A.in', 'A.pitch'], ['A.in', 'A.gap'], ['A.in', 'A.clicks'], ['A.out.v', 'A.told'], ['A.bar', 'A.told'], ['A.bar2', 'A.told'], ['B.in', 'B.u'], ['B.out.w', 'B.told'], ['B.label', 'B.told']];

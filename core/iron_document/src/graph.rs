@@ -604,6 +604,14 @@ impl Clone for Escaped {
     }
 }
 
+/// For the picture of the graph's inside (`shown.rs`, `map/`): what it does, one thing after another. It is in no build but the tests'.
+macro_rules! told {
+    ($g:expr, $what:literal, $c:expr, $n:expr) => {{
+        #[cfg(test)]
+        $g.said.push(($what, $c, $n as u32));
+    }};
+}
+
 /// No cell.
 const NONE: u32 = u32::MAX;
 
@@ -895,6 +903,8 @@ type ByNode = HashMap<NodeId, Vec<(crate::facet::LeafPath, u32)>>;
 #[derive(Clone, Debug, Default)]
 pub struct Reactive {
     pub(crate) frame_trace: Option<frame_trace::FrameTrace>,
+    #[cfg(test)]
+    pub(crate) said: Vec<(&'static str, u32, u32)>,
     cells: Vec<Cell>,
     free: Vec<u32>,
     /// Names, for the edges of the system: a link never goes through here.
@@ -1313,6 +1323,7 @@ impl Reactive {
                 continue;
             }
             (self.cells[x as usize].height, self.cells[x as usize].stage) = want;
+            told!(self, "height", x, want.0);
             if self.is(x, QUEUED) {
                 self.bucket(x);
             }
@@ -1511,6 +1522,7 @@ impl Reactive {
             self.buckets.resize_with(h + 1, Vec::new);
         }
         self.buckets[h].push(c);
+        told!(self, "bucket", c, h);
         self.lowest = self.lowest.min(h);
         self.highest = self.highest.max(h);
     }
@@ -1520,6 +1532,8 @@ impl Reactive {
             self.flag(c, QUEUED, true);
             self.queued += 1;
             self.bucket(c);
+        } else {
+            told!(self, "is queued", c, 0);
         }
     }
 
@@ -1538,6 +1552,7 @@ impl Reactive {
             self.queue(c);
         } else if f & CHANGED == 0 {
             self.flag(c, CHANGED, true);
+            told!(self, "CHANGED", c, 0);
             if f & MAYBE == 0 {
                 self.spread(c);
             }
@@ -1552,6 +1567,7 @@ impl Reactive {
         while let Some(r) = stack.pop() {
             if self.is(r, ASLEEP) && !self.is(r, CHANGED | MAYBE) {
                 self.flag(r, MAYBE, true);
+                told!(self, "MAYBE", r, 0);
                 self.downstream(r, true, &mut stack);
             }
         }
@@ -1569,6 +1585,7 @@ impl Reactive {
         self.clock += 1;
         let clock = self.clock;
         self.leaf_mut(l).moved = clock;
+        told!(self, "readers", l, 0);
         let n = self.leaf(l).readers.len();
         crate::work::visit_map(crate::work::GRAPH_READERS, n);
         for i in 0..n {
@@ -1642,6 +1659,7 @@ impl Reactive {
         let f = self.cells[c as usize].flags;
         debug_assert!(f & ASLEEP != 0);
         self.flag(c, ASLEEP | CHANGED | MAYBE, false);
+        told!(self, "wake", c, 0);
         self.asleep -= 1;
         if f & CHANGED != 0 {
             self.queue(c);
@@ -1683,6 +1701,7 @@ impl Reactive {
             };
             if self.is(c, QUEUED) && self.height(c) as usize == h {
                 self.unqueue(c);
+                told!(self, "take", c, h);
                 return Some(c);
             }
         }
@@ -2181,6 +2200,7 @@ impl Reactive {
                 self.set_error(c, e)
             }
         };
+        told!(self, "ran", c, changed);
         if changed {
             self.touch_from(c, NONE, was.as_ref());
         }

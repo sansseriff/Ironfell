@@ -3,7 +3,7 @@
 // Then with a hand: scrolling, pressing, stepping, dragging along the words and the timeline of steps, forth and back. Nothing is written.
 // Last what an agent does: a page and its text in one transaction, a change that goes on over other steps, and pictures of steps before the commit.
 import { createRequire } from 'node:module';
-import { tales } from '../../../src-ui/demo/how-iron-works/iron.ts';
+import { insides, tales } from '../../../src-ui/demo/how-iron-works/iron.ts';
 const { chromium } = createRequire(import.meta.url)('playwright-core');
 declare const __iron: any, __narrative: any, __dock: any;
 const BASE = process.env.IRON_URL || process.env.BASE || 'http://localhost:5185/Ironfell/', problems: string[] = [];
@@ -16,14 +16,23 @@ const command = (c: object) => p.evaluate((c: object) => __iron.command(c), c);
 
 // Every moment, from the content alone.
 const moments = tales.flatMap((s) => { const times = [...new Set(s.events.flatMap((e) => [e.t + e.d / 2, e.t + e.d]))].filter((_, i) => i % 3 === 0); return [...times, s.end].map((t) => { const holds = { ...s.rest } as Record<string, string>; for (const e of s.events) if (e.set && e.t <= t + 0.002) holds[e.set] = e.to!; return { at: t + 0.002, title: s.name, holds }; }); });
-const page = await run(`const i = await iron.index(), page = i.compositions.find((c) => c.name === 'iron').id; return { page, model: i.codeModels.find((m) => m.composition === page).id };`);
+// Of the inside, only once all that was set has arrived: a cell on its way to another height stands between two.
+const rooms = insides.flatMap((s) => [...new Set(s.events.map((e) => e.t + 0.36)), s.end].map((t) => { const holds = { ...s.rest } as Record<string, string>; for (const e of s.events) if (e.set && e.t <= t) holds[e.set] = e.to!; return { at: t, title: s.name, holds, moving: s.events.some((e) => e.set?.endsWith('.height') && e.t <= t && t < e.t + 0.36) }; }).filter((m) => !m.moving));
+const page = await run(`const i = await iron.index(), page = i.compositions.find((c) => c.name === 'iron').id, at = (n) => i.codeModels.find((m) => m.composition === page && m.name === n).id; return { page, model: at('iron'), inside: at('inside the graph') };`);
 const seen = await run(`const t = await iron.trial('${page.model}'), wrong = [], ruler = await iron.trial({ source: 'defineModel(({ of }, ui) => ({ outputs: { w: () => ui.measure(of().content, of()).width }, scene: [] }))' }, { inputs: { of: { content: '' } } }), known = new Map();
   const wide = (s) => { const of = { content: s.content, fontSize: s.fontSize, fontWeight: s.fontWeight ?? 400 }, k = JSON.stringify(of); if (!known.has(k)) known.set(k, ruler.set({ of }).outputs.w); return known.get(k); };
   for (const { at, title, holds } of ${JSON.stringify(moments)}) { t.set({ recording: title, [title]: at }); const say = (x) => wrong.push(title + ' ' + at.toFixed(1) + ' ' + x), s = t.shapes, o = t.outputs;
     for (const k in holds) if (o.holds[k] !== holds[k]) say(k + ' is ' + o.holds[k] + ' and not ' + holds[k]);
     for (const [key, x] of Object.entries(s)) if (key.endsWith(' value') && x.content) { const box = s[key.slice(0, -6)], left = x.textAnchor === 'middle' ? x.x - wide(x) / 2 : x.x; if (left < box.x + 2 || left + wide(x) > box.x + box.width - 2) say(key + ' sticks out: ' + x.content); }
+  } 
+  // The inside of the graph: the list says what the graph has, names are in the buckets of the cells that say they wait, and each stands over its height.
+  const g = await iron.trial('${page.inside}'), column = (h) => 560 + 490 * h;
+  for (const { at, title, holds } of ${JSON.stringify(rooms)}) { g.set({ inside: title, [title]: at }); const say = (x) => wrong.push(title + ' ' + at.toFixed(1) + ' ' + x), s = g.shapes, o = g.outputs.holds, names = Object.keys(o).filter((k) => k + '.height' in o);
+    for (const k in holds) if (o[k] !== holds[k]) say(k + ' is ' + o[k] + ' and not ' + holds[k]);
+    for (const c of names) { const box = s['cell ' + c], h = +o[c + '.height'], waits = [0, 1, 2, 3].filter((b) => o['bucket.' + b].split(', ').includes(c));
+      if (c !== 'a' && c !== 'b' && Math.abs(box.x + box.width / 2 - column(h)) > 0.5) say(c + ' stands beside its height'); if (waits.length > 1 || (waits.length && waits[0] !== h)) say(c + ' waits in ' + waits); if (waits.length && !o[c + '.flags'].includes('QUEUED')) say(c + ' waits and does not say so'); }
   } return wrong;`);
-say(seen, `${moments.length} moments of ${tales.length} stories hold what was recorded, and every value fits`);
+say(seen, `${moments.length + rooms.length} moments of ${tales.length + insides.length} stories hold what was recorded, and every value fits`);
 
 const { narratives } = await command({ op: 'narrative_list' }), loose: string[] = [], told: string[] = [];
 for (const { name } of narratives.filter((n: any) => n.name !== 'tour')) {
@@ -32,8 +41,8 @@ for (const { name } of narratives.filter((n: any) => n.name !== 'tour')) {
   told.push(...changes.filter((c: any) => c.end > c.start).map((c: any) => `${c.what}: ${c.to}`));
 }
 say(loose, 'every word that points at something finds it');
-const all = tales.flatMap((s) => s.clips.map((c) => `${s.name}: ${c.name}`)), late = told.filter((x) => x.startsWith('late'));
-say(all.filter((c, i) => [...told.filter((x) => x.startsWith('drag')), ...late, ...told.filter((x) => x.startsWith('click'))][i] !== c), `${told.length} steps go through every moment once, in order`);
+const all = [...tales, ...insides], of = (n: string) => told.filter((x) => x.startsWith(`${n}: `)).join(); 
+say(all.filter((s) => of(s.name) !== s.clips.map((c) => `${s.name}: ${c.name}`).join()).map((s) => `${s.name}: ${of(s.name)}`), `${told.length} steps go through every moment once, in order`);
 
 // With a hand, in the app.
 const hand: string[] = [], check = (ok: unknown, what: string) => { if (!ok) hand.push(what); }, name = 'a slider is dragged';

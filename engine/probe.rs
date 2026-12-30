@@ -80,9 +80,9 @@ impl Editor {
             let (w, h, now) = (v.rect[2] as f64, v.rect[3] as f64, at.as_coeffs()[0]);
             let fills = (r.width() * now / w).max(r.height() * now / h);
             let seen = at.inverse().transform_rect_bbox(kurbo::Rect::new(0., 0., w, h));
-            if (0.4..=1.).contains(&fills) && ids.len() > 1 && seen.union(r) == seen { continue }
+            if (0.6..=1.).contains(&fills) && ids.len() > 1 && seen.union(r) == seen { continue }
             let large = (0.9 * (w / r.width()).min(h / r.height())).min(v.dpr);
-            let z = if (0.4..=0.96).contains(&fills) { now } else { large.max(ZOOM.0 * v.dpr) };
+            let z = if (0.6..=0.96).contains(&fills) { now } else { large.max(ZOOM.0 * v.dpr) };
             let to = Affine::translate(kurbo::Vec2::new(w / 2., h / 2.) - r.center().to_vec2() * z) * Affine::scale(z);
             v.fit = Fit::Glide { from: v.transform, to, since: now_ms() };
         }

@@ -29,6 +29,7 @@ const seen = await run(`const t = await iron.trial('${page.model}'), wrong = [],
   const g = await iron.trial('${page.inside}'), column = (h) => 560 + 490 * h;
   for (const { at, title, holds } of ${JSON.stringify(rooms)}) { g.set({ inside: title, [title]: at }); const say = (x) => wrong.push(title + ' ' + at.toFixed(1) + ' ' + x), s = g.shapes, o = g.outputs.holds, names = Object.keys(o).filter((k) => k + '.height' in o);
     for (const k in holds) if (o[k] !== holds[k]) say(k + ' is ' + o[k] + ' and not ' + holds[k]);
+    if (o.lowest !== '–' && !s.lowest.d.startsWith('M' + (column(+o.lowest) - 11) + ' ')) say('the arrow for lowest is at ' + s.lowest.d);
     for (const c of names) { const box = s['cell ' + c], h = +o[c + '.height'], waits = [0, 1, 2, 3].filter((b) => o['bucket.' + b].split(', ').includes(c));
       if (c !== 'a' && c !== 'b' && Math.abs(box.x + box.width / 2 - column(h)) > 0.5) say(c + ' stands beside its height'); if (waits.length > 1 || (waits.length && waits[0] !== h)) say(c + ' waits in ' + waits); if (waits.length && !o[c + '.flags'].includes('QUEUED')) say(c + ' waits and does not say so'); }
   } return wrong;`);

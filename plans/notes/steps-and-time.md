@@ -25,7 +25,8 @@ A **step** goes from 0 to 1 (user). It is the arrow of the older notes, not a pl
 - **Words are one of the things in a step, not what holds it** (user: "narrative text is just another type of 0→1 sequence"). A step can have none.
 - **Most of the tree comes from the text**: chapter (heading), paragraph, sentence. A person marks only phrases. Steps nest and never overlap by halves.
 - The arrow key goes to the next step of the level one is at. Another key goes in or out a level.
-- A step is written and stored as a mark in the text, `:go[words]{pitch=3}`. Others point at it by a name (`as=`). It becomes a node of its own when it gets time, or is used without its words.
+- **A step is an object, and text links to it** (user, 2026-12-30). This replaces "a step is stored as a mark in the text", which is how it is built now. It has its own place in the line and can be made without words. See
+  [steps-in-the-document.md](../specs/steps-in-the-document.md).
 
 The text panel and the timeline show the same tree: one as prose, the other as blocks.
 

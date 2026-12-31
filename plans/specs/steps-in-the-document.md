@@ -1,6 +1,22 @@
 # Steps, and who reads them
 
-**Status:** design, second version, 2026-12-30. Attacked again: 7.5/10 twice, "not as written; yes once the points below are settled". No code yet; what is proposed is under [After the second attack](#after-the-second-attack) and waits for the user. The first version (fe6fb176) got 6/10 twice: it had rules that must run at the right moment after every edit, and undo, paste
+**Status:** second version, 2026-12-30, attacked twice (7.5/10 twice, no). **Its foundation is replaced, see the next section; §1, §2 and §5 below no longer hold.** A third version is to be written from it. No code yet.
+**Where:** PR #65. **The goal it is held against** (user): [setups, lines and runs](../notes/setups-lines-and-runs.md).
+
+## What the third version starts from
+
+The user, 2026-12-30: *steps are objects, so we need a way of creating them; text is just something that links to steps.* And: *why would you not save a change that was made in the software?*
+
+Versions one and two made steps objects but let the words say which there are, in which order and in which other. That is where the trouble with copies, crossings, splitting, steps without words and leftovers came from. The older notes had it right: a line is an ordering of changes, *with* commentary
+(setups §3); a move is a row of its own (narrative note §5.3). [steps-and-time §1](../notes/steps-and-time.md), "a step is stored as a mark in the text", departed from them.
+
+- **A line is a tree of `step` nodes**, in the order and nesting of the document's own tree. Making, moving, nesting, deleting, undo, copies and sync are what they are for any node.
+- **Words link to a step**, as they link to a ball. A step can have no link, one or many. Copying words copies the link. Deleting them deletes no step. Links may cross and mean nothing by it.
+- **A step is made** (proposed): with + in the timeline; from what one just did; by selecting words, which makes one and links to it; by an agent.
+- **What one changes while a text is read is written where the value comes from** (proposed; it is the table in the narrative note §6.5): the step that set it, or the page if none did. With recording on, it goes into the step one is at. So the picture is always what was saved, and there are no notes on who
+  wrote what and when.
+- **Open: paragraphs that are moved.** Do their steps move with them? Proposed: yes when the paragraph is dragged as a block; no when words are cut and pasted. Where words and steps are in another order, the text shows it and one press puts it right.
+
 and sync are where such rules break. **Where:** PR #65. **The goal it is held against** (user): [setups, lines and runs](../notes/setups-lines-and-runs.md).
 
 ## The idea
@@ -113,6 +129,8 @@ spans from the story as it takes them from clips. That needs clips to have anoth
 What a drag means while one reads (it edits the document, as today); theme colours in steps; a step that is in two texts; words as anchors for ties.
 
 ## After the second attack
+
+The rows on copies, leftovers, notes and steps without words are answered by the new foundation. Those on `over`/`until`, page time, loading late panels and sync still count.
 
 Opus and Astra, apart from one another, tried it (scratch copies of the store, the real ProseMirror). **Holds:** page time that is worked out (own times came back exactly), one run, a place that nothing has to mend, one leaf for the words. **Does not hold**, found by both: three
 places where the design throws away what it needs later. The answers proposed here take rules out where that is possible; they replace what is said above.

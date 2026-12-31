@@ -197,7 +197,7 @@ fn clip(doc: Tree<'_>, page: NodeId, name: &str) -> Result<NodeId, String> {
 /// The page that `show` names, by id or name.
 pub(crate) fn page(doc: Tree<'_>, show: &str) -> Option<NodeId> {
     let comp = |&n: &NodeId| doc.live(n).is_some_and(|x| x.ty.name() == "composition");
-    show.parse().ok().filter(comp).or_else(|| doc.roots_named(show).into_iter().find(comp))
+    id_in(show).filter(comp).or_else(|| doc.roots_named(show).into_iter().find(comp))
 }
 
 fn name(book: &Book<'_>, page: Option<NodeId>, n: NodeId) -> String {
@@ -314,7 +314,7 @@ fn pages(doc: Tree<'_>, order: &[NodeId], to: impl Fn(NodeId) -> Option<NodeId>)
 
 /// The line that a text speaks of: the one `narrative` has, or that of the first step it names.
 pub(crate) fn line_for<'a>(doc: Tree<'_>, narrative: NodeId, said: &[Said], blocks: impl Iterator<Item = &'a BlockContent>) -> Option<NodeId> {
-    let of = |id: &str| doc.top_root(id.parse().ok().filter(|&s| is(doc, s, "step"))?).filter(|&l| is(doc, l, "line"));
+    let of = |id: &str| doc.top_root(id_in(id).filter(|&s| is(doc, s, "step"))?).filter(|&l| is(doc, l, "line"));
     line_of(doc, narrative).or_else(|| said.iter().filter_map(|s| s.id.clone()).chain(blocks.flat_map(BlockContent::links)).find_map(|id| of(&id)))
 }
 
@@ -645,6 +645,7 @@ pub(crate) fn lower(doc: Tree<'_>, into: Into<'_>, said: &[Said], fresh: &mut im
         }
     };
     // Which steps are meant, and what page each goes to: that stays, unless another is written.
+    let mut pageless = BTreeSet::new();
     for s in &mut said {
         let bare = s.bare();
         if let Some(id) = s.id.take() {
@@ -657,6 +658,11 @@ pub(crate) fn lower(doc: Tree<'_>, into: Into<'_>, said: &[Said], fresh: &mut im
         }.map(|p| p.to_string());
         if s.show.is_none() && had.is_none() && !s.id.as_ref().is_some_and(|id| id.is_empty() || id.starts_with('~')) && into.blocks.iter().any(|(_, c)| c.kind == "view" && c.step == s.key) {
             wrong.push("::view says which page: ::view[Caption.]{show=page}".into());
+            // Its caption is words, and what else it does, if anything, a step without any.
+            pageless.insert(s.key.clone());
+            if s.id.is_none() && s.name.is_none() && s.focus.is_none() && s.sets.is_empty() {
+                s.id = Some(String::new());
+            }
         }
     }
     let index: BTreeMap<String, usize> = said.iter().enumerate().map(|(i, s)| (s.key.clone(), i)).collect();
@@ -739,7 +745,10 @@ pub(crate) fn lower(doc: Tree<'_>, into: Into<'_>, said: &[Said], fresh: &mut im
         name.parse().ok().filter(|&n| doc.is_live(n)).map(|_| name.to_owned()).ok_or_else(|| format!("{name} is gone, or no id"))
     };
     // What is written as it stands, in `was`, may be gone.
-    let all = |shown, names: &str, was: &str, wrong: &mut Vec<String>| names.split_whitespace().map(|n| node(shown, n).unwrap_or_else(|e| { if !was.split_whitespace().any(|w| w == n) { wrong.push(e) } n.to_owned() })).collect::<Vec<_>>().join(" ");
+    let all = |shown, names: &str, was: &str, wrong: &mut Vec<String>| {
+        let one = |n: &str| if was.split_whitespace().any(|w| w == n) { Some(n.to_owned()) } else { node(shown, n).map_err(|e| wrong.push(e)).ok() };
+        names.split_whitespace().filter_map(one).collect::<Vec<_>>().join(" ")
+    };
     for s in said.iter_mut().filter(|s| !s.bare()) {
         let Some(id) = made.get(&s.key) else { continue };
         let was = doc.get::<facet::Step>(*id).map(|x| text_of(&x.focus)).unwrap_or_default();
@@ -764,20 +773,16 @@ pub(crate) fn lower(doc: Tree<'_>, into: Into<'_>, said: &[Said], fresh: &mut im
         }
         // As a change that is there says it already; or what it is to be.
         let mut puts: Vec<Result<NodeId, facet::Change>> = Vec::new();
-        for (i, x) in s.sets.iter().enumerate() {
+        for x in &s.sets {
             let mut lost = Vec::new();
             let mut end = |word: &str, e: &Option<String>| {
                 let Some(e) = e else { return to_ref(None) };
-                to_ref(step(e).map_err(|why| lost.push(format!("{word}={e}: {why}"))).ok().and_then(|k| made.get(&k).copied().or_else(|| k.parse().ok())).or_else(|| e.parse().ok()))
+                to_ref(step(e).map_err(|why| lost.push(format!("{word}={e}: {why}"))).ok().and_then(|k| made.get(&k).copied().or_else(|| k.parse().ok())).or_else(|| id_in(e)))
             };
             let (over, until) = (end("over", &x.over), end("until", &x.until));
             let same = |c: &facet::Change| (&c.over, &c.until) == (&over, &until) && [false, true].iter().any(|n| spell_change(&book, shown, c, *n) == (x.what.clone(), x.to.clone()));
             if let Some(i) = has.iter().position(|(_, c)| same(c)) {
                 puts.push(Ok(has.remove(i).0));
-                continue;
-            }
-            // Of two new ones that say the same thing's value, the last does.
-            if s.sets[i + 1..].iter().any(|y| (&y.what, &y.over, &y.until) == (&x.what, &x.over, &x.until)) {
                 continue;
             }
             wrong.append(&mut lost);
@@ -829,16 +834,17 @@ pub(crate) fn lower(doc: Tree<'_>, into: Into<'_>, said: &[Said], fresh: &mut im
                 "mention" => *t = all(shown, t, "", &mut wrong),
                 "value" => match if shows(t) { Ok(t.clone()) } else { leaf(&book, shown, t).map(|l| l.to_string()) } {
                     Ok(l) => *t = l,
-                    Err(e) => wrong.push(e),
+                    Err(e) => { wrong.push(e); t.clear(); }
                 },
                 _ => {}
             }
         }
+        c.lose(str::is_empty);
     }
     for (_, c) in into.blocks.iter_mut() {
         // Words brought here from a text of another line are words. A link to what is gone stays: that can come back.
         let other = |l: &str| l.parse().is_ok_and(|s| doc.is_live(s) && !tree.up.contains_key(&s));
-        c.relink(|l| if l.starts_with('~') { made.get(l).map(|n| n.to_string()) } else { Some(l.to_owned()).filter(|l| !other(l)) });
+        c.relink(|l| if l.starts_with('~') { made.get(l).filter(|_| !pageless.contains(l)).map(|n| n.to_string()) } else { Some(l.to_owned()).filter(|l| !other(l)) });
     }
     made.retain(|k, _| said[index[k]].id.is_none());
     Ok(Lowered { ops, made, wrong })
@@ -943,7 +949,7 @@ pub fn quiet(doc: Tree<'_>, line: NodeId, blocks: &[BlockContent]) -> Vec<Quiet>
     let all = steps_in(doc, line);
     let up = |n: NodeId| doc.parent_of(n).filter(|&p| p != line);
     // In front of all, also if no step has words.
-    let first = all.iter().find_map(|s| words.get(s)).map_or((0, 0), |w| (w.block, w.from));
+    let first = all.iter().find_map(|s| words.get(s)).map_or(0, |w| w.block);
     let mut out: Vec<Quiet> = Vec::new();
     for (i, &step) in all.iter().enumerate().filter(|(_, s)| !words.contains_key(s)) {
         // The outermost step that is over by then, and has words.
@@ -958,7 +964,7 @@ pub fn quiet(doc: Tree<'_>, line: NodeId, blocks: &[BlockContent]) -> Vec<Quiet>
             (Some(&Words { block, to, within, .. }), _) => Quiet { step, block, at: if over.is_some_and(|w| w.page) { 0 } else { to }, within, first: false, after: true },
             (None, _) if let Some(before) = i.checked_sub(1).and_then(|i| out.iter().find(|q| q.step == all[i])) => Quiet { step, ..before.clone() },
             (None, Some(&Words { block, from: at, within, .. })) => Quiet { step, block, at, within: within + 1, first: true, after: true },
-            _ => Quiet { step, block: first.0, at: first.1, within: 0, first: false, after: false },
+            _ => Quiet { step, block: first, at: 0, within: 0, first: false, after: false },
         };
         out.push(q);
     }

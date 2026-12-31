@@ -547,9 +547,9 @@ fn what_the_other_first_review_found() {
     let b = narrative::blocks(s.tree(), n)[2].0;
     write(&mut s, &format!("<edit><rewrite block=\"{b}\">:go[Two :go[a]{{k2=1}} :go[b]{{k2=2}}]{{{two}}}</rewrite></edit>")).unwrap();
     assert_eq!((k(&s, "k1"), k(&s, "k2")), (Value::Number(6.), Value::Number(2.)));
-    // Words behind a step or a page on its line; one thing set twice; a link before what it is to.
+    // Words behind a step or a page on its line; one thing set twice, of which the last lies above; a link before what it is to.
     let (mut s, n) = scene("::view{show=p} Words.\n\n::step{k0=3 k0=4} and more");
-    assert_eq!((told(&s, n).as_str(), line::story(s.tree(), n).changes.len()), ("::view{show=p}\n\n::step{k0=4}\n\nWords.\n\nand more", 1));
+    assert_eq!((told(&s, n).as_str(), line::story(s.tree(), n).changes.len()), ("::view{show=p}\n\n::step{k0=3 k0=4}\n\nWords.\n\nand more", 2));
     let e = put(&mut s, n, "end", ":go[x]{later} :go[y]{k0=1 as=later}").unwrap_err();
     assert!(e.contains("later is spoken of before it is written"), "{e}");
 }
@@ -696,4 +696,38 @@ fn what_the_third_review_found() {
     // The same view twice is no fault, by its name.
     let (s, n) = scene("::view{show=p as=here}\n\nWords.\n\n::view[Again.]{here}");
     assert_eq!(told(&s, n), "::view{show=p as=here}\n\nWords.\n\n::view[Again.]{here}");
+}
+
+#[test]
+fn what_the_fourth_review_found() {
+    // Of two layers of one thing that end together one is another now: both are there, here and in another document.
+    let (mut s, n) = scene("::view{show=p}\n\n:go[A]{k0=9 k0=5}");
+    let (a, b) = (s.step(n, 0).unwrap().unwrap(), narrative::blocks(s.tree(), n)[1].0);
+    let ids = |s: &Store| line::story(s.tree(), n).changes.iter().map(|c| c.id).collect::<Vec<_>>();
+    let was = ids(&s);
+    write(&mut s, &format!("<edit><rewrite block=\"{b}\">:go[A]{{{a} k0=8 k0=5}}</rewrite></edit>")).unwrap();
+    assert_eq!((told(&s, n).as_str(), ids(&s)), ("::view{show=p}\n\n:go[A]{k0=8 k0=5}", was));
+    assert_eq!({ let (t, m) = scene(&told(&s, n)); told(&t, m) }, told(&s, n));
+    // One before all words stands at the beginning of their line, also when something is written before them.
+    let (s, n) = scene("::step{as=a}\n\nx:go[Go]{as=b}");
+    let q = line::quiet(s.tree(), line::line_of(s.tree(), n).unwrap(), &narrative::blocks(s.tree(), n).into_iter().map(|b| b.1).collect::<Vec<_>>());
+    assert_eq!((q[0].block, q[0].at, told(&s, n).as_str()), (0, 0, "::step{as=a}\n\nx:go[Go]{as=b}"));
+    // A view whose page is not here is words, and what else it did a step without any.
+    let (mut s, _) = scene("Words.");
+    let (m, ops, wrong) = narrative::create_ops(s.tree(), "import", narrative::parse_markdown("::view[Look]{}\n\n::view[There]{show=nowhere k0=3}\n\n::view{show=p k0=4}")).unwrap();
+    apply(&mut s, ops).unwrap();
+    assert_eq!(wrong.len(), 4, "{wrong:?}");
+    let md = narrative::to_markdown(s.tree(), m, Form::Edit);
+    assert!(md.starts_with("Look\n\n") && !md.contains("::view["), "{md}");
+    write(&mut s, &format!("<edit><write narrative=\"{m}\" after=\"all\"><![CDATA[{md}]]></write></edit>")).unwrap();
+    assert_eq!(narrative::to_markdown(s.tree(), m, Form::Edit), md);
+    // A name that nothing has is no id either, and what cannot be had is words.
+    let (id, ops, wrong) = narrative::create_ops(s.tree(), "names", narrative::parse_markdown("::view{show=p}\n\n:e[k]{a} :val{#4.x} :val{b} :go[x]{k0=1 until=c}")).unwrap();
+    apply(&mut s, ops).unwrap();
+    assert_eq!((wrong.len(), told(&s, id).as_str()), (4, "::view{show=p}\n\nk … … :go[x]{k0=1}"), "{wrong:?}");
+    // A step in which another has words for one stays too.
+    let (mut s, n) = scene("::view{show=p}\n\n:go[A :go[b]{k0=1 as=b}]{as=a}");
+    let (a, b) = (named(&s, "a"), named(&s, "b"));
+    write(&mut s, &format!("<edit><narrative id=\"$m\" name=\"short\"/><write narrative=\"$m\">Only :go[this.]{{{b}}}</write></edit>")).unwrap();
+    assert!(narrative::plan(s.tree(), n, &[Edit::Delete { id: a.to_string() }], &[], Default::default()).unwrap_err().contains("short has words"));
 }

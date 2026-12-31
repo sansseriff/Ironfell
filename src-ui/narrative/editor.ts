@@ -617,7 +617,7 @@ export class NarrativeEditor {
     this.quiet.forEach((q, i) => {
       const n = numbers.get(q.step) ?? -1, page = q.show && this.host.viewName(q.show), at = this.dots[i];
       if (n < 0 && !page || at === undefined || at > doc.content.size) return;
-      const title = `${page ? `Shows ${page} from here on` : told(n)}. ${q.other === null ? 'Backspace deletes it' : `Told in “${q.other}”`}`;
+      const title = `${page ? `Shows ${page} from here on` : told(n)}. ${q.other !== null ? `Told in “${q.other}”` : this.takes(doc, at) ? 'Backspace deletes it' : ''}`;
       out.push(Decoration.widget(at, () => {
         const dot = document.createElement('span');
         dot.title = title;
@@ -643,9 +643,11 @@ export class NarrativeEditor {
       return pos + 1 + Math.min(q.at, doc.nodeAt(pos)?.content.size ?? 0);
     });
   }
+  /** Whether nothing that is typed can come to stand before a dot there: it is at the beginning of a line, or right behind the words of a step. */
+  private takes(doc: PMNode, at: number) { return !doc.resolve(at).parentOffset || links(doc).some((l) => l.to === at); }
   /** Backspace behind a dot deletes the step, as it does a letter; but not one that another text has words for. */
   private takeDot(s: EditorState): boolean {
-    const mine = (q: NarrativeQuiet, i: number) => this.dots[i] === s.selection.head && q.other === null && (q.show !== null || this.numbers().has(q.step));
+    const mine = (q: NarrativeQuiet, i: number) => this.dots[i] === s.selection.head && this.takes(s.doc, s.selection.head) && q.other === null && (q.show !== null || this.numbers().has(q.step));
     const i = s.selection.empty ? this.quiet.findLastIndex(mine) : -1, q = this.quiet[i];
     if (!q) return false;
     // Gone at once here: the next press is for what stands before it.

@@ -102,6 +102,19 @@ impl BlockContent {
         self.marks.iter().map(|m| gos.iter().rev().find(|g| g.start <= m.start).and_then(|g| g.target.as_ref()).or(own).cloned()).collect()
     }
 
+    /// A mention of what is not to be had is words, and a value of it three dots.
+    pub(crate) fn lose(&mut self, mut gone: impl FnMut(&str) -> bool) {
+        let mut units: Vec<u16> = self.text.encode_utf16().collect();
+        self.marks.retain(|m| {
+            let lost = ["mention", "value"].contains(&m.kind.as_str()) && m.target.as_deref().is_some_and(&mut gone);
+            if lost && m.kind == "value" && let Some(u) = units.get_mut(m.start) {
+                *u = '…' as u16;
+            }
+            !lost
+        });
+        self.text = String::from_utf16_lossy(&units);
+    }
+
     /// Each link becomes `to` of it, or none.
     pub(crate) fn relink(&mut self, to: impl Fn(&str) -> Option<String>) {
         if !self.step.is_empty() {
@@ -146,12 +159,7 @@ impl Text {
             s.sets.retain(|x| ours(&x.what) && (!x.what.ends_with("time") || ours(&x.to)) && [&x.over, &x.until].into_iter().flatten().all(|e| ours(e)));
         }
         for c in &mut self.blocks {
-            c.marks.retain_mut(|m| match (m.kind.as_str(), &mut m.target) {
-                ("mention", Some(t)) => ours(t),
-                // It keeps its place in the words.
-                ("value", Some(t)) if !ours(t) => { *t = t.replace('#', "?"); true }
-                _ => true,
-            });
+            c.lose(|t| !ours(t));
         }
         wrong
     }
@@ -353,7 +361,7 @@ fn plan_in(doc: Tree<'_>, narrative: NodeId, edits: &[Edit], said: &[Said], how:
             }
             // A step, by the one who sees it in the text.
             Edit::Delete { id } if let Some(step) = id.parse().ok().filter(|&s| steps.contains(&s)) => {
-                if let Some(o) = narratives(doc).into_iter().find(|&o| o != narrative && words(doc, o).contains_key(&step)) {
+                if let Some(o) = narratives(doc).into_iter().find(|&o| o != narrative && words(doc, o).keys().any(|&s| s == step || line::steps_in(doc, step).contains(&s))) {
                     return Err(format!("{} has words for it", name(doc, o)));
                 }
                 out.ops.push(Op::Delete { id: step });

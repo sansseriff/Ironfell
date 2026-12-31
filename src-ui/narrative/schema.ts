@@ -52,8 +52,8 @@ const nodes: Record<string, NodeSpec> = {
     inline: true,
     atom: true,
     attrs: { target: { default: '' }, unit: { default: null as string | null }, digits: { default: null as number | null } },
-    parseDOM: [{ tag: 'span[data-value]', getAttrs: (el) => found(el, 'value') }],
-    toDOM: (n) => ['span', { class: 'nb-value', 'data-value': kept(n.attrs) }, '…'],
+    parseDOM: [{ tag: 'span[data-value]', getAttrs: (el) => { const v = found(el, 'value'); return v && v.doc === here && v; } }],
+    toDOM: (n) => ['span', { class: 'nb-value', 'data-value': kept({ ...n.attrs, doc: here }) }, '…'],
   },
 };
 
@@ -61,8 +61,8 @@ const marks: Record<string, MarkSpec> = {
   mention: {
     attrs: { target: { default: '' } },
     inclusive: false,
-    parseDOM: [{ tag: 'span.nb-mention', getAttrs: (el) => ({ target: el.dataset.target ?? '' }) }],
-    toDOM: (m) => ['span', { class: 'nb-mention', 'data-target': m.attrs.target }, 0],
+    parseDOM: [{ tag: 'span.nb-mention', getAttrs: (el) => el.dataset.doc === here && { target: el.dataset.target ?? '' } }],
+    toDOM: (m) => ['span', { class: 'nb-mention', 'data-target': m.attrs.target, 'data-doc': here }, 0],
   },
   go: {
     attrs: { target: { default: '' } },

@@ -116,10 +116,23 @@ await editor('caption', (e) => { const v = e.view; let at = 0; v.state.doc.forEa
 await p.keyboard.type(' abx'); await rest(900); await p.keyboard.press('Backspace'); await rest(700);
 same((await said('caption')).split('\n\n').slice(0, 2), ['::view[Look ab]{show=Tank}', '::step{pitch=4}'], 'Backspace in a caption takes a letter, also after a pause'); await close('caption');
 
+// A letter before the first words, with a step before them, and before the first words in a step.
+await text('before', '::step{pitch=4}\n\n:go[Go]{gap=1}\n\nSo :go[:step{pitch=5} on]{gap=2}'); const four = await editor('before', (e) => e.steps.length);
+for (const word of ['Go', 'So  on']) {
+  await editor('before', (e, word) => { const v = e.view; let at = 0; v.state.doc.forEach((n: any, pos: number) => { if (n.textContent.trim() === word) at = pos + 1 + (word === 'Go' ? 0 : 3); }); v.dispatch(v.state.tr.setSelection(v.state.selection.constructor.near(v.state.doc.resolve(at)))); v.focus(); }, word);
+  const all = await said('before'); await p.keyboard.type('x'); await rest(900); await p.keyboard.press('Backspace'); await rest(700);
+  same([await said('before'), await editor('before', (e) => e.steps.length)], [all, four], `a letter before “${word}” is what Backspace takes, also after a pause`);
+}
+// The same with a page whose block is gone, before the first words.
+await editor('before', (e) => { const v = e.view; let to = 0, from = 0; v.state.doc.forEach((n: any, pos: number) => { if (n.type.name === 'view') { from = pos; to = pos + n.nodeSize; } }); v.dispatch(v.state.tr.delete(from, to)); v.dispatch(v.state.tr.setSelection(v.state.selection.constructor.near(v.state.doc.resolve(1)))); v.focus(); }); await rest(900);
+await p.keyboard.type('Now x'); await rest(900); await p.keyboard.press('Backspace'); await rest(700);
+same([(await said('before')).includes('Now :go[Go]'), (await said('before')).startsWith('::step{show=Tank}'), await editor('before', (e) => e.steps.length)], [true, true, four], 'a letter before the first words, behind a page without a block, is what Backspace takes');
+await close('before');
+
 // A view and a step from another document are words here.
 await text('pasted', ':go[Words.]{gap=1}');
-await editor('pasted', (e) => { const v = e.view; v.dispatch(v.state.tr.setSelection(v.state.selection.constructor.atEnd(v.state.doc))); v.pasteHTML('<p>And</p><div class="nb-view" data-view=\'{"step":"#1","show":"#2","focus":"","doc":"other"}\'>Imported <span data-go=\'{"target":"#1","doc":"other"}\'>words</span></div>'); return e.flush(); });
-same(await body('pasted'), ':go[Words.]{gap=1}And | Imported words', 'what is pasted from another document is words'); await close('pasted');
+await editor('pasted', (e) => { const v = e.view; v.dispatch(v.state.tr.setSelection(v.state.selection.constructor.atEnd(v.state.doc))); v.pasteHTML('<p>And <span class="nb-mention" data-target="#1" data-doc="other">it</span></p><div class="nb-view" data-view=\'{"step":"#1","show":"#2","focus":"","doc":"other"}\'>Imported <span data-go=\'{"target":"#1","doc":"other"}\'>words</span></div>'); return e.flush(); });
+same(await body('pasted'), ':go[Words.]{gap=1}And it | Imported words', 'what is pasted from another document is words'); await close('pasted');
 
 // A paragraph plays, and someone reads another text: the page is theirs.
 await open('one'); await editor('one', (e) => e.stand(-1, 1)); await rest(100); { const r = (await p.locator('[data-steps-timeline] .ruler').boundingBox())!; await p.mouse.move(r.x + 5, r.y + 10); await p.keyboard.press('ArrowDown'); } await rest(500);

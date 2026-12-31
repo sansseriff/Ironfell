@@ -13,9 +13,28 @@ Versions one and two made steps objects but let the words say which there are, i
 - **A line is a tree of `step` nodes**, in the order and nesting of the document's own tree. Making, moving, nesting, deleting, undo, copies and sync are what they are for any node.
 - **Words link to a step**, as they link to a ball. A step can have no link, one or many. Copying words copies the link. Deleting them deletes no step. Links may cross and mean nothing by it.
 - **A step is made** (proposed): with + in the timeline; from what one just did; by selecting words, which makes one and links to it; by an agent.
-- **What one changes while a text is read is written where the value comes from** (proposed; it is the table in the narrative note §6.5): the step that set it, or the page if none did. With recording on, it goes into the step one is at. So the picture is always what was saved, and there are no notes on who
-  wrote what and when.
+- **What one changes while a text is read**: see *Record*, next.
 - **Open: paragraphs that are moved.** Do their steps move with them? Proposed: yes when the paragraph is dragged as a block; no when words are cut and pasted. Where words and steps are in another order, the text shows it and one press puts it right.
+
+### Record (proposed 2026-12-30, asked for by the user as a generalization of the button of the timeline)
+
+**Record on: what I do goes into where I stand.** One button, one coloured frame, and a chip that names the place.
+
+| Where I stand | On: a change writes | Off: a change writes | Today |
+|---|---|---|---|
+| a time on a timeline | a key there | the animation that is there, or the thing itself | built (`key_ops`, in `commit_gesture`) |
+| a state of a component | that state's look | the state editor has no off | built (`machine::record`, in `apply`) |
+| a step | that step: its value for this, or a new change in it | **a value the text has set: tried, not written.** Any other: the thing itself, as always | no: it is written beneath the text's value |
+
+- **Tried** is `leaf → (value, place)` in the run, unsaved. It is shown until a later step sets the same, or one goes back to before it. The thing says so: "4, step 2 says 8", with **Keep** and **Reset**. Keep is Record afterwards: it writes the value into the step one stands in. Undo takes a try back first when it is the
+  last thing one did. This replaces the notes on who wrote what, and no history is looked at, for the document is not written.
+- **A step is made by recording**: + makes one after this one and turns Record on; what one does goes in; + again is the next. No words are needed.
+- The ruler of a composition the text drives is the same: off, a try; on, `time=` in the step.
+- When a step has seconds, where one stands is a step and a time in it, and the first and the third row become one.
+- Record is a person's own, unsaved, and off at first. Agents and peers say what they write to and are not redirected.
+- **One place decides**: leaves and values in, ops out, for each way a person changes a value. Today there are two hooks and a way past them: with Record on, a number *typed* for an animated shape is written beneath its clip and nothing is seen to happen (tried 2026-12-30: 77 typed, still 200; dragged, 77 and a key). That is the same defect
+  as the slider beneath a step. The two hooks go in the same change; the state editor keeps what it does.
+- **Not solved by it**: a reader who moves something the text does not set still changes the document. That takes a run with its own copy.
 
 ## The idea
 

@@ -881,3 +881,21 @@ fn a_link_that_changes_and_not_its_value_is_told() {
     w.store.undo(0).unwrap();
     assert_eq!(links(&mut w), (1, false));
 }
+
+/// What an action answers is what it would have been when it was called: tried, or nothing if the text was left, and never over what was tried since.
+#[test]
+fn an_action_called_while_a_text_is_read_writes_nothing_after_it() {
+    for leave in [false, true] {
+        let mut w = answered();
+        w.edit(r#"<narrative id="$n" name="story"/><write narrative="$n">:go[One.]{pitch=3}</write>"#);
+        let n = narrative::find(w.store.tree(), "story").unwrap();
+        w.store.read_to(n, 0, reading::How::At(1.)).unwrap();
+        w.settle(&|_| Says::default());
+        assert_eq!(w.get("$p", "let.value"), Value::Number(3.));
+        w.store.call_action(w.names["$a"], "act", serde_json::json!({})).unwrap();
+        let (ask, was) = (w.frame(), w.store.save());
+        if leave { w.store.stop_reading() } else { w.store.set_through_handle(w.names["$p"], "let.value".parse().unwrap(), Value::Number(13.), "typed", Actor::Human, 0).unwrap(); }
+        w.answer(&ask, &sets(r#"{"pitch":7}"#));
+        assert_eq!((w.get("$p", "let.value"), w.store.save()), (Value::Number(if leave { 1. } else { 13. }), was));
+    }
+}

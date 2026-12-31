@@ -62,6 +62,8 @@ pub(crate) struct ActiveGesture {
     /// Commits the leaves themselves, never keys (a drag in a view whose
     /// `animate.keys` is off: the timeline's edits of the animation).
     pub unkeyed: bool,
+    /// The text that was read then, if one was.
+    pub began: Option<crate::reading::Began>,
 }
 
 /// The previews of a gesture set aside while another transaction applies.

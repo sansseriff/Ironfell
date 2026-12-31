@@ -66,7 +66,7 @@ Worked out with the story, after every edit; nothing about it is stored, and it 
 | **Without effect** (amber) | taking the change out alters nothing, at any place in the line | a part is hidden before it was ever shown |
 | **Out of order** (grey) | words and line do not agree (§2) | words were moved, or a step in the timeline |
 
-- **Amber is worked out so**, with the formula of §1: the changes of the same value, with and without it, in every step at one place more than there are such changes. Within a step a value is a polynomial in how far one is, of no higher degree than that, so to be equal there is to be equal everywhere (three places are not enough: found by Astra). Numbers, vectors, switches and words; of a colour nothing is said unless it is the same colour all along. To hide what is hidden is amber. To place a part before it is shown is not, nor is a value set again to outlast another's `until`. An `until` is looked at in the same way. Where what lies beneath runs, nothing is said. View blocks, which often say again how things are, are not counted.
+- **Amber is worked out so**, with the formula of §1: the changes of the same value, with and without it, piece by piece. A change comes slowly, then fast, then slowly: that is two curves of the second degree which meet half way (`ease_in_out`). So a step is cut where a change of that value is half way, and in each piece the value is a polynomial of at most twice the degree that there are such changes. It is looked at in one place more than that in each piece, and to be equal there is to be equal everywhere (that three places in a step are too few, and one more than there are changes also: both found by Astra). Numbers, vectors, switches and words; of a colour nothing is said unless it is the same colour all along. To hide what is hidden is amber. To place a part before it is shown is not, nor is a value set again to outlast another's `until`. An `until` is looked at in the same way. Where what lies beneath runs, nothing is said. View blocks, which often say again how things are, are not counted.
 - What is a wrong order to a teacher and changes something is not found, and it does not claim to.
 - **It is said at the place that is wrong**: at the link that begins, at the words where the change ends, and at the block in the timeline. The panel's head counts them and goes to the next.
 - Each has its ways out, by hand: *Take the end off*, *Delete*, and for the last degree *Order the steps by the words*.
@@ -111,6 +111,14 @@ transport ask it. No clock is written; its own time stands still beneath, and is
 `own_steps`, `whole_steps`, `wholeSteps`, `stepId`, `gos`, the JSON of a mark, `resolve` by matching words; `here`, `far`, `came`, `stands`, `reader`, `open`, `playing`, the loop in `part()`; `Story::moved`, `held`; `move_playhead`, `give_back`, `Reading.times`, `theirs` and what feeds it. Schema 34.
 
 **Part A is built** (2026-12-30): `reading.rs`, `StoreCore::{playhead, play, try_values, untry, batch}`, `tests/trying.rs`; with today's format, where `until` still means both things. A try has no Keep or Reset yet, and nothing on the page says that it is one: that is D. Whether an action is tried is decided at one place (`try_values`), which all five ways ask; what is saved with Record on still goes by the ways above: D.
+
+**After Astra's review of part A (6/10)** four rules were made firm:
+- *A transaction is made on the document alone.* The text is set aside before it and laid again after it, so what the constraints make of a text or a try is never saved, nor put into an agent's edit.
+- *An action is what it was when it began.* A drag, or what a program answers later, remembers the text and the place (`Began`). If the text was left since, nothing comes of it.
+- *Time, then clips, then the text, then machines and programs*, in one frame, whoever moves a page. The time of a page is worked out once (`times_read`).
+- *A try remembers what the text had set where it was tried* (`Tried.over`), and goes when the text sets none of that there any more.
+
+What only writes values can be a try; to take a formula away, or to add a facet, is saved. Left open: words that wait behind an earlier write that is still on its way can be saved after a later try, and then undo takes them first.
 
 In parts, each with its tests first and each measured: **A** the one time, tries, the one place for writes, the point after a transaction, layers (no change of format; if it does not come out clean, stop). **B** line, step, change, links, markdown. **C** run, event, panels. **D** the check, +, Record, Keep, *Order the steps*.
 **Size**, hand-written without tests, over 606746d0: A to C at most +200. D is new and at most +250. Over either I stop and ask.

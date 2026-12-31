@@ -108,6 +108,8 @@ struct Called {
     source: Arc<str>,
     number: u64,
     action: Action,
+    /// The text that was read when it was called, if one was.
+    began: Option<crate::reading::Began>,
 }
 
 /// The batch that is out.
@@ -613,7 +615,8 @@ impl StoreCore {
         if let Some(p) = self.programs.all.get_mut(&model) {
             p.refused = None;
         }
-        self.programs.acts.push_back(Called { node: model, source, number, action: Action { name: name.to_owned(), args } });
+        let began = self.began();
+        self.programs.acts.push_back(Called { node: model, source, number, action: Action { name: name.to_owned(), args }, began });
         self.programs.say.insert(model);
         self.sync_asked();
         Ok(())
@@ -933,7 +936,7 @@ impl StoreCore {
             }
         }
         self.programs.writing = Some(called.number);
-        let wrote = self.apply_action_writes(n, set, label, Actor::Human, 0);
+        let wrote = self.write_action(n, set, label, Actor::Human, 0, called.began.clone());
         self.programs.writing = None;
         self.reactive.follow(called.number, called.number, self.programs.frame);
         wrote.map(|_| ())

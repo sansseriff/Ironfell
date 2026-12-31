@@ -362,9 +362,10 @@ fn keyed_state_scrubs_and_one_occurrence_retimes() {
 :go[There.]{{{entity}.args.vis=shown}}</write></edit>"#), "t", Actor::Model).unwrap();
     store.apply(edits).unwrap();
     let text = narrative::find(store.tree(), "a story").unwrap();
-    store.read_to(text, 0, reading::How::At(1.0)).unwrap();
-    store.advance_machines(110.0);
-    assert!((channel(&store, entity, fade) - 0.5).abs() < 1e-9, "at the time the text says");
+    store.read_to(text, 0, reading::How::Play).unwrap();
+    store.advance(109.0);
+    store.advance(111.2);
+    assert!((channel(&store, entity, fade) - 0.5).abs() < 1e-9, "at the time the text says, in the same frame");
     store.read_to(text, 1, reading::How::At(1.0)).unwrap();
     store.advance_machines(111.0);
     store.advance_machines(120.0);

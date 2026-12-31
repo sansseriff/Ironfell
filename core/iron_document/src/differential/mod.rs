@@ -280,8 +280,8 @@ impl Store {
         self.call("try_values", |s| s.try_values(values.clone()))
     }
 
-    pub fn play(&mut self, page: NodeId, on: bool) -> Result<(), ApplyError> {
-        self.call("play", |s| s.play(page, on))
+    pub fn play(&mut self, page: NodeId, on: bool, t: Option<f64>) -> Result<(), ApplyError> {
+        self.call("play", |s| s.play(page, on, t))
     }
 
     pub fn batch(&mut self, on: bool) {

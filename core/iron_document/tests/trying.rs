@@ -106,28 +106,32 @@ fn play_goes_from_what_is_shown_and_leaves_the_page_s_own_clock_alone() {
     let a = named(&s, "A");
     let was = s.save();
     s.set_playhead(a, 0.5);
-    s.play(a, true).unwrap();
+    s.play(a, true, None).unwrap();
     s.advance(1.);
     s.read_to(n, 0, How::At(1.)).unwrap();
     s.advance(2.);
     assert_eq!(times(&s), [2.; 3], "it does not run by itself while the text says its time");
-    s.play(a, true).unwrap();
+    s.play(a, true, None).unwrap();
     s.advance(3.);
     s.advance(3.5);
     let t = times(&s);
     assert!(t[0] > 2.4 && falls(&s) == t, "{t:?}");
     assert!(!s.untry(), "to play is no change to take back");
-    s.play(a, false).unwrap();
+    s.play(a, false, None).unwrap();
     s.advance(4.);
     assert_eq!(times(&s), t);
     // A hand puts it elsewhere while it plays: it goes on from there, and stops at the end.
     let on = |s: &Store| s.resolved(s.clock_of(a).unwrap(), "clock.playing".parse().unwrap());
-    s.play(a, true).unwrap();
+    s.play(a, true, None).unwrap();
     s.set_playhead(a, 3.);
     s.advance(4.5);
     assert_eq!((times(&s), on(&s)), ([3.5; 3], Some(Value::Bool(true))));
     s.advance(9.);
     assert_eq!((times(&s), on(&s)), ([4.; 3], Some(Value::Bool(false))));
+    // From the beginning again: that is one act with the play, and no other.
+    s.play(a, true, Some(0.)).unwrap();
+    assert_eq!((times(&s), s.can_untry()), ([0.; 3], true), "but the hand's");
+    s.play(a, false, None).unwrap();
     s.stop_reading();
     assert_eq!((times(&s)[0], s.save()), (0.5, was));
     s.advance(10.);
@@ -193,7 +197,7 @@ fn a_change_lies_over_what_a_clip_gives_and_a_try_ends_with_what_it_lies_over() 
     s.set_playhead(c, 2.);
     s.read_to(n, 0, How::At(0.5)).unwrap();
     assert_eq!(num(&s, "rC", "transform2d.y"), 25., "half way from where the clip has it");
-    s.play(c, true).unwrap();
+    s.play(c, true, None).unwrap();
     s.advance(1.);
     s.advance(2.);
     assert_eq!((times(&s)[2], num(&s, "rC", "transform2d.y")), (3., 37.5), "which goes on beneath");
@@ -214,6 +218,140 @@ fn a_change_lies_over_what_a_clip_gives_and_a_try_ends_with_what_it_lies_over() 
     assert_eq!(read(&s, "running", "let.value"), Value::Bool(false), "it stops where the text has it stop");
     s.set_through_handle(run, v, Value::Bool(true), "switch", Actor::Human, 0).unwrap().unwrap();
     assert_eq!(read(&s, "running", "let.value"), Value::Bool(true), "the text says nothing of it here");
+}
+
+#[test]
+fn an_action_is_what_it_was_when_it_began() {
+    let (mut s, n) = pages("::view{show=C}\n\n:go[One.]{rC.x=40}\n\n:go[Two.]{rC.x=50}");
+    let (r, x): (_, facet::LeafPath) = (named(&s, "rC"), "transform2d.x".parse().unwrap());
+    let was = s.save();
+    let mut drag = |s: &mut Store, actor, meanwhile: &dyn Fn(&mut Store)| {
+        s.read_to(n, 0, How::At(1.)).unwrap();
+        s.begin_gesture(&[r]);
+        s.preview(r, x, Value::Number(7.));
+        meanwhile(s);
+        let _ = s.commit_gesture("drag", actor, 0);
+        num(s, "rC", "transform2d.x")
+    };
+    assert_eq!((drag(&mut s, Actor::Human, &|s| s.stop_reading()), s.save()), (0., was.clone()), "the text was left: nothing comes of it");
+    assert_eq!((drag(&mut s, Actor::Human, &|s| { s.read_to(n, 1, How::At(1.)).unwrap(); }), s.save()), (50., was.clone()), "a later step has it");
+    assert_eq!((drag(&mut s, Actor::Human, &|_| ()), s.save()), (7., was.clone()));
+    // The same key again is no new act.
+    let again = TransactionInput { label: "a".into(), actor: Actor::Human, ts: 0, idempotency_key: Some("k".into()), ops: vec![Op::Set { id: named(&s, "pitchA"), path: "let.value".parse().unwrap(), slot: Slot::Const(Value::Number(5.)) }], exact: false };
+    s.apply(again.clone()).unwrap();
+    assert_eq!(drag(&mut s, Actor::Human, &|_| ()), 7.);
+    s.apply(again).unwrap();
+    assert!(s.untry());
+    // An agent says what it writes to.
+    s.stop_reading();
+    assert_eq!(drag(&mut s, Actor::Model, &|_| ()), 40.);
+    s.stop_reading();
+    assert_eq!(num(&s, "rC", "transform2d.x"), 7.);
+}
+
+#[test]
+fn to_take_a_formula_away_is_saved() {
+    let (mut s, n) = pages("::view{show=C}\n\n:go[One.]{rC.x=40}");
+    let (r, x): (_, facet::LeafPath) = (named(&s, "rC"), "transform2d.x".parse().unwrap());
+    let p = named(&s, "pitchC");
+    edit(&mut s, &format!(r#"<edit><set id="{r}" x="{{= {p}.let.value * 3}}"/></edit>"#));
+    s.read_to(n, 0, How::At(1.)).unwrap();
+    let write = |s: &mut Store, v: f64| s.apply(TransactionInput { label: "x".into(), actor: Actor::Human, ts: 0, idempotency_key: None, ops: vec![Op::Set { id: r, path: x, slot: Slot::Const(Value::Number(v)) }], exact: false }).unwrap().replayed;
+    assert_eq!((write(&mut s, 5.), num(&s, "rC", "transform2d.x"), s.can_untry()), (false, 40., false));
+    assert_eq!((write(&mut s, 7.), num(&s, "rC", "transform2d.x"), s.can_untry()), (true, 7., true));
+    s.stop_reading();
+    assert_eq!(num(&s, "rC", "transform2d.x"), 5.);
+}
+
+#[test]
+fn a_try_ends_with_the_change_it_lies_over() {
+    let (mut s, n) = pages("::view{show=C}\n\n:go[One.]{rC.x=40}");
+    s.read_to(n, 0, How::At(1.)).unwrap();
+    hand(&mut s, &[("rC", "transform2d.x", 7.), ("rC", "size.w", 8.)]);
+    hand(&mut s, &[("rC", "size.w", 9.)]);
+    let block = narrative::blocks(s.tree(), n)[1].0;
+    edit(&mut s, &format!(r#"<edit><rewrite block="{block}">:go[One.]{{pitchC=5}}</rewrite></edit>"#));
+    assert_eq!((num(&s, "rC", "transform2d.x"), num(&s, "rC", "size.w")), (0., 10.), "the text says nothing of it any more, nor of what lay over it");
+}
+
+#[test]
+fn what_lies_over_a_clip_goes_with_it_whoever_moves_the_page() {
+    let (mut s, n) = pages("::view{show=C}\n\n:go[One.]{rC.y=0}");
+    let c = named(&s, "C");
+    s.set_playhead(c, 2.);
+    s.read_to(n, 0, How::At(0.5)).unwrap();
+    let seen = |s: &Store| (falls(s)[2], times(s)[2]);
+    s.set_playhead(c, 3.);
+    assert_eq!(seen(&s), (1.5, 3.));
+    let k = s.ensure_clock(c).unwrap();
+    s.begin_gesture(&[k]);
+    s.preview(k, "clock.t".parse().unwrap(), Value::Number(1.));
+    assert_eq!(seen(&s), (0.5, 1.));
+    s.cancel_gesture();
+    assert_eq!(seen(&s), (1.5, 3.));
+}
+
+#[test]
+fn a_ruler_says_the_same_while_it_is_dragged_as_after() {
+    let ruler = |s: &mut Store, page: &str, t: f64| {
+        let k = s.ensure_clock(named(s, page)).unwrap();
+        s.begin_gesture(&[k]);
+        s.preview(k, "clock.t".parse().unwrap(), Value::Number(t));
+        let during = (times(s), falls(s), clocks(s)[1..].to_vec());
+        let _ = s.commit_gesture("ruler", Actor::Human, 0);
+        assert_eq!((times(s), falls(s), clocks(s)[1..].to_vec()), during);
+        during.0
+    };
+    // One that is shown in the page the text drives.
+    let (mut s, n) = pages("::view{show=A}\n\n:go[Two.]{time=2}");
+    s.read_to(n, 0, How::At(1.)).unwrap();
+    assert_eq!(ruler(&mut s, "B", 1.), [2., 1., 1.]);
+    // And one that shows it: its own is moved, and those the text drives stay, and are as they were after.
+    let (mut s, n) = pages("::view{show=B}\n\n:go[Two.]{time=2}");
+    for p in ["A", "B", "C"] { let p = named(&s, p); s.set_playhead(p, 0.5); }
+    s.read_to(n, 0, How::At(1.)).unwrap();
+    assert_eq!(ruler(&mut s, "A", 1.), [1., 2., 2.]);
+    s.stop_reading();
+    assert_eq!((times(&s), falls(&s), clocks(&s)), ([1., 0.5, 0.5], [1., 0.5, 0.5], [Some(1.), Some(0.5), Some(0.5)]));
+}
+
+/// A stack moves a child as its sister grows, and a constraint moves another shape with that.
+#[test]
+fn what_constraints_come_to_while_a_text_is_read_is_not_saved() {
+    let mut s = Store::new();
+    let plan = iron_document::edit::plan(&s, r#"<edit><composition name="p" dims="2d"><group id="$g" name="g" x="0" y="0" size.w="100" size.h="100" layout.mode="stack_x" layout.gap="10"><rect id="$a" name="a" w="20" h="20"/><rect id="$b" name="b" w="20" h="20"/></group>
+        <rect id="$f" name="f" x="30" y="50" w="10" h="10"/><let name="other" value="0"/><constraint id="$c" kind="distance" value="50"/></composition></edit>"#, None).unwrap_or_else(|f| panic!("{}", f.message()));
+    let rels = s.authored().next_relation_ids(2);
+    let mut ops = plan.ops;
+    for (id, to, role) in [(rels[0], "$b", "a"), (rels[1], "$f", "b")] {
+        let data = [("role".to_owned(), Value::Str(role.into())), ("anchor".to_owned(), Value::Vec2([0., 0.]))].into();
+        ops.push(Op::Link { rel: Relation { id, from: plan.aliases["$c"], to: plan.aliases[to], rel: RelKind::Constrains, data } });
+    }
+    s.apply(TransactionInput { label: "made".into(), actor: Actor::Model, ts: 0, idempotency_key: None, ops, exact: false }).unwrap();
+    edit(&mut s, r#"<edit><narrative id="$n" name="a story"/><write narrative="$n">::view{show=p}
+
+:go[One.]{a.width=60}
+
+:go[Two.]{a.width=110}</write></edit>"#);
+    let (n, was) = (named(&s, "a story"), kept(&s));
+    let seen = |s: &Store| (num(s, "b", "transform2d.x"), num(s, "f", "transform2d.x"));
+    let before = seen(&s);
+    s.read_to(n, 0, How::At(1.)).unwrap();
+    let (one, saved) = (seen(&s), kept(&s));
+    assert!(one.0 == 70. && one.1 != before.1, "it goes along: {one:?}");
+    s.read_to(n, 1, How::At(1.)).unwrap();
+    hand(&mut s, &[("a", "size.w", 90.)]);
+    assert_eq!((saved, kept(&s)), (was.clone(), was));
+    s.read_to(n, 0, How::At(1.)).unwrap();
+    assert_eq!(seen(&s), one, "the same place is the same picture");
+    // Someone writes something else.
+    let other = named(&s, "other");
+    edit(&mut s, &format!(r#"<edit><set id="{other}" value="1"/></edit>"#));
+    assert_eq!(seen(&s), one);
+    let written = s.history().past().last().unwrap();
+    assert_eq!((written.ops.len(), written.derived_ops.len()), (1, 0), "{written:?}");
+    s.stop_reading();
+    assert_eq!((seen(&s), num(&Store::load(&s.save()).unwrap(), "f", "transform2d.x")), (before, before.1));
 }
 
 // ---- A second reader: a step is a line of leaf places, a change a span on it, and what is seen is mixed from the bottom. ----

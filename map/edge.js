@@ -72,7 +72,7 @@ export const parts = [
     } },
   { id: 'called', name: 'An action that waits', thread: 'engine', lasts: 'event', code: `${P}#Called`, all: true,
     what: 'A press or a stroke, as it was called.', why: 'It belongs to the program it was called of, and to the moment.',
-    holds: { node: 'Of which program.', source: 'The text of that program then. If it is another by now, the action is refused.', number: 'The number of the call. What it writes counts as done then.', action: 'Its name and what it was given.' } },
+    holds: { node: 'Of which program.', source: 'The text of that program then. If it is another by now, the action is refused.', number: 'The number of the call. What it writes counts as done then.', action: 'Its name and what it was given.', began: 'The text that was read when it was called, and where the reader was. If that text was left since, nothing comes of the action.' } },
   { id: 'field', name: 'One input of a program', thread: 'engine', lasts: 'program', code: `${G}#Field`, all: true,
     what: 'A cell of the graph for each field, worked out by itself.', why: 'So that only the field that changed is sent, and one that fails is named.',
     holds: {

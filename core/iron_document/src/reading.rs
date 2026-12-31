@@ -30,6 +30,7 @@ use crate::value::{Slot, Value};
 use crate::{StoreCore, Tree, time};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// What a step says of itself, and not of a thing on the page.
 pub const WORDS: [&str; 2] = ["until", "as"];
@@ -114,7 +115,9 @@ impl Place {
 #[derive(Clone, Debug)]
 pub(crate) struct Reading {
     narrative: NodeId,
-    story: Story,
+    /// Another each time a text is taken up.
+    run: u64,
+    story: Arc<Story>,
     at: Place,
     /// From where to where it is being read, in how many seconds, and since when by the host's clock: the first frame after it was asked for.
     going: Option<(f64, f64, f64, Option<f64>)>,
@@ -126,12 +129,22 @@ pub(crate) struct Reading {
     stale: bool,
 }
 
+/// Where the reader was when an action began. What it is to be, tried or saved, is as it was then, whenever it ends.
+#[derive(Clone, Debug)]
+pub(crate) struct Began {
+    run: u64,
+    story: Arc<Story>,
+    at: Place,
+}
+
 /// What one action of a person changed where the text had set any of it: all of it, and nothing in the document.
 #[derive(Clone, Debug)]
 struct Tried {
     /// Where the reader was.
     at: Place,
     values: BTreeMap<Key, Value>,
+    /// What the text had set of it there, or of what was tried and this was done to: it ends when the text sets none of that there any more.
+    over: BTreeSet<Key>,
     /// By a page that plays, and not by a hand: nothing to take back.
     motor: bool,
     /// Since the last thing this person saved, so undo takes it back first.
@@ -617,8 +630,7 @@ impl StoreCore {
 
     /// What is seen of `key` at a place, by the text and what was tried.
     fn seen(&self, r: &Reading, key: Key, at: Place) -> Option<Value> {
-        let tried = r.tried.iter().rev().find_map(|t| Some((t.at, t.values.get(&key)?)));
-        r.story.worth(key, at, tried, &|| self.unread(key)).or_else(|| self.unread(key))
+        r.story.worth(key, at, r.last(key), &|| self.unread(key)).or_else(|| self.unread(key))
     }
 
     /// Come to step `n` of a narrative: −1 is before the first, one past the last is the end. The step, if it is one, and how many seconds it takes.
@@ -627,7 +639,7 @@ impl StoreCore {
             Some(r) if r.narrative == narrative => None,
             _ => Some(story(Tree::of(&self.docs), narrative)),
         };
-        let story = new.as_ref().or(self.reading.as_ref().map(|r| &r.story)).expect("one of them");
+        let story = new.as_ref().or(self.reading.as_ref().map(|r| &*r.story)).expect("one of them");
         let all = story.steps.len();
         if n > all as i64 {
             return Err(format!("{narrative} has {all} steps"));
@@ -636,7 +648,8 @@ impl StoreCore {
         let step = usize::try_from(n).ok().and_then(|n| story.steps.get(n).cloned());
         if let Some(story) = new {
             self.stop_reading();
-            self.reading = Some(Reading { narrative, story, at: Place { n: 0, far: 0. }, going: None, tried: Vec::new(), plays: BTreeSet::new(), stale: false });
+            self.reads += 1;
+            self.reading = Some(Reading { narrative, run: self.reads, story: Arc::new(story), at: Place { n: 0, far: 0. }, going: None, tried: Vec::new(), plays: BTreeSet::new(), stale: false });
         }
         let r = self.reading.as_mut().expect("just set");
         let end = Place { n: to, far: 1. };
@@ -659,10 +672,25 @@ impl StoreCore {
 
     /// Nothing is read any more: the pages are as the document has them, and stand at their own time.
     pub fn stop_reading(&mut self) {
-        if self.reading.take().is_some() {
-            self.unpublish(ProducerId::READING);
+        self.reading_aside();
+        self.reading = None;
+    }
+
+    /// The pages without the text. A transaction, and what its constraints come to, is made on the document alone, as if no one read; `read_again` puts
+    /// the text back.
+    pub(crate) fn reading_aside(&mut self) {
+        if self.reading.is_some() {
             self.lay_times(BTreeMap::new());
+            self.lay(BTreeMap::new());
         }
+    }
+
+    /// The text's values, and what the constraints make of them from where the document has things: not from what was shown before.
+    fn lay(&mut self, leaves: BTreeMap<Leaf, Value>) {
+        if self.gesture.is_none() {
+            self.reactive.clear_live_solve(Tree::of(&self.docs));
+        }
+        self.publish(ProducerId::READING, leaves);
     }
 
     /// Which narrative is read.
@@ -680,54 +708,56 @@ impl StoreCore {
         self.reading.as_ref().is_some_and(|r| r.going.is_some())
     }
 
-    /// The whole of what the text lays over the pages where the reader is: their values, and their times.
+    /// The whole of what the text lays over the pages where the reader is: first their times, for the clips are what some of it lies over, then the values.
     pub(crate) fn show_reading(&mut self) {
-        let Some(r) = &self.reading else { return };
+        let Some(laid) = self.times_read() else { return };
+        self.lay_times(laid);
+        let r = self.reading.as_ref().expect("it is read");
         let doc = Tree::of(&self.docs);
-        let (mut leaves, mut times) = (BTreeMap::new(), Vec::new());
-        // The pages in the order the text drives them.
-        let tried = r.tried.iter().flat_map(|t| t.values.keys());
-        for key in r.story.changes.iter().map(|c| c.key).filter(|k| matches!(k, Key::Time(_))).chain(r.story.of.keys().copied()).chain(tried.copied()) {
-            match key {
-                Key::Leaf(l) if doc.is_live(l.node) && !leaves.contains_key(&l) => {
-                    let tried = r.tried.iter().rev().find_map(|t| Some((t.at, t.values.get(&key)?)));
-                    leaves.extend(r.story.worth(key, r.at, tried, &|| self.unread(key)).map(|v| (l, v)));
-                }
-                Key::Time(p) if doc.is_live(p) && !times.iter().any(|(q, _)| *q == p) => times.extend(self.seen(r, key, r.at).and_then(|v| v.as_f64()).map(|t| (p, t))),
-                _ => {}
+        let mut leaves = BTreeMap::new();
+        for key in r.story.of.keys().chain(r.tried.iter().flat_map(|t| t.values.keys())) {
+            if let Key::Leaf(l) = *key && doc.is_live(l.node) && !leaves.contains_key(&l) {
+                leaves.extend(r.story.worth(*key, r.at, r.last(*key), &|| self.unread(*key)).map(|v| (l, v)));
             }
         }
-        // A ruler that is dragged now says it itself.
-        let hand = |p: NodeId| self.clock_of(p).and_then(|c| self.reactive.gesture_preview().get(&Leaf { node: c, path: clock("t") })?.as_f64());
-        times.iter_mut().for_each(|(p, t)| *t = hand(*p).unwrap_or(*t));
-        // What a page shows goes with it, but for what has a time of its own here.
-        let mut laid: BTreeMap<NodeId, f64> = times.iter().copied().collect();
-        for &(p, t) in &times {
-            let mut todo = vec![p];
-            while let Some(q) = todo.pop() {
-                for q in self.embed_topology.shows(q) {
-                    if let std::collections::btree_map::Entry::Vacant(e) = laid.entry(q) {
-                        e.insert(hand(q).unwrap_or(t));
-                        todo.push(q);
-                    }
-                }
-            }
-        }
-        for (&p, &t) in &laid {
+        for (&p, &t) in &self.laid {
             if let Some(c) = self.clock_of(p) {
                 leaves.insert(Leaf { node: c, path: clock("t") }, Value::Number(t));
                 leaves.insert(Leaf { node: c, path: clock("playing") }, Value::Bool(r.plays.contains(&p)));
             }
         }
-        // The clips first: they are what some of it lies over.
-        if self.lay_times(laid) {
-            return self.show_reading();
-        }
-        self.publish(ProducerId::READING, leaves);
+        self.lay(leaves);
     }
 
-    /// The pages stand at these times and not at their own. Whether any of them moved.
-    fn lay_times(&mut self, laid: BTreeMap<NodeId, f64>) -> bool {
+    /// The time of each page the text drives, where the reader is.
+    fn times_read(&self) -> Option<BTreeMap<NodeId, f64>> {
+        let r = self.reading.as_ref()?;
+        let doc = Tree::of(&self.docs);
+        // A ruler that is dragged now says it itself.
+        let hand = |p: NodeId| self.clock_of(p).and_then(|c| self.reactive.gesture_preview().get(&Leaf { node: c, path: clock("t") })?.as_f64());
+        let (mut laid, mut todo) = (BTreeMap::new(), Vec::new());
+        // The pages in the order the text drives them.
+        for key in r.story.changes.iter().map(|c| c.key).chain(r.tried.iter().flat_map(|t| t.values.keys().copied())) {
+            if let Key::Time(p) = key && doc.is_live(p) && !laid.contains_key(&p) && let Some(t) = hand(p).or_else(|| self.seen(r, key, r.at)?.as_f64()) {
+                laid.insert(p, t);
+                todo.push(p);
+            }
+        }
+        // What a page shows goes with it, but for what has a time of its own here.
+        todo.reverse();
+        while let Some(p) = todo.pop() {
+            for q in self.embed_topology.shows(p) {
+                if !laid.contains_key(&q) {
+                    laid.insert(q, hand(q).unwrap_or(laid[&p]));
+                    todo.push(q);
+                }
+            }
+        }
+        Some(laid)
+    }
+
+    /// The pages stand at these times and not at their own.
+    fn lay_times(&mut self, laid: BTreeMap<NodeId, f64>) {
         let was = std::mem::replace(&mut self.laid, laid);
         let own = |p: &NodeId| self.times.get(p).copied().unwrap_or(0.);
         let moved: Vec<NodeId> = was.keys().chain(self.laid.keys()).copied().collect::<BTreeSet<_>>().into_iter().filter(|p| was.get(p).copied().unwrap_or_else(|| own(p)) != self.playhead(*p)).collect();
@@ -737,7 +767,6 @@ impl StoreCore {
             self.resample_running(Some(&moved));
             self.settle(crate::SettleMode::Live { clusters: true });
         }
-        !moved.is_empty()
     }
 
     /// Whether the text says what time it is on `page`.
@@ -751,47 +780,83 @@ impl StoreCore {
         let key = Key::Time(page);
         match r.tried.iter_mut().rfind(|l| l.values.contains_key(&key)).filter(|l| motor && l.motor) {
             Some(last) => *last.values.get_mut(&key).expect("it has it") = Value::Number(t),
-            None => r.tried.push(Tried { at: r.at, values: [(key, Value::Number(t))].into(), motor, fresh: !motor }),
+            None => self.tried_now([(key, Value::Number(t))].into(), motor),
         }
         self.show_reading();
     }
 
-    /// Let `page` play from where the text has it, or hold it there.
-    pub(crate) fn play_read(&mut self, page: NodeId, on: bool) {
-        let t = self.playhead(page);
+    fn tried_now(&mut self, values: BTreeMap<Key, Value>, motor: bool) {
+        let Some(r) = &self.reading else { return };
+        let over = self.over(&r.story, r.at, &r.tried, &values);
+        let at = r.at;
+        self.reading.as_mut().expect("read").tried.push(Tried { at, values, over, motor, fresh: !motor });
+    }
+
+    /// What `story` has set at `at` of these, or of what was `tried` and any of them were part of.
+    fn over(&self, story: &Story, at: Place, tried: &[Tried], values: &BTreeMap<Key, Value>) -> BTreeSet<Key> {
+        let mut over: BTreeSet<Key> = tried.iter().filter(|t| values.keys().any(|k| t.values.contains_key(k))).flat_map(|t| t.over.iter().copied()).collect();
+        for k in values.keys() {
+            match k {
+                Key::Leaf(_) => over.extend(story.sets(*k, at).then_some(*k)),
+                // Its own, or that of a page it is shown from.
+                Key::Time(p) => over.extend(story.of.keys().filter(|k| matches!(k, Key::Time(q) if q == p || self.embed_topology.shown_from(*q).contains(p)))),
+            }
+        }
+        over
+    }
+
+    /// Let `page` play from where the text has it or from `t`, or hold it there.
+    pub(crate) fn play_read(&mut self, page: NodeId, on: bool, t: Option<f64>) {
+        let t = t.unwrap_or_else(|| self.playhead(page));
         let Some(r) = self.reading.as_mut() else { return };
         if if on { r.plays.insert(page) } else { r.plays.remove(&page) } {
             self.try_time(page, t, true);
         }
     }
 
+    /// For an action that begins now and ends later.
+    pub(crate) fn began(&self) -> Option<Began> {
+        self.reading.as_ref().map(|r| Began { run: r.run, story: r.story.clone(), at: r.at })
+    }
+
     /// What a person changes in one action, before any of it is written. Where the text has set any of these, all of it is tried and nothing is
-    /// written: whether it was.
+    /// written: whether that is so.
     pub fn try_values(&mut self, values: impl IntoIterator<Item = (Leaf, Value)>) -> bool {
-        let Some(r) = self.reading.as_ref() else { return false };
+        self.try_since(self.began(), values)
+    }
+
+    /// `try_values`, of an action that began then. If that text is no longer read, or the reader is where it would not be seen, nothing comes of it.
+    pub(crate) fn try_since(&mut self, began: Option<Began>, values: impl IntoIterator<Item = (Leaf, Value)>) -> bool {
+        let Some(b) = began else { return false };
+        let now = self.reading.as_ref().filter(|r| r.run == b.run);
         let clocks: BTreeMap<NodeId, NodeId> = self.laid.keys().filter_map(|&p| Some((self.clock_of(p)?, p))).collect();
         let key = |l: Leaf| match clocks.get(&l.node) {
             Some(&p) if l.path == clock("t") => Some(Key::Time(p)),
             _ => (!l.node.is_session()).then_some(Key::Leaf(l)),
         };
         let values: BTreeMap<Key, Value> = values.into_iter().filter_map(|(l, v)| Some((key(l)?, v))).collect();
-        let said = |k: &Key| r.story.sets(*k, r.at) || matches!(k, Key::Time(_)) || r.tried.iter().any(|t| t.values.contains_key(k));
-        if !values.keys().any(said) {
+        let over = self.over(&b.story, b.at, now.map_or(&[], |r| &r.tried), &values);
+        if over.is_empty() {
             return false;
         }
-        let r = self.reading.as_mut().expect("read");
-        r.tried.push(Tried { at: r.at, values, motor: false, fresh: true });
+        self.program_event();
+        self.edited(values.keys().filter_map(|k| match k { Key::Leaf(l) => Some(*l), _ => None }).collect::<Vec<_>>().into_iter());
+        if let Some(r) = self.reading.as_mut().filter(|r| r.run == b.run) {
+            r.tried.push(Tried { at: b.at, values, over, motor: false, fresh: true });
+            r.settle();
+        }
         self.show_reading();
         true
     }
 
-    /// `try_values`, of ops that are to write them.
-    pub(crate) fn tries(&mut self, ops: &[Op], actor: crate::Actor) -> bool {
+    /// `try_values`, of ops that would do nothing but write values. To take a formula away is more than that.
+    pub(crate) fn tries(&mut self, ops: &[Op]) -> bool {
+        let doc = Tree::of(&self.docs);
         let value = |op: &Op| match op {
-            Op::Set { id, path, slot: Slot::Const(v) } => Some((Leaf { node: *id, path: *path }, v.clone())),
+            Op::Set { id, path, slot: Slot::Const(v) } if doc.leaf(*id, *path).is_none_or(|s| s.expr().is_none()) => Some((Leaf { node: *id, path: *path }, v.clone())),
             _ => None,
         };
-        actor == crate::Actor::Human && self.try_values(ops.iter().filter_map(value))
+        ops.iter().map(value).collect::<Option<Vec<_>>>().is_some_and(|values| self.try_values(values))
     }
 
     pub fn can_untry(&self) -> bool {
@@ -805,20 +870,17 @@ impl StoreCore {
         last.is_some()
     }
 
-    /// What is being read, a frame on. `beneath`: clips of the pages moved.
-    pub(crate) fn advance_reading(&mut self, now: f64, beneath: bool) {
+    /// What is being read, a frame on.
+    pub(crate) fn advance_reading(&mut self, now: f64) {
         let Some(r) = self.reading.as_mut() else { return };
-        if let Some((from, to, secs, began)) = r.going.as_mut() {
-            let u = ((now - *began.get_or_insert(now)) / *secs).clamp(0., 1.);
-            let x = *from + (*to - *from) * u;
-            r.at = if u >= 1. { Place { n: *to as usize - 1, far: 1. } } else { Place { n: x as usize, far: x.fract() } };
-            if u >= 1. {
-                r.going = None;
-            }
-            r.settle();
-        } else if !beneath {
-            return;
+        let Some((from, to, secs, began)) = r.going.as_mut() else { return };
+        let u = ((now - *began.get_or_insert(now)) / *secs).clamp(0., 1.);
+        let x = *from + (*to - *from) * u;
+        r.at = if u >= 1. { Place { n: *to as usize - 1, far: 1. } } else { Place { n: x as usize, far: x.fract() } };
+        if u >= 1. {
+            r.going = None;
         }
+        r.settle();
         self.show_reading();
     }
 
@@ -852,7 +914,8 @@ impl StoreCore {
             });
             r.at = at;
             r.tried.iter_mut().for_each(|t| t.at = to(t.at));
-            r.story = new;
+            r.tried.retain(|t| t.over.iter().any(|k| new.sets(*k, t.at)));
+            r.story = Arc::new(new);
             r.settle();
         }
         self.show_reading();
@@ -860,6 +923,11 @@ impl StoreCore {
 }
 
 impl Reading {
+    /// What was tried last of `key`, and where.
+    fn last(&self, key: Key) -> Option<(Place, &Value)> {
+        self.tried.iter().rev().find_map(|t| Some((t.at, t.values.get(&key)?)))
+    }
+
     /// What was tried and is not seen here any more is let go of, whole.
     fn settle(&mut self) {
         let (story, at) = (&self.story, self.at);

@@ -42,6 +42,8 @@ carry a banner saying what it revises.
 How a narrative's steps relate to seconds: [`notes/steps-and-time.md`](notes/steps-and-time.md)
 (agreed in outline 2026-12-30; steps are built, time is not). Lines of steps, texts that link to them, and runs:
 [`specs/steps-in-the-document.md`](specs/steps-in-the-document.md) (design, fourth version, 2026-12-30).
+What an edit saves of things under constraints, whoever looks or reads:
+[`specs/solved-at-rest.md`](specs/solved-at-rest.md) (design, third version, 2026-12-31; built after part C of the steps).
 
 ## Work keys
 

@@ -1,6 +1,6 @@
 # What lasts is worked out from the document at rest
 
-**Status:** design, second version, 2026-12-31, before any code. The first got 7/10 (Astra) and 6.5/10 (Opus): the cause and the direction were right, and as it was written it would have saved wrong places for mechanisms with a clip on them. What they found is answered in the last section. To be built after part C of [steps](steps-in-the-document.md#7-the-parts-it-is-built-in-a-b-c-d), before the trial lessons and before #65 is merged (the user's order). **Replaces** `unread_solve` and what §7 there lists as "still wrong".
+**Status:** design, third version, 2026-12-31, before any code. First version 7/10 (Astra) and 6.5/10 (Opus), second 7.5 and 7: the rule stands; handing finished transactions to a second store did not, and is gone. A third round is held before it is built, on the code as it is then. To be built after part C of [steps](steps-in-the-document.md#7-the-parts-it-is-built-in-a-b-c-d), before the trial lessons and before #65 is merged (the user's order). **Replaces** `unread_solve` and what §7 there lists as "still wrong".
 
 ## The trouble
 
@@ -24,87 +24,87 @@ Which way a linkage is folded, and where a slack chain lies, does not follow fro
 
 ## The rule
 
-> **What an edit makes last is worked out from the document alone, in a store where no one looks. What is seen is a second store, that hears of every edit as a peer does.**
+> **What an edit makes last is worked out from the document at rest. Nothing that is only seen comes into it.**
 
-A transaction is worked out where nothing is read, played, tried, pressed or picked, so nothing of that can come into it: there is nothing to withdraw, and nothing that can be forgotten. The other store has the panels, the reader, the playheads and the hand. It is given the finished transaction, with its derived ops, by the way a peer is given one today (`replay`), and lays over it what it lays over.
+At rest: nothing is read or tried, clips stand at 0, machines are in their first state, programs at their `initial`, no clock, choice, pointer or value kept for the session. **Who drives what is declared in the document and stays:** a part with a clip, a machine or a program on it is held for the solver, also at a time when that says nothing of it. A text and a try are not in the document, so they hold nothing.
 
-- **Rest store:** made from the document by `with_document` when it is first needed: when the document has a constraint and something outside the document feeds one. From then on it goes along with every transaction, undo and redo. Until then there is one store, as today.
-- **Who drives what is in the document, and stays.** A clip on `c.x` holds `c` for the solver, at the value the document has for it. The same for a machine, and for a program, at its `initial`. What the *viewer* brings is not there at all, neither as a value nor as a driver: a text, a try, a clock, a choice, the pointer, what is kept for the session.
-- **Which copies there are** is asked of the store that is seen, for an edit may name a copy that only a program or a text has made. The ops are translated there, as today, and go to the rest store as the overrides they have become. The place of a copy that a program makes is kept while its maker is in the document, and not let go of because the program has not answered there.
+## How
+
+**One store owns the edit, as today:** it checks, writes, answers, keeps undo, tells peers, holds the hand. Only the question *where do the constraints put things now* is asked elsewhere: of a **rest graph**, made from the document by `with_document`, without its session.
+
+- It is a **cache**: good for one version of the document and of the fonts. If it is not of this version, it is made again. So undo, redo, sync, a load and a refusal have nothing to tell it, and it can be thrown away at any time. It is made at the first edit that has a mechanism to place. An edit goes into it in some 5 µs; to make it takes 1, 4 and 18 ms for 300, 3,000 and 12,000 formulas, and 19 MB for the last (Opus, native).
+- It is given the ops as they were recorded, which skips the checks they have passed, **with the drivers and the edited leaves** that translating copies found. It gives back derived ops and the report. An `exact` wish is held against that.
+- The store applies ops and derived ops as **one**, checked together, before anything is written. If a copy that only a program or a text shows cannot take it, that is said of the copy and does not refuse the edit of the document.
+- A copy that is not there at rest keeps its saved place, until what it hangs on is taken out of the document.
+- **What a formula or the network could not work out** is not made of what it once was: at rest it has no value, and a mechanism that needs it keeps its saved place. The reply says so. So an open document and the same one loaded save the same.
+
+This is `unread_solve` with a clean graph in place of a copy with the text taken off, for every edit and not only while a text is read.
 
 ## Two places of one thing
 
 The **saved** place goes from edit to edit. The **seen** place starts from it and follows what is outside.
 
-- **A mechanism that nothing outside feeds stands at its saved place.** So when the last thing that fed it is gone (the text is left, the clip is taken off, the clock stands at 0), it goes back there. There is no difference that stays though nothing runs.
-- While it is fed, it is solved from where it was seen in the last frame, so it does not jump.
-- **After a jump one walks.** First shown, loaded, another step, a seek, undone, or the saved place of this mechanism has become another: it starts at the saved place, and what feeds it goes from its value at rest to its value now in small steps, each solved from the one before. One big step finds the other fold of a double crank; steps of 4, 8 or 16 frames found the right one at 49 of 49 places (Opus). It is done for the mechanisms concerned and no others: to undo a colour turns no linkage over.
-  For a slack chain where one gets to depends on the way there, also so. That is seen, and not saved.
-- **What an edit sets is seen, or the reply says what lies over it.** A live place that covers a leaf the edit wrote is taken off.
+- **A mechanism is fed** when one of its inputs reads otherwise here than at rest. One rule, by what the cluster is known to read, and no list of producers. What is not fed stands at its saved place.
+- While it is fed it is solved from where it was seen in the last frame.
+- **An edit, an undo or a replay starts only those mechanisms again whose saved place or inputs it changed.** (Today undoing a rename throws a double crank over, by 170 px.)
+- **To start again is to walk** from the saved place to now: along the time for a clip, along the values for a text or a program, in steps in which nothing turns by more than 12° or goes further than a tenth of its size. (A crank is right up to 24°, and wrong at 48°. A fixed number of frames is not enough: two turns in one step of a text went wrong.) At most 500 steps, some 25 ms; if it takes more, it is put there in one step.
+- To drag a ruler or along words goes on from the last place seen, unless it jumps by more than one such step.
 
-**A hand.** Where nothing outside feeds the mechanism, what is seen when it is let go is what is saved: all of the pose, also when what was dragged is back at its old value. (Today a crank that is turned round once, to exactly where it was, throws its new pose away and jumps back 92 px.) Where something does feed it, the rest store walks what was dragged from its old value to the new one, from the saved place; what is seen stays where it was let go. Motion that came from outside is not saved with it.
+**A slack chain** has no one right place for a time: it came out 2 px off at 3° a step and 43 px off after a way back. That is seen, and never saved.
+
+**A hand.** Nothing feeds the mechanism: all of the pose it is let go in is saved, also when what was dragged is back at its old value. (Today that pose is thrown away: 92 px.) Something feeds it: what is dragged is saved, and the rest as it stands at rest with that. What is seen stays until something else moves it.
+**A pose that is dragged at 2 s is not a pose for 2 s.** Opened again and played there it can stand elsewhere, 26 px in an example, as today when it is played from 0. The gesture's reply says "placed at 0 s; at 2 s the clip moves it". To hold a pose at a time takes a key.
 
 ## What reads which
 
-| Reads what is seen, for it is what the person means | Reads the rest store, for it is worked out |
+| Reads | What |
 |---|---|
-| a snap, a handle, a value typed back through a formula | sizes and gaps for *Add Auto Layout*, *Make Component*, copy, ungroup |
-| a press, with the numbers its formula shows | which items of a repeat are left out, when one more is |
-| a key at the playhead | where the constraints put things |
-| *unbind*, which keeps the number one sees | "it is so already", when it is asked before a write |
+| what is seen | a snap, a handle, a value typed back through a formula, a press, a key at the playhead, *unbind* |
+| what is seen without the text, tries, playheads and session, but with what programs have answered | *Add Auto Layout*, *Make Component*, copy, ungroup, which items a repeat leaves out |
+| the rest graph | where the constraints put things |
 
-What is worked out has no other store at hand: these commands take the rest store as their argument. If there is none, the one there is.
+The middle row is no new graph: `beneath`, which reads past a producer, for the producers of who looks. (From the rest graph, a box whose width a program says would be 0 wide, and its neighbour would jump.)
 
-**When it cannot be solved at rest** (a program's `initial` is impossible, or far from any answer): the mechanism keeps its saved place, the edit is saved, and the reply says that it could not be placed and why. An `exact` wish is held against the same store, and is refused if it cannot be met there or if what it names is not there.
+## What goes, what changes
 
-## What goes, and what it costs
+**Goes:** `scratch` and `stop_reading` in `unread_solve`, `Reading.said`, the poses in `save` and `solve_resting` for it, the rule that the next transaction writes a live solve, `committed` as far as it tells saved from seen. **Format, ops, undo, sync:** as they are. **Size:** if it needs more than +50 lines, stop and ask.
 
-**Goes:** `unread_solve`, `Reading.said`, `beneath_text` for saving, the poses in `save` and `solve_resting` for it, the rule that the next transaction writes a live solve, `committed` as far as it tells saved from seen. **Format, ops, undo, sync:** as they are.
-
-**Costs:** a second reactive graph for a document that has constraints and something that runs: its memory once more, and once the time to load (0.15, 4.5 and 16 ms for 1, 30 and 100 pages in a probe of Astra's). An edit is applied there and replayed here: about 0.3 ms more on the demo, where a copy for each edit costs 1.4. Nothing in a frame. **To be measured before it is kept:** the memory on the largest page we have. If it is more than some 20 % of the tab's, a copy for each edit is made instead, by the same rule.
-**Size:** about as many lines as there are now. If it needs more than +50, stop and ask.
-
-## What changes for people
-
-- A clip or a program that moves a mechanism no longer leaves a trace in the file when something else is edited. (Today it does.)
-- A mechanism that a program feeds is saved as it stands with the program's `initial`, and walks from there to what the program says when it is shown.
-- To capture a pose that is only seen is an act of its own, and there is none yet.
-- An agent is told what its edit does to the document, not to what someone happens to look at.
+For people: a clip or a program that moves a mechanism no longer leaves a trace in the file when something else is edited. A mechanism that a program feeds is saved as it stands with `initial`. An agent is told what its edit does to the document, not to what someone happens to look at.
 
 ## Tests, before the code
 
-Some of these do not know the rule, so that they cannot agree with a mistake in it:
+Each with what must come out, written down, and seen to fail today where it can:
 
-1. An edit that touches nothing of a mechanism writes nothing of it.
-2. No edit writes a leaf that a clip, a machine or a program drives, unless it names it.
+1. An edit that touches nothing of a mechanism writes nothing of it, and moves nothing of it that is seen: a rename, its undo, a peer's.
+2. No edit writes a leaf that a clip, a machine or a program drives, unless it names it; also with a clip that starts at 1 s, at 0.
 3. After an edit what it set is seen, or the reply says why not.
-4. To read, scrub, play, try and leave, without an edit, changes no byte. To let go moves nothing that is seen.
-5. Save, load and walk to the same time gives the same picture, for the cranks. A colour undone in the middle of a turn moves nothing.
-6. A crank turned once round by hand keeps the pose it was left in.
+4. To read, scrub, play, try and leave without an edit changes no byte. To let go moves nothing.
+5. A crank turned once round by hand keeps its pose. A pose dragged at 2 s is saved for 0 s, and the reply says it.
+6. A new constraint to an item that a program made is taken. An edit of a copy is a driver: asked for 200, it is 200. A copy that cannot take the crop does not refuse the page.
+7. An agent sets what a hand holds: the drag ends, and its value stays.
+8. *Add Auto Layout* gives 30 beside a box that a program made 60 wide, and 20 while a text has moved it. A repeat loses one item for one.
+9. A formula that was well and fails: open and loaded save the same.
+10. Two turns by a clip and by a text, there and back, opened directly: the cranks are as when it is played.
 
-And two stores beside each other, one where all sorts of things run and one where nothing does, with random edits, drags in small steps, commands (*Add Auto Layout*, *Make Component*, ungroup, delete an item of a repeat), undo and redo: the documents are the same to the last digit, and so are the **replies, the refusals and the inverse ops**; a peer and a load have the same. Then the motion of the table above, read, scrubbed and played. Then, each by itself: a bar between a part with a clip and one an agent sets; the place of a copy that a program makes, after an edit elsewhere; a formula that failed, was well for a while because of something outside, and fails again; an impossible `initial`; a formula on a clock; the faults of the four rounds of part A.
-Each is seen to fail on today's code first, where it can.
+And two stores beside each other, one where all sorts of things run and one where nothing does, with random edits, drags in small steps, commands, undo, redo, peers and loads: documents, replies, refusals and inverse ops are the same. Where an edit names what a program made, the second store has the program too, and nobody who looks.
 
-## What the first attack found, and where it is answered
+## What the attacks found, and where it is answered
 
 | Found | Now |
 |---|---|
-| With clips withdrawn, a part with a clip on it becomes free, and the solver writes it (Opus) | Who drives what stays |
-| Places of copies that programs make are lost with every edit (Opus) | Kept while the maker is there |
-| A formula that fails keeps the last good value, network answers likewise, so taking a producer away does not take away what it did (Astra) | The rest store never had it |
-| Clocks and values kept for the session are no producers, and are forgotten (Opus) | They are not in the rest store |
-| After a loop seen and saved differ though nothing runs (both) | It goes back to the saved place; a hand saves the pose itself |
-| A hand that comes back to the old value has its pose thrown away (Astra) | A pose is enough for a transaction |
-| An edit under a live place is not seen (Opus) | The live place is taken off |
-| A start from the saved place in one step finds the other fold, 167 px (both) | One walks |
-| Hidden pages have to be woken in a copy (Astra) | Nothing sleeps in the rest store that an edit asks for |
-| *Add Auto Layout* saved 80 for 20, a repeat lost two items for one, without any constraint (Astra) | The table of what reads which |
-| The tests held the rule against itself (both) | Six that do not know it |
+| A part with a clip on it becomes free, and the solver writes it; also before the clip begins | Who drives what is declared, and stays |
+| Places of copies that programs make are lost | Kept |
+| A formula that fails keeps what it once was, and so does the network | At rest it has no value |
+| Clocks and values kept for the session are no producers, and are forgotten | The rest graph has no session, and "fed" has no list |
+| After a loop seen and saved differ though nothing runs | Not fed: it stands at the saved place. A hand saves the pose |
+| A start in one big step finds the other fold | One walks, by how far things turn |
+| A finished transaction given to a second store: refused there, or without its drivers, its key, its reply | There is no second store; one owner |
+| *Add Auto Layout* and a repeat go wrong without any constraint | The table |
+| The tests held the rule against itself | Ten that do not know it |
 
 ## Attack it here
 
-1. Two stores are two of everything that is not in the document. What must be told to both, and is not a transaction?
-2. The seen store is given the transaction as a peer is. What does `apply` do today for the one who acts that `replay` does not: the reply, the selection, presses, `exact`, `idempotency_key`, undo?
-3. Is a clip's part held at the value of the document the right thing for a mechanism that only exists because of the clip?
-4. When is a mechanism "fed from outside"? Is that cheap to know, and can it be wrong?
-5. Is something simpler?
+1. Is a cache by version right when a batch of a peer changes the document several times, and when a hand is in the middle of a drag?
+2. "Fed" is asked of what the cluster is known to read. What does it not know: items of a repeat, a parent that moves, a layout?
+3. What is a tenth of its size for a chain, and does the limit of 500 steps ever cut a walk that people meet?
+4. Is something simpler?

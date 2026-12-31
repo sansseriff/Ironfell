@@ -82,6 +82,30 @@ A defect that one of these could have found and did not is a hole in the test fi
 A step with time ([steps-and-time.md](../notes/steps-and-time.md) §3–5) is this node with a length, and with clips and their keys as children, which the engine's timeline draws already. The seconds move `reader.far`.
 The one timeline drawn by the engine (§4.1 there) binds to `step` and `reader`, where the HTML one gets a list.
 
+## Held against the older notes (after the user asked, 2026-12-30)
+
+Read again: [setups, lines and runs](../notes/setups-lines-and-runs.md) (which wins where notes disagree), [the narrative layer](../notes/narrative-layer-and-storage-primitives.md),
+[time, machines, scenarios](../notes/time-machines-and-scenarios.md), [patches](patches.md), [promotion](../notes/promotion-to-behaviour.md), vision 05 and 09. The reviewers were sent the design without this section.
+
+**The same thought.** A step is the **change**, or move: an arrow that goes from 0 to 1, not a place to stop (narrative §3.3). What is in it is driven by it, `t_child = f(parent.t)` (§6.1). What stands at a place is the document and the overrides
+up to there, worked out and never stored (§6.7). Place in the text counts, not seconds (§6.4). A piece of text becomes a node when something outside its paragraph refers to it (§5.2), which is the case for steps. A lesson
+drives the inputs of things and does not reach into them (promotion §3).
+
+**Not the same, and to be changed here before it is built**
+
+1. **`reader` is a run.** "A run is a line brought to life", with its own time, and one line can be run many times (setups §3). One reader for each narrative would build the opposite in. So: `run`, a session node with `of` (its line), `at`, `far`, who moves it and
+   `on`. For now one is made for a text. Nothing may take for granted that there is only one. What a run does not have yet is memory of its own: until then all share the page's.
+2. **A step has a home, not an owner.** One change can be in several lines (narrative §4.1, §5.3). Its parent says where it is kept, and nothing may read more from it. It is deleted when no text at all points at it.
+3. **How long a change takes, and how long it holds, are two things.** Patches §3.1 and narrative §6.5 have the second as the extent: this step only, from here on, up to there. Today `until` says the first of a number (the ball rolls until it stops) and the second of a
+   switch (the engine runs until it is off). So a number cannot be so for a while and then go back, and `held` had to be guessed from the kind of value, which brought a defect of its own. Two words: to be decided with the user.
+
+**Left out, and there is room for it**
+
+- A **setup** with a name. A view block says one now, without a name (`::view{show=springs pitch=2}`).
+- **Cut or continue** when a line comes to another setup (setups §7): always "continue" now.
+- **What a drag means** while a text is read (narrative §6.5: it changes the step one is at). Now it changes the document, and lies over the text until a later step.
+- Kinds of change and where they come from (recorded, authored); claims, observations, goals, questions; lines that branch. A `go` mark that only points at a node is the form that a claim or a goal needs too.
+
 ## What I am not sure of
 
 - `step.set` as JSON, or a node for each change? One node for each is what keys will need. No defect came from it, so it waits.

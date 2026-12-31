@@ -1295,6 +1295,7 @@ fn inspector_patch_ops(store: &Store, id: NodeId, patch: &Json, said: &mut Optio
             }
             if patch.get("replace").and_then(|v| v.as_bool()) == Some(true) && store.tree().leaf(id, path).is_some_and(|s| s.expr().is_some()) {
                 bindings.push(Op::Set { id, path, slot: Slot::Const(value) });
+                *said = None;
                 continue;
             }
             let (target, value) = iron_document::handle::resolve_target(store.tree(), store.reactive(), Leaf { node: id, path }, value)?;

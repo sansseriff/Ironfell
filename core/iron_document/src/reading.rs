@@ -849,11 +849,10 @@ impl StoreCore {
         true
     }
 
-    /// `try_values`, of ops that would do nothing but write values. To take a formula away is more than that.
+    /// `try_values`, of ops that would do nothing but write values. Where there is a formula a text sets nothing, so to take one away is saved.
     pub(crate) fn tries(&mut self, ops: &[Op]) -> bool {
-        let doc = Tree::of(&self.docs);
         let value = |op: &Op| match op {
-            Op::Set { id, path, slot: Slot::Const(v) } if doc.leaf(*id, *path).is_none_or(|s| s.expr().is_none()) => Some((Leaf { node: *id, path: *path }, v.clone())),
+            Op::Set { id, path, slot: Slot::Const(v) } => Some((Leaf { node: *id, path: *path }, v.clone())),
             _ => None,
         };
         ops.iter().map(value).collect::<Option<Vec<_>>>().is_some_and(|values| self.try_values(values))
@@ -863,11 +862,15 @@ impl StoreCore {
         self.reading.as_ref().is_some_and(|r| r.tried.iter().any(|t| t.fresh))
     }
 
-    /// Take back what was tried last, if nothing was saved since. Undo asks this first.
+    /// Take back what was tried last, if nothing was saved since, with what a page that played went on to from there. Undo asks this first.
     pub fn untry(&mut self) -> bool {
-        let last = self.reading.as_mut().and_then(|r| { let i = r.tried.iter().rposition(|t| t.fresh)?; Some(r.tried.remove(i)) });
+        let Some((r, i)) = self.reading.as_mut().and_then(|r| { let i = r.tried.iter().rposition(|t| t.fresh)?; Some((r, i)) }) else { return false };
+        let last = r.tried.remove(i);
+        let mut n = 0..;
+        r.tried.retain(|t| n.next() < Some(i) || !(t.motor && t.values.keys().any(|k| last.values.contains_key(k))));
+        r.settle();
         self.show_reading();
-        last.is_some()
+        true
     }
 
     /// What is being read, a frame on.
@@ -884,7 +887,7 @@ impl StoreCore {
         self.show_reading();
     }
 
-    /// A person here saved something: that is what they did last.
+    /// A person here saved something, or did it again: that is what they did last.
     pub(crate) fn saved_reading(&mut self) {
         self.reading.iter_mut().flat_map(|r| &mut r.tried).for_each(|t| t.fresh = false);
     }

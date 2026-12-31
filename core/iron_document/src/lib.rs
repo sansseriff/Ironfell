@@ -2960,16 +2960,22 @@ impl StoreCore {
     pub fn fire_at(&mut self, listens: NodeId, event: &str, actor: Actor, ts: u64) -> Result<Option<Applied>, String> {
         self.call_listeners(listens, event)?;
         let Some((writes, session, label, emits)) = self.action_writes(listens, event)? else { return Ok(None) };
-        let mut ops: Vec<Op> = Vec::new();
+        let (mut ops, mut values): (Vec<Op>, _) = (Vec::new(), session.clone());
         for (leaf, value) in writes {
             // A formula that reads nothing (overrides a drag wrote,
             // `record(G1: …)`) is a value spelled as a formula: a press
             // replaces it, as it would a constant.
             let literal = Tree::of(&self.docs).leaf(leaf.node, leaf.path).and_then(|s| s.expr()).is_some_and(|e| e.deps().is_empty()) && self.reactive.signal(leaf).is_none();
             let (source, v) = if literal { (leaf, value) } else { handle::resolve_target(Tree::of(&self.docs), &self.reactive, leaf, value)? };
+            values.push((source, v.clone()));
             if self.reactive.read(Tree::of(&self.docs), source).as_ref() != Some(&v) {
                 ops.push(Op::Set { id: source.node, path: source.path, slot: Slot::Const(v) });
             }
+        }
+        // One press is one action: what it keeps for the session is tried with the rest.
+        if actor == Actor::Human && self.try_values(values) {
+            self.emit(emits);
+            return Ok(None);
         }
         // The document writes first: session state is written, and the
         // events queued, only once the transaction is accepted.
@@ -6758,6 +6764,9 @@ impl StoreCore {
                 Err(e)
             }
         };
+        if done.is_ok() {
+            self.saved_reading();
+        }
         self.read_again();
         Some(done)
     }

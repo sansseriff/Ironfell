@@ -1,6 +1,6 @@
 # Lines of steps, and the texts that speak of them
 
-**Status:** design, fourth version, 2026-12-30: **8.5/10 from both council members, "build it"**, with the last corrections of both in this text. Being built in parts (§7). **Where:** PR #65.
+**Status:** design, fourth version, 2026-12-30: **8.5/10 from both council members, "build it"**, with the last corrections of both in this text. Being built in four parts, A to D: [§7](#7-the-parts-it-is-built-in-a-b-c-d). **Where:** PR #65.
 **The goal it is held against** (user): [setups, lines and runs](../notes/setups-lines-and-runs.md).
 
 **Decided by the user:** steps are objects, and text links to them. `until` is split in `over` and `until`. Record is one idea, for time and for steps. When words are put in another order, the line is checked as SolidWorks checks a rebuild, and what does not work is marked where it is.
@@ -106,32 +106,47 @@ One button, one coloured frame, and a chip that names the place ("Recording valu
 **What it shows** is made whole, at one place, after a transaction has closed: apply, undo, redo, replay, and once after a batch of sync. Leaves go to the graph as now. **The time of a composition** is one function: what is tried, else what the line says, else the time of the one it is shown in if that is driven (of two, the first the line drives), else its own. A try that plays is moved on by the store. Clips, machines, clocks and the
 transport ask it. No clock is written; its own time stands still beneath, and is what it goes back to.
 
-## 7. What goes, and how much
+## 7. The parts it is built in: A, B, C, D
 
-`own_steps`, `whole_steps`, `wholeSteps`, `stepId`, `gos`, the JSON of a mark, `resolve` by matching words; `here`, `far`, `came`, `stands`, `reader`, `open`, `playing`, the loop in `part()`; `Story::moved`, `held`; `move_playhead`, `give_back`, `Reading.times`, `theirs` and what feeds it. Schema 34.
+All of it is one pull request, #65. Each part has its tests first, is measured, and is reviewed before the next.
 
-**Part A is built** (2026-12-30): `reading.rs`, `StoreCore::{playhead, play, try_values, untry, batch}`, `tests/trying.rs`; with today's format, where `until` still means both things. A try has no Keep or Reset yet, and nothing on the page says that it is one: that is D. Whether an action is tried is decided at one place (`try_values`), which all five ways ask; what is saved with Record on still goes by the ways above: D.
+| Part | What it is | What it is not yet | State | Lines, by hand, without tests |
+|---|---|---|---|---|
+| **A. What is seen while a text is read** | One time of a page. Layers over what lies beneath. What one changes where the text has set it is a try, and is not saved | Nothing on the page says that a thing is tried, and there is no Keep or Reset. Steps are still words | Built; in review | +384 |
+| **B. Steps are objects** | `line`, `step` and `change` nodes, `over` and `until`; words are links; markdown in and out; schema 34 | The panels look as before | Next, once A is reviewed | about +80: some 330 new, 250 taken away |
+| **C. One place of the reader** | A `Run` in the store, an event of its own; text and timeline both follow it | | | about +10: 100 new, 90 away |
+| **D. What it is for** | The check, + for a step without words, Record, Keep and Reset, *Order the steps by the words* | | | at most +250, all new |
 
-**After Astra's review of part A (6/10)** four rules were made firm:
+The size of B and C is an estimate, function by function, from the code as it is (2026-12-30). **The limit for A to C is about +1,000 (the user, 2026-12-30).** It was +200 at first, which A alone is over.
+
+**B takes away** `own_steps`, `whole_steps`, `wholeSteps`, `stepId`, the JSON of a mark (`set`, `focus`, `id`), most of `story`, half of `resolve`, `Story::moved`, `held`, `until` in the editor. It adds the three nodes, how a line is read, how markdown is written to one (what is new, what is changed, after which step), and the mark of a step without words. A place becomes the id of a step and how far, not its number.
+**C takes away** `here`, `far`, `came`, `stands`, `reader`, `open`, `playing` and the loop in `part()`.
+
+### Whether a step is the right thing at all
+
+The user's worry, and rightly (2026-12-30): only use will show it. So it is used **between C and D**, before anything is built on it, while the nodes are still cheap to change:
+
+1. Four lessons that differ are made in it: a machine with parts that hide one another, a plot with a parameter, an algorithm with a loop, and the map of Iron. One is made by a person in the app, the others by agents who know only the page that agents get.
+2. Then each is changed as lessons are: a step put in between, two put in another order, one split, a thing renamed, the words written anew, a second text for beginners on the same line.
+3. Written down each time: what had to be said twice, what was looked for and not found, what broke and whether the check said so, and where someone went around steps.
+
+**It is the wrong thing if** steps are mostly made to hold one change and are named by nobody; if a loop needs a step for each time round; if two texts on one line always end as two lines; if people pull at the changes and never at the steps; or if `over` and `until` are got wrong by most who use them. Then the changes, which are like clips, are what stays, and the step is thought over again.
+
+### A, as it is built
+
+`reading.rs`, `StoreCore::{playhead, play, try_values, untry, batch}`, `tests/trying.rs`; with today's format, where `until` still means both things. What is saved with Record on still goes by the ways of §5: D.
+
+- *One place decides* whether an action is tried: `try_values`. `apply` asks it for every transaction of a person that only writes values, so none can forget to. A drag, the Inspector and a press ask before, as keys or session values would be made of theirs. `what_was_entered_is_what_is_seen` holds seven ways to it.
 - *A transaction is made on the document alone.* The text is set aside before it and laid again after it, so what the constraints make of a text or a try is never saved, nor put into an agent's edit.
 - *An action is what it was when it began.* A drag, or what a program answers later, remembers the text and the place (`Began`). If the text was left since, nothing comes of it.
 - *Time, then clips, then the text, then machines and programs*, in one frame, whoever moves a page. The time of a page is worked out once (`times_read`).
 - *A try remembers what the text had set where it was tried* (`Tried.over`), and goes when the text sets none of that there any more.
+- *Undo* takes back a try with what a page that played went on to from there. Redo, like a save, is the last thing one did.
+- *What is kept for the session* lies beneath the text, as a clip does, and a press that sets some of it is one action with the rest.
 
-What only writes values can be a try; to take a formula away, or to add a facet, is saved. Left open: words that wait behind an earlier write that is still on its way can be saved after a later try, and then undo takes them first.
+**Known, and left so:** what does more than write values (takes a formula away, adds a facet) is saved whole, also when one patch has a number the text sets; no control sends both. A drag that sets a session value sets it at once. Words that wait behind an earlier write that is still on its way can be saved after a later try, and then undo takes them first.
 
-**Opus on part A before these (7.5/10).** Its two that must be fixed are among the above (a styled text asks now, for `apply` itself does; what lies over a clip goes with it, whoever moves the page), but the table of every way to change a value that it asks for is not written. Still to do, before part B:
-- Redo is a thing one did: it must end what `fresh` says, as a save does.
-- Undo over a page that was put somewhere and then played does nothing that is seen: the play lies over it.
-- A press that also writes a `keep="session"` param has two outcomes, and its session value hides what the text says.
-- One patch of the Inspector with a number and a formula is saved whole, and the number is not seen; with `replace`, a value can be lost.
-- Two rules can be taken out and no test fails: that a text taken up again is another run (`Began.run`), and that saving sets the text aside (`save`).
-- In B, a place is the id of a step and how far, not its number.
-
-In parts, each with its tests first and each measured: **A** the one time, tries, the one place for writes, the point after a transaction, layers (no change of format; if it does not come out clean, stop). **B** line, step, change, links, markdown. **C** run, event, panels. **D** the check, +, Record, Keep, *Order the steps*.
-**Size**, hand-written without tests, over 606746d0: A to C at most +200. D is new and at most +250. Over either I stop and ask.
-
-Along the way: an undo that would put a step into itself after a peer moved things fails, and stays on top of the undo stack (any node; found by Astra); a block typed before its insert was answered is inserted twice; a panel that is closed loses its last words (both found by Astra). A machine with keyed states must take a state the line sets over its clip.
+Along the way: an undo that would put a step into itself after a peer moved things failed, and stayed on top of the undo stack; a block typed before its insert was answered was inserted twice; a panel that was closed lost its last words (all found by Astra, and put right in A).
 
 ## 8. Tests, before the code
 

@@ -74,7 +74,7 @@ impl ProducerId {
 /// (DS-10a, a fixed order instead of whichever asked first). What the
 /// document's structure decides comes first: layout (decided by the user:
 /// a laid-out child stays in its stack, and a clip on it waits), then the
-/// network, items and state; then what runs in time; then hosts, in the
+/// network and items; then what runs in time; then hosts, in the
 /// order they registered. A producer added here takes a rank on purpose,
 /// not by its id.
 fn rank(p: ProducerId) -> (u8, u32) {
@@ -82,14 +82,14 @@ fn rank(p: ProducerId) -> (u8, u32) {
         ProducerId::LAYOUT => 0,
         ProducerId::NETWORK => 1,
         ProducerId::ITEMS => 2,
-        ProducerId::STATE => 3,
-        ProducerId::SELECTION => 4,
-        ProducerId::THEME => 5,
-        ProducerId::MACHINES => 6,
-        ProducerId::STEPS => 7,
-        ProducerId::PRESENCE => 8,
-        // Who reads is told what a page does by the text, over its clips.
-        ProducerId::READING => 9,
+        ProducerId::SELECTION => 3,
+        ProducerId::THEME => 4,
+        ProducerId::MACHINES => 5,
+        ProducerId::STEPS => 6,
+        ProducerId::PRESENCE => 7,
+        // Who reads is told what a page does by the text, over its clips and what was pressed on it.
+        ProducerId::READING => 8,
+        ProducerId::STATE => 9,
         ProducerId::CLIPS => 10,
         ProducerId::QUERIES => 11,
         ProducerId::EVENTS => 12,

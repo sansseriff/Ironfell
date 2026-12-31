@@ -1,6 +1,6 @@
 # Steps, and who reads them
 
-**Status:** design, second version, 2026-12-30. No code before both council members expect it to hold. The first version (fe6fb176) got 6/10 twice: it had rules that must run at the right moment after every edit, and undo, paste
+**Status:** design, second version, 2026-12-30. Attacked again: 7.5/10 twice, "not as written; yes once the points below are settled". No code yet; what is proposed is under [After the second attack](#after-the-second-attack) and waits for the user. The first version (fe6fb176) got 6/10 twice: it had rules that must run at the right moment after every edit, and undo, paste
 and sync are where such rules break. **Where:** PR #65. **The goal it is held against** (user): [setups, lines and runs](../notes/setups-lines-and-runs.md).
 
 ## The idea
@@ -111,3 +111,22 @@ spans from the story as it takes them from clips. That needs clips to have anoth
 ## Not in it
 
 What a drag means while one reads (it edits the document, as today); theme colours in steps; a step that is in two texts; words as anchors for ties.
+
+## After the second attack
+
+Opus and Astra, apart from one another, tried it (scratch copies of the store, the real ProseMirror). **Holds:** page time that is worked out (own times came back exactly), one run, a place that nothing has to mend, one leaf for the words. **Does not hold**, found by both: three
+places where the design throws away what it needs later. The answers proposed here take rules out where that is possible; they replace what is said above.
+
+| Does not hold | Proposed |
+|---|---|
+| **Which of two is the copy** cannot be told from the final text: a copy pasted into the same paragraph wraps what lies between (§1, §2) | The editor names it when it goes in: what is pasted, dropped, or split off by Enter, and whose id is still in the text, is a new step at once. Whoever comes later never renames. Of two mentions with one id (two people moved it), the first counts; the other keeps its words and says so |
+| **A version in the history** does not say if a write still stands: redo, merging, sync and a full history all change it (§5) | No history. A note is `leaf → (place, the document's value before)`. A write or redo by someone here makes or keeps it; an undo that brings back that value takes it away; going to a place before it lets go of it |
+| **Dropping what is left over on load**: the log, an unsent write or a peer may still want it (§2) | Never dropped |
+| **`over` and `until` at once, in one another, over a clip** (§2) | One formula. Changes are layers in the order of the text; each has a weight that rises over `over` and falls during `until`; the value is mixed from the bottom, which is what is seen without the text, clips too. An `until` that does not come after the end of `over` is an error, and is left out |
+| **Taking the time of one page** among pages in pages (§4) | Taking any takes all: each page keeps the time it shows, and the run drives none until a later `time=` |
+| **A step without words** has no place in the editor (§1) | Not in this PR. A block may be named wherever a step may, so that a longer step needs no second kind of reference |
+
+While building: ids for an agent's edit are decided once, for the whole edit; a paste carries where it came from; step ids in a body are references that remote undo sees; machines and `ensure_clock` ask the one function for time; a panel that opens late asks for the run as it is now; an editor
+that is closed sends its last words. Tests to add: who surrounds whom after each edit; random waits for the store; redo, merge and a full history; back to before a write; snapshot and log; a drag on the ruler, Esc, a clock made meanwhile, a machine.
+
+**Size:** neither believes "no growth"; Opus expects +100 to +250.

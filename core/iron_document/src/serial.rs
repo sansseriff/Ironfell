@@ -53,7 +53,7 @@ use std::fmt;
 /// (background, grid); 9 named
 /// the scope in the header (scopes.md §3); 8 packed paths' outlines into
 /// `path.d`; history before that is in git.
-pub const SCHEMA: u64 = 33;
+pub const SCHEMA: u64 = 34;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoadError(pub String);

@@ -2,6 +2,7 @@
 //! saved, one action has one outcome, undo goes by what they did last, and the time of a page is worked out and never written.
 //! The last test compares it all with a second reader, written from the page and not from the code.
 
+use crate::page::Count;
 use iron_document::reading::How;
 use iron_document::*;
 use std::collections::BTreeMap;
@@ -54,16 +55,16 @@ fn the_time_of_a_page_is_worked_out_and_its_own_stands_beneath() {
     let own = |s: &Store| { let t = times(s); assert_eq!((falls(s), clocks(s)), (t, t.map(Some))); t };
     let mine = own(&s);
     assert_eq!(mine, [0.5, 1., 1.5]);
-    s.read_to(n, 1, How::At(1.)).unwrap();
+    s.go_to(n, 1, How::At(1.)).unwrap();
     assert_eq!(own(&s), [2., 2., 2.], "what a page shows goes with it");
     // Someone puts one that is shown in it elsewhere, and what that shows goes with that.
     s.set_playhead(b, 1.);
     assert_eq!(own(&s), [2., 1., 1.]);
-    s.read_to(n, 2, How::At(0.5)).unwrap();
+    s.go_to(n, 2, How::At(0.5)).unwrap();
     assert_eq!(own(&s), [2.5, 1., 1.], "no later step says anything of it");
     s.set_playhead(a, 0.25);
     assert_eq!(own(&s), [0.25, 1., 1.]);
-    s.read_to(n, 0, How::At(1.)).unwrap();
+    s.go_to(n, 0, How::At(1.)).unwrap();
     assert_eq!(own(&s), [0., 0., 0.], "back, before it was tried");
     s.stop_reading();
     assert_eq!(own(&s), mine, "as if no one had read");
@@ -72,7 +73,7 @@ fn the_time_of_a_page_is_worked_out_and_its_own_stands_beneath() {
 #[test]
 fn a_clock_that_is_made_while_a_text_says_the_time_has_the_page_s_own() {
     let (mut s, n) = pages("::view{show=A}\n\n:go[Two.]{time=2}");
-    s.read_to(n, 0, How::At(1.)).unwrap();
+    s.go_to(n, 0, How::At(1.)).unwrap();
     let a = named(&s, "A");
     let k = s.ensure_clock(a).unwrap();
     assert_eq!((times(&s)[0], s.resolved(k, "clock.t".parse().unwrap())), (2., Some(Value::Number(2.))));
@@ -83,7 +84,7 @@ fn a_clock_that_is_made_while_a_text_says_the_time_has_the_page_s_own() {
 #[test]
 fn a_ruler_that_is_dragged_shows_where_it_is_and_lets_go_with_esc() {
     let (mut s, n) = pages("::view{show=A}\n\n:go[Two.]{time=2}\n\n:go[Three.]{time=3}");
-    s.read_to(n, 0, How::At(1.)).unwrap();
+    s.go_to(n, 0, How::At(1.)).unwrap();
     let a = named(&s, "A");
     let k = s.ensure_clock(a).unwrap();
     let t: facet::LeafPath = "clock.t".parse().unwrap();
@@ -108,7 +109,7 @@ fn play_goes_from_what_is_shown_and_leaves_the_page_s_own_clock_alone() {
     s.set_playhead(a, 0.5);
     s.play(a, true, None).unwrap();
     s.advance(1.);
-    s.read_to(n, 0, How::At(1.)).unwrap();
+    s.go_to(n, 0, How::At(1.)).unwrap();
     s.advance(2.);
     assert_eq!(times(&s), [2.; 3], "it does not run by itself while the text says its time");
     s.play(a, true, None).unwrap();
@@ -146,9 +147,9 @@ fn play_goes_from_what_is_shown_and_leaves_the_page_s_own_clock_alone() {
 #[test]
 fn an_edit_that_moves_the_time_of_a_page_that_is_read_is_one_transaction() {
     let (mut s, n) = pages("::view{show=A}\n\n:go[Two.]{time=2}\n\n:go[Three.]{pitchA=9}");
-    s.read_to(n, 1, How::At(1.)).unwrap();
-    let block = narrative::blocks(s.tree(), n)[1].0;
-    edit(&mut s, &format!(r#"<edit><rewrite block="{block}">:go[Two.]{{time=4}}</rewrite></edit>"#));
+    s.go_to(n, 1, How::At(1.)).unwrap();
+    let (block, two) = (narrative::blocks(s.tree(), n)[1].0, s.step(n, 0).unwrap().unwrap());
+    edit(&mut s, &format!(r#"<edit><rewrite block="{block}">:go[Two.]{{{two} time=4}}</rewrite></edit>"#));
     assert_eq!((times(&s), falls(&s), num(&s, "pitchA", "let.value")), ([4.; 3], [4.; 3], 9.));
     s.undo(0).unwrap().unwrap();
     assert_eq!((times(&s), falls(&s)), ([2.; 3], [2.; 3]));
@@ -159,7 +160,7 @@ fn an_edit_that_moves_the_time_of_a_page_that_is_read_is_one_transaction() {
 #[test]
 fn one_action_is_tried_whole_or_saved_whole() {
     let (mut s, n) = pages("::view{show=C}\n\n:go[One.]{rC.x=40}\n\n:go[Two.]{pitchC=9}\n\n:go[Three.]{rC.x=60}");
-    s.read_to(n, 0, How::At(1.)).unwrap();
+    s.go_to(n, 0, How::At(1.)).unwrap();
     let was = kept(&s);
     let at = |s: &Store| (num(s, "rC", "transform2d.x"), num(s, "rC", "size.w"), num(s, "pitchC", "let.value"));
     hand(&mut s, &[("rC", "transform2d.x", 7.), ("rC", "size.w", 8.)]);
@@ -178,17 +179,17 @@ fn one_action_is_tried_whole_or_saved_whole() {
     assert_eq!((at(&s), kept(&s)), ((11., 9., 2.), was.clone()));
     assert!(s.untry() && !s.untry());
     assert_eq!(at(&s), (7., 9., 2.));
-    s.read_to(n, 1, How::At(1.)).unwrap();
+    s.go_to(n, 1, How::At(1.)).unwrap();
     assert_eq!(at(&s), (7., 9., 9.), "a step that says nothing of it leaves it");
-    s.read_to(n, 2, How::At(0.5)).unwrap();
+    s.go_to(n, 2, How::At(0.5)).unwrap();
     assert_eq!(at(&s), (33.5, 9., 9.), "a later one takes it from there");
-    s.read_to(n, 2, How::At(1.)).unwrap();
+    s.go_to(n, 2, How::At(1.)).unwrap();
     assert_eq!(at(&s), (60., 9., 9.), "and ends what was tried of it, but not another");
-    s.read_to(n, 0, How::At(1.)).unwrap();
+    s.go_to(n, 0, How::At(1.)).unwrap();
     assert_eq!(at(&s), (40., 9., 2.), "back at the place of the second");
-    s.read_to(n, 0, How::At(0.5)).unwrap();
+    s.go_to(n, 0, How::At(0.5)).unwrap();
     assert_eq!(at(&s), (20., 10., 2.), "and before it");
-    s.read_to(n, 0, How::At(1.)).unwrap();
+    s.go_to(n, 0, How::At(1.)).unwrap();
     // An agent says what it writes to: beneath the text.
     let r = named(&s, "rC");
     edit(&mut s, &format!(r#"<edit><set id="{r}" x="3" w="4"/></edit>"#));
@@ -200,7 +201,7 @@ fn a_change_lies_over_what_a_clip_gives_and_a_try_ends_with_what_it_lies_over() 
     let (mut s, n) = pages("::view{show=C}\n\n:go[One.]{rC.y=0}\n\n:go[Two.]{pitchC=9}");
     let c = named(&s, "C");
     s.set_playhead(c, 2.);
-    s.read_to(n, 0, How::At(0.5)).unwrap();
+    s.go_to(n, 0, How::At(0.5)).unwrap();
     assert_eq!(num(&s, "rC", "transform2d.y"), 25., "half way from where the clip has it");
     s.play(c, true, None).unwrap();
     s.advance(1.);
@@ -212,14 +213,14 @@ fn a_change_lies_over_what_a_clip_gives_and_a_try_ends_with_what_it_lies_over() 
     edit(&mut s, &format!(r##"<edit><composition id="$c" name="springs" dims="2d"><let name="running" value="false"/></composition><narrative id="$n" name="a story"/><write narrative="$n">{text}</write></edit>"##));
     let n = named(&s, "a story");
     let (run, v): (_, facet::LeafPath) = (named(&s, "running"), "let.value".parse().unwrap());
-    s.read_to(n, 0, How::At(1.)).unwrap();
+    s.go_to(n, 0, How::At(1.)).unwrap();
     for on in [false, true] {
         s.set_through_handle(run, v, Value::Bool(on), "switch", Actor::Human, 0).unwrap();
         assert_eq!(read(&s, "running", "let.value"), Value::Bool(on));
     }
-    s.read_to(n, 1, How::At(1.)).unwrap();
+    s.go_to(n, 1, How::At(1.)).unwrap();
     assert_eq!(read(&s, "running", "let.value"), Value::Bool(true));
-    s.read_to(n, 2, How::At(1.)).unwrap();
+    s.go_to(n, 2, How::At(1.)).unwrap();
     assert_eq!(read(&s, "running", "let.value"), Value::Bool(false), "it stops where the text has it stop");
     s.set_through_handle(run, v, Value::Bool(true), "switch", Actor::Human, 0).unwrap().unwrap();
     assert_eq!(read(&s, "running", "let.value"), Value::Bool(true), "the text says nothing of it here");
@@ -231,7 +232,7 @@ fn an_action_is_what_it_was_when_it_began() {
     let (r, x): (_, facet::LeafPath) = (named(&s, "rC"), "transform2d.x".parse().unwrap());
     let was = s.save();
     let mut drag = |s: &mut Store, actor, meanwhile: &dyn Fn(&mut Store)| {
-        s.read_to(n, 0, How::At(1.)).unwrap();
+        s.go_to(n, 0, How::At(1.)).unwrap();
         s.begin_gesture(&[r]);
         s.preview(r, x, Value::Number(7.));
         meanwhile(s);
@@ -239,9 +240,9 @@ fn an_action_is_what_it_was_when_it_began() {
         num(s, "rC", "transform2d.x")
     };
     assert_eq!((drag(&mut s, Actor::Human, &|s| s.stop_reading()), s.save()), (0., was.clone()), "the text was left: nothing comes of it");
-    assert_eq!((drag(&mut s, Actor::Human, &|s| { s.read_to(n, 1, How::At(1.)).unwrap(); }), s.save()), (50., was.clone()), "a later step has it");
+    assert_eq!((drag(&mut s, Actor::Human, &|s| { s.go_to(n, 1, How::At(1.)).unwrap(); }), s.save()), (50., was.clone()), "a later step has it");
     assert_eq!((drag(&mut s, Actor::Human, &|_| ()), s.save()), (7., was.clone()));
-    assert_eq!((drag(&mut s, Actor::Human, &|s| { s.stop_reading(); s.read_to(n, 0, How::At(1.)).unwrap(); }), s.save()), (40., was.clone()), "nor if it is read again: that is another time");
+    assert_eq!((drag(&mut s, Actor::Human, &|s| { s.stop_reading(); s.go_to(n, 0, How::At(1.)).unwrap(); }), s.save()), (40., was.clone()), "nor if it is read again: that is another time");
     // The same key again is no new act.
     let again = TransactionInput { label: "a".into(), actor: Actor::Human, ts: 0, idempotency_key: Some("k".into()), ops: vec![Op::Set { id: named(&s, "pitchA"), path: "let.value".parse().unwrap(), slot: Slot::Const(Value::Number(5.)) }], exact: false };
     s.apply(again.clone()).unwrap();
@@ -261,7 +262,7 @@ fn to_take_a_formula_away_is_saved() {
     let (r, x): (_, facet::LeafPath) = (named(&s, "rC"), "transform2d.x".parse().unwrap());
     let p = named(&s, "pitchC");
     edit(&mut s, &format!(r#"<edit><set id="{r}" x="{{= {p}.let.value * 3}}"/></edit>"#));
-    s.read_to(n, 0, How::At(1.)).unwrap();
+    s.go_to(n, 0, How::At(1.)).unwrap();
     let write = |s: &mut Store, v: f64| s.apply(TransactionInput { label: "x".into(), actor: Actor::Human, ts: 0, idempotency_key: None, ops: vec![Op::Set { id: r, path: x, slot: Slot::Const(Value::Number(v)) }], exact: false }).unwrap().replayed;
     assert_eq!((write(&mut s, 5.), num(&s, "rC", "transform2d.x"), s.can_untry()), (false, 40., false));
     assert_eq!((write(&mut s, 7.), num(&s, "rC", "transform2d.x"), s.can_untry()), (true, 7., true));
@@ -272,11 +273,11 @@ fn to_take_a_formula_away_is_saved() {
 #[test]
 fn a_try_ends_with_the_change_it_lies_over() {
     let (mut s, n) = pages("::view{show=C}\n\n:go[One.]{rC.x=40}");
-    s.read_to(n, 0, How::At(1.)).unwrap();
+    s.go_to(n, 0, How::At(1.)).unwrap();
     hand(&mut s, &[("rC", "transform2d.x", 7.), ("rC", "size.w", 8.)]);
     hand(&mut s, &[("rC", "size.w", 9.)]);
-    let block = narrative::blocks(s.tree(), n)[1].0;
-    edit(&mut s, &format!(r#"<edit><rewrite block="{block}">:go[One.]{{pitchC=5}}</rewrite></edit>"#));
+    let (block, one) = (narrative::blocks(s.tree(), n)[1].0, s.step(n, 0).unwrap().unwrap());
+    edit(&mut s, &format!(r#"<edit><rewrite block="{block}">:go[One.]{{{one} pitchC=5}}</rewrite></edit>"#));
     assert_eq!((num(&s, "rC", "transform2d.x"), num(&s, "rC", "size.w")), (0., 10.), "the text says nothing of it any more, nor of what lay over it");
 }
 
@@ -285,7 +286,7 @@ fn what_lies_over_a_clip_goes_with_it_whoever_moves_the_page() {
     let (mut s, n) = pages("::view{show=C}\n\n:go[One.]{rC.y=0}");
     let c = named(&s, "C");
     s.set_playhead(c, 2.);
-    s.read_to(n, 0, How::At(0.5)).unwrap();
+    s.go_to(n, 0, How::At(0.5)).unwrap();
     let seen = |s: &Store| (falls(s)[2], times(s)[2]);
     s.set_playhead(c, 3.);
     assert_eq!(seen(&s), (1.5, 3.));
@@ -310,12 +311,12 @@ fn a_ruler_says_the_same_while_it_is_dragged_as_after() {
     };
     // One that is shown in the page the text drives.
     let (mut s, n) = pages("::view{show=A}\n\n:go[Two.]{time=2}");
-    s.read_to(n, 0, How::At(1.)).unwrap();
+    s.go_to(n, 0, How::At(1.)).unwrap();
     assert_eq!(ruler(&mut s, "B", 1.), [2., 1., 1.]);
     // And one that shows it: its own is moved, and those the text drives stay, and are as they were after.
     let (mut s, n) = pages("::view{show=B}\n\n:go[Two.]{time=2}");
     for p in ["A", "B", "C"] { let p = named(&s, p); s.set_playhead(p, 0.5); }
-    s.read_to(n, 0, How::At(1.)).unwrap();
+    s.go_to(n, 0, How::At(1.)).unwrap();
     assert_eq!(ruler(&mut s, "A", 1.), [1., 2., 2.]);
     s.stop_reading();
     assert_eq!((times(&s), falls(&s), clocks(&s)), ([1., 0.5, 0.5], [1., 0.5, 0.5], [Some(1.), Some(0.5), Some(0.5)]));
@@ -348,13 +349,13 @@ fn what_was_entered_is_what_is_seen() {
                 // Pressed before: the text goes over that too.
                 act(&mut s, k);
                 assert_eq!(num(&s, "s", "let.value"), 5.);
-                s.read_to(n, 1, How::At(1.)).unwrap();
+                s.go_to(n, 1, How::At(1.)).unwrap();
                 assert_eq!(num(&s, "s", "let.value"), 9.);
                 s.stop_reading();
                 assert_eq!(num(&s, "s", "let.value"), 5.);
                 s.set_state(Leaf { node: named(&s, "s"), path: "let.value".parse().unwrap() }, Value::Number(1.)).unwrap();
             }
-            s.read_to(n, i64::from(place > 0), How::At(1.)).unwrap();
+            s.go_to(n, i64::from(place > 0), How::At(1.)).unwrap();
             if place == 2 { for l in ["k", "s"] { let l = named(&s, l); assert!(s.try_values(vec![(Leaf { node: l, path: "let.value".parse().unwrap() }, Value::Number(7.))])); } }
             act(&mut s, k);
             let seen = (num(&s, "k", "let.value"), num(&s, "s", "let.value"));
@@ -378,7 +379,7 @@ fn an_action_goes_where_it_was_going_when_it_began() {
         let (mut s, n) = pages("::view{show=A}\n\n:go[Two.]{rA.x=7 time=2}");
         let a = named(&s, "A");
         s.set_playhead(a, 0.5);
-        s.read_to(n, 0, How::At(1.)).unwrap();
+        s.go_to(n, 0, How::At(1.)).unwrap();
         (s, n)
     };
     let at = |s: &Store| (num(s, "rA", "transform2d.x"), num(s, "rA", "size.w"));
@@ -405,7 +406,7 @@ fn an_action_goes_where_it_was_going_when_it_began() {
     s.stop_reading();
     s.begin_gesture(&[r]);
     s.preview(r, x, Value::Number(40.));
-    s.read_to(n, 0, How::At(1.)).unwrap();
+    s.go_to(n, 0, How::At(1.)).unwrap();
     assert!(s.commit_gesture("a", Actor::Human, 0).is_some());
     assert_eq!(at(&s).0, 7.);
     s.stop_reading();
@@ -414,8 +415,8 @@ fn an_action_goes_where_it_was_going_when_it_began() {
     let (mut s, n) = begun();
     s.begin_gesture(&[r]);
     s.preview(r, x, Value::Number(40.));
-    let block = narrative::blocks(s.tree(), n)[1].0;
-    edit(&mut s, &format!(r#"<edit><rewrite block="{block}">:go[Two.]{{pitchA=5}}</rewrite></edit>"#));
+    let (block, two) = (narrative::blocks(s.tree(), n)[1].0, s.step(n, 0).unwrap().unwrap());
+    edit(&mut s, &format!(r#"<edit><rewrite block="{block}">:go[Two.]{{{two} pitchA=5}}</rewrite></edit>"#));
     assert!(s.commit_gesture("a", Actor::Human, 0).is_none());
     assert_eq!((at(&s).0, s.can_untry()), (0., false));
 }
@@ -428,7 +429,7 @@ fn what_is_no_act_of_a_person_or_can_not_be_is_not_tried() {
     let set = |id: NodeId, path: &str, v: f64| Op::Set { id, path: path.parse().unwrap(), slot: Slot::Const(Value::Number(v)) };
     let tx = |ops: Vec<Op>, key: Option<&str>| TransactionInput { label: "a".into(), actor: Actor::Human, ts: 0, idempotency_key: key.map(Into::into), ops, exact: false };
     s.apply(tx(vec![set(r, "transform2d.x", 3.)], Some("k"))).unwrap();
-    s.read_to(n, 0, How::At(1.)).unwrap();
+    s.go_to(n, 0, How::At(1.)).unwrap();
     hand(&mut s, &[("rA", "transform2d.x", 9.)]);
     // Said again, by a machine.
     assert!(s.apply(tx(vec![set(r, "transform2d.x", 3.)], Some("k"))).unwrap().replayed);
@@ -447,7 +448,7 @@ fn what_is_kept_for_the_session_lies_beneath_wherever_the_reader_is() {
     let mut s = Store::new();
     edit(&mut s, "<edit><composition name=\"p\" dims=\"2d\"><let name=\"s\" value=\"1\" keep=\"session\"/></composition><narrative name=\"a story\" id=\"$n\"/><write narrative=\"$n\">::view{show=p}\n\n:go[One.]{s=9}</write></edit>");
     let n = named(&s, "a story");
-    s.read_to(n, 0, How::At(0.5)).unwrap();
+    s.go_to(n, 0, How::At(0.5)).unwrap();
     s.set_state(Leaf { node: named(&s, "s"), path: "let.value".parse().unwrap() }, Value::Number(5.)).unwrap();
     assert_eq!(num(&s, "s", "let.value"), 7.);
 }
@@ -457,7 +458,7 @@ fn an_agent_s_press_is_saved_also_where_the_text_shows_the_same() {
     let mut s = Store::new();
     edit(&mut s, "<edit><composition name=\"p\" dims=\"2d\"><let id=\"$k\" name=\"k\" value=\"1\"/><group><rect name=\"b\" w=\"9\" h=\"9\"/><on event=\"click\" target=\"$k\" to=\"9\"/></group></composition><narrative name=\"a story\" id=\"$n\"/><write narrative=\"$n\">::view{show=p}\n\n:go[One.]{k=9}</write></edit>");
     let (n, b) = (named(&s, "a story"), named(&s, "b"));
-    s.read_to(n, 0, How::At(1.)).unwrap();
+    s.go_to(n, 0, How::At(1.)).unwrap();
     s.fire(b, "click", Actor::Model, 0).unwrap().unwrap();
     s.stop_reading();
     assert_eq!(num(&s, "k", "let.value"), 9.);
@@ -466,7 +467,7 @@ fn an_agent_s_press_is_saved_also_where_the_text_shows_the_same() {
 #[test]
 fn undo_goes_by_what_was_done_last() {
     let (mut s, n) = pages("::view{show=C}\n\n:go[One.]{rC.x=40 time=2}");
-    s.read_to(n, 0, How::At(1.)).unwrap();
+    s.go_to(n, 0, How::At(1.)).unwrap();
     let (p, c): (_, NodeId) = (named(&s, "pitchC"), named(&s, "C"));
     s.set_through_handle(p, "let.value".parse().unwrap(), Value::Number(7.), "typed", Actor::Human, 0).unwrap().unwrap();
     s.undo(0).unwrap().unwrap();
@@ -500,7 +501,7 @@ fn an_edit_elsewhere_disturbs_nothing_that_is_shown() {
         edit(&mut s, &format!("<edit><write narrative=\"{n}\">::view{{show=p}}\n\n:go[One.]{{open=true}}</write></edit>"));
         s.advance(0.);
         s.advance(0.016);
-        s.read_to(n, 0, How::At(1.)).unwrap();
+        s.go_to(n, 0, How::At(1.)).unwrap();
         let mut out = Vec::new();
         for t in [0.1, 0.2, 0.3, 0.6, 1., 1.1, 1.2] {
             s.advance(t);
@@ -523,7 +524,7 @@ fn a_group_is_taken_apart_as_the_document_has_it() {
     edit(&mut s, &format!("<edit><group in=\"{page}\" name=\"g\" x=\"5\" y=\"5\"><rect name=\"q\" x=\"1\" y=\"1\" w=\"10\" h=\"10\"/></group></edit>"));
     edit(&mut s, "<edit><narrative id=\"$m\" name=\"other\"/><write narrative=\"$m\">::view{show=C}\n\n:go[One.]{q.x=40}</write></edit>");
     let (n, g) = (named(&s, "other"), named(&s, "g"));
-    s.read_to(n, 0, How::At(1.)).unwrap();
+    s.go_to(n, 0, How::At(1.)).unwrap();
     let (ops, _) = commands::ungroup_ops(s.tree(), &|l| s.beneath_text(l).unwrap_or_else(|| s.resolved(l.node, l.path)), &[g]).unwrap();
     s.apply(TransactionInput { label: "ungroup".into(), actor: Actor::Human, ts: 0, idempotency_key: None, ops, exact: false }).unwrap();
     assert_eq!(num(&s, "q", "transform2d.x"), 40.);
@@ -552,7 +553,7 @@ fn what_constraints_come_to_while_a_text_is_read_is_not_saved() {
     let (n, was) = (named(&s, "a story"), kept(&s));
     let seen = |s: &Store| (num(s, "b", "transform2d.x"), num(s, "f", "transform2d.x"));
     let before = seen(&s);
-    s.read_to(n, 0, How::At(1.)).unwrap();
+    s.go_to(n, 0, How::At(1.)).unwrap();
     let (one, saved) = (seen(&s), kept(&s));
     assert!(one.0 == 70. && one.1 != before.1, "it goes along: {one:?}");
     // A hand does something else, or thinks better of it.
@@ -564,10 +565,10 @@ fn what_constraints_come_to_while_a_text_is_read_is_not_saved() {
     s.preview(o, "let.value".parse().unwrap(), Value::Number(4.));
     s.cancel_gesture();
     assert_eq!(seen(&s), one);
-    s.read_to(n, 1, How::At(1.)).unwrap();
+    s.go_to(n, 1, How::At(1.)).unwrap();
     hand(&mut s, &[("a", "size.w", 90.)]);
     assert_eq!((saved, kept(&s)), (was.clone(), was));
-    s.read_to(n, 0, How::At(1.)).unwrap();
+    s.go_to(n, 0, How::At(1.)).unwrap();
     assert_eq!(seen(&s), one, "the same place is the same picture");
     // Someone writes something else.
     let other = named(&s, "other");
@@ -582,7 +583,7 @@ fn what_constraints_come_to_while_a_text_is_read_is_not_saved() {
     edit(&mut s, &longer);
     let should = kept(&s);
     s.undo(0).unwrap().unwrap();
-    s.read_to(named(&s, "another"), 0, How::At(1.)).unwrap();
+    s.go_to(named(&s, "another"), 0, How::At(1.)).unwrap();
     edit(&mut s, &longer);
     assert_eq!((num(&s, "f", "transform2d.x"), kept(&s)), (300., should));
     s.undo(0).unwrap().unwrap();
@@ -592,8 +593,8 @@ fn what_constraints_come_to_while_a_text_is_read_is_not_saved() {
     let (p, a) = (named(&s, "p"), named(&s, "a"));
     edit(&mut s, &format!(r#"<edit><clip in="{p}" id="$k" name="grows" start="0" prop="size.w"><key t="0" value="20" easing="linear"/><key t="4" value="100"/></clip><link from="$k" to="{a}" rel="animates"/></edit>"#));
     s.set_playhead(p, 2.);
-    let (stands, saved, written) = (seen(&s), s.save(), { s.read_to(n, 0, How::At(0.)).unwrap(); let w = s.save(); s.stop_reading(); w });
-    s.read_to(n, 1, How::At(1.)).unwrap();
+    let (stands, saved, written) = (seen(&s), s.save(), { s.go_to(n, 0, How::At(0.)).unwrap(); let w = s.save(); s.stop_reading(); w });
+    s.go_to(n, 1, How::At(1.)).unwrap();
     assert!(seen(&s) != stands && s.save() == written);
     s.stop_reading();
     assert_eq!((seen(&s), s.save()), (stands, saved));
@@ -631,7 +632,7 @@ fn an_edit_comes_to_the_same_whether_someone_reads_or_not() {
         let n = named(&read, "a story");
         let ids = ["wide", "f", "h", "c1", "other", "b", "k", "e"].map(|k| named(&read, k));
         for turn in 0..20 {
-            read.read_to(n, r(3) as i64, How::At([0.5, 1.][r(2)])).unwrap();
+            read.go_to(n, r(3) as i64, How::At([0.5, 1.][r(2)])).unwrap();
             if r(2) == 0 { hand(&mut read, &[("wide", "let.value", 20. + r(90) as f64)]); while !read.can_untry() && read.history().past().len() > unread.history().past().len() { read.undo(0); } }
             let v = 10. + r(60) as f64;
             let set = |i: usize, path: &str, v: Value| vec![Op::Set { id: ids[i], path: path.parse().unwrap(), slot: Slot::Const(v) }];
@@ -686,36 +687,68 @@ fn an_edit_comes_to_the_same_whether_someone_reads_or_not() {
     assert!(solved > 200 && turns > 250, "{solved} of {turns}");
 }
 
-// ---- A second reader: a step is a line of leaf places, a change a span on it, and what is seen is mixed from the bottom. ----
+// ---- A second reader, from the page: steps are a row of names, a change is a layer that comes across some of them and goes across others. ----
 
-struct Span { key: usize, from: usize, to: usize, value: f64, back: bool }
-struct Try { at: (usize, f64), values: BTreeMap<usize, f64>, over: Vec<usize>, fresh: bool }
-
-/// Whether the story has set `key` at `at`.
-fn set(spans: &[Span], key: usize, at: (usize, f64)) -> bool {
-    let x = at.0 as f64 + at.1;
-    spans.iter().any(|c| c.key == key && (c.from as f64) < x && !(key == N - 1 && c.back && c.to as f64 <= x))
-}
+/// It comes from `from` up to `to`, and goes across `back`.
+#[derive(Clone)]
+struct Span { key: usize, from: usize, to: usize, back: Option<usize>, value: f64 }
+type Spot = (u32, f64);
+struct Try { at: Spot, values: BTreeMap<usize, f64>, over: Vec<usize>, fresh: bool }
 
 const N: usize = 4; // three numbers, and a word that is one of ten
 
-/// Whether what was tried is still seen: not before its place, nor once a later change of the same is done.
-fn lasts(spans: &[Span], t: &Try, at: (usize, f64)) -> bool {
-    let x = |p: (usize, f64)| p.0 as f64 + p.1;
-    t.at <= at && t.over.iter().any(|&k| set(spans, k, t.at)) && !spans.iter().any(|c| t.values.contains_key(&c.key) && c.to as f64 <= x(at) && if (c.from as f64) < x(t.at) { c.key == N - 1 && c.back && c.to as f64 > x(t.at) } else { true })
+/// Slow, fast, slow.
+fn eased(u: f64) -> f64 { let u = u.clamp(0., 1.); if u < 0.5 { 2. * u * u } else { 1. - (2. - 2. * u).powi(2) / 2. } }
+
+impl Span {
+    /// How much of it is left at `x` of its going.
+    fn left(&self, x: f64) -> f64 {
+        match self.back {
+            Some(b) if self.key == N - 1 => if x > b as f64 { 0. } else { 1. },
+            Some(b) => 1. - eased(x - b as f64),
+            None => 1.,
+        }
+    }
+    fn weight(&self, x: f64) -> f64 {
+        if x <= self.from as f64 { return 0. }
+        if self.key == N - 1 { self.left(x) } else { eased((x - self.from as f64) / (self.to - self.from) as f64) * self.left(x) }
+    }
 }
 
-fn naive(doc: &[f64; N], spans: &[Span], tries: &[Try], key: usize, x: f64) -> f64 {
-    let mine = tries.iter().rev().find_map(|t| Some((t.at.0 as f64 + t.at.1, *t.values.get(&key)?)));
-    let (mut v, mut tried) = (doc[key], mine);
-    for s in spans.iter().filter(|s| s.key == key && (s.from as f64) < x) {
-        if let Some((at, t)) = tried && s.from as f64 >= at { v = t; tried = None; }
-        let u = ((x - s.from as f64) / (s.to - s.from) as f64).min(1.);
-        // Slow, fast, slow.
-        let w = if u < 0.5 { 2. * u * u } else { 1. - (2. - 2. * u).powi(2) / 2. };
-        if key < N - 1 { v += (s.value - v) * w } else if !s.back || u < 1. { v = s.value }
+struct Page { steps: Vec<u32>, spans: Vec<Span> }
+
+impl Page {
+    /// The end of one step comes before the beginning of the next, though nothing lies between.
+    fn before(&self, a: Spot, b: Spot) -> bool { let n = |s: Spot| self.steps.iter().position(|x| *x == s.0).map_or((0, 0.), |n| (n, s.1)); n(a) < n(b) }
+    fn x(&self, at: Spot) -> f64 { self.steps.iter().position(|s| *s == at.0).map_or(0., |n| n as f64 + at.1) }
+    fn top(&self, key: usize, x: f64) -> Option<&Span> { self.spans.iter().rev().find(|c| c.key == key && c.weight(x) > 0.) }
+    /// Whether what was tried is still seen: not before its place, nor once a later change of the same is done, or the one it lies over has gone.
+    fn lasts(&self, t: &Try, at: Spot) -> bool {
+        let (then, x) = (self.x(t.at), self.x(at));
+        !self.before(at, t.at) && t.over.iter().any(|&k| self.top(k, then).is_some())
+            && t.values.keys().all(|&k| self.top(k, then).is_none_or(|c| c.left(x) > 0.) && !self.spans.iter().any(|c| c.key == k && c.from as f64 >= then && c.to as f64 <= x))
     }
-    tried.map_or(v, |(_, t)| t)
+    fn seen(&self, doc: &[f64; N], tries: &[Try], key: usize, x: f64) -> f64 {
+        let mut layers: Vec<(f64, f64)> = Vec::new();
+        let mut tried = tries.iter().rev().find_map(|t| Some((self.x(t.at), *t.values.get(&key)?)));
+        for c in self.spans.iter().filter(|c| c.key == key) {
+            if let Some((then, v)) = tried && c.from as f64 >= then {
+                layers.push((v, self.top(key, then).map_or(1., |c| c.left(x) / c.left(then))));
+                tried = None;
+            }
+            layers.push((c.value, c.weight(x)));
+        }
+        layers.extend(tried.map(|(then, v)| (v, self.top(key, then).map_or(1., |c| c.left(x) / c.left(then)))));
+        layers.into_iter().fold(doc[key], |v, (to, w)| if key < N - 1 { v + (to - v) * w } else if w > 0. { to } else { v })
+    }
+    /// A step before the first comes, or goes.
+    fn first(&mut self, new: Option<(u32, usize, f64)>) {
+        let by = if new.is_some() { 1 } else { 0 };
+        if new.is_none() { self.steps.remove(0); self.spans.remove(0); }
+        let on = |n: &mut usize| if by == 1 { *n += 1 } else { *n -= 1 };
+        for c in &mut self.spans { on(&mut c.from); on(&mut c.to); c.back.as_mut().map(on); }
+        if let Some((id, key, value)) = new { self.steps.insert(0, id); self.spans.insert(0, Span { key, from: 0, to: 1, back: None, value }); }
+    }
 }
 
 #[test]
@@ -726,44 +759,32 @@ fn whatever_is_done_it_is_what_a_second_reader_sees() {
     let mut done = [0; 8];
     for case in 0..120 {
         // A story: steps, some with two in them.
-        let (mut text, mut spans, mut n) = ("::view{show=p}".to_owned(), Vec::<Span>::new(), 0);
-        let mut total = 3 + r(4);
-        // A step before the first comes, or goes.
-        let first = |new: Option<(usize, f64)>, spans: &mut Vec<Span>, at: &mut (usize, f64), tries: &mut Vec<Try>, total: &mut usize| {
-            let on = |p: (usize, f64)| match new {
-                Some(_) if p == (0, 0.) => p,
-                Some(_) => (p.0 + 1, p.1),
-                None if p.0 == 0 => (0, 0.),
-                None => (p.0 - 1, p.1),
-            };
-            if new.is_none() { spans.remove(0); *total -= 1; } else { *total += 1; }
-            spans.iter_mut().for_each(|c| if new.is_some() { c.from += 1; c.to += 1; } else { c.from -= 1; c.to -= 1; });
-            if let Some((key, value)) = new { spans.insert(0, Span { key, from: 0, to: 1, value, back: false }); }
-            *at = on(*at);
-            tries.iter_mut().for_each(|t| t.at = on(t.at));
-            let at = *at;
-            tries.retain(|t| lasts(spans, t, at));
-        };
-        let say = |r: &mut dyn FnMut(usize) -> usize, from: usize, long: usize, last: usize, spans: &mut Vec<Span>| {
-            let mut said = String::new();
-            let until = (r(3) == 0 && from + long < last).then(|| from + long + 1 + r(last - from - long));
+        let total = 3 + r(4);
+        let (mut text, mut page, mut n) = ("::view{show=p}".to_owned(), Page { steps: (0..total as u32).collect(), spans: vec![] }, 0);
+        let mut other = total as u32;
+        let say = |r: &mut dyn FnMut(usize) -> usize, from: usize, long: usize, spans: &mut Vec<Span>| {
+            let mut to = from + long;
+            let mut ends = String::new();
+            if r(3) == 0 && to < total { to += 1 + r(total - to); ends += &format!("over=s{} ", to - 1) }
+            let back = (r(3) == 0 && to < total).then(|| to + r(total - to));
+            if let Some(b) = back { ends += &format!("until=s{b} ") }
             let first = r(N);
+            let mut said = String::new();
             for key in [first, (first + 1 + r(N - 1)) % N].into_iter().take(1 + r(2)) {
                 let value = r(10) as f64;
                 said += &if key < N - 1 { format!("k{key}={value} ") } else { format!("k{key}=w{value} ") };
-                spans.push(Span { key, from, to: until.unwrap_or(from + long), value, back: until.is_some() });
+                spans.push(Span { key, from, to, back, value });
             }
-            if let Some(u) = until { said += &format!("until=s{} ", u - 1) }
-            said
+            said + &ends
         };
         while n < total {
             if r(3) == 0 && n + 2 <= total {
-                let outer = say(&mut r, n, 2, total, &mut spans);
-                let (a, b) = (say(&mut r, n, 1, total, &mut spans), say(&mut r, n + 1, 1, total, &mut spans));
+                let outer = say(&mut r, n, 2, &mut page.spans);
+                let (a, b) = (say(&mut r, n, 1, &mut page.spans), say(&mut r, n + 1, 1, &mut page.spans));
                 text += &format!("\n\n:go[o :go[a]{{{a}as=s{n}}} and :go[b]{{{b}as=s{}}} o]{{{}}}", n + 1, outer.trim_end());
                 n += 2;
             } else {
-                let a = say(&mut r, n, 1, total, &mut spans);
+                let a = say(&mut r, n, 1, &mut page.spans);
                 text += &format!("\n\n:go[a]{{{a}as=s{n}}}");
                 n += 1;
             }
@@ -771,50 +792,51 @@ fn whatever_is_done_it_is_what_a_second_reader_sees() {
         let mut doc = [1., 2., 3., 0.];
         let mut s = Store::new();
         edit(&mut s, &format!(r##"<edit><composition id="$c" name="p" dims="2d"><let name="k0" value="1"/><let name="k1" value="2"/><let name="k2" value="3"/><let name="k3" value="w0"/></composition><narrative id="$n" name="a story"/><write narrative="$n">{text}</write></edit>"##));
+        assert!(line::story(s.tree(), named(&s, "a story")).steps.iter().all(|s| s.errors.is_empty()), "{text}");
         let (story, ids) = (named(&s, "a story"), [0, 1, 2, 3].map(|k| named(&s, &format!("k{k}"))));
         let value = |key: usize, v: f64| if key < N - 1 { Value::Number(v) } else { Value::Str(format!("w{v}")) };
-        let (mut at, mut tries, mut past, mut future) = ((0, 0.), Vec::<Try>::new(), Vec::<([f64; N], Option<(usize, f64)>)>::new(), Vec::<([f64; N], Option<(usize, f64)>)>::new());
-        s.read_to(story, 0, How::At(0.)).unwrap();
+        let (mut at, mut tries): (Spot, _) = ((0, 0.), Vec::<Try>::new());
+        // What undo and redo bring back: the values, and a step that came.
+        type Past = Vec<([f64; N], Option<(u32, usize, f64)>)>;
+        let (mut past, mut future) = (Past::new(), Past::new());
+        s.go_to(story, 0, How::At(0.)).unwrap();
         for _ in 0..25 {
-            let x = |p: (usize, f64)| p.0 as f64 + p.1;
             let act = r(8);
             done[act] += 1;
+            let walk = |s: &mut Store, page: &Page, tries: &mut Vec<Try>, r: &mut dyn FnMut(usize) -> usize| -> Spot {
+                let (n, far) = (r(page.steps.len()), [0., 0.25, 0.5, 1.][r(4)]);
+                s.go_to(story, n as i64, How::At(far)).unwrap();
+                let at = (page.steps[n], far);
+                tries.retain(|t| page.lasts(t, at));
+                at
+            };
             match act {
-                // Go somewhere.
-                0 | 1 => {
-                    at = (r(total), [0., 0.25, 0.5, 1.][r(4)]);
-                    s.read_to(story, at.0 as i64, How::At(at.1)).unwrap();
-                    tries.retain(|t| lasts(&spans, t, at));
-                }
-                // The text gets a step before the first, by an agent.
+                0 | 1 => at = walk(&mut s, &page, &mut tries, &mut r),
+                // The line gets a step before the first, by an agent.
                 6 => {
-                    let (k, v) = (r(N), r(10) as f64);
+                    let new = (other, r(N), r(10) as f64);
+                    other += 1;
                     let view = narrative::blocks(s.tree(), story)[0].0;
-                    edit(&mut s, &format!("<edit><write narrative=\"{story}\" after=\"{view}\">:go[new]{{k{k}={}{v}}}</write></edit>", if k < N - 1 { "" } else { "w" }));
-                    past.push((doc, Some((k, v))));
+                    edit(&mut s, &format!("<edit><write narrative=\"{story}\" after=\"{view}\">:go[new]{{k{}={}{}}}</write></edit>", new.1, if new.1 < N - 1 { "" } else { "w" }, new.2));
+                    past.push((doc, Some(new)));
                     future.clear();
-                    first(Some((k, v)), &mut spans, &mut at, &mut tries, &mut total);
+                    page.first(Some(new));
                 }
-                // One action on one or two things. While it goes on, the reader goes somewhere, or an agent writes.
+                // One action on one or two things. While it goes on, the reader goes somewhere.
                 2 | 3 | 7 => {
                     let first = r(N);
                     let values: BTreeMap<usize, f64> = [first, (first + 1 + r(N - 1)) % N].into_iter().take(1 + r(2)).map(|k| (k, r(10) as f64)).collect();
-                    let mut over: Vec<usize> = values.keys().copied().filter(|&k| set(&spans, k, at)).collect();
+                    let mut over: Vec<usize> = values.keys().copied().filter(|&k| page.top(k, page.x(at)).is_some()).collect();
                     over.extend(tries.iter().filter(|t| values.keys().any(|k| t.values.contains_key(k))).flat_map(|t| t.over.iter().copied()));
                     let tried = !over.is_empty();
                     let began = at;
                     if act == 7 { s.begin_gesture(&values.keys().map(|k| ids[*k]).collect::<Vec<_>>()); }
                     for (&k, &v) in &values { s.preview(ids[k], leaf, value(k, v)); }
-                    if act == 7 {
-                        at = (r(total), [0., 0.25, 0.5, 1.][r(4)]);
-                        s.read_to(story, at.0 as i64, How::At(at.1)).unwrap();
-                        tries.retain(|t| lasts(&spans, t, at));
-                    }
+                    if act == 7 { at = walk(&mut s, &page, &mut tries, &mut r); }
                     let saved = s.commit_gesture("a hand", Actor::Human, 0).is_some();
                     if tried {
                         assert!(!saved);
                         tries.push(Try { at: began, values, over, fresh: true });
-                        tries.retain(|t| lasts(&spans, t, at));
                     } else if values.iter().any(|(&k, &v)| doc[k] != v) {
                         assert!(saved);
                         past.push((doc, None)); future.clear();
@@ -839,20 +861,21 @@ fn whatever_is_done_it_is_what_a_second_reader_sees() {
                         past.push((doc, step));
                         doc = d;
                         s.redo(0).unwrap().unwrap();
-                        if step.is_some() { first(step, &mut spans, &mut at, &mut tries, &mut total); }
+                        if step.is_some() { page.first(step); }
                         tries.iter_mut().for_each(|t| t.fresh = false);
                     } else if let Some((d, step)) = past.pop() {
                         future.push((doc, step));
                         doc = d;
                         s.undo(0).unwrap().unwrap();
-                        if step.is_some() { first(None, &mut spans, &mut at, &mut tries, &mut total); }
+                        if step.is_some() { page.first(None); }
                     }
                 }
             }
+            tries.retain(|t| page.lasts(t, at));
             for k in 0..N {
-                let (seen, should) = (s.resolved(ids[k], leaf).unwrap(), naive(&doc, &spans, &tries, k, x(at)));
+                let (seen, should) = (s.resolved(ids[k], leaf).unwrap(), page.seen(&doc, &tries, k, page.x(at)));
                 let same = if k < N - 1 { (seen.as_f64().unwrap() - should).abs() < 1e-9 } else { seen == value(k, should) };
-                assert!(same, "case {case} at {at:?}, after {act}: k{k} is {seen:?}, not {should}\n{text}");
+                assert!(same, "case {case} at {at:?}, after {act}: k{k} is {seen:?}, not {should}\n{text}\n{:?} {:?}", tries.iter().map(|t| (t.at, &t.values, &t.over)).collect::<Vec<_>>(), page.steps);
             }
         }
         s.stop_reading();

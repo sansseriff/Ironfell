@@ -100,7 +100,7 @@ fn draws(ty: &str) -> bool {
 /// A template child that is part of the picture: authored, live, and not
 /// bookkeeping (an override, a constraint).
 fn part_node(doc: Tree<'_>, n: NodeId) -> bool {
-    !n.is_expanded() && doc.live(n).is_some_and(|x| !matches!(x.ty.name(), "override" | "constraint" | "clip" | "key" | "timeline" | "narrative" | "block"))
+    !n.is_expanded() && doc.live(n).is_some_and(|x| !matches!(x.ty.name(), "override" | "constraint" | "clip" | "key" | "timeline" | "narrative" | "block" | "line" | "step" | "change"))
 }
 
 /// Follows the graph from an instance's copies to its inputs, memoised per

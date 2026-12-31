@@ -1350,19 +1350,19 @@ impl Editor {
             }
             "narrative_go" => {
                 use iron_document::reading::How;
-                let (source, n, how): (String, i64, String) =
+                let (source, step, how): (String, String, String) =
                     serde_json::from_value(json!(args)).map_err(|e| e.to_string())?;
                 match how.as_str() {
-                    "play" => self.narrative_go(&source, n, How::Play),
-                    "on" => self.narrative_go(&source, n, How::On),
+                    "play" => self.narrative_go(&source, &step, How::Play),
+                    "on" => self.narrative_go(&source, &step, How::On),
                     _ => Err(format!("a step is come to by play or on, not {how:?}")),
                 }
                 .unwrap_or_else(|error| json!({"ok":false,"error":error}))
             }
             "narrative_at" => {
-                let (source, n, far): (String, i64, f64) =
+                let (source, step, far): (String, String, f64) =
                     serde_json::from_value(json!(args)).map_err(|e| e.to_string())?;
-                self.narrative_go(&source, n, iron_document::reading::How::At(far))
+                self.narrative_go(&source, &step, iron_document::reading::How::At(far))
                     .unwrap_or_else(|error| json!({"ok":false,"error":error}))
             }
             "narrative_stop" => {

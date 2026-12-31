@@ -838,24 +838,40 @@ facets! {
         max: Number = Value::Number(0.0),
     }
 
+    /// A narrative's line of steps (steps-in-the-document.md §1): what its words link to. Several can speak of one.
+    Narrative / "narrative" => Narrative { line: Ref = Value::Ref(crate::id::NodeId::from_raw(0)) }
+
+    /// One step of a line (steps-in-the-document.md §1). `page`: the page it goes to, which the steps after it are about too; what such a step
+    /// sets is so at once. `focus`: ids of what it brings into sight.
+    Step / "step" => Step {
+        page: Ref = Value::Ref(crate::id::NodeId::from_raw(0)),
+        focus: Str = Value::Str(String::new()),
+    }
+
+    /// What a step changes: `prop` (`transform2d.x`; of a page, `time`) of `of` becomes `value`: one of its kind, or a name it has for one; for a
+    /// time also a clip, to whose end. It is done with its step, or with the step `over`; in the step `until` it goes back.
+    Change / "change" => Change {
+        of: Ref = Value::Ref(crate::id::NodeId::from_raw(0)),
+        prop: Str = Value::Str(String::new()),
+        value: Any = Value::Number(0.0),
+        over: Ref = Value::Ref(crate::id::NodeId::from_raw(0)),
+        until: Ref = Value::Ref(crate::id::NodeId::from_raw(0)),
+    }
+
     /// One block of a narrative (narrative-panel.md §7.1): a paragraph, a
-    /// heading of `level`, a list item, a quote, code, or a view block that
-    /// shows the composition `show` (an id or a name), framing `focus` (a
-    /// node, optional) when clicked or scrolled to. `set` is JSON,
-    /// `{"#7.let.value":"3"}`: how what follows finds the page (`reading.rs`).
+    /// heading of `level`, a list item, a quote, code, or a view block, which
+    /// links to the `step` that goes to its page.
     Block / "block" => Block {
         kind: Enum = Value::Enum("paragraph".to_owned()) => ["paragraph", "heading", "bullet", "ordered", "quote", "code", "view"],
         level: Number = Value::Number(1.0),
-        show: Str = Value::Str(String::new()),
-        focus: Str = Value::Str(String::new()),
-        set: Str = Value::Str(String::new()),
+        step: Ref = Value::Ref(crate::id::NodeId::from_raw(0)),
     }
 
     /// A block's words and their marks (narrative-panel.md §7.1). `marks`
     /// is JSON, `[{"type":"mention","start":0,"end":5,"target":"#4"}]`,
     /// offsets in UTF-16 code units of `text`: `mention` (a node), `value`
     /// (an atom over one U+FFFC; `target` a leaf, `fmt` optional), `strong`,
-    /// `em`, `code`, `link` (`href`), `go` (`set`: what reading it changes).
+    /// `em`, `code`, `link` (`href`), `go` (`target`: the step they tell).
     RichText / "richtext" => RichText {
         text: Str = Value::Str(String::new()),
         marks: Str = Value::Str(String::new()),

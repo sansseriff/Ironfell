@@ -130,7 +130,7 @@
     if (!active()) return;
     if (!editor?.steps.length) return telling.leave(source);
     telling.show({ source, steps: editor.steps, changes: editor.changes, parts: editor.outline(), here: editor.here, far: editor.far,
-      go: (n) => void step(n - steps.at, true), stand: (n, far) => void editor?.stand(n, far), until: (go, end) => editor?.until(go, end), step, part });
+      go: (n) => void step(n - steps.at, true), stand: (n, far) => void editor?.stand(n, far), until: (change, to) => void editor?.until(change, to), step, part });
   }
   /** The steps of the next paragraph one after another, or back to the end of the one before. */
   async function part(by: 1 | -1) {
@@ -193,7 +193,7 @@
     host.replaceChildren();
     const e = new NarrativeEditor(host, {
       read: (s) => doc.command({ op: "narrative_read", source: s }),
-      edit: (s, edits, label) => doc.command({ op: "narrative_edit", source: s, edits: JSON.stringify(edits), label, actor: "human" }),
+      edit: (s, edits, steps, label) => doc.command({ op: "narrative_edit", source: s, edits: JSON.stringify(edits), steps: JSON.stringify(steps), label, actor: "human" }),
       watch: (expression, render) => doc.subscribe<{ text: string }>({ op: "narrative_value", expression }, r => render(r.text), undefined, panelOf?.()),
       undo: () => doc.undo(),
       redo: () => doc.redo(),
@@ -202,14 +202,16 @@
         showComposition(show);
         if (focus) void doc.command({ op: "focus", node: focus });
       },
-      go: (source, n, how) => doc.command({ op: "narrative_go", source, n, how }),
-      at: (source, n, far) => doc.command({ op: "narrative_at", source, n, far }),
+      go: (source, step, how) => doc.command({ op: "narrative_go", source, step, how }),
+      at: (source, step, far) => doc.command({ op: "narrative_at", source, step, far }),
+      end: (source, change, step) => doc.command({ op: "narrative_end", source, change, step }),
       show: ({ page, focus }) => {
         if (page) showComposition(page);
         if (focus) void doc.command({ op: "focus", node: focus });
       },
       stop: (s) => void doc.command({ op: "narrative_stop", source: s }).catch(() => {}),
       viewName: (show) => titleOf(doc.composition(show)?.name ?? show),
+      document: () => `${TAB} ${doc.generation}`,
     }, source);
     e.onStatus = (s) => {
       status = s;
@@ -328,9 +330,8 @@
     // The last move above the line that is being read.
     const read = () => {
       const all = currentEditor.parts(), line = root.getBoundingClientRect().top + root.clientHeight * 0.42;
-      let n = -1;
-      while (n + 1 < all.length && (all[n + 1]?.[0]?.getBoundingClientRect().bottom ?? Infinity) <= line) n++;
-      return n;
+      const n = all.findIndex((parts) => parts && parts[0].getBoundingClientRect().bottom > line);
+      return n < 0 ? all.length - 1 : n - 1;
     };
     let visible = inZone(), reached = read();
     let width = root.clientWidth, height = root.clientHeight;
@@ -456,7 +457,7 @@
 
   async function exportMarkdown() {
     await editor?.flush();
-    const r = await doc.command({ op: "narrative_markdown", source });
+    const r = await doc.command({ op: "narrative_markdown", source, ids: false });
     if (!r.ok) return;
     const url = URL.createObjectURL(new Blob([r.markdown], { type: "text/markdown" }));
     const a = document.createElement("a");
@@ -504,6 +505,8 @@
 <script module lang="ts">
   /** Open narrative panels, by view id, for the driver (`__narrative`). */
   const registry = new Map<string, unknown>();
+  /** This page of the browser: what is copied elsewhere is words. */
+  const TAB = Math.random().toString(36).slice(2);
   if (typeof window !== "undefined") (window as any).__narrative = registry;
 </script>
 
@@ -888,6 +891,22 @@
     background: linear-gradient(var(--accent), var(--accent)) 0 100% / calc(var(--far) * 100%) 1.5px no-repeat,
       linear-gradient(var(--border-strong), var(--border-strong)) 0 100% / 100% 1.5px no-repeat;
     transition: --far var(--far-in) linear var(--far-after);
+  }
+  /* A step without words. */
+  .narrative .editor :global(.nb-quiet) {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin: 0 3px;
+    padding: 0;
+    vertical-align: middle;
+    border-radius: 50%;
+    background: var(--border-strong);
+    cursor: pointer;
+  }
+  .narrative .editor :global(.nb-quiet.nb-here),
+  .narrative .editor :global(.nb-quiet.nb-past) {
+    background: var(--accent);
   }
   .narrative .editor :global(.nb-scrubbing),
   .narrative .editor :global(.nb-scrubbing .nb-go) {

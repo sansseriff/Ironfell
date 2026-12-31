@@ -532,13 +532,33 @@ static TYPES: &[TypeSpec] = &[
     // the scope's nodes. Never drawn on a canvas; its panel is HTML.
     TypeSpec {
         name: "narrative",
-        facets: &[(K::Name, false)],
+        facets: &[(K::Narrative, false), (K::Name, false)],
         default_host: Host::Dom,
         children: ChildPolicy::Only(&["block"]),
     },
     TypeSpec {
         name: "block",
         facets: &[(K::Block, true), (K::RichText, true)],
+        default_host: Host::Dom,
+        children: ChildPolicy::None,
+    },
+    // Steps in the order they happen, whatever text speaks of them
+    // (steps-in-the-document.md §1). Never drawn on a canvas.
+    TypeSpec {
+        name: "line",
+        facets: &[(K::Name, false)],
+        default_host: Host::Dom,
+        children: ChildPolicy::Only(&["step"]),
+    },
+    TypeSpec {
+        name: "step",
+        facets: &[(K::Step, true), (K::Name, false)],
+        default_host: Host::Dom,
+        children: ChildPolicy::Only(&["change", "step"]),
+    },
+    TypeSpec {
+        name: "change",
+        facets: &[(K::Change, true)],
         default_host: Host::Dom,
         children: ChildPolicy::None,
     },
@@ -604,12 +624,12 @@ impl TypeSpec {
     }
 
     /// Types that may be a top-level root (`EN-18`; the user, 2026-11-29):
-    /// pages, the model, the library, the palette, the session, narratives
+    /// pages, the model, the library, the palette, the session, narratives, lines
     /// and document variables. Anything drawn needs the 2D or 3D space of a
     /// page, so a shape is never a root; nor is a timeline, which is a
     /// page's own (`EN-20`).
     pub fn may_be_root(&self) -> bool {
-        matches!(self.name, "composition" | "model" | "library" | "palette" | "session" | "narrative" | "let")
+        matches!(self.name, "composition" | "model" | "library" | "palette" | "session" | "narrative" | "line" | "let")
     }
 
     pub fn admits_child(&self, child: TypeId) -> bool {

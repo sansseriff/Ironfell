@@ -1402,7 +1402,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       // Caught here with lines; the planner checks the same again, atomically, with any revisions.
       const checked = await this.checkSources();
       if (checked && 'errors' in checked) return { ok: false, errors: checked.errors, version: await version() };
-      const sources = checked ? { sources: checked.diffs } : {};
+      const sources: { sources?: unknown; stepsWithoutWords?: string[] } = checked ? { sources: checked.diffs } : {};
       live();
       const r = await host.command({ op: 'tx_apply', instance: this.instance, request: { label, intents: this.intents, expect_version: expectVersion ?? null } });
       if (!r.ok) return { ok: false, errors: this.say(r.errors ?? [{ message: r.error ?? 'rejected' }]), version: r.version };
@@ -1411,6 +1411,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       this.intents = [];
       this.calls = [];
       this.edits = [];
+      if (r.silent) sources.stepsWithoutWords = r.silent;
       // The write succeeded. Observations of another instance are discarded without
       // telling the caller to retry an already committed transaction. Peer edits
       // to the same instance keep the feedback, labelled with the version observed.
@@ -1660,11 +1661,11 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
     },
     /** A narrative as it is written, and its steps in the order they are read. */
     async narrative(name: NodeRef) {
-      const text = await rpc({ op: 'narrative_markdown', source: String(name) });
+      const text = await rpc({ op: 'narrative_markdown', source: String(name), ids: true });
       const r = await rpc({ op: 'narrative_read', source: String(name) });
       if (!text.ok) throw new Error(text.error);
       if (!r.ok) throw new Error(r.error);
-      return { id: r.id, name: r.name, markdown: text.markdown, steps: r.steps.map((s, i) => ({ step: i + 1, words: s.words, changes: s.says, ...(s.errors.length ? { errors: s.errors } : {}) })),
+      return { id: r.id, name: r.name, line: r.line, markdown: text.markdown, steps: r.steps.map((s, i) => ({ step: i + 1, id: s.id, words: s.words, changes: s.says, ...(s.errors.length ? { errors: s.errors } : {}) })),
         changes: r.changes.filter((c) => c.end > c.start).map((c) => ({ what: c.what, to: c.to, steps: [c.start + 1, c.end] })) };
     },
     fromPixel,

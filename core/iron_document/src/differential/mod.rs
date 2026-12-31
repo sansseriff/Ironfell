@@ -269,7 +269,7 @@ impl Store {
         self.call("set_playhead", |s| s.set_playhead(page, t))
     }
 
-    pub fn read_to(&mut self, narrative: NodeId, n: i64, how: crate::reading::How) -> Result<(Option<crate::reading::Step>, f64), String> {
+    pub fn read_to(&mut self, narrative: NodeId, n: Option<NodeId>, how: crate::reading::How) -> Result<(Option<crate::line::Step>, f64), String> {
         self.call("read_to", |s| s.read_to(narrative, n, how))
     }
 

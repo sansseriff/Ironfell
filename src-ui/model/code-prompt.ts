@@ -92,7 +92,7 @@ declare const iron: {
    *  what that panel shows of it now; density = PNG px per composition px (default 1, a panel's screen px).
    *  { theme: 'dark' } (or 'light') pictures it in that theme from a throwaway copy: check both before finishing.
    *  No overlays either way. Over 1568 px a side, or a bad region, is refused: crop smaller or lower density. */
-  narrative(name: NodeRef): Promise<{ id: string; name: string; markdown: string; steps: { step: number; words: string; changes: string; errors?: string[] }[]; changes: { what: string; to: string; steps: [number, number] }[] }>;   // errors: what it speaks of is gone, or can't be set any more
+  narrative(name: NodeRef): Promise<{ id: string; name: string; line: string | null; markdown: string; steps: { step: number; id: string; words: string; changes: string; errors?: string[] }[]; changes: { what: string; to: string; steps: [number, number] }[] }>;   // errors: what it speaks of is gone, or can't be set any more
   capture(source: string, options?: CaptureOptions): Promise<{ version: number; node?: string; frame?: CaptureFrame; pixels: CapturePixels; image: { name: string; mediaType: string; data: string } }>;
   fromPixel(frame: CaptureFrame, pixel: [number, number]): [number, number]; // capture px → composition px (2D frames only)
   toPixel(frame: CaptureFrame, point: [number, number]): [number, number];   // composition px → capture px (2D frames only)
@@ -257,7 +257,7 @@ interface Tx {
   createParam(parent: NodeRef, name: string, value: number | string | boolean, o?: { names?: Record<string, number | string>; pace?: number }): Ref;
   /** A text beside the pages that plays them as it is read (see NARRATIVES). It can speak of what this same transaction makes, by name. */
   createNarrative(name: string, markdown: string): Ref;
-  setNarrative(narrative: NodeRef, markdown: string): void;   // replaces all of it: change iron.narrative(name).markdown and pass it back
+  setNarrative(narrative: NodeRef, markdown: string): void;   // replaces its words: change iron.narrative(name).markdown and pass it back, with the ids of the steps in it
   /** A record of manual adjustments: { [itemKey]: { [field]: number } }, written by drags; starts {}. */
   createOverrides(parent: NodeRef, name?: string): Ref;
   /** Define a reusable component once (typed ports, optional kernel, child parts, slots), then place it many times with tx.place. */
@@ -553,9 +553,16 @@ const NARRATIVES = `// ---- NARRATIVES -----------------------------------------
 // arrow key, reads or scrolls, or drags along the words, and the page follows. Its order is the order. It says nothing of seconds: there are none in it.
 //   ::view[Caption.]{show=springs pitch=2}      a line of its own: from here on, page 'springs' is meant, with pitch at 2
 //   :go[The gap closes]{gap=1 bar.fill=#dd3333}  a step: with these words gap goes to 1 and the bar turns red, together
-//   :go[The ball rolls,]{ball.x=400 until=stops} … :go[turns red,]{ball.fill=#dd3333} … :go[and stops.]{as=stops}
-//                                               a change that goes on until a later step, which has a name (as) for it; others happen meanwhile
+//   :go[The ball rolls,]{ball.x=400 over=stops} … :go[turns red,]{ball.fill=#dd3333} … :go[and stops.]{as=stops}
+//                                               a change that takes until a later step is done, which has a name (as) for it; others happen meanwhile
+//   :go[The wheel turns.]{wheel.running=true until=off} … :go[It is switched off.]{as=off}   goes back in that step to what it was
+//   {x=3; running=true until=off}               changes with other ends are set apart by ;
 //   :go[First :go[one]{a=1}, then :go[two]{b=1}.]{c=5}   steps in a step: c changes across both
+//   ::step{gap=2}                               a line of its own: a step without words
+// A step is a thing of its own in the document, and words only link to it: iron.narrative(name).markdown has their ids, :go[The gap closes]{#4F gap=1}. Written back,
+// that is the same step, which now changes exactly what stands there. {#4F} alone is a link more, and leaves it as it is. A step without an id is a new one, after the
+// last one read by then. To leave words out takes no step away: it still happens (commit names them: stepsWithoutWords); tx.delete('#4F') does. The steps of a text
+// are its line, which stays when the text is deleted: delete iron.narrative(name).line too.
 //   :e[the bar]{bar}                            names a thing: pointing at the words lights it up
 //   :val{gap digits=1}                          the value as it is now
 // Names are those of the page: a param by its name, a placed part's input as part.input (laser.power=40), a shape's property as shape.property (bar.x, bar.fill, bar.opacity).
@@ -563,8 +570,7 @@ const NARRATIVES = `// ---- NARRATIVES -----------------------------------------
 // What stands at a step is the document and all that was changed up to there, so say only what changes. Reading writes nothing, and what a formula works out can't be set: set what it reads.
 // A colour of the theme (@accent) is such a formula: a step writes #rrggbb, on a shape whose own colour is #rrggbb. To change between theme colours, set a param they are chosen by.
 // Change what means something, and let the page do the rest: one knob of a component (laser.power) rather than ten colours. If a step needs many values, the page lacks an input.
-// What goes on by itself while the person thinks (a wheel that keeps turning) is no change with an end: let the step switch it on, and say until when:
-// wheel.running=true until=stops. A switch or a word is so for that long, and then as it was. The wheel turns by a clock of its own (ui.tick, std:clock) whatever step is read.
+// What goes on by itself while the person thinks (a wheel that keeps turning) is no change with an end: let the step switch it on, and say until when. The wheel turns by a clock of its own (ui.tick, std:clock) whatever step is read.
 // A number that means nothing to a reader should have a name: createParam(page, 'heat', 300, { names: { melting: 1687 } }), then heat=melting.
 // Write words a person wants to read. A step lies on the words that say the same; most sentences have none.
 `;

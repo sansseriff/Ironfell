@@ -38,7 +38,9 @@ say(seen, `${moments.length + rooms.length} moments of ${tales.length + insides.
 const { narratives } = await command({ op: 'narrative_list' }), loose: string[] = [], told: string[] = [];
 for (const { name } of narratives.filter((n: any) => n.name !== 'tour')) {
   const { steps, changes, blocks } = await command({ op: 'narrative_read', source: name });
-  loose.push(...steps.flatMap((s: any) => s.errors.map((e: string) => `${name}: ${e}`)), ...blocks.flatMap((b: any) => b.marks.filter((m: any) => m.stale || (m.type === 'go' && !m.focus)).map((m: any) => `${name}: ${b.text.slice(m.start, m.end)}`)));
+  loose.push(...steps.flatMap((s: any) => s.errors.map((e: string) => `${name}: ${e}`)), ...blocks.flatMap((b: any) => b.marks.filter((m: any) => m.stale).map((m: any) => `${name}: ${b.text.slice(m.start, m.end)}`)));
+  const { markdown } = await command({ op: 'narrative_markdown', source: name, ids: false }) as { markdown: string };
+  loose.push(...[...markdown.matchAll(/:go\[(.*?)\]\{([^}]*)\}/g)].filter((m) => !/ focus=/.test(m[2])).map((m) => `${name}: ${m[1]} brings nothing into sight`));
   told.push(...changes.filter((c: any) => c.end > c.start).map((c: any) => `${c.what}: ${c.to}`));
 }
 say(loose, 'every word that points at something finds it');
@@ -84,7 +86,7 @@ say(hand, 'a hand can read it: scroll, press, step, drag along the words and the
 
 const made = await run(`const tx = await iron.tx(), page = tx.createComposition('Ball');
 tx.createNode(page, 'rect', { name: 'ball', x: 0, y: 100, width: 60, height: 60, borderRadius: 30, fill: '#4e79a7' });
-const text = tx.createNarrative('A ball', ${JSON.stringify('# A ball\n\n::view{show=Ball}\n\n:go[It starts to roll.]{ball.x=400 until=stops}\n\nOn its way :go[it turns red.]{ball.fill=#e15759}\n\n:go[Then it stops.]{as=stops}')});
+const text = tx.createNarrative('A ball', ${JSON.stringify('# A ball\n\n::view{show=Ball}\n\n:go[It starts to roll.]{ball.x=400 over=stops}\n\nOn its way :go[it turns red.]{ball.fill=#e15759}\n\n:go[Then it stops.]{as=stops}')});
 const look = await tx.preview({ shots: [0, 1, 2, 3].map((step) => ({ source: page, region: [-40, 60, 500, 200], narrative: text, step })) }), done = await tx.commit('A ball'), read = await iron.narrative('A ball');
 const bad = await iron.tx(); bad.createNarrative('Wrong', '::view{show=Ball}\\n\\n:go[x]{bal.x=3}');
 return { look: look.ok ? look.shots.map((s) => s.pixels.differsBounds[0]) : look, done: done.ok, read, bad: await bad.commit('Wrong') };`);

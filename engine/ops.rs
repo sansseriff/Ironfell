@@ -20,10 +20,11 @@ pub(super) fn call(store: &mut Store, name: &str, args: &[Json]) -> Option<Resul
         "fonts" => 0,
         "font_previews" | "table" | "netlist" | "netlists" | "computed" | "detach"
         | "export_svg" | "reset_state" | "port_candidates" | "narrative_read"
-        | "narrative_markdown" | "narrative_targets" => 1,
-        "author" | "text_style" | "text_point" => 2,
-        "table_edit" | "narrative_create" => 3,
-        "link" | "narrative_edit" => 4,
+        | "narrative_targets" => 1,
+        "author" | "text_style" | "text_point" | "narrative_markdown" => 2,
+        "table_edit" | "narrative_create" | "narrative_end" => 3,
+        "link" => 4,
+        "narrative_edit" => 5,
         _ => return None,
     };
     if args.len() != expected {
@@ -46,7 +47,8 @@ pub(super) fn call(store: &mut Store, name: &str, args: &[Json]) -> Option<Resul
             "reset_state" => reset_state(store, s(0)?),
             "port_candidates" => port_candidates(store, s(0)?),
             "narrative_read" => narrative_read(store, s(0)?),
-            "narrative_markdown" => narrative_markdown(store, s(0)?),
+            "narrative_markdown" => narrative_markdown(store, s(0)?, at(args, 1)?),
+            "narrative_end" => narrative_end(store, s(0)?, s(1)?, s(2)?),
             "narrative_targets" => narrative_targets(store, s(0)?),
             "author" => author(store, s(0)?, s(1)?),
             "text_style" => text_style(store, s(0)?, s(1)?),
@@ -54,7 +56,7 @@ pub(super) fn call(store: &mut Store, name: &str, args: &[Json]) -> Option<Resul
             "table_edit" => table_edit(store, s(0)?, s(1)?, s(2)?),
             "narrative_create" => narrative_create(store, s(0)?, s(1)?, s(2)?),
             "link" => link(store, s(0)?, s(1)?, s(2)?, s(3)?),
-            "narrative_edit" => narrative_edit(store, s(0)?, s(1)?, s(2)?, s(3)?),
+            "narrative_edit" => narrative_edit(store, s(0)?, s(1)?, s(2)?, s(3)?, s(4)?),
             _ => unreachable!(),
         })
     };
@@ -1439,10 +1441,9 @@ fn narrative_source(store: &Store, source: &str) -> Result<NodeId, String> {
         .ok_or_else(|| format!("no narrative {source:?}"))
 }
 
-/// One narrative's blocks for the panel: `{"ok", "id", "name", "version",
-/// "blocks": [{"id", "kind", "level", "show", "focus", "text", "marks"}]}`.
-/// Each mention and value mark also carries its target's `label` (name,
-/// else type) and `stale` (the target is gone).
+/// One narrative for the panel: its blocks, and the line it speaks of. Each mention and value mark also carries its target's `label` (name,
+/// else type) and `stale` (the target is gone); a link to a step only `stale`. A view block carries what its step shows. A place, and where a
+/// change begins and ends, are counted in the steps that take their time.
 fn narrative_read(store: &mut Store, source: String) -> String {
     narrative_run(store, |store| {
         let n = narrative_source(store, &source)?;
@@ -1461,7 +1462,8 @@ fn narrative_read(store: &mut Store, source: String) -> String {
                     .unwrap_or_else(|| node.ty.name().to_owned()),
             }
         };
-        let story = iron_document::reading::story(doc, n);
+        let story = iron_document::line::story(doc, n);
+        let words = iron_document::narrative::words(doc, n);
         let blocks: Vec<Json> = iron_document::narrative::blocks(doc, n)
             .into_iter()
             .map(|(id, c)| {
@@ -1473,29 +1475,54 @@ fn narrative_read(store: &mut Store, source: String) -> String {
                             .as_str()
                             .and_then(iron_document::narrative::target_node)
                         {
-                            m["label"] = json!(label(t));
+                            if m["type"] != "go" {
+                                m["label"] = json!(label(t));
+                            }
                             m["stale"] = json!(!doc.is_live(t));
                         }
                     }
                 }
+                if c.kind == "view" {
+                    let step = c.step.parse().ok().and_then(|s| doc.get::<iron_document::facet::Step>(s));
+                    let text = |s: Option<&iron_document::Slot>| s.and_then(|s| s.constant()).map(ToString::to_string).filter(|s| s != "#0").unwrap_or_default();
+                    v["show"] = json!(text(step.map(|s| &s.page)));
+                    v["focus"] = json!(text(step.map(|s| &s.focus)));
+                    v["at"] = json!(c.step.parse().ok().and_then(|s| story.spans.get(&s)).map(|s| story.count(s.0)));
+                }
                 v
             })
             .collect();
+        // What is wrong with one that takes no time is told at the next that does.
+        let mut wrong = Vec::new();
+        let mut steps: Vec<Json> = Vec::new();
+        for s in &story.steps {
+            wrong.extend(s.errors.iter().cloned());
+            if !s.cut {
+                let (block, said) = words.get(&s.id).map(|(b, w)| (b.to_string(), w.clone())).unwrap_or_default();
+                steps.push(json!({"id": s.id.to_string(), "block": block, "words": if said.is_empty() { iron_document::narrative::name(doc, s.id) } else { said }, "says": s.says, "errors": std::mem::take(&mut wrong)}));
+            }
+        }
+        if let Some(last) = steps.last_mut().filter(|_| !wrong.is_empty()) {
+            last["errors"].as_array_mut().expect("a list").extend(wrong.into_iter().map(Json::from));
+        }
+        let contents: Vec<_> = iron_document::narrative::blocks(doc, n).into_iter().map(|(_, c)| c).collect();
+        let quiet: Vec<Json> = iron_document::line::line_of(doc, n).map(|l| iron_document::line::quiet(doc, l, &contents)).unwrap_or_default().iter().map(|q| json!({"step": q.step.to_string(), "block": q.block, "at": q.at})).collect();
         Ok(
-            json!({"ok": true, "id": n.to_string(), "name": iron_document::narrative::name(doc, n), "version": doc.version().0, "blocks": blocks,
-                "steps": story.steps.iter().map(|s| json!({"id": s.id, "block": s.block.to_string(), "words": s.words, "says": s.says, "page": s.page.map(|p| p.to_string()), "errors": s.errors})).collect::<Vec<_>>(),
-                "changes": story.changes.iter().map(|c| json!({"what": c.what, "to": c.to, "start": c.start, "end": c.end, "held": c.held, "go": c.go})).collect::<Vec<_>>(),
+            json!({"ok": true, "id": n.to_string(), "line": iron_document::line::line_of(doc, n).map(|l| l.to_string()), "name": iron_document::narrative::name(doc, n), "version": doc.version().0, "blocks": blocks,
+                "steps": steps, "quiet": quiet,
+                "changes": story.changes.iter().map(|c| json!({"id": c.id.to_string(), "step": c.step.to_string(), "what": c.what, "to": c.to, "start": story.count(c.start), "end": story.count(c.back.map_or(c.end, |b| b.1)), "goes": c.back.map(|b| story.count(b.0))})).collect::<Vec<_>>(),
                 "reads": story.reads.iter().map(ToString::to_string).collect::<Vec<_>>(), "at": store.read_place(n).map(|(n, far)| json!({"n": n, "far": far}))}),
         )
     })
 }
 
-/// Apply block edits (`narrative::Edit`, JSON list) as one transaction:
-/// `{"ok", "version", "minted": {key: id}}`.
+/// Apply block edits (`narrative::Edit`, JSON list) as one transaction, with what they say of new steps (`line::Said`, a list), whose links
+/// are their keys: `{"ok", "version", "minted": {key: id}}`.
 fn narrative_edit(
     store: &mut Store,
     source: String,
     edits: String,
+    steps: String,
     label: String,
     actor: String,
 ) -> String {
@@ -1503,7 +1530,12 @@ fn narrative_edit(
         let n = narrative_source(store, &source)?;
         let edits: Vec<iron_document::narrative::Edit> =
             serde_json::from_str(&edits).map_err(|e| format!("edits: {e}"))?;
-        let planned = iron_document::narrative::plan(store.tree(), n, &edits)?;
+        let mut text = iron_document::narrative::Text { said: serde_json::from_str(&steps).map_err(|e| format!("steps: {e}"))?, ..Default::default() };
+        let wrong = iron_document::line::resolve(store.tree(), &mut text, None, Some(n));
+        if !wrong.is_empty() {
+            return Err(wrong.join("; "));
+        }
+        let planned = iron_document::narrative::plan(store.tree(), n, &edits, &text.said, Default::default())?;
         let label = if label.is_empty() {
             "edit narrative".to_owned()
         } else {
@@ -1519,30 +1551,46 @@ fn narrative_edit(
     })
 }
 
+/// Someone pulls the end of a change to `step`: it is done with it, or, if it goes back, does so in it.
+fn narrative_end(store: &mut Store, source: String, change: String, step: String) -> String {
+    narrative_run(store, |store| {
+        let doc = store.tree();
+        let story = iron_document::line::story(doc, narrative_source(store, &source)?);
+        let [id, step] = [change, step].map(|s| s.parse::<NodeId>().map_err(|e| e.to_string()));
+        let (id, step) = (id?, step?);
+        let c = story.changes.iter().find(|c| c.id == id).ok_or("no such change")?;
+        let (own, to) = (story.spans[&c.step], *story.spans.get(&step).ok_or("no such step")?);
+        let (leaf, to) = match c.back {
+            Some(_) if to.0 < c.end => return Err("it cannot go back before it has come".into()),
+            Some(_) => ("change.until", step),
+            None => ("change.over", if to.1 <= own.1 { c.step } else { step }),
+        };
+        let slot = iron_document::Slot::Const(iron_document::Value::Ref(to));
+        let version = apply_ops(store, "end of a change", "human", vec![iron_document::Op::Set { id, path: leaf.parse().expect("declared"), slot }])?;
+        Ok(json!({"ok": true, "version": version}))
+    })
+}
+
 /// A new narrative named `name` holding `markdown`'s blocks: `{"ok", "id", "version"}`.
 fn narrative_create(store: &mut Store, name: String, markdown: String, actor: String) -> String {
     narrative_run(store, |store| {
-        let mut blocks = iron_document::narrative::parse_markdown(&markdown);
-        if blocks.is_empty() {
-            blocks.push(iron_document::narrative::BlockContent::default());
+        let mut text = iron_document::narrative::parse_markdown(&markdown);
+        if text.blocks.is_empty() {
+            text.blocks.push(iron_document::narrative::BlockContent::default());
         }
-        for b in &blocks {
-            iron_document::narrative::check(b)?;
-        }
-        // What is imported may speak of what is not here: it stays as it is written.
-        let problems = iron_document::reading::resolve(store.tree(), &mut blocks, None, None);
-        let (id, ops) = iron_document::narrative::create_ops(store.tree(), &name, &blocks);
+        // What is imported may speak of what is not here: of that it keeps the words.
+        let (id, ops, problems) = iron_document::narrative::create_ops(store.tree(), &name, text)?;
         let version = apply_ops(store, &format!("add narrative {name}"), &actor, ops)?;
         Ok(json!({"ok": true, "id": id.to_string(), "version": version, "problems": problems}))
     })
 }
 
-/// A narrative as markdown (export): `{"ok", "name", "markdown"}`.
-fn narrative_markdown(store: &mut Store, source: String) -> String {
+/// A narrative as markdown: `{"ok", "name", "markdown"}`. `ids`: with those of its steps, to be written back; else for another document.
+fn narrative_markdown(store: &mut Store, source: String, ids: bool) -> String {
     narrative_run(store, |store| {
         let n = narrative_source(store, &source)?;
         Ok(
-            json!({"ok": true, "name": iron_document::narrative::name(store.tree(), n), "markdown": iron_document::narrative::to_markdown(store.tree(), n, false)}),
+            json!({"ok": true, "name": iron_document::narrative::name(store.tree(), n), "markdown": iron_document::narrative::to_markdown(store.tree(), n, if ids { iron_document::line::Form::Edit } else { iron_document::line::Form::Export })}),
         )
     })
 }
@@ -1557,6 +1605,9 @@ fn narrative_targets(store: &mut Store, query: String) -> String {
         let skip = [
             "block",
             "narrative",
+            "line",
+            "step",
+            "change",
             "session",
             "selection",
             "port_spec",

@@ -257,9 +257,11 @@ async function shoot(
       theme: shot.theme ?? 'light',
     };
     if (shot.narrative !== undefined) {
-      const read = await engine.command({ op: 'narrative_at', source: aliases[shot.narrative] ?? shot.narrative, n: shot.step! - 1, far: 1 });
+      const source = aliases[shot.narrative] ?? shot.narrative, text = await engine.command({ op: 'narrative_read', source });
+      if (!text.ok) throw new Error(text.error);
+      if (shot.step! > text.steps.length) throw new Error(`the narrative has no step ${shot.step}`);
+      const read = await engine.command({ op: 'narrative_at', source, step: text.steps[shot.step! - 1]?.id ?? '', far: 1 });
       if (!read.ok) throw new Error(read.error);
-      if (!read.step && shot.step) throw new Error(`the narrative has no step ${shot.step}`);
       if (read.errors.length) throw new Error(read.errors.join('; '));
     } else await engine.command({ op: 'narrative_stop', source: '' });
     const picture = await detachedPicture(engine, source, options, textures);

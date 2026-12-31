@@ -3,9 +3,9 @@
  * §3, §7.1). Each top-level node is one `block` node in the store, its id in
  * the `id` attribute; inline marks are the block's `richtext` marks.
  *
- *   paragraph, heading(level), bullet, ordered, quote, code_block, view(show, focus, set)
+ *   paragraph, heading(level), bullet, ordered, quote, code_block, view(step, show, focus)
  *   inline: text, value (an atom: a live value, its text derived)
- *   marks: mention(target), go(set, focus, id): reading it changes what `set` says, strong, em, code, link(href)
+ *   marks: mention(target), go(target): the words of a step, strong, em, code, link(href)
  */
 import { Schema, type NodeSpec, type MarkSpec } from 'prosemirror-model';
 
@@ -22,12 +22,9 @@ const block = (tag: string, extra: Partial<NodeSpec> = {}): NodeSpec => ({
 
 /** What a copy carries along, so that what is pasted still says it. */
 const kept = (of: object) => JSON.stringify(of), found = (el: HTMLElement, key: string) => { try { return JSON.parse(el.dataset[key] ?? '') as Record<string, unknown>; } catch { return false; } };
-/** An id for a step: its own in the narrative, whatever is written into it and wherever it is moved. */
-export const stepId = () => Math.random().toString(36).slice(2, 10);
-/** What is pasted is another step than what was copied, though all parts of one are one. */
-let pasted = new Map<string, string>();
-export const pasting = () => { pasted = new Map(); };
-const another = (id: string) => { if (!pasted.has(id)) pasted.set(id, stepId()); return pasted.get(id)!; };
+/** The document that is copied from, and pasted into: an id means something only in its own. */
+let here = '';
+export const inDocument = (doc: string) => { here = doc; };
 
 const nodes: Record<string, NodeSpec> = {
   doc: { content: 'block+' },
@@ -45,9 +42,9 @@ const nodes: Record<string, NodeSpec> = {
   // A view block: its caption is editable inline text; the header (drawn by
   // the node view) names the composition it shows.
   view: block('div', {
-    attrs: { ...id, show: { default: '' }, focus: { default: '' }, set: { default: {} as Record<string, string> } },
-    parseDOM: [{ tag: 'div[data-view]', getAttrs: (el) => found(el, 'view') }],
-    toDOM: (n) => ['div', { class: 'nb-view', 'data-view': kept({ show: n.attrs.show, focus: n.attrs.focus, set: n.attrs.set }) }, 0],
+    attrs: { ...id, step: { default: '' }, show: { default: '' }, focus: { default: '' } },
+    parseDOM: [{ tag: 'div[data-view]', getAttrs: (el) => { const v = found(el, 'view'); return v && (v.doc === here ? v : {}); } }],
+    toDOM: (n) => ['div', { class: 'nb-view', 'data-view': kept({ step: n.attrs.step, show: n.attrs.show, focus: n.attrs.focus, doc: here }) }, 0],
   }),
   text: { group: 'inline' },
   value: {
@@ -68,11 +65,11 @@ const marks: Record<string, MarkSpec> = {
     toDOM: (m) => ['span', { class: 'nb-mention', 'data-target': m.attrs.target }, 0],
   },
   go: {
-    attrs: { set: { default: {} as Record<string, string> }, focus: { default: '' }, id: { default: '' } },
+    attrs: { target: { default: '' } },
     inclusive: false,
     excludes: '', // steps in a step
-    parseDOM: [{ tag: 'span[data-go]', getAttrs: (el) => { const go = found(el, 'go'); return go && { set: go.set ?? {}, focus: go.focus ?? '', id: another(String(go.id)) }; } }],
-    toDOM: (m) => ['span', { class: 'nb-go', 'data-go': kept({ set: m.attrs.set, focus: m.attrs.focus, id: m.attrs.id }) }, 0],
+    parseDOM: [{ tag: 'span[data-go]', getAttrs: (el) => { const go = found(el, 'go'); return go && go.doc === here && { target: go.target }; } }],
+    toDOM: (m) => ['span', { class: 'nb-go', 'data-go': kept({ target: m.attrs.target, doc: here }) }, 0],
   },
   strong: { toDOM: () => ['strong', 0], parseDOM: [{ tag: 'strong' }, { tag: 'b' }] },
   em: { toDOM: () => ['em', 0], parseDOM: [{ tag: 'em' }, { tag: 'i' }] },

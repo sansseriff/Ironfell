@@ -5,8 +5,8 @@ export type Told = {
   source: string; steps: StepSaid[]; changes: Change[]; parts: Part[];
   /** The step the reader is in, how far through it, and in how many seconds that is reached. */
   here: number; far: { to: number; in: number };
-  go(n: number): void; stand(n: number, far: number): void; /** What one step changes goes on until the end of another, by their ids. */
-  until(go: string, end: string): void;
+  go(n: number): void; stand(n: number, far: number): void; /** A change is done with this step, or goes back in it. */
+  until(change: string, step: string): void;
   /** A step on or back; a paragraph on or back. */
   step(by: 1 | -1): void; part(by: 1 | -1): void;
 };

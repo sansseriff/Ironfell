@@ -291,7 +291,7 @@ fn node(
         attrs.push(("count".into(), doc.children(id).len().to_string()));
         write_open(out, &indent, "narrative", &attrs);
         out.push_str(">\n");
-        for line in crate::narrative::to_markdown(doc, id, true).lines() {
+        for line in crate::narrative::to_markdown(doc, id, crate::line::Form::View).lines() {
             writeln!(out, "{indent}  {}", escape(line)).expect("string write");
         }
         writeln!(out, "{indent}</narrative>").expect("string write");

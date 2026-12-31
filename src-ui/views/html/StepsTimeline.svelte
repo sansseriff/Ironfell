@@ -58,12 +58,11 @@
   }
   let track: HTMLDivElement | undefined = $state();
   const scrub = (e: PointerEvent) => track && follow(e, track, (p) => told.stand(p.n, p.far), (p, moved) => moved || told.go(p.n));
-  let pulled: { go: string; end: number } | null = $state(null);
+  let pulled: { change: string; end: number } | null = $state(null);
   const pull = (e: PointerEvent, b: Change) => {
     e.stopPropagation();
-    const go = b.go;
-    if (track && go !== null) follow(e, track, (p) => (pulled = { go, end: Math.max(b.start, p.n) + 1 }), () => {
-      if (pulled && pulled.end !== b.end) told.until(go, told.steps[pulled.end - 1].id);
+    if (track) follow(e, track, (p) => (pulled = { change: b.id, end: Math.max(b.start, p.n) + 1 }), () => {
+      if (pulled && pulled.end !== b.end) told.until(b.id, told.steps[pulled.end - 1].id);
       pulled = null;
     });
   };
@@ -98,9 +97,9 @@
         <div class="row" class:first={r.thing} style:height="{ROW}px">
           <div class="name" title={r.what}><b>{r.thing}</b><span>{r.of}</span></div>
           <div class="lane">
-            {#each r.blocks as b (b)}
-              {@const end = pulled && pulled.go === b.go ? pulled.end : b.end}
-              <button class="block" class:held={b.held} class:past={b.end <= told.here} style:left="{b.start * cell + 2}px" style:width="{(end - b.start) * cell - 4}px" title="{b.what} → {b.to}, {end - b.start > 1 ? `from step ${b.start + 1} to the end of ${end}` : `in step ${b.start + 1}`}" onclick={() => told.go(b.start)}>
+            {#each r.blocks as b (b.id)}
+              {@const end = pulled && pulled.change === b.id ? pulled.end : b.end}
+              <button class="block" class:held={b.goes !== null} class:past={b.end <= told.here} style:left="{b.start * cell + 2}px" style:width="{(end - b.start) * cell - 4}px" title="{b.what} → {b.to}, {b.goes !== null ? `from step ${b.start + 1}, and back in ${b.goes + 1}` : end - b.start > 1 ? `from step ${b.start + 1} to the end of ${end}` : `in step ${b.start + 1}`}" onclick={() => told.go(b.start)}>
                 <span>{b.to}</span><span class="end" onpointerdown={(e) => pull(e, b)} onclick={(e) => e.stopPropagation()} title="Drag to let it go on until another step"></span>
               </button>
             {/each}
@@ -269,7 +268,7 @@
     outline: 2px solid var(--accent);
     outline-offset: 1px;
   }
-  /* It goes on by itself for as long: nothing in it is on its way to an end. */
+  /* It goes back at its end. */
   .block.held {
     border-style: dashed;
     background: repeating-linear-gradient(115deg, var(--accent-soft) 0 6px, transparent 6px 12px);

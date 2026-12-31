@@ -22,11 +22,11 @@ import { Decoration, DecorationSet, EditorView, type NodeView } from 'prosemirro
 import { keymap } from 'prosemirror-keymap';
 import { baseKeymap, setBlockType, toggleMark } from 'prosemirror-commands';
 import { InputRule, inputRules, textblockTypeInputRule } from 'prosemirror-inputrules';
-import type { Mark as PMMark, Node as PMNode, NodeType } from 'prosemirror-model';
+import type { Node as PMNode, NodeType } from 'prosemirror-model';
 import { mount, unmount } from 'svelte';
 import ChevronRight from '@lucide/svelte/icons/chevron-right';
-import { schema, nodeName, pasting, stepId } from './schema';
-import { blockOf, diff, isTemp, nodeOf, sameContent, valueExpr, type Edit, type StoredBlock } from './convert';
+import { schema, nodeName, inDocument } from './schema';
+import { blockOf, diff, isTemp, nodeOf, sameContent, valueExpr, type Edit, type Said, type StoredBlock } from './convert';
 
 export interface ReadReply {
   ok: boolean;
@@ -36,6 +36,7 @@ export interface ReadReply {
   version?: number;
   blocks?: StoredBlock[];
   steps?: StepSaid[];
+  quiet?: Quiet[];
   changes?: Change[];
   /** Where the reader is in it, if it is read. */
   at?: { n: number; far: number } | null;
@@ -43,31 +44,36 @@ export interface ReadReply {
 
 export interface NarrativeHost {
   read(source: string): Promise<ReadReply>;
-  edit(source: string, edits: Edit[], label: string): Promise<{ ok: boolean; version?: number; minted?: Record<string, string>; error?: string }>;
+  edit(source: string, edits: Edit[], steps: Said[], label: string): Promise<{ ok: boolean; version?: number; minted?: Record<string, string>; error?: string }>;
   watch(expression: string, render: (value: string) => void): () => void;
   undo(): void;
   redo(): void;
   probe(node: string, action: 'hover' | 'unhover' | 'select'): void;
   showView(show: string, focus: string): void;
-  /** Read step `n`: from what stood before it ('play'), or from where the page stands ('on'). */
-  go(source: string, n: number, how: 'play' | 'on'): Promise<Came>;
-  /** Stand `far` through step `n`, at once. -1: before the first. */
-  at(source: string, n: number, far: number): Promise<Came>;
+  /** Read a step: from what stood before it ('play'), or from where the page stands ('on'). */
+  go(source: string, step: string, how: 'play' | 'on'): Promise<Came>;
+  /** Stand `far` through a step, at once. None: before the first. */
+  at(source: string, step: string, far: number): Promise<Came>;
+  /** A change is done with this step, or goes back in it. */
+  end(source: string, change: string, step: string): Promise<unknown>;
   /** Show what a step is about. */
   show(came: Came): void;
   /** `source` is not read any more; if another is by now, that goes on. */
   stop(source: string): void;
   /** What a view block calls the composition `show` names by id or name. */
   viewName(show: string): string;
+  /** Which document this is. */
+  document(): string;
 }
 
 export type StepSaid = { id: string; block: string; words: string; says: string; errors: string[] };
-/** `held`: so for that long, and then as it was; it has no progress. */
-/** `go`: the step that says it. */
-export type Change = { what: string; to: string; start: number; end: number; held: boolean; go: string | null };
+/** A step without words here: behind the first `at` characters of a block, by number. */
+export type Quiet = { step: string; block: number; at: number };
+/** `goes`: the step in which it goes back, which `end` is the end of. */
+export type Change = { id: string; step: string; what: string; to: string; start: number; end: number; goes: number | null };
 /** Steps `start` up to `end`, as a chapter or a paragraph has them. */
 export type Part = { title: string; level: number; start: number; end: number };
-export type Came = { ok: boolean; page?: string | null; focus?: string | null; seconds?: number };
+export type Came = { ok: boolean; page?: string | null; focus?: string | null; seconds?: number; at?: { n: number; far: number } | null };
 
 /** The `#…` being typed, for the mention menu: replace `from..to`. */
 export interface MentionQuery {
@@ -101,6 +107,8 @@ export class NarrativeEditor {
   private dirty = false;
   private wantRefresh = false;
   private temp = 0;
+  /** The steps made here, until the store has them. */
+  private made: Said[] = [];
   private valueViews = new Map<Element, ValueView>();
   private visible = new IntersectionObserver(entries => {
     if (!this.watching) return;
@@ -118,6 +126,9 @@ export class NarrativeEditor {
   far = { to: 0, in: 0 };
   steps: StepSaid[] = [];
   changes: Change[] = [];
+  quiet: Quiet[] = [];
+  /** Which steps are gone, though words still link to them. */
+  private gone = new Set<string>();
   private scrub: { x: number; y: number; on: boolean } | null = null;
   /** The steps were read again, or the reader has come to another place. */
   onSteps: () => void = () => {};
@@ -135,6 +146,7 @@ export class NarrativeEditor {
 
   constructor(mount: HTMLElement, readonly host: NarrativeHost, public source: string) {
     const editor = this;
+    inDocument(host.document());
     open.add(this);
     const state = EditorState.create({
       doc: schema.nodes.doc.create(null, [schema.nodes.paragraph.create()]),
@@ -155,7 +167,7 @@ export class NarrativeEditor {
         tempIds(() => `~${++this.temp}`),
         new Plugin({
           props: {
-            transformPastedHTML: (html) => (pasting(), html),
+            transformPastedHTML: (html) => (inDocument(host.document()), html),
             decorations: (s) => mentionDecorations(s.doc, this.labels, this.shown, this.changed, this.stepDecorations(s.doc)),
             handleDOMEvents: {
               // What is done next, elsewhere, comes after what was typed.
@@ -248,7 +260,7 @@ export class NarrativeEditor {
     }
     if (!r.ok || !r.blocks) {
       this.error = r.error ?? 'unreadable';
-      this.steps = this.changes = [];
+      this.steps = this.changes = this.quiet = [];
       this.here = -1;
       this.status();
       this.onSteps();
@@ -260,10 +272,12 @@ export class NarrativeEditor {
     this.stored = r.blocks;
     this.steps = r.steps ?? [];
     this.changes = r.changes ?? [];
+    this.quiet = r.quiet ?? [];
     // An edit may have moved the words the reader is at. While another text is read, this is where one was in it.
     if (r.at) this.stands(r.at.n, r.at.far, 0);
     else this.here = Math.min(this.here, this.steps.length - 1);
     this.labels.clear();
+    this.gone = new Set(r.blocks.flatMap((b) => b.marks.filter((m) => m.type === 'go' && m.stale).map((m) => m.target!)));
     for (const b of r.blocks) for (const m of b.marks) if (m.target && m.label !== undefined) this.labels.set(m.target, { label: m.label, stale: !!m.stale });
     this.reconcile(r.blocks);
     this.status();
@@ -279,7 +293,7 @@ export class NarrativeEditor {
     if (same) {
       for (let i = blocks.length - 1; i >= 0; i--) {
         const { node, pos } = here[i];
-        if (!sameContent(blockOf(node), blocks[i]) || node.type.name !== nodeName(blocks[i].kind)) {
+        if (!sameContent(blockOf(node), blocks[i]) || node.type.name !== nodeName(blocks[i].kind) || (node.attrs.show ?? '') !== (blocks[i].show ?? '') || (node.attrs.focus ?? '') !== (blocks[i].focus ?? '')) {
           tr.replaceWith(pos, pos + node.nodeSize, nodeOf(schema, blocks[i]));
         }
       }
@@ -322,8 +336,10 @@ export class NarrativeEditor {
     if (!this.dirty) return;
     this.dirty = false;
     const editorBlocks: { id: string | null; content: ReturnType<typeof blockOf> }[] = [];
-    this.view.state.doc.forEach((n) => editorBlocks.push({ id: this.minted[n.attrs.id] ?? n.attrs.id, content: blockOf(n) }));
+    this.view.state.doc.forEach((n) => editorBlocks.push({ id: this.minted[n.attrs.id] ?? n.attrs.id, content: this.known(blockOf(n)) }));
     const { edits, keys } = diff(this.stored, editorBlocks);
+    // In the order of the text, for that is where they go.
+    const steps = edits.length ? editorBlocks.flatMap((b) => [b.content.step, ...b.content.marks.map((m) => m.target)]).flatMap((k) => this.made.filter((s) => s.key === k)).filter((s, i, all) => all.indexOf(s) === i) : [];
     if (!edits.length) {
       if (this.wantRefresh) {
         this.wantRefresh = false;
@@ -334,7 +350,7 @@ export class NarrativeEditor {
     }
     this.inflight = (async () => {
       let unsent = false;
-      const r = await this.host.edit(this.source, edits, 'edit narrative').catch((e) => {
+      const r = await this.host.edit(this.source, edits, steps, 'edit narrative').catch((e) => {
         // Not sent (no session): keep the edits for the next pause. A refusal
         // from the store instead shows the store's state again (the read below).
         unsent = true;
@@ -343,7 +359,8 @@ export class NarrativeEditor {
       if (unsent) this.dirty = true;
       if (r.ok) {
         Object.assign(this.minted, r.minted);
-        this.stored = editorBlocks.map((b, i) => ({ ...b.content, id: this.minted[keys.get(i) ?? ''] ?? b.id ?? '' }));
+        this.made = this.made.filter((s) => !steps.includes(s));
+        this.stored = editorBlocks.map((b, i) => ({ ...this.known(b.content), id: this.minted[keys.get(i) ?? ''] ?? b.id ?? '' }));
         if (r.minted && !this.destroyed) this.assignIds(r.minted);
       }
       this.error = r.ok ? '' : (r.error ?? 'edit refused');
@@ -358,12 +375,19 @@ export class NarrativeEditor {
     await this.refresh();
   }
 
+  /** The same with the ids that the store has given. */
+  private known<B extends { step?: string; marks: StoredBlock['marks'] }>(b: B): B {
+    const id = (k?: string) => (k && this.minted[k]) || k;
+    return { ...b, ...(b.step && { step: id(b.step) }), marks: b.marks.map((m) => (m.type === 'go' ? { ...m, target: id(m.target) } : m)) };
+  }
+
   private assignIds(minted: Record<string, string>) {
     const tr = this.view.state.tr;
     this.view.state.doc.forEach((n, pos) => {
-      const id = n.attrs.id as string | null;
-      if (id && isTemp(id) && minted[id]) tr.setNodeMarkup(pos, undefined, { ...n.attrs, id: minted[id] });
+      const { id, step } = n.attrs as { id: string | null; step?: string };
+      if ((id && minted[id]) || (step && minted[step])) tr.setNodeMarkup(pos, undefined, { ...n.attrs, id: minted[id ?? ''] ?? id, ...(step && { step: minted[step] ?? step }) });
     });
+    for (const l of links(this.view.state.doc)) if (minted[l.step]) tr.removeMark(l.from, l.to, schema.marks.go.create({ target: l.step })).addMark(l.from, l.to, schema.marks.go.create({ target: minted[l.step] }));
     if (tr.docChanged) this.view.dispatch(tr.setMeta('fromStore', true));
   }
 
@@ -410,7 +434,9 @@ export class NarrativeEditor {
 
   /** Replace the `#query` with a mention of `target` reading `label`; of a clip, with words that play the page's time up to its end. */
   insertMention(q: MentionQuery, target: string, label: string, type?: string | null) {
-    const mark = type === 'clip' ? schema.marks.go.create({ set: { time: target }, id: stepId() }) : schema.marks.mention.create({ target });
+    const key = `~${++this.temp}`, around = this.view.state.doc.resolve(q.from).marks().findLast((m) => m.type === schema.marks.go);
+    if (type === 'clip') this.made.push({ key, sets: [{ what: 'time', to: target }], ...(around && { within: around.attrs.target as string }) });
+    const mark = type === 'clip' ? schema.marks.go.create({ target: key }) : schema.marks.mention.create({ target });
     const tr = this.view.state.tr.replaceWith(q.from, q.to, [schema.text(label, [mark]), schema.text(' ')]);
     tr.setSelection(TextSelection.create(tr.doc, q.from + label.length + 1));
     this.labels.set(target, { label, stale: false });
@@ -440,7 +466,9 @@ export class NarrativeEditor {
     const s = this.view.state;
     const $h = s.selection.$head;
     const end = $h.depth > 0 ? $h.after(1) : s.doc.content.size;
-    const node = schema.nodes.view.create({ show, focus: '' }, caption ? schema.text(caption) : undefined);
+    const step = `~${++this.temp}`;
+    this.made.push({ key: step, show });
+    const node = schema.nodes.view.create({ step, show }, caption ? schema.text(caption) : undefined);
     this.view.dispatch(s.tr.insert(end, node));
     this.view.focus();
   }
@@ -465,26 +493,33 @@ export class NarrativeEditor {
     return [...this.view.dom.querySelectorAll<HTMLElement>('.nb-view')];
   }
 
-  /** The words of the steps on the screen, in the order they are read. One with other marks in it stands in several parts. */
+  /** The words of the steps on the screen, by the step. One with other marks in it stands in several parts; one without words has its mark. */
   parts(): HTMLElement[][] {
     const out: HTMLElement[][] = [];
     for (const el of this.view.dom.querySelectorAll<HTMLElement>('[data-step]')) (out[+el.dataset.step!] ??= []).push(el);
     return out;
   }
-  /** The chapters and paragraphs that have steps in them, by the steps they have. */
+  /** The chapters and paragraphs that have steps in them, from the first of these in the line to the last. */
   outline(): Part[] {
-    const out: Part[] = [], open: Part[] = [], count = new Map<string, number>();
-    for (const s of this.steps) count.set(s.block, (count.get(s.block) ?? 0) + 1);
-    let n = 0;
-    const close = (level: number) => { while (open.length && open.at(-1)!.level >= level) open.pop()!.end = n; };
-    this.view.state.doc.forEach((b) => {
-      if (b.type === schema.nodes.heading) { close(b.attrs.level); const p = { title: b.textContent, level: b.attrs.level as number, start: n, end: n }; open.push(p); out.push(p); }
-      const has = count.get(b.attrs.id) ?? 0;
-      if (has) out.push({ title: b.textContent, level: 7, start: n, end: n += has });
+    const out: Part[] = [], open: Part[] = [], n = this.numbers(), has = new Map<number, number[]>();
+    for (const l of links(this.view.state.doc)) if (n.has(l.step)) has.set(l.block, [...(has.get(l.block) ?? []), n.get(l.step)!]);
+    const none = { start: Infinity, end: 0 };
+    this.view.state.doc.forEach((b, _pos, i) => {
+      if (b.type === schema.nodes.heading) {
+        while (open.length && open.at(-1)!.level >= b.attrs.level) open.pop();
+        const p = { title: b.textContent, level: b.attrs.level as number, ...none };
+        open.push(p); out.push(p);
+      }
+      const all = has.get(i);
+      if (!all) return;
+      const p = { title: b.textContent, level: 7, start: Math.min(...all), end: Math.max(...all) + 1 };
+      out.push(p);
+      for (const o of open) { o.start = Math.min(o.start, p.start); o.end = Math.max(o.end, p.end); }
     });
-    close(0);
     return out.filter((p) => p.end > p.start);
   }
+  /** Each step that takes its time, and which it is. */
+  private numbers(): Map<string, number> { return new Map(this.steps.map((s, i) => [s.id, i])); }
   /** The beginning of a step is the end of the one before. */
   private stands(n: number, far: number, seconds: number) {
     this.here = far > 0 || n < 0 ? n : n - 1;
@@ -504,33 +539,38 @@ export class NarrativeEditor {
   async go(n: number, how: 'play' | 'on'): Promise<number | undefined> {
     if (n < 0 || n >= this.steps.length || this.destroyed) return;
     reader = this;
-    const r = await this.host.go(this.source, n, how);
-    if (!r.ok || !this.reads) return;
-    this.came(n, 1, r.seconds ?? 0);
+    const r = await this.host.go(this.source, this.steps[n].id, how);
+    if (!r.ok || !this.reads || !r.at) return;
+    this.came(r.at.n, r.at.far, r.seconds ?? 0);
     this.host.show(r);
     return r.seconds ?? 0;
   }
   /** Stand part of the way through a step, or before the first (-1). */
-  async stand(n: number, far = 1, show = true) {
+  stand(n: number, far = 1, show = true) { return this.standAt(this.steps[n]?.id ?? '', far, show); }
+  /** Of a step by its id: also of one that takes no time. */
+  private async standAt(step: string, far = 1, show = true) {
     if (this.destroyed) return;
     reader = this;
-    const r = await this.host.at(this.source, n, far);
+    const r = await this.host.at(this.source, step, far);
     if (!r.ok || !this.reads) return;
-    this.came(n, far, 0);
+    this.came(r.at?.n ?? 0, r.at?.far ?? 0, 0);
     if (show) this.host.show(r);
   }
 
   /** Where in the text a pointer is, as a step and how far along its words: past a step and before the next, at its end. */
   private along(x: number, y: number): { n: number; far: number } {
     let at = { n: 0, far: 0 };
-    this.parts().forEach((parts, n) => {
-      const lines = parts.flatMap((p) => [...p.getClientRects()]), whole = lines.reduce((w, r) => w + r.width, 0);
+    // One link after another as they stand, whatever the order of their steps.
+    const all = new Map<string, Element[]>();
+    for (const el of this.view.dom.querySelectorAll<HTMLElement>('[data-link]')) all.set(el.dataset.link!, [...(all.get(el.dataset.link!) ?? []), el]);
+    for (const parts of all.values()) {
+      const lines = parts.flatMap((p) => [...p.getClientRects()]), whole = lines.reduce((w, r) => w + r.width, 0), n = +(parts[0] as HTMLElement).dataset.step!;
       let gone = 0;
       for (const r of lines) {
         if (r.bottom + 3 < y || (r.top - 3 <= y && r.left <= x)) at = { n, far: Math.min(1, (gone + Math.min(r.width, r.bottom + 3 < y ? r.width : x - r.left)) / (whole || 1)) };
         gone += r.width;
       }
-    });
+    }
     return at;
   }
   private wanted: { n: number; far: number } | null = null;
@@ -563,43 +603,45 @@ export class NarrativeEditor {
     void this.go(this.along(e.clientX, e.clientY).n, 'play');
   }
 
-  /** Let what one step changes go on until the end of another, which gets a name for that if it has none. */
-  until(go: string, end: string) {
-    const all = gos(this.view.state.doc), of = all.find((g) => g.mark.attrs.id === go), to = all.find((g) => g.mark.attrs.id === end), tr = this.view.state.tr;
-    if (!of || !to || to.step < of.step) return;
-    const { until: _, ...set } = of.mark.attrs.set as Record<string, string>;
-    if (to !== of) {
-      const taken = new Set(all.map((g) => g.mark.attrs.set.as));
-      let name = to.mark.attrs.set.as ?? (this.view.state.doc.textBetween(to.from, to.to).toLowerCase().match(/[\p{L}\p{N}]+/gu)?.slice(0, 3).join('-') || 'here');
-      if (!to.mark.attrs.set.as) {
-        while (taken.has(name)) name += '-2';
-        const mark = schema.marks.go.create({ ...to.mark.attrs, set: { ...to.mark.attrs.set, as: name } });
-        tr.removeMark(to.from, to.to, to.mark).addMark(to.from, to.to, mark);
-      }
-      set.until = name;
-    }
-    tr.removeMark(of.from, of.to, of.mark).addMark(of.from, of.to, schema.marks.go.create({ ...of.mark.attrs, set }));
-    this.view.dispatch(tr);
-    void this.flush();
+  /** The end of a change is pulled to a step: what is typed is sent first. */
+  async until(change: string, step: string) {
+    await this.flush();
+    await this.host.end(this.source, change, step);
   }
 
   private stepDecorations(doc: PMNode): Decoration[] {
-    const out: Decoration[] = [];
-    for (const g of gos(doc)) {
-      if (g.outer) { out.push(Decoration.inline(g.from, g.to, { class: 'nb-outer' })); continue; }
-      const n = g.step, it = this.steps[n], wrong = it?.errors.length, whole = g.to - g.from, s = n === this.here ? this.far.in : 0;
+    const out: Decoration[] = [], numbers = this.numbers();
+    const told = (n: number) => { const it = this.steps[n]; return it.errors.length ? it.errors.join('\n') : `${it.says ? `${it.says}\n` : ''}Press to play, drag along the words to go through it`; };
+    links(doc).forEach((l, i) => {
+      const n = numbers.get(l.step);
+      if (n === undefined) { out.push(Decoration.inline(l.from, l.to, this.gone.has(l.step) ? { class: 'nb-stale', title: 'This step is gone' } : { class: 'nb-outer' })); return; }
+      const wrong = this.steps[n].errors.length, whole = l.to - l.from, s = n === this.here ? this.far.in : 0;
       // The line under the words fills as they are read, one part after another.
-      doc.nodesBetween(g.from, g.to, (node, pos) => {
+      doc.nodesBetween(l.from, l.to, (node, pos) => {
         if (!node.isInline) return;
-        const gone = pos - g.from, far = n < this.here ? 1 : n > this.here ? 0 : Math.max(0, Math.min(1, (this.far.to * whole - gone) / node.nodeSize));
+        const gone = pos - l.from, far = n < this.here ? 1 : n > this.here ? 0 : Math.max(0, Math.min(1, (this.far.to * whole - gone) / node.nodeSize));
         out.push(Decoration.inline(pos, pos + node.nodeSize, {
-          'data-step': String(n),
+          'data-step': String(n), 'data-link': String(i),
           class: ['nb-far', wrong && 'nb-stale', n === this.here && 'nb-here', n < this.here && 'nb-past'].filter(Boolean).join(' '),
           style: `--far:${far.toFixed(3)};--far-in:${(s * node.nodeSize / whole).toFixed(2)}s;--far-after:${(s * gone / whole).toFixed(2)}s`,
-          title: wrong ? it.errors.join('\n') : `${it?.says ? `${it.says}\n` : ''}Press to play, drag along the words to go through it`,
+          title: told(n),
         }));
       });
-    }
+    });
+    // One without words is a dot behind the words of the one before it.
+    const blocks: number[] = [];
+    doc.forEach((_b, pos) => blocks.push(pos));
+    this.quiet.forEach((q, i) => {
+      const n = numbers.get(q.step), pos = blocks[q.block], b = pos === undefined ? null : doc.nodeAt(pos);
+      if (n === undefined || !b) return;
+      out.push(Decoration.widget(pos + 1 + Math.min(q.at || (b.type === schema.nodes.view ? b.content.size : 0), b.content.size), () => {
+        const dot = document.createElement('span');
+        dot.className = ['nb-far nb-quiet', this.steps[n].errors.length && 'nb-stale', n === this.here && 'nb-here', n < this.here && 'nb-past'].filter(Boolean).join(' ');
+        Object.assign(dot.dataset, { step: String(n), link: `q${i}` });
+        dot.title = told(n);
+        return dot;
+      }, { side: 1, key: `${q.step} ${n} ${Math.sign(n - this.here)} ${told(n)}` }));
+    });
     return out;
   }
 
@@ -638,8 +680,9 @@ export class NarrativeEditor {
   showView(show: string, focus: string, el?: HTMLElement, pressed = false) {
     this.shown = show;
     this.host.showView(show, focus);
-    const before = el ? this.parts().filter(([p]) => p && p.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).length : 0;
-    if (el && (pressed || this.here < before)) void this.stand(before, 0, false);
+    // Its step takes no time: it stands before so many that do.
+    const step = this.stored.find((b) => b.id === el?.dataset.block);
+    if (step?.step && (pressed || this.here < (step.at ?? 0))) void this.standAt(step.step, 1, false);
     this.view.dispatch(this.view.state.tr.setMeta('fromStore', true));
   }
 }
@@ -714,6 +757,7 @@ class ViewBlockView implements NodeView {
   private render() {
     const { show, focus } = this.node.attrs;
     this.dom.dataset.show = show;
+    this.dom.dataset.block = this.node.attrs.id ?? '';
     this.dom.dataset.focus = focus;
     this.label.textContent = `Show ${show ? this.editor.host.viewName(show) : '(no composition)'}${focus ? ` at ${focus}` : ''}`;
   }
@@ -743,32 +787,10 @@ function tempIds(next: () => string) {
         if (!id || seen.has(id)) tr.setNodeMarkup(pos, undefined, { ...n.attrs, id: next() });
         else seen.add(id);
       });
-      wholeSteps(tr);
       if (!tr.docChanged) return null;
       const fromStore = trs.every((t) => t.getMeta('fromStore'));
       return fromStore ? tr.setMeta('fromStore', true) : tr;
     },
-  });
-}
-
-/** A step is one stretch of one block: what was put into it is in it, and the half that went into another block is another step. */
-function wholeSteps(tr: Transaction) {
-  const seen = new Set<string>();
-  tr.doc.forEach((block, at) => {
-    const here = new Map<string, { mark: PMMark; from: number; to: number; whole: boolean }>();
-    block.forEach((node, off) => {
-      const from = at + 1 + off, to = from + node.nodeSize;
-      for (const mark of node.marks) if (mark.type === schema.marks.go) {
-        const g = here.get(mark.attrs.id);
-        if (g) { g.whole &&= g.to === from; g.to = to; } else here.set(mark.attrs.id, { mark, from, to, whole: true });
-      }
-    });
-    for (const [id, g] of here) {
-      const own = id && !seen.has(id) ? id : stepId();
-      seen.add(own);
-      if (own !== id) tr.removeMark(g.from, g.to, g.mark);
-      if (own !== id || !g.whole) tr.addMark(g.from, g.to, schema.marks.go.create({ ...g.mark.attrs, id: own }));
-    }
   });
 }
 
@@ -791,26 +813,19 @@ const toParagraphAtStart: Command = (state, dispatch) => {
   return setBlockType(schema.nodes.paragraph)(state, dispatch);
 };
 
-/** The steps, as the store counts them (`reading.rs`): those with no other inside count, and the others lie across them. */
-function gos(doc: PMNode): { mark: PMMark; from: number; to: number; step: number; long: number; outer: boolean }[] {
-  const out: ReturnType<typeof gos> = [];
-  let n = 0;
-  doc.forEach((block, at) => {
-    const here: { mark: PMMark; from: number; to: number }[] = [];
+/** Where words link to a step, from first to last. One in a step stands behind it. */
+function links(doc: PMNode): { step: string; block: number; from: number; to: number }[] {
+  const out: ReturnType<typeof links> = [];
+  doc.forEach((block, at, i) => {
+    const here: typeof out = [];
     block.forEach((node, off) => {
-      const from = at + 1 + off;
+      const from = at + 1 + off, to = from + node.nodeSize;
       for (const mark of node.marks) if (mark.type === schema.marks.go) {
-        const on = here.find((g) => g.to === from && g.mark.eq(mark));
-        if (on) on.to = from + node.nodeSize; else here.push({ mark, from, to: from + node.nodeSize });
+        const on = here.find((l) => l.to === from && l.step === mark.attrs.target);
+        if (on) on.to = to; else here.push({ step: mark.attrs.target, block: i, from, to });
       }
     });
-    here.sort((a, b) => a.from - b.from || b.to - a.to);
-    const inner = (g: typeof here[0], i: number) => here.slice(i + 1).filter((x) => x.from >= g.from && x.to <= g.to);
-    here.forEach((g, i) => {
-      const long = inner(g, i).filter((x) => !inner(x, here.indexOf(x)).length).length;
-      out.push({ ...g, step: n, long: long || 1, outer: !!long });
-      if (!long) n++;
-    });
+    out.push(...here.sort((a, b) => a.from - b.from || b.to - a.to));
   });
   return out;
 }

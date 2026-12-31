@@ -587,7 +587,8 @@ fn a_reader_stays_in_a_step_of_their_own_while_a_peer_s_edit_arrives() {
     let pitch = a.store.tree().roots_named("pitch")[0];
     let step = write(&a.store, format!("<edit><write narrative=\"{n}\" after=\"end\">:go[One.]{{pitch=5}} :go[Two.]{{pitch=8}}</write></edit>"));
     a.store.apply(step).unwrap();
-    a.store.read_to(n, 1, How::At(1.)).unwrap();
+    let two = iron_document::line::story(a.store.tree(), n).steps[1].id;
+    a.store.read_to(n, Some(two), How::At(1.)).unwrap();
     let see = |c: &Client| (c.store.read_place(n), c.store.resolved(pitch, "let.value".parse().unwrap()).and_then(|v| v.as_f64()));
     assert_eq!(see(&a), (Some((1, 1.)), Some(8.)));
     assert!(a.store.try_values(vec![(Leaf { node: pitch, path: "let.value".parse().unwrap() }, Value::Number(3.))]));

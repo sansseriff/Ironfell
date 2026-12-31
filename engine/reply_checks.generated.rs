@@ -82,6 +82,7 @@ pub fn validate(name: &str, text: &str) -> Result<(), String> {
         "narrative_at" => check::<crate::ui_replies::NarrativeCameReply>(text),
         "narrative_read" => check::<crate::ui_replies::NarrativeReadReply>(text),
         "narrative_edit" => check::<crate::ui_replies::NarrativeEditReply>(text),
+        "narrative_end" => check::<crate::ui_replies::NarrativeEndReply>(text),
         "narrative_create" => check::<crate::ui_replies::NarrativeCreateReply>(text),
         "narrative_markdown" => check::<crate::ui_replies::NarrativeMarkdownReply>(text),
         "narrative_targets" => check::<crate::ui_replies::NarrativeTargetsReply>(text),

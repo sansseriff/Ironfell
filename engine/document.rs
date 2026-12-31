@@ -579,7 +579,7 @@ fn transaction(store: &mut Store, intents: Vec<Json>, label: Option<String>, exp
     let result = match store.apply(input) {
         Ok(applied) => {
             let models = store.committed_models(applied.version);
-            json!({"ok": true, "version": applied.version.0, "aliases": plan.aliases, "solver": applied.solver,
+            json!({"ok": true, "version": applied.version.0, "aliases": plan.aliases, "solver": applied.solver, "silent": Some(&plan.silent).filter(|s| !s.is_empty()),
                 "models": models, "layout_pages": store.layout_pages(&models)})
         }
         Err(errors) => {
@@ -1726,7 +1726,7 @@ fn panel_lists_follow_tombstones_and_undo() {
     let op = iron_document::Op::Reparent { id: plan.aliases["$g"], parent: Some(plan.aliases["$other"]), order: iron_document::OrderKey::first() };
     commit_human(&mut store, "move".into(), vec![op]).unwrap();
     assert!(flags(&mut store).2);
-    let (_, ops) = narrative::create_ops(store.tree(), "notes", &narrative::parse_markdown("hello"));
+    let (_, ops, _) = narrative::create_ops(store.tree(), "notes", narrative::parse_markdown("hello")).unwrap();
     commit_human(&mut store, "new".into(), ops).unwrap();
     assert_eq!(flags(&mut store), (false, true, false));
     store.undo(0).unwrap().unwrap();

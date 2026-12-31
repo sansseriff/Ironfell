@@ -3,6 +3,7 @@
 //! has gone, and what a hidden page costs. The worker is played by the test.
 
 use crate::told::{Told, told};
+use crate::page::Count;
 use iron_document::*;
 use std::collections::BTreeMap;
 
@@ -889,7 +890,7 @@ fn an_action_called_while_a_text_is_read_writes_nothing_after_it() {
         let mut w = answered();
         w.edit(r#"<narrative id="$n" name="story"/><write narrative="$n">:go[One.]{pitch=3}</write>"#);
         let n = narrative::find(w.store.tree(), "story").unwrap();
-        w.store.read_to(n, 0, reading::How::At(1.)).unwrap();
+        w.store.go_to(n, 0, reading::How::At(1.)).unwrap();
         w.settle(&|_| Says::default());
         assert_eq!(w.get("$p", "let.value"), Value::Number(3.));
         w.store.call_action(w.names["$a"], "act", serde_json::json!({})).unwrap();
@@ -925,7 +926,7 @@ fn what_a_program_makes_of_a_try_is_not_saved() {
     let (n, f, p) = (w.names["$n"], w.names["$f"], w.names["$p"]);
     let x = |w: &World| (w.store.resolved(f, "transform2d.x".parse().unwrap()), w.store.tree().leaf(f, "transform2d.x".parse().unwrap()).unwrap().constant().cloned());
     let (was, stood) = (w.store.save(), x(&w));
-    w.store.read_to(n, 0, reading::How::At(1.)).unwrap();
+    w.store.go_to(n, 0, reading::How::At(1.)).unwrap();
     w.store.set_through_handle(p, "let.value".parse().unwrap(), Value::Number(190.), "typed", Actor::Human, 0).unwrap();
     w.settle(&says);
     assert_ne!(x(&w).0, stood.0, "it is seen");
@@ -944,7 +945,7 @@ fn a_press_that_is_tried_has_what_it_calls_tried() {
     let mut w = World::new(&PAGE.replace("</edit>", r#"<group id="$button" in="$c"><on event="click" target="$p" to="8" model="{= $a.node}" action="act"/></group><narrative name="story" id="$n"/><write narrative="$n">:go[One.]{pitch=3}</write></edit>"#));
     let n = w.names["$n"];
     for leave in [false, true] {
-        w.store.read_to(n, 0, reading::How::At(1.)).unwrap();
+        w.store.go_to(n, 0, reading::How::At(1.)).unwrap();
         w.settle(&|_| Says::default());
         let (was, gap) = (w.store.save(), w.get("$q", "let.value"));
         w.store.fire(w.names["$button"], "click", Actor::Human, 0).unwrap();

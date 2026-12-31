@@ -19,7 +19,7 @@ await tx.commit('Two texts'); const i = await iron.index(); return Object.fromEn
 const now = async () => { const r = await command({ op: 'leaf_json', nodes: Object.values(made), leaf: 'let.value' }) as Record<string, number>; return Object.fromEntries(Object.entries(made).map(([k, id]) => [k, +Number(r[id as string]).toFixed(3)])); };
 const open = async (name: string, beside?: string) => { await p.evaluate(([name, beside]: any) => { __dock.addPanel({ id: `text ${name}`, component: 'view', title: name, params: { spec: { source: name, notation: 'narrative' } }, position: beside ? { referencePanel: beside, direction: 'below' } : undefined }).api.setActive(); }, [name, beside]); await p.waitForFunction((n: string) => __narrative.get(`text ${n}`)?.steps().of, name); };
 const editor = <T>(name: string, f: (e: any, x: any) => T, x?: unknown) => p.evaluate(([n, f, x]: any) => (0, eval)(`(${f})`)(__narrative.get(`text ${n}`).editor(), x), [name, f.toString(), x] as any) as Promise<T>;
-const steps = (name: string) => p.evaluate((n: string) => __narrative.get(`text ${n}`).steps(), name), said = async (name: string) => (await run(`return (await iron.narrative(${JSON.stringify(name)})).markdown;`)).trim();
+const steps = (name: string) => p.evaluate((n: string) => __narrative.get(`text ${n}`).steps(), name), said = async (name: string) => (await command({ op: 'narrative_markdown', source: name, ids: false }) as any).markdown.trim() as string;
 const close = (name: string) => p.evaluate((n: string) => { const x = __dock.panels.find((x: any) => x.id === `text ${n}`); x.api.close(); }, name);
 
 // The page has no view yet. The first step opens one, beside the text.
@@ -47,10 +47,10 @@ same([after.of, there, await now()], [5, 'Depth.', { pitch: 2, gap: 2, depth: 3 
 // Typing elsewhere leaves the steps as they are: with a value in one, and two that say the same.
 const before = await said('two'); await editor('two', (e) => { const v = e.view; v.dispatch(v.state.tr.insertText(' Really.', v.state.doc.content.size - 1)); return e.flush(); });
 same(await said('two'), before + ' Really.', 'typing elsewhere leaves every step as it was');
-// A copy of a paragraph says the same as the paragraph.
+// A copy of a paragraph is words for the same steps.
 const n0 = (await steps('two')).of; await editor('two', (e) => { const v = e.view, S = v.state.selection.constructor; let from = 0, size = 0; v.state.doc.forEach((n: any, at: number) => { if (!size && n.type.name === 'paragraph') { from = at; size = n.nodeSize; } });
   v.dispatch(v.state.tr.setSelection(S.create(v.state.doc, from + 1, from + size - 1))); const html = v.serializeForClipboard(v.state.selection.content()).dom.innerHTML; v.dispatch(v.state.tr.setSelection(S.create(v.state.doc, v.state.doc.content.size - 1))); v.pasteHTML(html); return e.flush(); });
-await rest(300); const pasted = (await said('two')).split('\n\n'); same([(await steps('two')).of, pasted.at(-1)], [2 * n0, 'A quiet line. Really.' + pasted[1]], 'a step that is copied keeps what it changes');
+await rest(300); const pasted = (await said('two')).split('\n\n'); same([(await steps('two')).of, pasted.at(-1)!.startsWith('A quiet line. Really.:go[Before.]{s'), await editor('two', (e) => e.parts()[0].length)], [n0, true, 2], 'words that are copied tell the same steps');
 await close('two');
 
 // The end of an outer step's block is pulled: that one is changed, and none in it.
@@ -79,10 +79,12 @@ same((await body('three')).split(' | ')[1], ':go[`One`]{pitch=3}:go[Two]{pitch=3
 
 // A block is pulled before the store has heard of what was typed.
 await text('four', ':go[A]{gap=1}\n\n:go[B]{gap=2}\n\n:go[C]{gap=3}\n\n:go[D]{gap=5}');
-await editor('four', (e) => { const v = e.view, [b, c] = [e.steps[1].id, e.steps[2].id]; let at = 0, size = 0; v.state.doc.forEach((n: any, pos: number) => { if (n.textContent === 'A') { at = pos; size = n.nodeSize; } }); v.dispatch(v.state.tr.delete(at, at + size)); e.until(b, c); return e.flush(); }); await rest(200);
-same(await body('four'), ':go[B]{gap=2 until=c} | :go[C]{gap=3 as=c} | :go[D]{gap=5}', 'a block that is pulled while the text is typed in is the one that changes');
+await editor('four', (e) => { const v = e.view, [b, c] = [e.steps[1].id, e.steps[2].id]; let at = 0, size = 0; v.state.doc.forEach((n: any, pos: number) => { if (n.textContent === 'A') { at = pos; size = n.nodeSize; } }); v.dispatch(v.state.tr.delete(at, at + size)); return e.until(e.changes.find((x: any) => x.step === b).id, c); }); await rest(200);
+same(await body('four'), '::step{gap=1} | :go[B]{gap=2 over=s4} | :go[C]{gap=3 as=s4} | :go[D]{gap=5}', 'a block that is pulled while the text is typed in is the one that changes');
+// The words of A went, and it happens still: it stands as a dot, and in the text on a line of its own.
+same(await editor('four', (e) => [e.steps.length, e.view.dom.querySelectorAll('.nb-quiet').length]), [4, 1], 'a step whose words were deleted is there without words');
 // A view block takes the reader to where it stands.
-await editor('four', (e) => e.stand(1, 1)); await rest(100); const later = (await now()).gap; await p.locator('.nb-view-header:visible').first().click(); await rest(300);
+await editor('four', (e) => e.stand(2, 1)); await rest(100); const later = (await now()).gap; await p.locator('.nb-view-header:visible').first().click(); await rest(300);
 same([later, (await now()).gap], [3, 4], 'a press on a view block goes back to it'); await close('four');
 
 // A paragraph plays, and someone reads another text: the page is theirs.

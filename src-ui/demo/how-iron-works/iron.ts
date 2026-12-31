@@ -24,7 +24,8 @@ export const MODULES = { 'edge told': told, 'graph in time': here('in-time.modul
 const texts = readdirSync(stories).filter((f) => f.endsWith('.md')).sort().map((f) => [f.replace(/^\d+-|\.md$/g, '').replaceAll('-', ' '), readFileSync(new URL(f, stories), 'utf8')]);
 /** What an agent would write: all of it, the texts too, in one transaction. What is there already is replaced. */
 export const script = () => `const modules = ${JSON.stringify(MODULES)}, texts = ${JSON.stringify(texts)}, was = await iron.index();
-const old = [...was.compositions.filter((c) => c.name === 'iron'), ...was.narratives.filter((n) => texts.some(([name]) => name === n.name)), ...(await iron.source.list({ limit: 200 })).sources.filter((s) => s.kind === 'module' && s.name in modules)];
+const lines = (await Promise.all(was.narratives.map((n) => iron.narrative(n.id)))).flatMap((n) => n.line && texts.some(([name]) => name === n.name) ? [{ id: n.line }] : []);
+const old = [...lines, ...was.compositions.filter((c) => c.name === 'iron'), ...was.narratives.filter((n) => texts.some(([name]) => name === n.name)), ...(await iron.source.list({ limit: 200 })).sources.filter((s) => s.kind === 'module' && s.name in modules)];
 if (old.length) { const gone = await iron.tx(); for (const { id } of old) gone.delete(id); const r = await gone.commit('Take them out'); if (!r.ok) throw new Error(JSON.stringify(r).slice(0, 1500)); }
 const tx = await iron.tx(); for (const n in modules) tx.createModule(n, modules[n]);
 const page = tx.createComposition('iron'), inputs = { recording: tx.createParam(page, 'recording', 'drag') }, inner = { inside: tx.createParam(page, 'inside', 'change') };

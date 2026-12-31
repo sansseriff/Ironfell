@@ -737,9 +737,6 @@ pub struct NarrativeMark {
     pub kind: String,
     pub start: u64,
     pub end: u64,
-    /// Which step a `go` is.
-    #[serde(default)]
-    pub id: Option<String>,
     #[serde(default)]
     pub target: Option<String>,
     #[serde(default)]
@@ -748,10 +745,6 @@ pub struct NarrativeMark {
     pub digits: Option<u32>,
     #[serde(default)]
     pub href: Option<String>,
-    #[serde(default)]
-    pub focus: Option<String>,
-    #[serde(default)]
-    pub set: Option<BTreeMap<String,String>>,
     #[serde(default)]
     pub label: Option<String>,
     #[serde(default)]
@@ -763,52 +756,70 @@ pub struct NarrativeBlock {
     pub id: String,
     pub kind: String,
     pub level: u32,
-    pub show: String,
-    pub focus: String,
+    /// Of a view block: the step that goes to its page, and what that shows and brings into sight.
     #[serde(default)]
-    pub set: Option<BTreeMap<String,String>>,
+    pub step: Option<String>,
+    #[serde(default)]
+    pub show: Option<String>,
+    #[serde(default)]
+    pub focus: Option<String>,
+    /// It stands before so many steps that take their time.
+    #[serde(default)]
+    pub at: Option<usize>,
     pub text: String,
     pub marks: Vec<NarrativeMark>,
 }
 
-/// One change of a narrative, across its steps from `start` up to `end`; of a view block, at once.
+/// One change of a line, across its steps from `start` up to `end`; of one that takes no time, at once.
 #[derive(serde::Deserialize)]
 pub struct NarrativeChange {
+    pub id: String,
+    /// The step that says it.
+    pub step: String,
     pub what: String,
     pub to: String,
     pub start: usize,
     pub end: usize,
-    pub held: bool,
-    /// The id of the step that says it; of a view block, none.
-    pub go: Option<String>,
+    /// The step it goes back in.
+    pub goes: Option<usize>,
 }
 
-/// Where a text is being read, or will be when the step that plays is over: so far through step `n`.
+/// Where a line is being read, or will be when the step that plays is over: so far through step `n`.
 #[derive(serde::Deserialize)]
 pub struct NarrativePlace {
     pub n: usize,
     pub far: f64,
 }
 
-/// One step of a narrative, in the order they are read (narrative-panel.md §10).
+/// One step that takes its time, in the order of the line, and where the text speaks of it first.
 #[derive(serde::Deserialize)]
 pub struct NarrativeStep {
     pub id: String,
     pub block: String,
     pub words: String,
     pub says: String,
-    pub page: Option<String>,
     pub errors: Vec<String>,
+}
+
+/// A step without words in this text: it stands in a block, by number, behind so many of its characters.
+#[derive(serde::Deserialize)]
+pub struct NarrativeQuiet {
+    pub step: String,
+    pub block: usize,
+    pub at: usize,
 }
 
 #[derive(serde::Deserialize)]
 pub struct NarrativeRead {
     pub ok: Yes,
     pub id: String,
+    /// The line it speaks of, if it has one.
+    pub line: Option<String>,
     pub name: String,
     pub version: u64,
     pub blocks: Vec<NarrativeBlock>,
     pub steps: Vec<NarrativeStep>,
+    pub quiet: Vec<NarrativeQuiet>,
     pub changes: Vec<NarrativeChange>,
     /// The nodes this was made of.
     pub reads: Vec<String>,
@@ -822,8 +833,7 @@ pub struct NarrativeCame {
     pub page: Option<String>,
     pub focus: Option<String>,
     pub seconds: f64,
-    /// Whether there is such a step: the end of the text is a place too.
-    pub step: bool,
+    pub at: Option<NarrativePlace>,
     pub errors: Vec<String>,
 }
 
@@ -852,6 +862,16 @@ pub struct NarrativeMade {
     pub id: String,
     pub version: u64,
 }
+
+#[derive(serde::Deserialize)]
+pub struct NarrativeEnded {
+    pub ok: Yes,
+    pub version: u64,
+}
+
+// replies: narrative_end
+// ts: NarrativeEnded | Refusal
+pub type NarrativeEndReply = NarrativeEnded;
 
 // replies: narrative_create
 // ts: NarrativeMade | Refusal

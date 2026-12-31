@@ -9,9 +9,11 @@
 //! blocks mention which nodes), and converts to and from markdown with
 //! generic directives (`:e[words]{#id}`, `:val{#id.facet.field}`,
 //! `:go[words]{pitch=3 focus=#id}`, `::view{show=name}`), the exchange form for import, export and the model.
+//! Words only link to steps, which are nodes of their own (`line.rs`).
 
 use crate::Tree;
 use crate::facet::{Block, Facet, LeafStruct, Name, RichText};
+use crate::line::{self, Form, Said, Set};
 use crate::id::NodeId;
 use crate::op::Op;
 use crate::order::OrderKey;
@@ -25,9 +27,6 @@ pub const OBJECT: char = '\u{FFFC}';
 
 pub const KINDS: &[&str] = &["paragraph", "heading", "bullet", "ordered", "quote", "code", "view"];
 
-/// What is set to what, as it is written: `pitch` or `#7.let.value` to `3`; and `time`, `until`, `as` (`reading.rs`).
-pub type Sets = BTreeMap<String, String>;
-
 /// One mark over a range of a block's text.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mark {
@@ -36,10 +35,7 @@ pub struct Mark {
     pub kind: String,
     pub start: usize,
     pub end: usize,
-    /// Which step a `go` is, its own in the narrative, whatever is written into it and wherever it is moved (`own_steps`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub id: Option<String>,
-    /// A mention's node (`#4`), or a value's leaf (`#4.size.w`).
+    /// A mention's node (`#4`), a value's leaf (`#4.size.w`), or the step a `go` tells (`#15`; as it is written, a `Said`'s key).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
     /// A value's display unit and digits (`fmt(target, unit, digits)`).
@@ -49,12 +45,6 @@ pub struct Mark {
     pub digits: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub href: Option<String>,
-    /// What reading a `go` changes (`reading.rs`).
-    #[serde(default, skip_serializing_if = "Sets::is_empty")]
-    pub set: Sets,
-    /// The nodes a `go` brings into sight.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub focus: Option<String>,
 }
 
 /// What a block holds, as the editor and edits exchange it.
@@ -63,13 +53,9 @@ pub struct BlockContent {
     pub kind: String,
     #[serde(default = "one")]
     pub level: u32,
-    #[serde(default)]
-    pub show: String,
-    #[serde(default)]
-    pub focus: String,
-    /// A view block's: how what follows finds the page.
-    #[serde(default, skip_serializing_if = "Sets::is_empty")]
-    pub set: Sets,
+    /// A view block's: the step that goes to its page.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub step: String,
     #[serde(default)]
     pub text: String,
     #[serde(default)]
@@ -82,7 +68,7 @@ fn one() -> u32 {
 
 impl Default for BlockContent {
     fn default() -> Self {
-        BlockContent { kind: "paragraph".into(), level: 1, show: String::new(), focus: String::new(), set: Sets::new(), text: String::new(), marks: Vec::new() }
+        BlockContent { kind: "paragraph".into(), level: 1, step: String::new(), text: String::new(), marks: Vec::new() }
     }
 }
 
@@ -96,30 +82,67 @@ impl BlockContent {
         let mut b = Block::default();
         b.kind = Slot::Const(Value::Enum(self.kind.clone()));
         b.level = Slot::Const(Value::Number(self.level as f64));
-        b.show = Slot::Const(Value::Str(self.show.clone()));
-        b.focus = Slot::Const(Value::Str(self.focus.clone()));
-        b.set = Slot::Const(Value::Str(sets_json(&self.set)));
+        b.step = line::to_ref(self.step.parse().ok());
         let mut r = RichText::default();
         r.text = Slot::Const(Value::Str(self.text.clone()));
         r.marks = Slot::Const(Value::Str(marks_json(&self.marks)));
         vec![b.wrap(), r.wrap()]
     }
 
-    fn leaves(&self) -> [(&'static str, Value); 7] {
+    fn leaves(&self) -> [(&'static str, Slot); 5] {
         [
-            ("block.kind", Value::Enum(self.kind.clone())),
-            ("block.level", Value::Number(self.level as f64)),
-            ("block.show", Value::Str(self.show.clone())),
-            ("block.focus", Value::Str(self.focus.clone())),
-            ("block.set", Value::Str(sets_json(&self.set))),
-            ("richtext.text", Value::Str(self.text.clone())),
-            ("richtext.marks", Value::Str(marks_json(&self.marks))),
+            ("block.kind", Slot::Const(Value::Enum(self.kind.clone()))),
+            ("block.level", Slot::Const(Value::Number(self.level as f64))),
+            ("block.step", line::to_ref(self.step.parse().ok())),
+            ("richtext.text", Slot::Const(Value::Str(self.text.clone()))),
+            ("richtext.marks", Slot::Const(Value::Str(marks_json(&self.marks)))),
         ]
+    }
+
+    /// The steps it speaks of, in the order they are read.
+    pub fn links(&self) -> Vec<String> {
+        let mut gos: Vec<&Mark> = self.marks.iter().filter(|m| m.kind == "go").collect();
+        gos.sort_by_key(|m| (m.start, std::cmp::Reverse(m.end)));
+        Some(&self.step).filter(|s| !s.is_empty()).into_iter().chain(gos.iter().filter_map(|m| m.target.as_ref())).cloned().collect()
+    }
+
+    /// Each link becomes `to` of it, or none.
+    pub(crate) fn relink(&mut self, to: impl Fn(&str) -> Option<String>) {
+        if !self.step.is_empty() {
+            self.step = to(&self.step).unwrap_or_default();
+        }
+        self.marks.retain_mut(|m| m.kind != "go" || { m.target = m.target.as_deref().and_then(&to); m.target.is_some() });
+    }
+
+    /// Links that lie across an edge of something else become two each, for only one thing in another can be written.
+    pub(crate) fn part_links(&mut self) {
+        let across = |marks: &[Mark]| marks.iter().enumerate().find_map(|(i, g)| marks.iter().find(|m| g.kind == "go" && m.start < g.start && g.start < m.end && m.end < g.end).map(|m| (i, m.end)));
+        while let Some((i, at)) = across(&self.marks) {
+            let rest = Mark { start: at, ..self.marks[i].clone() };
+            self.marks[i].end = at;
+            self.marks.insert(i + 1, rest);
+        }
     }
 }
 
-fn sets_json(sets: &Sets) -> String {
-    if sets.is_empty() { String::new() } else { serde_json::to_string(sets).expect("strings serialise") }
+/// What is written, in markdown or in the editor: blocks, and what is said of the steps they link to by key, in the order it is read.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Text {
+    pub blocks: Vec<BlockContent>,
+    pub said: Vec<Said>,
+    /// In which block, or in front of which, each is said; behind all, if none.
+    pub at: BTreeMap<String, usize>,
+}
+
+impl Text {
+    fn add(&mut self, kind: &str, words: &str) -> &mut BlockContent {
+        let (text, marks) = parse_inline(words, &mut self.said);
+        for s in &self.said {
+            self.at.entry(s.key.clone()).or_insert(self.blocks.len());
+        }
+        self.blocks.push(BlockContent { kind: kind.into(), text, marks, ..Default::default() });
+        self.blocks.last_mut().expect("just added")
+    }
 }
 
 fn marks_json(marks: &[Mark]) -> String {
@@ -164,9 +187,7 @@ pub fn content(doc: Tree<'_>, id: NodeId) -> Option<BlockContent> {
     Some(BlockContent {
         kind: b.kind.constant().and_then(|v| v.as_str()).unwrap_or("paragraph").to_owned(),
         level: b.level.constant().and_then(|v| v.as_f64()).map_or(1, |l| l.clamp(1.0, 6.0) as u32),
-        show: str_of(&b.show),
-        focus: str_of(&b.focus),
-        set: serde_json::from_str(&str_of(&b.set)).unwrap_or_default(),
+        step: line::ref_of(&b.step).map(|s| s.to_string()).unwrap_or_default(),
         text: str_of(&r.text),
         marks,
     })
@@ -177,58 +198,41 @@ pub fn blocks(doc: Tree<'_>, narrative: NodeId) -> Vec<(NodeId, BlockContent)> {
     doc.children(narrative).iter().filter_map(|&b| content(doc, b).map(|c| (b, c))).collect()
 }
 
+/// Where each step is spoken of first: the block, and the words.
+pub fn words(doc: Tree<'_>, narrative: NodeId) -> BTreeMap<NodeId, (NodeId, String)> {
+    let mut out = BTreeMap::new();
+    for (b, c) in blocks(doc, narrative) {
+        let units: Vec<u16> = c.text.encode_utf16().collect();
+        let marks = c.marks.iter().filter(|m| m.kind == "go").filter_map(|m| Some((m.target.as_ref()?, units.get(m.start..m.end)?)));
+        for (s, w) in marks.chain((!c.step.is_empty()).then_some((&c.step, &units[..]))) {
+            if let Ok(s) = s.parse() {
+                out.entry(s).or_insert((b, String::from_utf16_lossy(w)));
+            }
+        }
+    }
+    out
+}
+
 /// The page that is shown once `after` (a block's id; none: the beginning) has been read.
 pub(crate) fn shown_at(doc: Tree<'_>, narrative: NodeId, after: Option<&str>) -> Option<NodeId> {
     let after: NodeId = after?.parse().ok()?;
     let blocks = blocks(doc, narrative);
     let end = blocks.iter().position(|(b, _)| *b == after)? + 1;
-    blocks[..end].iter().rev().find(|(_, c)| c.kind == "view").and_then(|(_, c)| crate::reading::page(doc, &c.show))
+    blocks[..end].iter().rev().find_map(|(_, c)| line::page_of(doc, c.step.parse().ok()?))
 }
 
-/// The ops creating a narrative root named `name` holding `blocks`, with
-/// ids from `first` on (the root first). Ordered after `order`.
-pub fn create_ops(doc: Tree<'_>, name: &str, blocks: &[BlockContent]) -> (NodeId, Vec<Op>) {
-    let mut blocks = blocks.to_vec();
-    own_steps(&[], &[], blocks.iter_mut());
-    let ids = doc.next_ids(blocks.len() + 1);
+/// The ops creating a narrative root named `name` that says `text`, after the last root, and what of it speaks of nothing that is here.
+pub fn create_ops(doc: Tree<'_>, name: &str, mut text: Text) -> Result<(NodeId, Vec<Op>, Vec<String>), String> {
+    let id = doc.next_id();
     let order = doc.last_root().and_then(|r| doc.live(r)).map_or_else(OrderKey::first, |n| OrderKey::after(&n.order));
     let mut nm = Name::default();
     nm.text = Slot::Const(Value::Str(name.into()));
-    let mut ops = vec![Op::Create { id: ids[0], ty: ty("narrative"), parent: None, order, facets: vec![nm.wrap()] }];
-    let mut key = OrderKey::first();
-    for (b, id) in blocks.iter().zip(&ids[1..]) {
-        ops.push(Op::Create { id: *id, ty: ty("block"), parent: Some(ids[0]), order: key.clone(), facets: b.facets() });
-        key = OrderKey::after(&key);
-    }
-    (ids[0], ops)
-}
-
-/// Gives each step in `new` that has no id one of its own: that of a step in `old`, which `new` replaces, with the same words, or another.
-/// `kept`: the blocks that stay.
-fn own_steps<'a>(kept: &[BlockContent], old: &[BlockContent], new: impl Iterator<Item = &'a mut BlockContent>) {
-    let steps = |c: &BlockContent| { let c = c.clone(); let units: Vec<u16> = c.text.encode_utf16().collect(); c.marks.into_iter().filter(|m| m.kind == "go").map(move |m| (m.id.unwrap_or_default(), units.get(m.start..m.end).unwrap_or_default().to_vec())) };
-    let mut used: BTreeSet<String> = kept.iter().flat_map(steps).map(|(id, _)| id).collect();
-    let mut gone: Vec<(String, Vec<u16>)> = old.iter().flat_map(steps).collect();
-    let mut next = 1 + used.iter().chain(gone.iter().map(|(id, _)| id)).filter_map(|id| id.parse::<u64>().ok()).max().unwrap_or(0);
-    let mut without = Vec::new();
-    for c in new {
-        let units: Vec<u16> = c.text.encode_utf16().collect();
-        for m in c.marks.iter_mut().filter(|m| m.kind == "go") {
-            if !m.id.as_ref().is_some_and(|id| !id.is_empty() && used.insert(id.clone())) {
-                without.push((units.get(m.start..m.end).unwrap_or_default().to_vec(), m));
-            }
-        }
-    }
-    gone.retain(|(id, _)| !used.contains(id));
-    for (words, m) in without {
-        let same = gone.iter().position(|(_, w)| *w == words).map(|i| gone.remove(i).0);
-        m.id = Some(same.unwrap_or_else(|| {
-            while !used.insert(next.to_string()) {
-                next += 1;
-            }
-            next.to_string()
-        }));
-    }
+    let wrong = line::resolve(doc, &mut text, None, None);
+    let blocks = text.blocks.into_iter().enumerate();
+    let edits: Vec<Edit> = blocks.map(|(k, block)| Edit::Insert { key: format!("w{k}"), after: k.checked_sub(1).map(|p| format!("w{p}")), block }).collect();
+    let mut ops = vec![Op::Create { id, ty: ty("narrative"), parent: None, order, facets: vec![nm.wrap()] }];
+    ops.extend(plan_in(doc, id, &edits, &text.said, How { fresh: 1, ..How::default() })?.ops);
+    Ok((id, ops, wrong))
 }
 
 // ---- edits --------------------------------------------------------------
@@ -264,29 +268,42 @@ pub enum Edit {
 pub struct Planned {
     pub ops: Vec<Op>,
     pub minted: BTreeMap<String, NodeId>,
+    /// The steps that had words in this narrative, and have none now.
+    pub silent: Vec<NodeId>,
 }
 
-pub fn plan(doc: Tree<'_>, narrative: NodeId, edits: &[Edit]) -> Result<Planned, String> {
+/// Besides the edits themselves.
+#[derive(Debug, Default)]
+pub struct How {
+    /// The block after which a text without blocks says what it says.
+    pub after: Option<NodeId>,
+    /// On another line, and not the one it has.
+    pub anew: bool,
+    /// How many new ids are taken already.
+    pub fresh: u64,
+}
+
+/// `said`: what the blocks written now say of the steps they link to, resolved.
+pub fn plan(doc: Tree<'_>, narrative: NodeId, edits: &[Edit], said: &[Said], how: How) -> Result<Planned, String> {
     if !narratives(doc).contains(&narrative) {
         return Err(format!("{narrative} is not a live narrative"));
     }
+    plan_in(doc, narrative, edits, said, how)
+}
+
+fn plan_in(doc: Tree<'_>, narrative: NodeId, edits: &[Edit], said: &[Said], how: How) -> Result<Planned, String> {
     let current: Vec<NodeId> = doc.children(narrative).to_vec();
     let mine = |s: &str| -> Result<NodeId, String> {
         let id = s.parse::<NodeId>().map_err(|_| format!("{s:?} is not a block id"))?;
         if current.contains(&id) { Ok(id) } else { Err(format!("{s} is not a block of {narrative}")) }
     };
-    let edits = &mut edits.to_vec();
-    let replaced: BTreeSet<&str> = edits.iter().filter_map(|e| match e { Edit::Set { id, .. } | Edit::Delete { id } => Some(id.as_str()), _ => None }).collect();
-    let (old, kept): (Vec<_>, Vec<_>) = blocks(doc, narrative).into_iter().partition(|(id, _)| replaced.contains(id.to_string().as_str()));
-    let [old, kept] = [old, kept].map(|all| all.into_iter().map(|(_, c)| c).collect::<Vec<_>>());
-    own_steps(&kept, &old, edits.iter_mut().filter_map(|e| match e { Edit::Insert { block, .. } | Edit::Set { block, .. } => Some(block), _ => None }));
-    let inserts = edits.iter().filter(|e| matches!(e, Edit::Insert { .. })).count();
-    let mut fresh = doc.next_ids(inserts).into_iter();
+    let mut fresh = (how.fresh..).map(|i| doc.next_id().offset(i));
     let mut out = Planned::default();
     // The final sequence, by id; moved and inserted ones get new keys.
     let mut seq: Vec<NodeId> = current.clone();
     let mut placed: BTreeSet<NodeId> = Default::default();
     let mut created: BTreeMap<NodeId, BlockContent> = BTreeMap::new();
+    let mut set: BTreeMap<NodeId, BlockContent> = BTreeMap::new();
     let resolve = |s: &str, minted: &BTreeMap<String, NodeId>| -> Result<NodeId, String> {
         if let Some(id) = minted.get(s) {
             return Ok(*id);
@@ -321,16 +338,13 @@ pub fn plan(doc: Tree<'_>, narrative: NodeId, edits: &[Edit]) -> Result<Planned,
                     *c = block.clone();
                     continue;
                 }
-                let old = content(doc, id).ok_or_else(|| format!("{id} is not a block"))?;
-                for ((path, new), (_, was)) in block.leaves().into_iter().zip(old.leaves()) {
-                    if new != was {
-                        out.ops.push(Op::Set { id, path: path.parse().expect("declared leaf"), slot: Slot::Const(new) });
-                    }
-                }
+                content(doc, id).ok_or_else(|| format!("{id} is not a block"))?;
+                set.insert(id, block.clone());
             }
             Edit::Delete { id } => {
                 let id = resolve(id, &out.minted)?;
                 seq.retain(|&x| x != id);
+                set.remove(&id);
                 if created.remove(&id).is_none() {
                     out.ops.push(Op::Delete { id });
                 }
@@ -348,6 +362,23 @@ pub fn plan(doc: Tree<'_>, narrative: NodeId, edits: &[Edit]) -> Result<Planned,
             }
         }
     }
+    // The steps: what the text says of them, in the order of the whole.
+    let links = |all: &[(NodeId, BlockContent)]| -> BTreeSet<NodeId> { all.iter().flat_map(|(_, c)| c.links()).filter_map(|l| l.parse().ok()).collect() };
+    let before = links(&blocks(doc, narrative));
+    let mut now: Vec<(NodeId, BlockContent)> = seq.iter().filter_map(|b| Some((*b, created.get(b).or(set.get(b)).cloned().or_else(|| content(doc, *b))?))).collect();
+    let last = seq.iter().rev().find(|b| created.contains_key(b) || set.contains_key(b)).copied().or(how.after);
+    let (ops, steps) = line::lower(doc, line::Into { narrative, anew: how.anew, blocks: &mut now, last }, said, &mut fresh)?;
+    let after = links(&now);
+    out.silent = before.into_iter().filter(|s| !after.contains(s) && doc.is_live(*s) && !said.iter().any(|x| x.id.as_ref().is_some_and(|id| id.parse() == Ok(*s)))).collect();
+    for (id, c) in now {
+        if let Some(b) = created.get_mut(&id) {
+            *b = c;
+        } else if set.contains_key(&id) {
+            let old = content(doc, id).expect("looked at above");
+            out.ops.extend(c.leaves().into_iter().zip(old.leaves()).filter(|(new, was)| new != was).map(|((path, slot), _)| Op::Set { id, path: path.parse().expect("declared leaf"), slot }));
+        }
+    }
+    out.minted.extend(steps);
     // Keys: blocks that did not move keep theirs (their relative order is
     // unchanged); each placed one goes between its neighbours.
     let key_of = |id: NodeId| doc.live(id).map(|n| n.order.clone());
@@ -362,12 +393,15 @@ pub fn plan(doc: Tree<'_>, narrative: NodeId, edits: &[Edit]) -> Result<Planned,
         let next = seq[i + 1..].iter().find(|x| !placed.contains(x)).and_then(|&x| key_of(x));
         let key = OrderKey::between(prev.as_ref(), next.as_ref()).map_err(|e| format!("ordering: {e:?}"))?;
         match created.get(&id) {
-            Some(block) => creates.push(Op::Create { id, ty: ty("block"), parent: Some(narrative), order: key.clone(), facets: block.facets() }),
+            Some(block) => creates.push((id, Op::Create { id, ty: ty("block"), parent: Some(narrative), order: key.clone(), facets: block.facets() })),
             None => reorders.push(Op::Reorder { id, order: key.clone() }),
         }
         prev = Some(key);
     }
-    out.ops.extend(creates);
+    // New ones in the order of their ids.
+    creates.sort_by_key(|(id, _)| *id);
+    out.ops.extend(creates.into_iter().map(|(_, op)| op));
+    out.ops.extend(ops);
     out.ops.extend(reorders);
     Ok(out)
 }
@@ -382,10 +416,7 @@ pub fn check(b: &BlockContent) -> Result<(), String> {
             return Err(format!("mark {} {}..{} is outside the text ({len})", m.kind, m.start, m.end));
         }
         if m.kind == "go" && m.start == m.end {
-            return Err("a step has words: :go[]{…} has none".into());
-        }
-        if m.kind == "go" && b.marks.iter().any(|x| x.kind == "go" && m.start < x.start && x.start < m.end && m.end < x.end) {
-            return Err(format!("steps {}..{} overlap by half: one has to be in the other", m.start, m.end));
+            return Err("a link to a step has words: :go[]{…} has none. A step without words is a line of its own: ::step{…}".into());
         }
     }
     Ok(())
@@ -446,29 +477,33 @@ pub fn value_expr(m: &Mark) -> Option<String> {
 
 // ---- markdown out -------------------------------------------------------
 
-/// A narrative as markdown: one block per paragraph. With `ids`, each
+/// A narrative as markdown: one block per paragraph. For `Form::View` each
 /// block's first line starts `[#B] ` (the model's view).
-pub fn to_markdown(doc: Tree<'_>, narrative: NodeId, ids: bool) -> String {
+pub fn to_markdown(doc: Tree<'_>, narrative: NodeId, form: Form) -> String {
     let mut out = String::new();
-    let (all, mut said): (Vec<_>, Vec<_>) = blocks(doc, narrative).into_iter().unzip();
-    if !ids {
-        crate::reading::speak(doc, &mut said);
+    let mut put = |s: String| { if !out.is_empty() { out.push('\n') } out.push_str(&s); out.push('\n') };
+    let (ids, mut said): (Vec<_>, Vec<_>) = blocks(doc, narrative).into_iter().unzip();
+    let quiet = line::spell(doc, narrative, &mut said, form);
+    for (b, c) in said.iter().enumerate() {
+        // Behind or before all links of a block it stands on a line of its own, else in it.
+        let gos = || c.marks.iter().filter(|m| m.kind == "go");
+        let (before, rest): (Vec<_>, Vec<_>) = quiet.iter().filter(|(q, _)| q.block == b).partition(|(q, _)| q.within == 0 && !q.after && !gos().any(|m| m.start < q.at));
+        let (after, within): (Vec<_>, Vec<_>) = rest.into_iter().partition(|(q, _)| q.within == 0 && !gos().any(|m| m.start >= q.at));
+        before.into_iter().for_each(|(_, s)| put(format!("::step{{{s}}}")));
+        let id = if form == Form::View { format!("[{}] ", ids[b]) } else { String::new() };
+        put(id + &block_markdown_with(c, &within));
+        after.into_iter().for_each(|(_, s)| put(format!("::step{{{s}}}")));
     }
-    for (id, c) in all.into_iter().zip(said) {
-        if !out.is_empty() {
-            out.push('\n');
-        }
-        if ids {
-            out.push_str(&format!("[{id}] "));
-        }
-        out.push_str(&block_markdown(&c));
-        out.push('\n');
-    }
+    quiet.iter().filter(|(q, _)| q.block >= said.len()).for_each(|(_, s)| put(format!("::step{{{s}}}")));
     out
 }
 
 pub fn block_markdown(c: &BlockContent) -> String {
-    let inline = || inline_markdown(&c.text, &c.marks);
+    block_markdown_with(c, &[])
+}
+
+fn block_markdown_with(c: &BlockContent, quiet: &[&(line::Quiet, String)]) -> String {
+    let inline = || inline_with(&c.text, &c.marks, quiet);
     match c.kind.as_str() {
         "heading" => format!("{} {}", "#".repeat(c.level.clamp(1, 6) as usize), inline()),
         "bullet" => format!("- {}", inline()),
@@ -476,11 +511,7 @@ pub fn block_markdown(c: &BlockContent) -> String {
         "quote" => format!("> {}", inline()),
         "code" => format!("```\n{}\n```", c.text),
         "view" => {
-            let mut attrs = format!("show={}", attr_value(&c.show));
-            if !c.focus.is_empty() {
-                attrs.push_str(&format!(" focus={}", attr_value(&c.focus)));
-            }
-            attrs.push_str(&sets_text(&c.set));
+            let attrs = &c.step;
             let caption = inline();
             if caption.is_empty() { format!("::view{{{attrs}}}") } else { format!("::view[{caption}]{{{attrs}}}") }
         }
@@ -495,13 +526,7 @@ pub fn block_markdown(c: &BlockContent) -> String {
     }
 }
 
-fn sets_text(sets: &Sets) -> String {
-    // What changes comes first, then how.
-    let how = |k: &str| crate::reading::WORDS.contains(&k);
-    sets.iter().filter(|(k, _)| !how(k)).chain(sets.iter().filter(|(k, _)| how(k))).map(|(k, v)| format!(" {k}={}", attr_value(v))).collect()
-}
-
-fn attr_value(v: &str) -> String {
+pub(crate) fn attr_value(v: &str) -> String {
     if !v.is_empty() && v.chars().all(|c| c.is_alphanumeric() || "#._-/".contains(c)) { v.to_owned() } else {
         // A bracket would end the words of a step that this is in.
         let mut out = String::from("\"");
@@ -515,22 +540,12 @@ fn attr_value(v: &str) -> String {
     }
 }
 
-/// The marks with what lies across an edge of a step cut there: written in two parts, bold is bold, and a step would be two.
-fn whole_steps(marks: &[Mark]) -> Vec<Mark> {
-    let edges: Vec<usize> = marks.iter().filter(|m| m.kind == "go").flat_map(|m| [m.start, m.end]).collect();
-    let across = |m: &Mark| marks.iter().any(|g| g.kind == "go" && m.start < g.end && g.start < m.end && !(m.start <= g.start && g.end <= m.end) && !(g.start <= m.start && m.end <= g.end));
-    marks.iter().flat_map(|m| {
-        let mut cuts: Vec<usize> = if m.kind != "go" && m.kind != "value" && across(m) { edges.iter().copied().filter(|e| m.start < *e && *e < m.end).collect() } else { Vec::new() };
-        cuts.extend([m.start, m.end]);
-        cuts.sort_unstable();
-        cuts.dedup();
-        if cuts.len() < 2 { vec![m.clone()] } else { cuts.windows(2).map(|w| Mark { start: w[0], end: w[1], ..m.clone() }).collect() }
-    }).collect()
-}
-
 /// A block's text with its marks as markdown and directives.
 pub fn inline_markdown(text: &str, marks: &[Mark]) -> String {
-    let marks = &whole_steps(marks);
+    inline_with(text, marks, &[])
+}
+
+fn inline_with(text: &str, marks: &[Mark], quiet: &[&(line::Quiet, String)]) -> String {
     // Marks by start, longest first, so an outer one opens before an inner; of the same words a step is around the others, and code within all.
     let mut order: Vec<usize> = (0..marks.len()).filter(|&i| marks[i].kind != "value").collect();
     order.sort_by_key(|&i| (marks[i].start, std::cmp::Reverse(marks[i].end), marks[i].kind != "go", marks[i].kind == "code"));
@@ -543,8 +558,7 @@ pub fn inline_markdown(text: &str, marks: &[Mark]) -> String {
         "strong" => out.push_str("**"),
         "em" => out.push('*'),
         "code" => out.push('`'),
-        "mention" => out.push_str(&format!("]{{{}}}", m.target.as_deref().unwrap_or(""))),
-        "go" => out.push_str(&format!("]{{{}}}", format!("{}{}", sets_text(&m.set), m.focus.as_deref().map(|f| format!(" focus={}", attr_value(f))).unwrap_or_default()).trim_start())),
+        "mention" | "go" => out.push_str(&format!("]{{{}}}", m.target.as_deref().unwrap_or(""))),
         "link" => out.push_str(&format!("]({})", m.href.as_deref().unwrap_or(""))),
         _ => {}
     };
@@ -557,11 +571,18 @@ pub fn inline_markdown(text: &str, marks: &[Mark]) -> String {
         "link" => out.push('['),
         _ => {}
     };
+    // The steps without words that stand here, in so many others.
+    let mut left: Vec<&(line::Quiet, String)> = quiet.to_vec();
+    let mut still = |out: &mut String, open: &[usize], pos: usize, first: bool| {
+        let within = open.iter().filter(|&&i| marks[i].kind == "go").count();
+        left.retain(|(q, s)| (q.at, q.within, q.first) != (pos, within, first) || { out.push_str(&format!(":step{{{s}}}")); false });
+    };
     let mut next = 0usize;
     for (ci, &ch) in chars.iter().enumerate() {
         // Close what ends here (reopening anything closed early).
         let mut reopen = Vec::new();
         while open.iter().any(|&i| marks[i].end <= pos) {
+            still(&mut out, &open, pos, false);
             let top = open.pop().expect("non-empty");
             close(&mut out, &marks[top]);
             if marks[top].end > pos {
@@ -572,12 +593,14 @@ pub fn inline_markdown(text: &str, marks: &[Mark]) -> String {
             opener(&mut out, &marks[i]);
             open.push(i);
         }
+        still(&mut out, &open, pos, false);
         while next < order.len() && marks[order[next]].start <= pos {
             let i = order[next];
             next += 1;
             if marks[i].end > pos {
                 opener(&mut out, &marks[i]);
                 open.push(i);
+                still(&mut out, &open, pos, true);
             }
         }
         let in_code = open.iter().any(|&i| marks[i].kind == "code");
@@ -599,8 +622,10 @@ pub fn inline_markdown(text: &str, marks: &[Mark]) -> String {
         }
         pos += ch.len_utf16();
     }
+    still(&mut out, &open, pos, false);
     while let Some(top) = open.pop() {
         close(&mut out, &marks[top]);
+        still(&mut out, &open, pos, false);
     }
     out
 }
@@ -627,13 +652,12 @@ fn value_directive(m: &Mark) -> String {
 /// Blocks from markdown: headings, `-` and `1.` items, `>` quotes, fenced
 /// code, `::view{show=…}` and paragraphs (consecutive lines join). A
 /// leading `[#B] ` (the model view's id) is ignored.
-pub fn parse_markdown(md: &str) -> Vec<BlockContent> {
-    let mut out = Vec::new();
+pub fn parse_markdown(md: &str) -> Text {
+    let mut out = Text::default();
     let mut para: Vec<String> = Vec::new();
-    let flush = |para: &mut Vec<String>, out: &mut Vec<BlockContent>| {
+    let flush = |para: &mut Vec<String>, out: &mut Text| {
         if !para.is_empty() {
-            let (text, marks) = parse_inline(&para.join(" "));
-            out.push(BlockContent { text, marks, ..Default::default() });
+            out.add("paragraph", &para.join(" "));
             para.clear();
         }
     };
@@ -654,7 +678,12 @@ pub fn parse_markdown(md: &str) -> Vec<BlockContent> {
                 }
                 code.push(l);
             }
-            out.push(BlockContent { kind: "code".into(), text: code.join("\n"), ..Default::default() });
+            out.blocks.push(BlockContent { kind: "code".into(), text: code.join("\n"), ..Default::default() });
+            continue;
+        }
+        if let Some(r) = t.strip_prefix("::step{") {
+            flush(&mut para, &mut out);
+            say(&mut out.said, closing(r, '{', '}').map_or(r, |end| &r[..end]), None);
             continue;
         }
         if let Some(rest) = t.strip_prefix("::view") {
@@ -666,44 +695,23 @@ pub fn parse_markdown(md: &str) -> Vec<BlockContent> {
                 }
                 None => ("", rest),
             };
-            let attrs = rest.strip_prefix('{').and_then(|r| closing(r, '{', '}').map(|e| &r[..e])).map(parse_attrs).unwrap_or_default();
-            let (text, marks) = parse_inline(caption);
-            out.push(BlockContent {
-                kind: "view".into(),
-                show: attrs.named.get("show").cloned().unwrap_or_default(),
-                focus: attrs.named.get("focus").cloned().or(attrs.id.clone()).unwrap_or_default(),
-                set: attrs.sets(&["show", "focus"]),
-                text,
-                marks,
-                ..Default::default()
-            });
+            let attrs = rest.strip_prefix('{').and_then(|r| closing(r, '{', '}').map(|e| &r[..e])).unwrap_or_default();
+            let step = say(&mut out.said, attrs, None);
+            out.add("view", caption).step = step;
             continue;
         }
         let hashes = t.chars().take_while(|&c| c == '#').count();
         if (1..=6).contains(&hashes) && t[hashes..].starts_with(' ') {
             flush(&mut para, &mut out);
-            let (text, marks) = parse_inline(t[hashes..].trim());
-            out.push(BlockContent { kind: "heading".into(), level: hashes as u32, text, marks, ..Default::default() });
-            continue;
-        }
-        let item = |kind: &str, body: &str, out: &mut Vec<BlockContent>| {
-            let (text, marks) = parse_inline(body.trim());
-            out.push(BlockContent { kind: kind.into(), text, marks, ..Default::default() });
-        };
-        if let Some(body) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")).or_else(|| t.strip_prefix("+ ")) {
-            flush(&mut para, &mut out);
-            item("bullet", body, &mut out);
+            out.add("heading", t[hashes..].trim()).level = hashes as u32;
             continue;
         }
         let digits = t.chars().take_while(|c| c.is_ascii_digit()).count();
-        if digits > 0 && (t[digits..].starts_with(". ") || t[digits..].starts_with(") ")) {
+        let ordered = Some(&t[digits..]).filter(|_| digits > 0).and_then(|t| t.strip_prefix(". ").or_else(|| t.strip_prefix(") ")));
+        let bullet = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")).or_else(|| t.strip_prefix("+ "));
+        if let Some((kind, body)) = [("bullet", bullet), ("ordered", ordered), ("quote", t.strip_prefix('>'))].into_iter().find_map(|(k, b)| Some((k, b?))) {
             flush(&mut para, &mut out);
-            item("ordered", &t[digits + 2..], &mut out);
-            continue;
-        }
-        if let Some(body) = t.strip_prefix('>') {
-            flush(&mut para, &mut out);
-            item("quote", body, &mut out);
+            out.add(kind, body.trim());
             continue;
         }
         para.push(t.to_owned());
@@ -761,13 +769,36 @@ struct Attrs {
     id: Option<String>,
     /// A word that is no `key=value`, or all there is in quotes: a name.
     word: Option<String>,
-    named: BTreeMap<String, String>,
+    named: Vec<(String, String)>,
 }
 
 impl Attrs {
-    fn sets(&self, but: &[&str]) -> Sets {
-        self.named.iter().filter(|(k, _)| !but.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()
+    fn get(&self, key: &str) -> Option<String> {
+        self.named.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
     }
+}
+
+/// What stands between the braces of a step, or of what links to one: `#15 pitch=3; running=true until=off`. Its key.
+fn say(steps: &mut Vec<Said>, braces: &str, within: Option<&str>) -> String {
+    let mut s = Said { key: format!("~{}", steps.len()), within: within.map(str::to_owned), ..Said::default() };
+    let (mut quoted, mut escaped) = (false, false);
+    let groups = braces.split(|c| {
+        let end = c == ';' && !quoted;
+        quoted ^= c == '"' && !escaped;
+        escaped = c == '\\' && !escaped;
+        end
+    });
+    for a in groups.map(parse_attrs) {
+        s.id = s.id.take().or(a.id.clone()).or(a.word.clone());
+        for (word, to) in [("as", &mut s.name), ("show", &mut s.show), ("focus", &mut s.focus)] {
+            *to = to.take().or(a.get(word));
+        }
+        let (over, until) = (a.get("over"), a.get("until"));
+        let sets = a.named.into_iter().filter(|(k, _)| !["as", "show", "focus", "over", "until"].contains(&k.as_str()));
+        s.sets.extend(sets.map(|(what, to)| Set { what, to, over: over.clone(), until: until.clone(), ..Set::default() }));
+    }
+    steps.push(s);
+    steps[steps.len() - 1].key.clone()
 }
 
 /// `#id key=value key="quoted value"`; or a name, `the bar`.
@@ -805,7 +836,7 @@ fn parse_attrs(s: &str) -> Attrs {
                 }
                 chars[s..i].iter().collect()
             };
-            a.named.insert(word, value);
+            a.named.push((word, value));
         } else if word.starts_with('#') && a.id.is_none() {
             a.id = Some(word);
         } else if !word.is_empty() {
@@ -816,12 +847,12 @@ fn parse_attrs(s: &str) -> Attrs {
 }
 
 /// Inline markdown to text and marks: `**strong**`, `*em*`, `` `code` ``,
-/// `[words](href)`, `:e[words]{#id}`, `:go[words]{pitch=3 focus=#id}`, `:val{#id.facet.field unit=… digits=…}`,
+/// `[words](href)`, `:e[words]{#id}`, `:go[words]{pitch=3 focus=#id}`, `:step{pitch=3}`, `:val{#id.facet.field unit=… digits=…}`,
 /// and `\` escapes. Unclosed emphasis ends with the text.
-pub fn parse_inline(s: &str) -> (String, Vec<Mark>) {
+pub fn parse_inline(s: &str, steps: &mut Vec<Said>) -> (String, Vec<Mark>) {
     let mut text = String::new();
     let mut marks = Vec::new();
-    inline_into(s, &mut text, &mut marks);
+    inline_into(s, &mut text, &mut marks, steps, None);
     marks.sort_by_key(|m: &Mark| (m.start, std::cmp::Reverse(m.end)));
     (text, marks)
 }
@@ -830,7 +861,7 @@ fn utf16_len(s: &str) -> usize {
     s.encode_utf16().count()
 }
 
-fn inline_into(s: &str, text: &mut String, marks: &mut Vec<Mark>) {
+fn inline_into(s: &str, text: &mut String, marks: &mut Vec<Mark>, steps: &mut Vec<Said>, within: Option<&str>) {
     let mut open: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut i = 0;
     let toggle = |kind: &'static str, open: &mut BTreeMap<&'static str, usize>, text: &String, marks: &mut Vec<Mark>| {
@@ -879,14 +910,18 @@ fn inline_into(s: &str, text: &mut String, marks: &mut Vec<Mark>) {
         {
             // Before what is in it, also where that has the same words.
             let (start, at) = (utf16_len(text), marks.len());
-            inline_into(&r[..close], text, marks);
-            let attrs = parse_attrs(&r[close + 2..close + 2 + attr_end]);
-            let mark = Mark { kind: kind.into(), start, end: utf16_len(text), ..Default::default() };
-            marks.insert(at, match kind {
-                "go" => Mark { focus: attrs.named.get("focus").cloned(), set: attrs.sets(&["focus"]), ..mark },
-                _ => Mark { target: attrs.id.or(attrs.word), ..mark },
-            });
+            let braces = &r[close + 2..close + 2 + attr_end];
+            let target = if kind == "go" { Some(say(steps, braces, within)) } else { let a = parse_attrs(braces); a.id.or(a.word) };
+            inline_into(&r[..close], text, marks, steps, target.as_deref().filter(|_| kind == "go").or(within));
+            marks.insert(at, Mark { kind: kind.into(), start, end: utf16_len(text), target, ..Default::default() });
             i += rest.len() - r.len() + close + 2 + attr_end + 1;
+            continue;
+        }
+        if let Some(r) = rest.strip_prefix(":step{")
+            && let Some(end) = closing(r, '{', '}')
+        {
+            say(steps, &r[..end], within);
+            i += 6 + end + 1;
             continue;
         }
         if let Some(r) = rest.strip_prefix(":val{")
@@ -899,9 +934,9 @@ fn inline_into(s: &str, text: &mut String, marks: &mut Vec<Mark>) {
                 kind: "value".into(),
                 start,
                 end: start + 1,
+                unit: attrs.get("unit"),
+                digits: attrs.get("digits").and_then(|d| d.parse().ok()),
                 target: attrs.id.or(attrs.word),
-                unit: attrs.named.get("unit").cloned(),
-                digits: attrs.named.get("digits").and_then(|d| d.parse().ok()),
                 ..Default::default()
             });
             i += 5 + end + 1;
@@ -913,7 +948,7 @@ fn inline_into(s: &str, text: &mut String, marks: &mut Vec<Mark>) {
             && let Some(end) = rest[1 + close + 2..].find(')')
         {
             let start = utf16_len(text);
-            inline_into(&rest[1..1 + close], text, marks);
+            inline_into(&rest[1..1 + close], text, marks, steps, within);
             let href = rest[1 + close + 2..1 + close + 2 + end].to_owned();
             marks.push(Mark { kind: "link".into(), start, end: utf16_len(text), href: Some(href), ..Default::default() });
             i += 1 + close + 2 + end + 1;
@@ -939,18 +974,21 @@ mod tests {
         for md in [
             "We have a :e[10 mW laser]{#4} feeding **the** fiber.",
             "Ours is :val{#9.size.w unit=mm digits=1} wide, *about* `w0`.",
-            "Then :go[the lens *slides* in]{dur=2 lens.x=40 focus=\"#4 #9\"}, and :go[it stops]{#7.let.value=\"at rest\"}.",
+            "Then :go[the lens *slides* in]{#4}, and :go[it stops]{#7}.",
             "See [the datasheet](https://example.com/sm980) and :e[**bold** words]{#1c}.",
             "Escapes: \\*not em\\*, \\[not a link\\], a time 10\\:e\\[x\\] stays.",
         ] {
-            let (text, marks) = parse_inline(md);
-            let back = inline_markdown(&text, &marks);
-            assert_eq!(parse_inline(&back), (text.clone(), marks.clone()), "{md} → {back}");
+            let mut said = Vec::new();
+            let (text, marks) = parse_inline(md, &mut said);
+            let mut c = BlockContent { text, marks, ..Default::default() };
+            c.relink(|l| said.iter().find(|s| s.key == l).and_then(|s| s.id.clone()));
+            let back = inline_markdown(&c.text, &c.marks);
+            assert_eq!(back, md);
         }
-        let (text, marks) = parse_inline("a :e[laser]{#4} b");
+        let (text, marks) = parse_inline("a :e[laser]{#4} b", &mut vec![]);
         assert_eq!(text, "a laser b");
         assert_eq!(marks, vec![Mark { kind: "mention".into(), start: 2, end: 7, target: Some("#4".into()), ..Default::default() }]);
-        let (text, marks) = parse_inline("x :val{#9.size.w} y");
+        let (text, marks) = parse_inline("x :val{#9.size.w} y", &mut vec![]);
         assert_eq!(text, format!("x {OBJECT} y"));
         assert_eq!(marks[0].kind, "value");
         assert_eq!(value_expr(&marks[0]).as_deref(), Some("fmt(#9.size.w)"));
@@ -958,7 +996,7 @@ mod tests {
 
     #[test]
     fn offsets_are_utf16() {
-        let (text, marks) = parse_inline("µ😀 :e[x]{#4}");
+        let (text, marks) = parse_inline("µ😀 :e[x]{#4}", &mut vec![]);
         assert_eq!(marks[0].start, 4, "µ is 1 unit, 😀 is 2, the space 1");
         assert_eq!(inline_markdown(&text, &marks), "µ😀 :e[x]{#4}");
     }
@@ -966,15 +1004,16 @@ mod tests {
     #[test]
     fn blocks_parse() {
         let md = "# Getting light in\n\nWe have a :e[laser]{#4}\nand a fiber.\n\n- one\n- two\n1. first\n> said\n\n```\nlet x = 1;\n```\n::view[The bench]{show=bench focus=#9}\n[#2a] tagged line";
-        let b = parse_markdown(md);
+        let t = parse_markdown(md);
+        let b = &t.blocks;
         let kinds: Vec<&str> = b.iter().map(|c| c.kind.as_str()).collect();
         assert_eq!(kinds, ["heading", "paragraph", "bullet", "bullet", "ordered", "quote", "code", "view", "paragraph"]);
         assert_eq!(b[1].text, "We have a laser and a fiber.");
         assert_eq!(b[6].text, "let x = 1;");
-        assert_eq!((b[7].show.as_str(), b[7].focus.as_str(), b[7].text.as_str()), ("bench", "#9", "The bench"));
+        assert_eq!((t.said[0].show.as_deref(), t.said[0].focus.as_deref(), b[7].text.as_str(), &b[7].step, t.at[&b[7].step]), (Some("bench"), Some("#9"), "The bench", &t.said[0].key, 7));
         assert_eq!(b[8].text, "tagged line");
-        for c in &b {
-            let again = parse_markdown(&block_markdown(c));
+        for c in b.iter().filter(|c| c.kind != "view") {
+            let again = parse_markdown(&block_markdown(c)).blocks;
             assert_eq!(again, vec![c.clone()], "{}", block_markdown(c));
         }
     }

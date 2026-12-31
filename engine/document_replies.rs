@@ -157,6 +157,9 @@ pub struct Applied {
     pub ok: bool,
     pub version: u64,
     pub aliases: BTreeMap<String,String>,
+    /// Steps whose words are gone; they still happen.
+    #[serde(default)]
+    pub silent: Option<Vec<String>>,
     pub layout_pages: BTreeMap<String,String>,
     pub models: Vec<String>,
 }

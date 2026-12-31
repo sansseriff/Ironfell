@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { schema } from '../src-ui/narrative/schema';
 import { blockOf, diff, nodeOf, OBJECT, sameContent, type StoredBlock } from '../src-ui/narrative/convert';
 
-const block = (id: string, text: string, extra: Partial<StoredBlock> = {}): StoredBlock => ({ id, kind: 'paragraph', level: 1, show: '', focus: '', text, marks: [], ...extra });
+const block = (id: string, text: string, extra: Partial<StoredBlock> = {}): StoredBlock => ({ id, kind: 'paragraph', level: 1, text, marks: [], ...extra });
 
 test('a block survives the editor unchanged', () => {
   const samples: StoredBlock[] = [
@@ -18,11 +18,11 @@ test('a block survives the editor unchanged', () => {
       ],
     }),
     block('#2', 'A heading', { kind: 'heading', level: 2 }),
-    block('#3', 'The bench', { kind: 'view', show: 'bench', focus: '#9', set: { '#7c.let.value': '1' } }),
+    block('#3', 'The bench', { kind: 'view', step: '#12', show: '#3', focus: '#9' }),
     block('#4', 'let x = 1;\nlet y = 2;', { kind: 'code' }),
-    block('#6', 'Then the lens slides in.', { marks: [{ type: 'go', start: 5, end: 24, set: { '#7c.let.value': '3', until: 'later' }, focus: '#4 #9' }, { type: 'em', start: 14, end: 20 }] }),
-    block('#7', `Width ${OBJECT} now`, { marks: [{ type: 'go', start: 0, end: 11, set: { '#7c.let.value': '4' } }, { type: 'value', start: 6, end: 7, target: '#7c.let.value' }] }),
-    block('#8', `${OBJECT}Go on.Go on.`, { marks: [{ type: 'go', start: 0, end: 1, set: { time: '#9' } }, { type: 'value', start: 0, end: 1, target: '#4.size.w' }, ...[1, 7].map((start) => ({ type: 'go', id: `s${start}`, start, end: start + 6, set: { '#7c.let.value': '1' } }))] }),
+    block('#6', 'Then the lens slides in.', { marks: [{ type: 'go', start: 5, end: 24, target: '#15' }, { type: 'go', start: 5, end: 9, target: '#16' }, { type: 'em', start: 14, end: 20 }] }),
+    block('#7', `Width ${OBJECT} now`, { marks: [{ type: 'go', start: 0, end: 11, target: '#17' }, { type: 'value', start: 6, end: 7, target: '#7c.let.value' }] }),
+    block('#8', `${OBJECT}Go on.Go on.`, { marks: [{ type: 'go', start: 0, end: 1, target: '#18' }, { type: 'value', start: 0, end: 1, target: '#4.size.w' }, ...[1, 7].map((start) => ({ type: 'go', target: `#s${start}`, start, end: start + 6 }))] }),
     block('#5', 'µ😀 overlapping', { marks: [{ type: 'strong', start: 0, end: 7 }, { type: 'link', start: 4, end: 15, href: 'https://x' }] }),
   ];
   for (const b of samples) {

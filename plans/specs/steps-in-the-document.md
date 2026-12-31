@@ -147,6 +147,15 @@ The user's worry, and rightly (2026-12-30): only use will show it. So it is used
 
 **Known, and left so:** what a program answers to a press is an act of its own, as it is a step of undo of its own where nothing is read. It is tried if the press was; if the press was saved and the answer is of something the text has set, that is tried. After a text is left, a slow program has not yet said what it makes of the old value again; an edit in that moment is solved with what it said last, as after any change to what it is given. a transaction with a key (a machine that says it again) is saved, never tried. What does more than write values (takes a formula away, adds a facet) is saved whole, also when one patch has a number the text sets; no control sends both. What is worked out from what is seen, by the formula of a press or back through one, is worked out from what the text shows. Words that wait behind an earlier write that is still on its way can be saved after a later try, and then undo takes them first.
 
+**Still wrong in what is saved while a text is read** (Astra, fourth round, 7/10, 2026-12-30). All but the second need constraints on the page:
+- What a machine, a trace or a program first says while a text is read is still in the copy (`unread_solve`), and a constraint above it is solved with that. So is a program after going from one text straight to another.
+- A stack is taken apart while a try lies on one of its children: the places of the others are saved as they are seen.
+- One edit changes a copy that only the text shows, and something else under a constraint: the constraint is not solved, and an `exact` wish that cannot be met passes.
+- A part of a mechanism that the text has moved is dragged: it can jump when it is let go, for it is saved as it comes out where no one reads.
+- `save` while a text is read leaves out where a clip has a constraint put things.
+
+**Open, for the user:** whether to mend these one by one, or to stop saving what the constraints come to and work it out from the document whenever it is wanted ("store facts, derive the rest"). Then nothing that is seen can get into it, with or without a text. It would be a piece of work of its own, in the core and for every document. Tried on 2026-12-30: a crank and rocker solved anew from the saved place in every frame, two turns round, moves as smoothly as when each frame starts from the last, and does not flip.
+
 Along the way: an undo that would put a step into itself after a peer moved things failed, and stayed on top of the undo stack; a block typed before its insert was answered was inserted twice; a panel that was closed lost its last words (all found by Astra, and put right in A).
 
 ## 8. Tests, before the code

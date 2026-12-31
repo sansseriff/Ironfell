@@ -15,7 +15,7 @@ Status: **agreed in outline with the user on 2026-12-30. Steps without time are 
 A step in a step is tied to it at both ends, so ties are drawn by hand only between things that are not one in the other.
 Built: lines, the three movers, and steps in steps. Not built: ties between other lines, and the solver.
 
-> How steps and readers are kept is being changed: [steps-in-the-document.md](../specs/steps-in-the-document.md).
+> How steps and readers are kept is being changed: [steps-in-the-document.md](../specs/steps-in-the-document.md). There `until` is split: `over` says how long a change takes, `until` how long it holds (user, 2026-12-30).
 
 ## 1. A step
 

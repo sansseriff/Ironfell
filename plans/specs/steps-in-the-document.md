@@ -1,114 +1,113 @@
-# Steps and readers in the document
+# Steps, and who reads them
 
-**Status:** design, 2026-12-30, to be attacked by both council members before any code. **Where:** PR #65. **What stays:** everything a person or an agent sees and writes
-([narrative-panel.md §10](narrative-panel.md)), and how a picture is worked out from a place in the text (`Story::worth`).
+**Status:** design, second version, 2026-12-30. No code before both council members expect it to hold. The first version (fe6fb176) got 6/10 twice: it had rules that must run at the right moment after every edit, and undo, paste
+and sync are where such rules break. **Where:** PR #65. **The goal it is held against** (user): [setups, lines and runs](../notes/setups-lines-and-runs.md).
 
-## Why
+## The idea
 
-Two rounds of review of #65 found some 50 defects. Most have one of three causes, and mending one brought up the next:
+**Store what is a fact. Work out the rest when it is asked for.** Nothing is deleted, moved on, mended or written back because something else changed.
 
-| What | Where it is now | So |
+| Fact | Kept in |
+|---|---|
+| The words, and which are in which step | the block, as one leaf |
+| What a step does | a node, `step` |
+| Where a run is, and which run has the pages | the store, unsaved (`Run`) |
+| What someone wrote while it was read | the run |
+
+Worked out: the order and tree of steps, where a reader stands, what every leaf and every page's time is.
+
+## 1. The text is a tree
+
+`richtext.body` replaces `text` and `marks`: a list of runs, `"The "`, `{"t":"ball","b":1}`, `{"val":"#7.x"}`, and `{"step":"#12","body":[…]}` with runs and steps in it. No offsets.
+
+- Steps are in one another or beside one another. They cannot cross, and two on the same words are one in the other. That is the tree [steps-and-time §1](../notes/steps-and-time.md) asks for.
+- Words, looks and nesting are one leaf, so they are changed, undone and synced together, or not at all.
+- An empty `body` is a step without words, with a place in the order: footage, later.
+- Bold or code across a step's edge is a matter of each run, and never cuts a step. Markdown is written and read by going down the tree, always `:go[…]` around the looks.
+
+**The editor keeps marks** (`go` with the step's id), for ProseMirror edits those well. One function makes a block's tree of them: a step goes from its first to its last run there, so what is put in the middle is in it; of two that cross, the later is cut
+where the earlier ends. *Tried:* 60,000 random edits (typing, Enter, joining, bold, code, values, cut, copy, paste, plain text, drags of halves): always a tree, no word lost, back and forth the same, and no step gone but by an edit that took its words.
+The block kind `code` keeps `go` too.
+
+## 2. `step` is a node
+
+Child of the narrative that has it: its home, which means nothing else. `step.set` (JSON, as now, with one Rust type that reads, checks, lists and writes it), `step.focus`, `step.over`, `step.until` (Refs), `name`.
+
+- **A step that no text mentions is not in the story.** It is not deleted, so undo, a cut and a paste, two rewrites in one transaction and a sync that winds back find it. Those left over are dropped when a document is loaded, where no history can want them.
+- **Which step a mention is** is decided at one place, the planner of narrative edits, with the whole final text before it:
+  a mention of a step of this narrative is that step; a second one is a new step with the same contents, and of two the one that was pasted is the second; one of any other id is new. What is pasted carries what the step said when it was copied. When two
+  copies are tied, the copies are tied to one another.
+  So a move by cut and paste, or a drag, is the same step. Enter in the middle of a step makes two.
+- **Raw ops, undo, replay and peers need no rule**: whatever they leave is a story. A mention of nothing is plain words.
+- **A model reads and writes ids**, for blocks and steps: `:go[It stops.]{#12 as=stops}`. The same text written back is no op. Without ids it is a new text.
+
+**`over` and `until`** (decided by the user):
+- `over=stops`: how long the change takes, up to the end of that step. Without it, its own step.
+- `until=off`: how long it holds, for any value. In the step `off` it goes back to what lies beneath by then: a number eases back during that step, a switch flips as it begins. That is a change like any other, so `held` and its guess by the kind of value go.
+- A name that is not in the story: the change ends with its own step, and the step says what is wrong. Nothing holds for ever by accident.
+
+## 3. A run
+
+`Run { line, at, far, trail, going, theirs }` in the store, unsaved, and `on`: which run has the pages, one fact. A text panel asks for a run of its text and gets the one there is; **nothing takes for granted that a line has one**. A run that is not on is a bookmark.
+
+- `at` is a step or a view block, by id; none: not begun. A story's places are its steps and view blocks in their order, each with a beginning and an end, so two view blocks in a row are two places.
+- **It is written only when someone goes somewhere.** `trail` is what lay before it then. If `at` is not in the story now, the reader stands at the end of the last of `trail` that is. Undo, a rewind of sync, a rewrite: when the step is there again, so are they.
+- In a step that has others in it, `far` counts across those.
+- **The store plays**: on to a step, or through a paragraph, each step in its own time. If the goal is gone it stops where it is. Another run turned on ends it.
+- **The shell hears of a run by an event of its own**: who, at, far, in how many seconds, and a number that goes up when someone *asks* to go somewhere. It is sent when a step begins and not for every frame; panels let the line under the words run by themselves, as now.
+  One module holds the last one. Panels and timeline show it. The page and focus are followed when the number goes up, never because of an edit. A page is not opened over the text that asked.
+- A run is stopped when no open panel has its text, hidden tabs being open: one place, by id.
+
+## 4. What a run lays over a page
+
+`Shown { leaves, times }`, made from the story at the place, whole, each time. One place makes it, after a transaction has closed and never within one: after apply, undo, redo, replay, and once after a batch of sync.
+
+- **Leaves** go to the graph as now (`ProducerId::READING`).
+- **Times:** the time of a page is what the run says, or else its own (`playhead()`, the one function clips, machines and pages ask). A page shown in one the run drives has that one's time, unless the run drives it too; of two that show it, the first in the story. All of it is
+  worked out. **No clock is written.** The clock's `t` shows the same through the graph, and following a clock into the pages it shows is not done for a time that is laid over.
+- **Playing:** a page whose time is laid over does not run by itself. Its own time stands still beneath.
+- **Taking it:** seek, play, and a drag on the ruler are one function: the page's own time becomes the one that is *shown*, and the run lets go of it, until a later `time=`, which starts from there.
+
+## 5. What someone writes meanwhile
+
+A write by a hand, an agent or a program here lies over the text from that place on, until a later step sets the same. The run notes `(leaf, place, version)`. A note counts as long as that transaction is not undone, which is looked up in the history. So after an undo the one before
+counts, or the text. Letting go at the value the document has already is noted too, without a version. What undo, redo and peers write is no hand's.
+
+## 6. What goes, and how much
+
+Offsets and all that cuts by them, `own_steps`, `whole_steps`, `wholeSteps`, `gos`, `stepId`, `resolve` by matching words; `here`, `far`, `came`, `stands`, `reader`, `open`, `playing`, the loop in `part()`; `Story::moved`, `held`; `move_playhead`, `give_back`, `Reading.times`. Schema 34, no reader of the old.
+
+Three parts, each with its tests first, each measured: **A** page time, writes, and the point after a transaction (no change of format; if this does not come out clean, stop); **B** the tree, `step`, the planner, markdown; **C** runs, the event, the panels.
+Hand-written code without tests may not grow over 606746d0. At +200 I stop and ask. A small one along the way: a block that was typed before its insert was answered is inserted twice (found by Astra).
+
+## 7. Tests, before the code
+
+1. **A second reader of stories**, 40 lines, naive, written from this page and not from the code: values at the beginning, middle and end of every step, with `over`, `until`, nesting, view blocks, absent facets, times. Compared after every random edit, undo, redo, write, play and seek. Debug assertions on.
+2. **What was let go stays**: after a write, its value is what is seen; after its undo, what was seen before.
+3. **Steps by label**: each edit says which steps may go, be made or change. Formatting and inserting change none. In ProseMirror with its real commands and clipboard, and against the store.
+4. **Out and in**: with ids no ops; without, the same story.
+5. **Clocks**: own time, shown time, leaf and clip of every page after each action, with pages in pages, two of them showing one, playing or not. After a stop all own times are untouched.
+6. **Panels**: a model of several with a made-up host: open, close, rename, hide, switch, play. No panel shows it: nothing is left. Whoever asked last has the pages. A step that is played ends.
+7. **Two clients**: rewind and reapply, edits of the same block, undo after a peer. Always a story, and the reader where they were.
+8. **By hand, one each**: the defects of both rounds and of both attacks that these do not make by themselves; `inf`, names like `time`, work for one place of a drag.
+
+Each test is run once against today's code, or with the rule it guards taken out, to see it fail.
+
+## 8. Toward setups, lines and runs
+
+| There | Here | Left open for it |
 |---|---|---|
-| **Which step is which** | a mark on words, told from another by its attributes, its number, or (since the last commit) an id that three rules keep in order | Joining, splitting, moving, pasting and typing each need a rule |
-| **Who reads, and where** | a struct in the store, `here` and `far` in each panel, a global in the editor, a loop in `NarrativeView` that plays a paragraph | Each can be of another opinion |
-| **A page's time** | written over, and written back later | It comes back wrong, or in the middle of a transaction |
+| **Place** | a composition | |
+| **Setup** | a view block's `set`, without a name | a setup as a node; a step that goes *to* one |
+| **Change** | a step: an arrow of 0 to 1, by itself and in others | kinds, recorded or authored; a home and not an owner, so a second text can mention it: the planner would have to learn that, and nothing else |
+| **Line** | a narrative, whose order is the text's | branches |
+| **Run** | `Run`: line, place, what it lays over, what was written in it | **its own memory and clock.** Now all runs share the page's. What a run does is in one `Shown`, made for one run, so it can one day be laid over that run's own copy and not the page |
+| Cut or continue | always continue | on the view block |
+| Played, presented, free | presented, and played step by step | seconds move `far`; `free` is no run on |
 
-All three stand beside the graph. Iron has a place for each: a node, a session node, a signal.
+**Time** ([steps-and-time](../notes/steps-and-time.md)): a step gets a length, and `far` of a step that holds others is mapped by theirs: one function, which counts them as equal now. A change that needs keys becomes a clip under its step; the others stay in `set`. The engine's timeline takes
+spans from the story as it takes them from clips. That needs clips to have another home than a page and is work of the next PR, not a line in this one.
 
-## The things
+## Not in it
 
-**1. `step`: a node, child of its narrative.** The words point at it: a `go` mark is `{ type: "go", step: "#12", start, end }` and says nothing else.
-
-| Leaf | What |
-|---|---|
-| `step.set` | what it changes, as now: JSON, `{"#7.let.value":"3"}` |
-| `step.until` | Ref to another step, or none |
-| `step.focus` | what it brings into sight |
-| `name` | the word that `as=` gives, or none |
-
-- **The order is the text's alone.** Where a step is, is where its words are: from its first to its last stretch. So a step may have several stretches, with other words between, in one block or in two. Nothing has to be filled, split or merged.
-- **Any marks make a story.** A step with a whole other step inside is around it. Two that cross are two steps, in the order they begin. Nothing a person can type is refused.
-- **A step without words is no step.** The transaction that takes its last word away deletes the node, at one place (`narrative::plan`). Undo brings back both.
-- **What is pasted or dropped is a new step** with everything the copied one had. At one place (`transformPasted`, which sees both).
-- **In markdown a step carries its id** where a model reads it, as blocks do: `:go[The gap closes]{#12 gap=1}`. Written back with the id it is the same step; without, or with one of another text, a new one. An export for people has none. Nothing is matched by its words.
-
-**2. `reader`: a session node, one for each narrative**, as each page has its clock. Never saved, never undone.
-
-| Leaf | What |
-|---|---|
-| `reader.text` | Ref: which narrative |
-| `reader.at` | Ref: the step or view block it is at, or none: not begun |
-| `reader.far` | how far through that, 0 to 1 |
-| `reader.to`, `reader.pace` | where it is on its way to, and how: `play` (each step in its own time, a paragraph too), `on` (straight there) |
-| `reader.on` | whether it has the pages. At most one has: one command turns it on and the others off |
-
-- **The store alone moves it**: `read(narrative, { to | by | at, far, how })` and `read_stop(narrative)`. Panels, timeline and keys send these and hold nothing. A paragraph is played by the store.
-- **All who show it read it**: every panel of the text, the timeline, two panels of one text. A text that is not read keeps its reader where it was: that is the bookmark.
-- **One place in the shell follows the reader that is on** and brings its page and focus into sight. One place turns it off: when no panel shows its text any more.
-- **When its step goes**, it stands at the end of the last step before it that is left, or at none. One function, used for what a hand wrote as well.
-
-**3. A page's time is laid over.** A step's `time=` is published on the clock's `t`, like any value on any leaf (`ProducerId::READING`). Clips follow a clock's `t` as it is read already (`sync_clock`).
-Taken off, the clock's own `t` is there again: nothing is kept, and nothing is written back. Someone who moves the playhead or presses play has written to the clock, and the text lets go of it, as of any leaf.
-
-**4. What a hand writes** is theirs from the reader's place on, as now. It is kept with the transaction that wrote it: when that is undone, the text has the leaf again. An undo is no hand.
-
-**5. The story is made again after a transaction has closed**, never within one, at one place, for apply, undo, redo, replay and rollback.
-
-## What goes
-
-- `own_steps`, the ids in marks, `whole_steps`' and `wholeSteps`' filling and splitting, `stepId`, `gos` with its counting: the editor draws a mark by its step's id, and asks the story which number that has.
-- `NarrativeEditor.until` and its rewriting of marks: pulling a block sets `step.until`, whatever is being typed.
-- `here`, `far`, `came`, `stands`, `reader`, `open`, `playing`, `part()`'s loop, `telling`'s copy, `Reading.at`, `Reading.going`, `Story::moved` by number.
-- `move_playhead`, `give_back`, `Reading.times`, the special case of time in `unread` and `theirs_now`.
-- The four defects that are open: they are not mended but have nowhere to be.
-
-**Limit:** hand-written code without tests may not grow over today's (606746d0). At +200 lines I stop and ask. No reader of the old form; the schema is 34.
-
-## How we know, without asking a reviewer
-
-Before the next review, tests that make up their own cases, some 100,000 each in the native run and in the editor's own tests:
-
-1. **The same place is the same picture.** After any edits, undos, writes, drags and moves of the reader: equal to a fresh store that is brought to the same place (Opus's test of round 2, taken in, with writes by hand).
-2. **Undo gives back the picture**, if the reader did not move.
-3. **The reader stays**: an edit that leaves their step leaves them in it.
-4. **Nobody reads: nothing is left.** After `read_stop` all leaves and clocks are the document's and their own.
-5. **Out and in again is no edit**: a text's markdown with ids, written back, gives no ops.
-6. **The editor**: any run of typing, joining, splitting, marking, pasting and undoing leaves every `go` with a live step and every step with words, and the text the store has is the text on the screen.
-
-A defect that one of these could have found and did not is a hole in the test first.
-
-## Later, and why this carries it
-
-A step with time ([steps-and-time.md](../notes/steps-and-time.md) §3–5) is this node with a length, and with clips and their keys as children, which the engine's timeline draws already. The seconds move `reader.far`.
-The one timeline drawn by the engine (§4.1 there) binds to `step` and `reader`, where the HTML one gets a list.
-
-## Held against the older notes (after the user asked, 2026-12-30)
-
-Read again: [setups, lines and runs](../notes/setups-lines-and-runs.md) (which wins where notes disagree), [the narrative layer](../notes/narrative-layer-and-storage-primitives.md),
-[time, machines, scenarios](../notes/time-machines-and-scenarios.md), [patches](patches.md), [promotion](../notes/promotion-to-behaviour.md), vision 05 and 09. The reviewers were sent the design without this section.
-
-**The same thought.** A step is the **change**, or move: an arrow that goes from 0 to 1, not a place to stop (narrative §3.3). What is in it is driven by it, `t_child = f(parent.t)` (§6.1). What stands at a place is the document and the overrides
-up to there, worked out and never stored (§6.7). Place in the text counts, not seconds (§6.4). A piece of text becomes a node when something outside its paragraph refers to it (§5.2), which is the case for steps. A lesson
-drives the inputs of things and does not reach into them (promotion §3).
-
-**Not the same, and to be changed here before it is built**
-
-1. **`reader` is a run.** "A run is a line brought to life", with its own time, and one line can be run many times (setups §3). One reader for each narrative would build the opposite in. So: `run`, a session node with `of` (its line), `at`, `far`, who moves it and
-   `on`. For now one is made for a text. Nothing may take for granted that there is only one. What a run does not have yet is memory of its own: until then all share the page's.
-2. **A step has a home, not an owner.** One change can be in several lines (narrative §4.1, §5.3). Its parent says where it is kept, and nothing may read more from it. It is deleted when no text at all points at it.
-3. **How long a change takes, and how long it holds, are two things.** Patches §3.1 and narrative §6.5 have the second as the extent: this step only, from here on, up to there. Today `until` says the first of a number (the ball rolls until it stops) and the second of a
-   switch (the engine runs until it is off). So a number cannot be so for a while and then go back, and `held` had to be guessed from the kind of value, which brought a defect of its own. Two words: to be decided with the user.
-
-**Left out, and there is room for it**
-
-- A **setup** with a name. A view block says one now, without a name (`::view{show=springs pitch=2}`).
-- **Cut or continue** when a line comes to another setup (setups §7): always "continue" now.
-- **What a drag means** while a text is read (narrative §6.5: it changes the step one is at). Now it changes the document, and lies over the text until a later step.
-- Kinds of change and where they come from (recorded, authored); claims, observations, goals, questions; lines that branch. A `go` mark that only points at a node is the form that a claim or a goal needs too.
-
-## What I am not sure of
-
-- `step.set` as JSON, or a node for each change? One node for each is what keys will need. No defect came from it, so it waits.
-- A reader for each narrative, or one that remembers? One for each is as clocks are, and `on` is then a rule that one command holds.
-- Moving a sentence by cut and paste makes a new step: all it says is copied, and only a reader who stands in it falls back.
-- Embedded pages: `sync_clock` writes the clocks of the pages that are shown in a page. Under a text these are written and not laid over. I would publish on them too.
+What a drag means while one reads (it edits the document, as today); theme colours in steps; a step that is in two texts; words as anchors for ties.

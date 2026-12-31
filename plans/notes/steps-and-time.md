@@ -15,6 +15,8 @@ Status: **agreed in outline with the user on 2026-12-30. Steps without time are 
 A step in a step is tied to it at both ends, so ties are drawn by hand only between things that are not one in the other.
 Built: lines, the three movers, and steps in steps. Not built: ties between other lines, and the solver.
 
+> How steps and readers are kept is being changed: [steps-in-the-document.md](../specs/steps-in-the-document.md).
+
 ## 1. A step
 
 A **step** goes from 0 to 1 (user). It is the arrow of the older notes, not a place to stop. In it are words, changes of values, media, and other steps.

@@ -4,7 +4,8 @@
 **The goal it is held against** (user): [setups, lines and runs](../notes/setups-lines-and-runs.md).
 
 **Decided by the user:** steps are objects, and text links to them. `until` is split in `over` and `until`. Record is one idea, for time and for steps. When words are put in another order, the line is checked as SolidWorks checks a rebuild, and what does not work is marked where it is.
-**Proposed, not confirmed:** *try, then Keep or Reset* (§5); steps follow their words however those are moved (§2).
+*Try, then Keep or Reset* (§5) is fine for now.
+**Proposed, not confirmed:** steps follow their words however those are moved (§2).
 
 ## The idea
 
@@ -127,6 +128,9 @@ Each is run once against today's code, or with its rule taken out, to see it fai
 | **Line** | `line`, apart from its texts | branches |
 | **Run** | `Run` | its own memory and clock. Until then a reader who moves something the line does not set changes the document |
 | Cut or continue | always continue | on a step |
+
+**A lesson as a component** (user, 2026-12-30: "entire lessons will become like components someday": a source, and variants or instances of it, where editing an instance is a diff on the source). A try is the smallest form of that: a value over the line's, held by one run and not saved. An instance is the same, saved: Keep then has two places to go, this
+instance or the source. Because line, step and change are ordinary nodes, the instances and overrides Iron has for components are what to use, not a second kind. Whether a `line` can stand in a definition as it is has not been tried. To keep in mind while building: `tried` is keyed by what it lies over, as an override is.
 
 **Time** ([steps-and-time](../notes/steps-and-time.md)): a step gets a length, a `change` gets keys, `far` is mapped by the lengths, and where one stands is a step and a time in it: then both rows of §5 are one. The engine's timeline draws the line. Nothing of §1 is replaced for it.
 

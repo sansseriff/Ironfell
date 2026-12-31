@@ -1506,7 +1506,10 @@ fn narrative_read(store: &mut Store, source: String) -> String {
             last["errors"].as_array_mut().expect("a list").extend(wrong.into_iter().map(Json::from));
         }
         let contents: Vec<_> = iron_document::narrative::blocks(doc, n).into_iter().map(|(_, c)| c).collect();
-        let quiet: Vec<Json> = iron_document::line::line_of(doc, n).map(|l| iron_document::line::quiet(doc, l, &contents)).unwrap_or_default().iter().map(|q| json!({"step": q.step.to_string(), "block": q.block, "at": q.at, "show": story.steps.iter().find(|s| s.id == q.step && s.cut).and_then(|s| s.page).map(|p| p.to_string())})).collect();
+        // Who else has words for them.
+        let mine = iron_document::line::line_of(doc, n);
+        let others: Vec<_> = iron_document::narrative::narratives(doc).into_iter().filter(|&o| o != n && mine.is_some() && iron_document::line::line_of(doc, o) == mine).map(|o| (iron_document::narrative::name(doc, o), iron_document::narrative::words(doc, o))).collect();
+        let quiet: Vec<Json> = mine.map(|l| iron_document::line::quiet(doc, l, &contents)).unwrap_or_default().iter().map(|q| json!({"step": q.step.to_string(), "block": q.block, "at": q.at, "show": story.steps.iter().find(|s| s.id == q.step && s.cut).and_then(|s| s.page).map(|p| p.to_string()), "other": others.iter().find(|(_, w)| w.contains_key(&q.step)).map(|(name, _)| name)})).collect();
         Ok(
             json!({"ok": true, "id": n.to_string(), "line": iron_document::line::line_of(doc, n).map(|l| l.to_string()), "name": iron_document::narrative::name(doc, n), "version": doc.version().0, "blocks": blocks,
                 "steps": steps, "quiet": quiet,
@@ -1530,12 +1533,11 @@ fn narrative_edit(
         let n = narrative_source(store, &source)?;
         let edits: Vec<iron_document::narrative::Edit> =
             serde_json::from_str(&edits).map_err(|e| format!("edits: {e}"))?;
-        let mut text = iron_document::narrative::Text { said: serde_json::from_str(&steps).map_err(|e| format!("steps: {e}"))?, ..Default::default() };
-        let wrong = iron_document::line::resolve(store.tree(), &mut text, iron_document::line::line_of(store.tree(), n), &[]);
-        if !wrong.is_empty() {
-            return Err(wrong.join("; "));
+        let said: Vec<iron_document::line::Said> = serde_json::from_str(&steps).map_err(|e| format!("steps: {e}"))?;
+        let planned = iron_document::narrative::plan(store.tree(), n, &edits, &said, Default::default())?;
+        if !planned.wrong.is_empty() {
+            return Err(planned.wrong.join("; "));
         }
-        let planned = iron_document::narrative::plan(store.tree(), n, &edits, &text.said, Default::default())?;
         let label = if label.is_empty() {
             "edit narrative".to_owned()
         } else {

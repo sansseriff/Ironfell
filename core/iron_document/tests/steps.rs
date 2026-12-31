@@ -443,9 +443,8 @@ fn what_the_first_review_found() {
     let (mut s, n) = scene("::view{show=p}\n\n:go[A]{k0=1 as=a} and :go[B]{k0=2 as=b}");
     let (b, mut c) = narrative::blocks(s.tree(), n)[1].clone();
     c.marks.push(narrative::Mark { kind: "go".into(), start: 2, end: 5, target: Some("~1".into()), ..Default::default() });
-    let mut text = narrative::Text { said: vec![line::Said { key: "~1".into(), name: Some("x".into()), ..Default::default() }], ..Default::default() };
-    assert!(line::resolve(s.tree(), &mut text, line::line_of(s.tree(), n), &[]).is_empty());
-    let ops = narrative::plan(s.tree(), n, &[Edit::Set { id: b.to_string(), block: c }], &text.said, Default::default()).unwrap().ops;
+    let said = [line::Said { key: "~1".into(), name: Some("x".into()), ..Default::default() }];
+    let ops = narrative::plan(s.tree(), n, &[Edit::Set { id: b.to_string(), block: c }], &said, Default::default()).unwrap().ops;
     apply(&mut s, ops).unwrap();
     write(&mut s, &format!("<edit><write narrative=\"{n}\" after=\"\">::step{{as=y}}</write></edit>")).unwrap();
     assert_eq!(names(&s, n), ["y", "", "a", "x", "b"]);
@@ -553,4 +552,86 @@ fn what_the_other_first_review_found() {
     assert_eq!((told(&s, n).as_str(), line::story(s.tree(), n).changes.len()), ("::view{show=p}\n\n::step{k0=4}\n\nWords.\n\nand more", 1));
     let e = put(&mut s, n, "end", ":go[x]{later} :go[y]{k0=1 as=later}").unwrap_err();
     assert!(e.contains("later is spoken of before it is written"), "{e}");
+}
+
+#[test]
+fn what_the_second_review_found() {
+    let k = |s: &Store, k: &str| s.resolved(named(s, k), "let.value".parse().unwrap()).unwrap();
+    // What is written of a step has the order it is written in.
+    let (mut s, n) = scene("::view{show=p}\n\n:go[A]{k0=2} :go[B]{as=b}");
+    let (a, b) = (s.step(n, 0).unwrap().unwrap(), narrative::blocks(s.tree(), n)[1].0);
+    for (sets, should) in [("k0=9 until=b; k0=2", 2.), ("k0=2; k0=9 until=b", 9.), ("k1=1; k0=9 until=b; k0=2", 2.), ("k0=2; k0=7", 7.), ("k0=3 until=b; k0=7; k1=5", 7.)] {
+        write(&mut s, &format!("<edit><rewrite block=\"{b}\">:go[A]{{{a} {sets}}} :go[B]{{b}}</rewrite></edit>")).unwrap();
+        s.go_to(n, 0, How::At(1.)).unwrap();
+        assert_eq!(k(&s, "k0"), Value::Number(should), "{sets}: {}", told(&s, n));
+        s.stop_reading();
+    }
+    // Before the first page there is none, and nothing on it to name.
+    let e = write(&mut s, &format!("<edit><write narrative=\"{n}\" after=\"\">:go[Intro]{{k1=9}}</write></edit>")).unwrap_err();
+    assert!(e.contains("nothing is called \"k1\""), "{e}");
+    // On another line, the steps of the old one do not happen here. What is gone is not written for elsewhere; and a name may have any sign in it.
+    let (mut t, m) = scene("::view{show=p}\n\n:go[A]{k0=2 k1=3 until=b} :go[B]{as=b} :go[C]{k2=1 as=\"c=d; e\"} :go[c]{\"c=d; e\"}");
+    let (b, k1) = (named(&t, "b"), named(&t, "k1"));
+    write(&mut t, &format!("<edit><delete id=\"{b}\"/><delete id=\"{k1}\"/></edit>")).unwrap();
+    assert_eq!(told(&t, m), "::view{show=p}\n\n:go[A]{} B :go[C]{k2=1 as=\"c=d; e\"} :go[c]{\"c=d; e\"}");
+    assert_eq!(told(&t, m), { let (u, o) = scene(&told(&t, m)); told(&u, o) });
+    let said = write(&mut t, &format!("<edit><write narrative=\"{m}\" after=\"all\" line=\"new\">Words.</write></edit>")).unwrap();
+    assert!(!said.iter().any(|l| l.contains("steps-without-words")), "{said:?}");
+    // What is imported makes steps of its own, whatever ids are in it.
+    let was = shape(&s, n, true);
+    let text = narrative::parse_markdown(&format!("::view{{show=p}}\n\n:go[A]{{{a} k0=8}} and :go[hot]{{{a} bad=7}}, :go[again]{{{a}}}"));
+    let (id, ops, wrong) = narrative::create_ops(s.tree(), "import", text).unwrap();
+    apply(&mut s, ops).unwrap();
+    assert_eq!((shape(&s, n, true), wrong.len()), (was, 2), "{wrong:?}");
+    assert_eq!(told(&s, id), "::view{show=p}\n\n:go[A]{k0=8} and :go[hot]{}, again");
+    // A page that another text took away: here its block is words, and can be written back.
+    let (view, first) = narrative::blocks(s.tree(), n).into_iter().map(|(b, c)| (b, c.step)).next().unwrap();
+    write(&mut s, &format!("<edit><rewrite block=\"{}\">::view[Look here.]{{{first}}}</rewrite></edit>", view)).unwrap();
+    let ops = narrative::plan(s.tree(), n, &[Edit::Delete { id: first }], &[], Default::default()).unwrap().ops;
+    apply(&mut s, ops).unwrap();
+    let md = narrative::to_markdown(s.tree(), n, Form::Edit);
+    assert!(md.starts_with("Look here.\n"), "{md}");
+    write(&mut s, &format!("<edit><write narrative=\"{n}\" after=\"all\"><![CDATA[{md}]]></write></edit>")).unwrap();
+}
+
+/// A name in a step, and one in the words around it, are of the page that the line shows there, wherever they are written: `both` is on each page.
+#[test]
+fn a_name_is_of_the_page_that_is_shown_where_it_stands() {
+    let mut seed = 21u64;
+    let mut r = move |n: usize| { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (seed >> 33) as usize % n };
+    let (mut put, mut refused, mut other) = (0, 0, 0);
+    for case in 0..60 {
+        let text = random_text(&mut r);
+        let (mut s, n) = scene(&text);
+        let pages = [named(&s, "p"), named(&s, "q")];
+        write(&mut s, &format!("<edit>{}</edit>", pages.map(|p| format!("<let in=\"{p}\" name=\"both\" value=\"1\"/>")).concat())).unwrap();
+        for _ in 0..6 {
+            // Some of the pages are turned to by steps whose words are gone.
+            let blocks = narrative::blocks(s.tree(), n);
+            if r(3) == 0 && blocks.len() > 2 {
+                let b = blocks[r(blocks.len())].0;
+                write(&mut s, &format!("<edit><delete id=\"{b}\"/></edit>")).unwrap();
+            }
+            let blocks = narrative::blocks(s.tree(), n);
+            let after = match r(blocks.len() + 1) { 0 => String::new(), i => blocks[i - 1].0.to_string() };
+            let look = ["", "::view{show=q}\n\n", "::step{show=p}\n\n"][[0, 0, 0, 1, 2][r(5)]];
+            let was: Vec<NodeId> = line::line_of(s.tree(), n).map(|l| line::steps_in(s.tree(), l)).unwrap();
+            if write(&mut s, &format!("<edit><write narrative=\"{n}\" after=\"{after}\">{look}:e[one]{{both}} and :go[x]{{both=5}} :e[it]{{both}}</write></edit>")).is_err() { refused += 1; continue }
+            let story = line::story(s.tree(), n);
+            let new = story.steps.iter().find(|x| !was.contains(&x.id) && !x.cut).unwrap();
+            let of = points(&s.tree().children(new.id).iter().find_map(|c| s.tree().get::<facet::Change>(*c)).unwrap().of).unwrap();
+            assert_eq!(s.tree().parent_of(of), new.page, "case {case}: {after:?}\n{}", narrative::to_markdown(s.tree(), n, Form::View));
+            let words = narrative::blocks(s.tree(), n).into_iter().map(|b| b.1).find(|c| c.links().contains(&new.id.to_string())).unwrap();
+            assert_eq!(words.marks.iter().filter(|m| m.kind == "mention").next_back().unwrap().target, Some(of.to_string()));
+            // And who reads it out and writes it again finds the same.
+            for form in [Form::Edit, Form::View] {
+                let (md, before) = (narrative::to_markdown(s.tree(), n, form), shape(&s, n, true));
+                write(&mut s, &format!("<edit><write narrative=\"{n}\" after=\"all\"><![CDATA[{md}]]></write></edit>")).unwrap_or_else(|e| panic!("case {case}: {e}\n{md}"));
+                assert_eq!(shape(&s, n, true), before, "case {case}\n{md}");
+            }
+            put += 1;
+            other += (new.page == Some(pages[1])) as usize;
+        }
+    }
+    assert!(put > 200 && refused < 100 && other > 20, "{put} {refused} {other}");
 }

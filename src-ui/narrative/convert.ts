@@ -5,41 +5,15 @@
  * runs under `bun test`.
  */
 import { Fragment, type Mark as PMMark, type Node as PMNode, type Schema } from 'prosemirror-model';
+import type { NarrativeBlock, NarrativeMark } from '../runtime/protocol.generated';
 import { kindOf, nodeName } from './schema';
 
 export const OBJECT = '￼';
 
-export interface StoredMark {
-  type: string;
-  start: number;
-  end: number;
-  /** What it is of: a node, a leaf, or the step a `go` tells. */
-  target?: string;
-  unit?: string;
-  digits?: number;
-  href?: string;
-  /** From `narrative_read`: the target's name, and whether it is gone. */
-  label?: string;
-  stale?: boolean;
-}
-
-export interface BlockContent {
-  kind: string;
-  level: number;
-  /** Of a view block: the step that goes to its page. */
-  step?: string;
-  /** What that shows, and brings into sight: from `narrative_read`. */
-  show?: string;
-  focus?: string;
-  text: string;
-  marks: StoredMark[];
-}
-
-export interface StoredBlock extends BlockContent {
-  id: string;
-  /** Of a view block: before so many steps that take their time. */
-  at?: number;
-}
+/** As `narrative_read` gives it: with what a target is called and whether it is gone, and what a view block's step shows. */
+export type StoredBlock = NarrativeBlock;
+export type StoredMark = NarrativeMark;
+export type BlockContent = Omit<NarrativeBlock, 'id' | 'at'>;
 
 /** A block's content, compared by what is stored (read-only extras dropped). */
 export function sameContent(a: BlockContent, b: BlockContent): boolean {

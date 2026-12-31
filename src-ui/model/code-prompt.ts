@@ -257,7 +257,7 @@ interface Tx {
   createParam(parent: NodeRef, name: string, value: number | string | boolean, o?: { names?: Record<string, number | string>; pace?: number }): Ref;
   /** A text beside the pages that plays them as it is read (see NARRATIVES). It can speak of what this same transaction makes, by name. */
   createNarrative(name: string, markdown: string): Ref;
-  setNarrative(narrative: NodeRef, markdown: string): void;   // replaces its words: change iron.narrative(name).markdown and pass it back, with the ids of the steps in it (NARRATIVES); refused if it changed since you read it
+  setNarrative(narrative: NodeRef, markdown: string): void;   // replaces its words: change iron.narrative(name).markdown and pass it back, with the ids of the steps in it (NARRATIVES); refused if you have not read it since your last commit, or it changed since
   /** A record of manual adjustments: { [itemKey]: { [field]: number } }, written by drags; starts {}. */
   createOverrides(parent: NodeRef, name?: string): Ref;
   /** Define a reusable component once (typed ports, optional kernel, child parts, slots), then place it many times with tx.place. */
@@ -550,22 +550,23 @@ return await why.commit('Tell why it lets go');   // a name that finds nothing, 
 /** How a narrative is written (narrative-panel.md §10). */
 const NARRATIVES = `// ---- NARRATIVES ------------------------------------------------------------
 // A narrative is markdown (headings, paragraphs, lists, quotes, code) in a panel beside the pages. It is told in steps: the person goes on with an
-// arrow key, reads or scrolls, or drags along the words, and the page follows. Its order is the order. It says nothing of seconds: there are none in it.
+// arrow key, reads or scrolls, or drags along the words, and the page follows. A new step has the place its words have. It says nothing of seconds: there are none in it.
 //   ::view[Caption.]{show=springs pitch=2}      a line of its own: from here on, page 'springs' is meant, with pitch at 2
 //   :go[The gap closes]{gap=1 bar.fill=#dd3333}  a step: with these words gap goes to 1 and the bar turns red, together
 //   :go[The ball rolls,]{ball.x=400 over=stops} … :go[turns red,]{ball.fill=#dd3333} … :go[and stops.]{as=stops}
 //                                               a change that takes until a later step is done, which has a name (as) for it; others happen meanwhile
-//   :go[The wheel turns.]{wheel.running=true until=off} … :go[It is switched off.]{as=off}   goes back in that step to what it was
+//   :go[The wheel turns.]{wheel.running=true until=off} … :go[It is switched off.]{as=off}   goes back in that step to what the page and the steps up to there make of it
 //   {x=3; running=true until=off}               changes with other ends are set apart by ;
 //   :go[First :go[one]{a=1}, then :go[two]{b=1}.]{c=5}   steps in a step: c changes across both
 //   ::step{gap=2}                               a line of its own: a step without words
 // A step is a thing of its own in the document, and words only link to it. iron.narrative(name).markdown has the ids of its steps; pass it back with them:
 //   :go[The gap closes]{#4F gap=1}   read             :go[It shuts]{#4F gap=2 as=shut}   written: the same step, in other words, which now does this and has a name
 //   :go[It shuts]{#4F}               a link: the step stays as it is        :go[It shuts]{gap=2}   WRONG for a change: a new step, after the old one, which still happens
-// Beside an id stands all that the step is: leave out gap=, as= or focus= and it has none any more (a page stays: ::view{#4A heat=300} still shows its page).
+// Beside an id stands all that the step is: leave out gap=, over=, until=, as= or focus= and it has none any more (a page stays: ::view{#4A heat=300} still shows its page).
 // A step without an id is a new one, after the last one read by then. To leave words out takes no step away: it still happens (commit names them:
 // stepsWithoutWords); tx.delete('#4F') does. A second text on the same steps, for other readers: createNarrative(name, ':go[Shut.]{#4F} …') with ids of the first;
-// what it writes without an id is a new step for both. The steps are the line of the text, which stays when the text is deleted: if no other text
+// what it writes without an id is a new step for both, and a new ::view turns the page for both: it needs none, or a link to the one there is, ::view{#4A}.
+// Moved words move no step. To move one: in one transaction tx.delete('#4F') and write it without its id where it belongs, and anew each until= or over= that named it. The steps are the line of the text, which stays when the text is deleted: if no other text
 // is about it, delete iron.narrative(name).line too.
 //   :e[the bar]{bar}                            names a thing: pointing at the words lights it up
 //   :val{gap digits=1}                          the value as it is now

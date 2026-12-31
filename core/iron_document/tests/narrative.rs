@@ -293,8 +293,7 @@ fn a_text_that_speaks_of_what_is_not_there_is_refused_and_says_why() {
     let (store, n) = page_and_text(STORY).unwrap();
     let md = narrative::to_markdown(store.tree(), n, line::Form::Export);
     assert_eq!(md.trim_end(), STORY, "it reads as it was written");
-    let mut again = narrative::parse_markdown(&md);
-    assert_eq!(line::resolve(store.tree(), &mut again, None, &[]), Vec::<String>::new());
+    assert_eq!(narrative::create_ops(store.tree(), "again", narrative::parse_markdown(&md)).unwrap().2, Vec::<String>::new());
 }
 
 fn id_of(store: &Store, name: &str) -> NodeId {

@@ -89,9 +89,18 @@ same(await editor('four', (e) => [e.steps.length, e.view.dom.querySelectorAll('.
   const at = await editor('four', dot); await type('four', (v) => { let to = 0; v.state.doc.forEach((_n: any, pos: number, i: number) => { if (!i) to = pos + 1; }); v.dispatch(v.state.tr.insertText('Well: ', to)); });
   same(await editor('four', dot), at + 6, 'a dot goes along with the words before it'); await rest(700);
   await editor('four', (e) => { const v = e.view, at = v.posAtDOM(v.dom.querySelector('.nb-quiet'), 0); v.dispatch(v.state.tr.setSelection(v.state.selection.constructor.near(v.state.doc.resolve(at)))); v.focus(); });
+  const all = await body('four'); await p.keyboard.type('x'); await p.keyboard.press('Backspace'); await rest(700);
+  same(await body('four'), all, 'a letter typed behind a dot is what Backspace takes first');
   await p.keyboard.press('Backspace'); await rest(500);
   same([await editor('four', (e) => [e.steps.length, e.view.dom.querySelectorAll('.nb-quiet').length]), (await body('four')).includes('::step')], [[3, 0], false], 'Backspace behind a dot deletes its step');
   await p.keyboard.press('Meta+z'); await rest(500); same((await body('four')).includes('::step{gap=1}'), true, 'and undo brings it back');
+  const behind = (name: string, where: string) => editor(name, (e, where) => { const v = e.view, at = v.posAtDOM(v.dom.querySelector(where), 0); v.dispatch(v.state.tr.setSelection(v.state.selection.constructor.near(v.state.doc.resolve(at)))); v.focus(); }, where);
+  await behind('four', '.nb-quiet'); await p.keyboard.press('Enter'); await p.keyboard.press('Backspace'); await rest(700);
+  same(await body('four'), all, 'Enter behind a dot and Backspace leave all as it was');
+  // A short text on the same steps: what the first has words for is not deleted from here.
+  const c = await editor('four', (e) => e.steps[2].id); await run(`const tx = await iron.tx(); tx.createNarrative('four short', 'In short :go[C]{${c}} it is.'); await tx.commit('short');`); await open('four short', 'text four'); await rest(150);
+  await behind('four short', '.nb-go .nb-quiet, .nb-go + .nb-quiet'); await p.keyboard.press('Backspace'); await rest(700);
+  same([await editor('four short', (e) => e.steps.length), await editor('four', (e) => e.steps.length), await body('four')], [4, 4, all], 'Backspace in a second text deletes no step that the first has words for'); await close('four short');
 }
 // A view block takes the reader to where it stands.
 await editor('four', (e) => e.stand(2, 1)); await rest(100); const later = (await now()).gap; await p.locator('.nb-view-header:visible').first().click(); await rest(300);

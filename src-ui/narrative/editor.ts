@@ -80,12 +80,13 @@ const open = new Set<NarrativeEditor>();
 /** Ids for what is made here, until the store gives its own: no two alike, also in what is copied from one text to another. */
 let made = 0;
 const temp = () => `~${++made}`;
+/** The ids it gave: also for who has a copy. */
+const minted: Record<string, string> = {};
 
 export class NarrativeEditor {
   readonly view: EditorView;
-  /** What the store has, as last read or sent, and the ids it gave to blocks made here. */
+  /** What the store has, as last read or sent. */
   private stored: StoredBlock[] = [];
-  private minted: Record<string, string> = {};
   private timer: ReturnType<typeof setTimeout> | null = null;
   private inflight: Promise<void> | null = null;
   private dirty = false;
@@ -204,7 +205,7 @@ export class NarrativeEditor {
         const view = this as unknown as EditorView;
         const state = view.state.apply(tr);
         // They go along with what is typed, until the store says anew where they stand.
-        editor.dots = tr.getMeta('read') ? editor.standing(state.doc) : editor.dots.map((d) => tr.mapping.map(d));
+        editor.dots = tr.getMeta('read') ? editor.standing(state.doc) : editor.dots.map((d) => tr.mapping.map(d, -1));
         view.updateState(state);
         if (tr.docChanged && !tr.getMeta('fromStore')) editor.touched();
         editor.afterUpdate();
@@ -319,7 +320,7 @@ export class NarrativeEditor {
     if (!this.dirty) return;
     this.dirty = false;
     const editorBlocks: { id: string | null; content: ReturnType<typeof blockOf> }[] = [];
-    this.view.state.doc.forEach((n) => editorBlocks.push({ id: this.minted[n.attrs.id] ?? n.attrs.id, content: this.known(blockOf(n)) }));
+    this.view.state.doc.forEach((n) => editorBlocks.push({ id: minted[n.attrs.id] ?? n.attrs.id, content: this.known(blockOf(n)) }));
     const { edits, keys } = diff(this.stored, editorBlocks);
     // In the order of the text, for that is where they go.
     const steps = edits.length ? editorBlocks.flatMap((b) => [b.content.step, ...b.content.marks.map((m) => m.target)]).flatMap((k) => this.made.filter((s) => s.key === k)).filter((s, i, all) => all.indexOf(s) === i) : [];
@@ -341,10 +342,10 @@ export class NarrativeEditor {
       });
       if (unsent) this.dirty = true;
       if (r.ok) {
-        Object.assign(this.minted, r.minted);
+        Object.assign(minted, r.minted);
         this.made = this.made.filter((s) => !steps.includes(s));
-        this.stored = editorBlocks.map((b, i) => ({ ...this.known(b.content), id: this.minted[keys.get(i) ?? ''] ?? b.id ?? '' }));
-        if (!this.destroyed) this.assignIds(r.minted);
+        this.stored = editorBlocks.map((b, i) => ({ ...this.known(b.content), id: minted[keys.get(i) ?? ''] ?? b.id ?? '' }));
+        if (!this.destroyed) this.assignIds();
       }
       this.error = r.ok ? '' : r.error;
       if (!r.ok) console.warn('[narrative] edit refused:', r.error, edits);
@@ -360,11 +361,11 @@ export class NarrativeEditor {
 
   /** The same with the ids that the store has given. */
   private known<B extends { step?: string; marks: StoredBlock['marks'] }>(b: B): B {
-    const id = (k?: string) => (k && this.minted[k]) || k;
+    const id = (k?: string) => (k && minted[k]) || k;
     return { ...b, ...(b.step && { step: id(b.step) }), marks: b.marks.map((m) => (m.type === 'go' ? { ...m, target: id(m.target) } : m)) };
   }
 
-  private assignIds(minted: Record<string, string>) {
+  private assignIds() {
     const tr = this.view.state.tr;
     this.view.state.doc.forEach((n, pos) => {
       const { id, step } = n.attrs as { id: string | null; step?: string };
@@ -616,7 +617,7 @@ export class NarrativeEditor {
     this.quiet.forEach((q, i) => {
       const n = numbers.get(q.step) ?? -1, page = q.show && this.host.viewName(q.show), at = this.dots[i];
       if (n < 0 && !page || at === undefined || at > doc.content.size) return;
-      const title = `${page ? `Shows ${page} from here on` : told(n)}. Backspace deletes it`;
+      const title = `${page ? `Shows ${page} from here on` : told(n)}. ${q.other === null ? 'Backspace deletes it' : `Told in “${q.other}”`}`;
       out.push(Decoration.widget(at, () => {
         const dot = document.createElement('span');
         dot.title = title;
@@ -642,10 +643,11 @@ export class NarrativeEditor {
       return pos + 1 + Math.min(q.at || (b?.type === schema.nodes.view ? b.content.size : 0), b?.content.size ?? 0);
     });
   }
-  /** Backspace behind a dot deletes the step, as it does a letter. */
+  /** Backspace behind a dot deletes the step, as it does a letter; but not one that another text has words for. */
   private takeDot(s: EditorState): boolean {
-    const i = s.selection.empty ? this.dots.lastIndexOf(s.selection.head) : -1, q = this.quiet[i];
-    if (!q || !q.show && !this.numbers().has(q.step)) return false;
+    const mine = (q: NarrativeQuiet, i: number) => this.dots[i] === s.selection.head && q.other === null && (q.show !== null || this.numbers().has(q.step));
+    const i = s.selection.empty ? this.quiet.findLastIndex(mine) : -1, q = this.quiet[i];
+    if (!q) return false;
     // Gone at once here: the next press is for what stands before it.
     this.quiet = this.quiet.filter((x) => x !== q);
     this.dots.splice(i, 1);

@@ -408,8 +408,8 @@ interface History {
   instance: string | null; baseline: number | null; reported: Map<string, any>;
   /** The version the agent's last write (commit or undo) left. */
   wrote: number | null;
-  /** Each narrative as the agent read it last, by its id and by its name: only that is replaced by what it writes. */
-  texts: Map<string, string>;
+  /** Each narrative as the agent read it last, by its id: only that is replaced by what it writes. */
+  texts: Map<string, { name: string; markdown: string }>;
 }
 
 export class DocumentReplaced extends Error {
@@ -1406,16 +1406,19 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       if (checked && 'errors' in checked) return { ok: false, errors: checked.errors, version: await version() };
       const sources: { sources?: unknown; stepsWithoutWords?: string[] } = checked ? { sources: checked.diffs } : {};
       live();
-      const { texts } = historyOf(await bound()), told = new Map<unknown, string>();
+      const { texts } = historyOf(await bound()), told = new Set<string>(), unread: string[] = [];
       const intents = this.intents.map((i) => {
-        const was = i.op === 'narrate' && !told.has(i.narrative) && texts.get(i.narrative as string);
-        if (typeof was !== 'string') return i;
-        told.set(i.narrative, was);
-        return { ...i, was };
+        const read = i.op === 'narrate' ? [...texts].find(([id, t]) => id === i.narrative || t.name === i.narrative) : undefined;
+        // One that is made here, or written twice here, is nobody else's.
+        if (!read && i.op === 'narrate' && !this.refs.some((r) => r.alias === i.narrative)) unread.push(String(i.narrative));
+        if (!read || told.has(read[0])) return i;
+        told.add(read[0]);
+        return { ...i, was: read[1].markdown };
       });
+      if (unread.length) return { ok: false, version: await version(), errors: unread.map((n) => `setNarrative ${n}: read it first, const { markdown } = await iron.narrative('${n}'), and pass that back changed. Someone may have written in it since you did, and its steps have ids`) };
       const r = await host.command({ op: 'tx_apply', instance: this.instance, request: { label, intents, expect_version: expectVersion ?? null } });
       // It is another now, and so is what the agent thinks of it.
-      if (r.ok) for (const [k, was] of texts) if ([...told.values()].includes(was)) texts.delete(k);
+      if (r.ok) for (const id of told) texts.delete(id);
       if (!r.ok) return { ok: false, errors: this.say(r.errors ?? [{ message: r.error ?? 'rejected' }]), version: r.version };
       const ids: Record<string, string> = {};
       for (const ref of this.refs) { ref.id = r.aliases?.[ref.alias]; if (ref.id) ids[ref.alias] = ref.id; }
@@ -1676,8 +1679,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       const r = await rpc({ op: 'narrative_read', source: String(name) });
       if (!text.ok) throw new Error(text.error);
       if (!r.ok) throw new Error(r.error);
-      const { texts } = historyOf(await bound());
-      for (const key of [r.id, String(name)]) texts.set(key, text.markdown);
+      historyOf(await bound()).texts.set(r.id, { name: r.name, markdown: text.markdown });
       return { id: r.id, name: r.name, line: r.line, markdown: text.markdown, steps: r.steps.map((s, i) => ({ step: i + 1, id: s.id, words: s.words, changes: s.says, ...(s.errors.length ? { errors: s.errors } : {}) })),
         changes: r.changes.filter((c) => c.end > c.start).map((c) => ({ what: c.what, to: c.to, steps: [c.start + 1, c.end] })) };
     },

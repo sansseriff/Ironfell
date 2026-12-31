@@ -1697,7 +1697,7 @@ impl Planner<'_, '_> {
         };
         let (source, after, block) = (id_of("narrative")?, id_of("after")?, id_of("block")?);
         let doc = self.scratch.tree();
-        let mut text = narrative::parse_markdown(&body);
+        let text = narrative::parse_markdown(&body);
         let mut edits = Vec::new();
         let mut keys = Vec::new();
         // The block before what is written, and one that it takes the place of.
@@ -1726,16 +1726,10 @@ impl Planner<'_, '_> {
             }
             (n, doc.children(n).iter().take_while(|b| **b != id).last().map(|b| b.to_string()), Some(block.to_owned()))
         };
-        let how = narrative::How { after: prev.as_ref().and_then(|p| p.parse().ok()), anew: el.attr("line") == Some("new"), fresh: 0 };
+        let how = narrative::How { after: prev.as_ref().and_then(|p| p.parse().ok()), anew: el.attr("line") == Some("new"), names: true, fresh: 0 };
         // What was read may be another by now: other names, other steps. What this edit itself has changed before is no matter.
         if el.attr("was").is_some_and(|was| was != narrative::to_markdown(self.store.tree(), n, crate::line::Form::Edit)) {
             return Err("the text, its steps or what they name have changed since it was read: read it again".into());
-        }
-        // On a new line all steps are new.
-        let line = if how.anew { None } else { crate::line::line_for(doc, Some(n), &text.said, [].iter()) };
-        let wrong = crate::line::resolve(doc, &mut text, line, &narrative::links_to(doc, n, prev.as_deref()));
-        if !wrong.is_empty() {
-            return Err(wrong.join("; "));
         }
         for (k, block) in text.blocks.into_iter().enumerate() {
             let key = match first.take() {
@@ -1746,6 +1740,9 @@ impl Planner<'_, '_> {
             prev = Some(key);
         }
         let planned = narrative::plan(doc, n, &edits, &text.said, how)?;
+        if !planned.wrong.is_empty() {
+            return Err(planned.wrong.join("; "));
+        }
         let silent: Vec<String> = planned.silent.iter().map(ToString::to_string).collect();
         self.silent.extend(planned.silent);
         let blocks: Vec<String> = keys.into_iter().map(|k| planned.minted.get(&k).map_or(k, |v| v.to_string())).collect();

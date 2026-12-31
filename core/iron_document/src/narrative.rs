@@ -102,6 +102,10 @@ impl BlockContent {
     pub(crate) fn relink(&mut self, to: impl Fn(&str) -> Option<String>) {
         if !self.step.is_empty() {
             self.step = to(&self.step).unwrap_or_default();
+            // Without its page a view is words.
+            if self.step.is_empty() {
+                self.kind = "paragraph".into();
+            }
         }
         self.marks.retain_mut(|m| m.kind != "go" || { m.target = m.target.as_deref().and_then(&to); m.target.is_some() });
     }
@@ -122,15 +126,13 @@ impl BlockContent {
 pub struct Text {
     pub blocks: Vec<BlockContent>,
     pub said: Vec<Said>,
-    /// In which block, or in front of which, each is said; behind all, if none.
-    pub at: BTreeMap<String, usize>,
 }
 
 impl Text {
     fn add(&mut self, kind: &str, words: &str) -> &mut BlockContent {
         let (text, marks) = parse_inline(words, &mut self.said);
-        for s in &self.said {
-            self.at.entry(s.key.clone()).or_insert(self.blocks.len());
+        for s in self.said.iter_mut().rev().take_while(|s| s.at.is_none()) {
+            s.at = Some(self.blocks.len());
         }
         self.blocks.push(BlockContent { kind: kind.into(), text, marks, ..Default::default() });
         self.blocks.last_mut().expect("just added")
@@ -192,24 +194,9 @@ pub fn blocks(doc: Tree<'_>, narrative: NodeId) -> Vec<(NodeId, BlockContent)> {
 
 /// Where each step is spoken of first: the block, and the words.
 pub fn words(doc: Tree<'_>, narrative: NodeId) -> BTreeMap<NodeId, (NodeId, String)> {
-    let mut out = BTreeMap::new();
-    for (b, c) in blocks(doc, narrative) {
-        let units: Vec<u16> = c.text.encode_utf16().collect();
-        let marks = c.marks.iter().filter(|m| m.kind == "go").filter_map(|m| Some((m.target.as_ref()?, units.get(m.start..m.end)?)));
-        for (s, w) in marks.chain((!c.step.is_empty()).then_some((&c.step, &units[..]))) {
-            if let Ok(s) = s.parse() {
-                out.entry(s).or_insert((b, String::from_utf16_lossy(w)));
-            }
-        }
-    }
-    out
-}
-
-/// The steps that are spoken of up to the end of `after` (a block's id; none: the beginning).
-pub(crate) fn links_to(doc: Tree<'_>, narrative: NodeId, after: Option<&str>) -> Vec<String> {
-    let blocks = blocks(doc, narrative);
-    let end = after.and_then(|a| blocks.iter().position(|(b, _)| b.to_string() == a)).map_or(0, |i| i + 1);
-    blocks[..end].iter().flat_map(|(_, c)| c.links()).collect()
+    let (ids, all): (Vec<_>, Vec<_>) = blocks(doc, narrative).into_iter().unzip();
+    let words = |b: usize, from: usize, to: usize| all[b].text.encode_utf16().skip(from).take(to - from).collect::<Vec<_>>();
+    line::first_words(&all).into_iter().map(|(s, w)| (s, (ids[w.block], String::from_utf16_lossy(&words(w.block, w.from, w.to))))).collect()
 }
 
 /// The ops creating a narrative root named `name` that says `text`, after the last root, and what of it speaks of nothing that is here.
@@ -218,13 +205,16 @@ pub fn create_ops(doc: Tree<'_>, name: &str, mut text: Text) -> Result<(NodeId, 
     let order = doc.last_root().and_then(|r| doc.live(r)).map_or_else(OrderKey::first, |n| OrderKey::after(&n.order));
     let mut nm = Name::default();
     nm.text = Slot::Const(Value::Str(name.into()));
-    let line = line::line_for(doc, None, &text.said, [].iter());
-    let wrong = line::resolve(doc, &mut text, line, &[]);
+    // It comes from elsewhere: an id in it is none of ours, and its steps are its own.
+    for s in text.said.iter_mut().filter(|s| !s.bare() && s.id.as_ref().is_some_and(|id| id.starts_with('#'))) {
+        s.id = None;
+    }
     let blocks = text.blocks.into_iter().enumerate();
     let edits: Vec<Edit> = blocks.map(|(k, block)| Edit::Insert { key: format!("w{k}"), after: k.checked_sub(1).map(|p| format!("w{p}")), block }).collect();
     let mut ops = vec![Op::Create { id, ty: ty("narrative"), parent: None, order, facets: vec![nm.wrap()] }];
-    ops.extend(plan_in(doc, id, &edits, &text.said, How { fresh: 1, ..How::default() })?.ops);
-    Ok((id, ops, wrong))
+    let planned = plan_in(doc, id, &edits, &text.said, How { fresh: 1, anew: true, names: true, ..How::default() })?;
+    ops.extend(planned.ops);
+    Ok((id, ops, planned.wrong))
 }
 
 // ---- edits --------------------------------------------------------------
@@ -262,6 +252,8 @@ pub struct Planned {
     pub minted: BTreeMap<String, NodeId>,
     /// The steps that had words in this narrative, and have none now.
     pub silent: Vec<NodeId>,
+    /// What cannot be found or set, in words. The ops leave it out.
+    pub wrong: Vec<String>,
 }
 
 /// Besides the edits themselves.
@@ -271,11 +263,13 @@ pub struct How {
     pub after: Option<NodeId>,
     /// On another line, and not the one it has.
     pub anew: bool,
+    /// What the words name is looked up: they are written, and not from the editor, which has ids.
+    pub names: bool,
     /// How many new ids are taken already.
     pub fresh: u64,
 }
 
-/// `said`: what the blocks written now say of the steps they link to, resolved.
+/// `said`: what the blocks written now say of the steps they link to.
 pub fn plan(doc: Tree<'_>, narrative: NodeId, edits: &[Edit], said: &[Said], how: How) -> Result<Planned, String> {
     if !narratives(doc).contains(&narrative) {
         return Err(format!("{narrative} is not a live narrative"));
@@ -361,11 +355,15 @@ fn plan_in(doc: Tree<'_>, narrative: NodeId, edits: &[Edit], said: &[Said], how:
     let links = |all: &[(NodeId, BlockContent)]| -> BTreeSet<NodeId> { all.iter().flat_map(|(_, c)| c.links()).filter_map(|l| l.parse().ok()).collect() };
     let before = links(&blocks(doc, narrative));
     let mut now: Vec<(NodeId, BlockContent)> = seq.iter().filter_map(|b| Some((*b, created.get(b).or(set.get(b)).cloned().or_else(|| content(doc, *b))?))).collect();
-    let last = seq.iter().rev().find(|b| created.contains_key(b) || set.contains_key(b)).copied().or(how.after);
+    let written = created.keys().chain(set.keys()).copied().collect();
+    if let Some(a) = how.after.filter(|a| !seq.contains(a) && !current.contains(a)) {
+        return Err(format!("{a} is not a block of {narrative}"));
+    }
     let line = if how.anew { None } else { line::line_for(doc, Some(narrative), said, now.iter().map(|b| &b.1)) };
-    let (ops, made) = line::lower(doc, line::Into { narrative, line, blocks: &mut now, last }, said, &mut fresh)?;
+    let line::Lowered { ops, made, wrong } = line::lower(doc, line::Into { narrative, line, blocks: &mut now, written: &written, after: how.after, names: how.names }, said, &mut fresh)?;
+    out.wrong = wrong;
     let after = links(&now);
-    out.silent = before.into_iter().filter(|s| !after.contains(s) && doc.is_live(*s) && !said.iter().any(|x| x.id.as_ref().is_some_and(|id| id.parse() == Ok(*s)))).collect();
+    out.silent = before.into_iter().filter(|s| !how.anew && !after.contains(s) && doc.is_live(*s) && !said.iter().any(|x| x.id.as_ref().is_some_and(|id| id.parse() == Ok(*s)))).collect();
     for (id, c) in now {
         if let Some(b) = created.get_mut(&id) {
             *b = c;
@@ -804,6 +802,21 @@ fn parse_attrs(s: &str) -> Attrs {
         while i < chars.len() && chars[i].is_whitespace() {
             i += 1;
         }
+        let mut quoted = |i: &mut usize| {
+            let mut v = String::new();
+            *i += 1;
+            while *i < chars.len() && chars[*i] != '"' {
+                *i += (chars[*i] == '\\' && *i + 1 < chars.len()) as usize;
+                v.push(chars[*i]);
+                *i += 1;
+            }
+            *i += 1;
+            v
+        };
+        if chars.get(i) == Some(&'"') {
+            a.word = Some(quoted(&mut i));
+            continue;
+        }
         let start = i;
         while i < chars.len() && !chars[i].is_whitespace() && chars[i] != '=' {
             i += 1;
@@ -812,17 +825,7 @@ fn parse_attrs(s: &str) -> Attrs {
         if i < chars.len() && chars[i] == '=' {
             i += 1;
             let value = if i < chars.len() && chars[i] == '"' {
-                i += 1;
-                let mut v = String::new();
-                while i < chars.len() && chars[i] != '"' {
-                    if chars[i] == '\\' && i + 1 < chars.len() {
-                        i += 1;
-                    }
-                    v.push(chars[i]);
-                    i += 1;
-                }
-                i += 1;
-                v
+                quoted(&mut i)
             } else {
                 let s = i;
                 while i < chars.len() && !chars[i].is_whitespace() {
@@ -834,7 +837,7 @@ fn parse_attrs(s: &str) -> Attrs {
         } else if word.starts_with('#') && a.id.is_none() {
             a.id = Some(word);
         } else if !word.is_empty() {
-            a.word = Some(a.word.map_or(word.clone(), |w| format!("{w} {word}")).trim_matches('"').to_owned());
+            a.word = Some(a.word.map_or(word.clone(), |w| format!("{w} {word}")));
         }
     }
     a
@@ -1004,7 +1007,7 @@ mod tests {
         assert_eq!(kinds, ["heading", "paragraph", "bullet", "bullet", "ordered", "quote", "code", "view", "paragraph"]);
         assert_eq!(b[1].text, "We have a laser and a fiber.");
         assert_eq!(b[6].text, "let x = 1;");
-        assert_eq!((t.said[0].show.as_deref(), t.said[0].focus.as_deref(), b[7].text.as_str(), &b[7].step, t.at[&b[7].step]), (Some("bench"), Some("#9"), "The bench", &t.said[0].key, 7));
+        assert_eq!((t.said[0].show.as_deref(), t.said[0].focus.as_deref(), b[7].text.as_str(), &b[7].step, t.said[0].at), (Some("bench"), Some("#9"), "The bench", &t.said[0].key, Some(7)));
         assert_eq!(b[8].text, "tagged line");
         for c in b.iter().filter(|c| c.kind != "view") {
             let again = parse_markdown(&block_markdown(c, &[])).blocks;

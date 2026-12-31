@@ -167,6 +167,9 @@ impl Editor {
             }
             "agent_undo" | "undo" | "redo" => {
                 let redo = name == "redo";
+                if name == "undo" && store.untry() {
+                    return Ok(json!({"ok":true,"version":store.authored().version().0}).to_string());
+                }
                 match if redo { store.redo(timestamp()) } else { store.undo(timestamp()) } {
                     None => fail(if redo { "Nothing to redo" } else { "Nothing to undo" }),
                     Some(Err(es)) => fail(es.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")),
@@ -373,6 +376,8 @@ impl Editor {
             }
             _ => return Err(format!("unknown document operation: {name}")),
         };
+        // What is tried while a text is read is no version of the document.
+        self.changed |= matches!(name, "undo" | "inspect_patch" | "inspect_set" | "clock_set");
         if self.doc.authored().version().0 != version {
             self.changed = true;
             self.selection.retain(|&id| self.doc.tree().is_live(id));
@@ -1262,11 +1267,15 @@ pub(super) fn inspector_targets(node: &str, options: &Json) -> Result<Vec<NodeId
 }
 
 /// Resolve reversible writes first so conflicting edits can fail before commit.
-fn inspector_patch_ops(store: &Store, id: NodeId, patch: &Json) -> Result<Vec<iron_document::Op>, String> {
+/// `said`: the values it gives, by the leaves they are of; `None` once it does anything else.
+fn inspector_patch_ops(store: &Store, id: NodeId, patch: &Json, said: &mut Option<Vec<(iron_document::Leaf, iron_document::Value)>>) -> Result<Vec<iron_document::Op>, String> {
     use iron_document::{FacetKind, Leaf, LeafPath, Op, Slot, Value};
     use std::collections::BTreeMap;
     let mut writes: BTreeMap<Leaf, Value> = BTreeMap::new();
     let mut bindings: Vec<Op> = Vec::new();
+    if ["unbind", "add", "remove"].iter().any(|k| patch.get(k).and_then(|v| v.as_array()).is_some_and(|a| !a.is_empty())) {
+        *said = None;
+    }
     if let Some(values) = patch.get("values").and_then(|v| v.as_object()) {
         for (leaf, text) in values {
             let path = leaf.parse::<LeafPath>().map_err(|e| e.to_string())?;
@@ -1274,11 +1283,13 @@ fn inspector_patch_ops(store: &Store, id: NodeId, patch: &Json) -> Result<Vec<ir
                 let formula = formula.replace("$self.", &format!("#{}.args.", id.to_string().trim_start_matches('#')));
                 let expr = iron_document::Expr::parse(&formula).map_err(|e| format!("formula: {e}"))?;
                 bindings.push(Op::Set { id, path, slot: Slot::bound(expr) });
+                *said = None;
                 continue;
             }
             let current = inspector_current(store, id, path).ok_or_else(|| format!("no property {id}.{path}"))?;
             let value = inspector_value(&current, text.as_str().ok_or("a property value must be text")?)?;
             if let Some(keyed) = iron_document::timeline_view::set_animated_ops(store, iron_document::Leaf { node: id, path }, value.clone()) {
+                said.iter_mut().for_each(|s| s.push((Leaf { node: id, path }, value.clone())));
                 bindings.extend(keyed);
                 continue;
             }
@@ -1287,6 +1298,7 @@ fn inspector_patch_ops(store: &Store, id: NodeId, patch: &Json) -> Result<Vec<ir
                 continue;
             }
             let (target, value) = iron_document::handle::resolve_target(store.tree(), store.reactive(), Leaf { node: id, path }, value)?;
+            said.iter_mut().for_each(|s| s.push((target, value.clone())));
             if let Some(prior) = writes.insert(target, value.clone())
                 && prior != value
             {
@@ -1354,9 +1366,9 @@ fn inspect_patch(store: &mut Store, node: &str, patch: &str) -> String {
         let patch: Json = serde_json::from_str(patch).map_err(|e| e.to_string())?;
         let ids = inspector_targets(node, &patch)?;
         store.pull_nodes(&ids);
-        let mut added = Vec::new();
+        let (mut added, mut said) = (Vec::new(), Some(Vec::new()));
         for id in ids {
-            for op in inspector_patch_ops(store, id, &patch)? {
+            for op in inspector_patch_ops(store, id, &patch, &mut said)? {
                 if let Op::Set { id, path, slot } = &op {
                     if let Some(Op::Set { slot: prior, .. }) =
                         added.iter().find(|o| matches!(o, Op::Set { id: other, path: p, .. } if other == id && p == path))
@@ -1369,6 +1381,9 @@ fn inspect_patch(store: &mut Store, node: &str, patch: &str) -> String {
                 }
                 added.push(op);
             }
+        }
+        if said.is_some_and(|s| store.try_values(s)) {
+            return Ok(json!({"ok": true}));
         }
         added.retain(|op| match op {
             Op::Set { id, path, slot } => store.tree().leaf(*id, *path) != Some(slot),

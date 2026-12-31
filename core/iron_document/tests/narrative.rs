@@ -182,7 +182,7 @@ fn a_change_goes_on_until_a_later_step_and_others_happen_meanwhile() {
     // Another order of the text is another order of what happens.
     let (store, n) = page_and_text("::view{show=springs}\n\n:go[It turns red.]{bar.fill=#ff0000}\n\n:go[It rolls]{bar.x=90 until=stops} and :go[stops.]{as=stops}").unwrap();
     assert_eq!(spans(&store, n), ["bar.fill #ff0000 0-1", "bar.x 90 1-3"]);
-    // Steps in a step: it lies across those that are in it. What begins later on the same thing takes it from there.
+    // Steps in a step: it lies across those that are in it. What begins later on the same thing lies over it.
     let text = "::view{show=springs}\n\n:go[First :go[one]{gap=1}, then :go[another]{pitch=8}, then :go[a third]{gap=2}.]{pitch=5}";
     let (mut store, n) = page_and_text(text).unwrap();
     assert_eq!(spans(&store, n), ["pitch 5 0-3", "gap 1 0-1", "pitch 8 1-2", "gap 2 2-3"]);
@@ -190,7 +190,8 @@ fn a_change_goes_on_until_a_later_step_and_others_happen_meanwhile() {
     let mut pitch = |step, far| { store.read_to(n, step, How::At(far)).unwrap(); num(&store, "pitch", "let.value") };
     let at_one = pitch(0, 1.);
     assert!(2. < at_one && at_one < 5. && pitch(1, 0.) == at_one, "{at_one}");
-    assert!((pitch(1, 0.5) - (at_one + 8.) / 2.).abs() < 1e-9);
+    // It lies over the other, which goes on beneath: 5 is half way from 2 at the middle of the three.
+    assert!((pitch(1, 0.5) - (3.5 + 8.) / 2.).abs() < 1e-9);
     assert_eq!((pitch(1, 1.), pitch(2, 1.)), (8., 8.));
     let md = narrative::to_markdown(store.tree(), n, false);
     assert_eq!(md.trim_end(), text);
@@ -216,7 +217,7 @@ fn what_goes_on_by_itself_goes_on_whatever_step_is_read_until_the_text_has_it_of
 }
 
 #[test]
-fn what_someone_writes_while_it_is_read_is_theirs_until_a_later_step_takes_it() {
+fn what_someone_tries_while_it_is_read_is_seen_until_a_later_step_takes_it() {
     use reading::How;
     let (mut store, n) = page_and_text(STORY).unwrap();
     store.read_to(n, 0, How::At(1.)).unwrap();
@@ -225,8 +226,9 @@ fn what_someone_writes_while_it_is_read_is_theirs_until_a_later_step_takes_it() 
     assert!(!store.handle(pitch, v).is_locked(), "a hand can take it");
     store.preview(pitch, v, Value::Number(4.));
     assert_eq!(num(&store, "ruler", "size.w"), 160.);
-    store.commit_gesture("drag", Actor::Human, 0).unwrap().unwrap();
-    assert_eq!(num(&store, "pitch", "let.value"), 4.);
+    let was = store.save();
+    assert!(store.commit_gesture("drag", Actor::Human, 0).is_none(), "nothing is saved");
+    assert_eq!((num(&store, "pitch", "let.value"), store.save()), (4., was));
     store.read_to(n, 1, How::Play).unwrap();
     store.advance(1.);
     store.advance(9.);
@@ -236,8 +238,7 @@ fn what_someone_writes_while_it_is_read_is_theirs_until_a_later_step_takes_it() 
     assert_eq!(num(&store, "pitch", "let.value"), 4., "it goes on from there");
     store.advance(12.);
     assert_eq!(num(&store, "pitch", "let.value"), 5.);
-    store.undo(0).unwrap().unwrap();
-    assert_eq!(num(&store, "pitch", "let.value"), 2., "an undo is a write like any other");
+    assert!(!store.untry(), "it has been let go of");
 }
 
 #[test]
@@ -327,12 +328,12 @@ fn the_same_place_is_the_same_picture_whatever_way_one_came_and_a_page_gets_its_
     store.read_to(n, 1, How::At(1.)).unwrap();
     store.stop_reading();
     assert_eq!(store.playhead(page), 0.75, "nothing is read: it stands where it did");
-    // Someone moves it meanwhile: then it is theirs.
+    // Someone moves it meanwhile: that is tried too.
     store.read_to(n, 1, How::At(1.)).unwrap();
     store.set_playhead(page, 2.);
     assert_eq!(store.playhead(page), 2.);
     store.stop_reading();
-    assert_eq!(store.playhead(page), 2.);
+    assert_eq!(store.playhead(page), 0.75);
 }
 
 #[test]
@@ -445,10 +446,11 @@ fn a_property_that_a_shape_has_not_got_yet_begins_as_it_is_seen() {
     let (mut store, n) = page_and_text("::view{show=springs}\n\n:go[Fade.]{bar.opacity=0.25}").unwrap();
     let mut seen = |far| { store.read_to(n, 0, How::At(far)).unwrap(); store.resolved(id_of(&store, "bar"), "appearance.opacity".parse().unwrap()).and_then(|v| v.as_f64()) };
     assert_eq!((seen(0.).unwrap_or(1.), seen(0.5), seen(1.)), (1., Some(0.625), Some(0.25)));
-    // Someone gives it one while it is read.
+    // An agent gives it one while it is read: that is beneath the text.
     let bar = id_of(&store, "bar");
     edit(&mut store, &format!(r#"<edit><set id="{bar}" opacity="0.9"/></edit>"#));
-    assert_eq!(store.resolved(bar, "appearance.opacity".parse().unwrap()), Some(Value::Number(0.9)));
+    let mut seen = |far| { store.read_to(n, 0, How::At(far)).unwrap(); store.resolved(bar, "appearance.opacity".parse().unwrap()).and_then(|v| v.as_f64()).unwrap() };
+    assert!((seen(0.) - 0.9).abs() < 1e-9 && (seen(0.5) - 0.575).abs() < 1e-9 && seen(1.) == 0.25);
 }
 
 #[test]
@@ -544,13 +546,12 @@ fn a_page_s_time_is_taken_from_where_someone_put_it() {
     store.read_to(n, 0, How::At(1.)).unwrap();
     store.set_playhead(page, 2.);
     let mut t = |far| { store.read_to(n, 1, How::At(far)).unwrap(); store.playhead(page) };
-    assert_eq!((t(0.), t(0.5), t(1.), t(0.5)), (2., 3., 4., 3.));
+    assert_eq!((t(0.), t(0.5)), (2., 3.));
     assert_eq!(store.read_to(n, 1, How::Play).unwrap().1, 2., "as long as it takes from there");
-    // What was read is read again as it was.
-    store.read_to(n, 0, How::At(0.5)).unwrap();
-    assert_eq!(store.playhead(page), 0.5);
+    let mut t = |far| { store.read_to(n, 1, How::At(far)).unwrap(); store.playhead(page) };
+    assert_eq!((t(1.), t(0.5)), (4., 2.5), "once the step has taken it, it is the text's again");
     store.stop_reading();
-    assert_eq!(store.playhead(page), 2.);
+    assert_eq!(store.playhead(page), 0.);
 }
 
 #[test]

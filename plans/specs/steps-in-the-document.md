@@ -110,6 +110,8 @@ transport ask it. No clock is written; its own time stands still beneath, and is
 
 `own_steps`, `whole_steps`, `wholeSteps`, `stepId`, `gos`, the JSON of a mark, `resolve` by matching words; `here`, `far`, `came`, `stands`, `reader`, `open`, `playing`, the loop in `part()`; `Story::moved`, `held`; `move_playhead`, `give_back`, `Reading.times`, `theirs` and what feeds it. Schema 34.
 
+**Part A is built** (2026-12-30): `reading.rs`, `StoreCore::{playhead, play, try_values, untry, batch}`, `tests/trying.rs`; with today's format, where `until` still means both things. A try has no Keep or Reset yet, and nothing on the page says that it is one: that is D.
+
 In parts, each with its tests first and each measured: **A** the one time, tries, the one place for writes, the point after a transaction, layers (no change of format; if it does not come out clean, stop). **B** line, step, change, links, markdown. **C** run, event, panels. **D** the check, +, Record, Keep, *Order the steps*.
 **Size**, hand-written without tests, over 606746d0: A to C at most +200. D is new and at most +250. Over either I stop and ask.
 

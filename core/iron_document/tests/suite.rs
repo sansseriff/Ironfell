@@ -48,6 +48,7 @@ mod layers;
 mod machine_authoring;
 mod machines;
 mod narrative;
+mod trying;
 mod owners;
 mod packed_paths;
 mod page;

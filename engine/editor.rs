@@ -1198,7 +1198,7 @@ impl Editor {
             self.host.emit(
                 json!({"ty":"stateChanged","version":version,"sessionVersion":session,"resolvedVersion":self.revision,"nodes":nodes,"expressions":expressions,
             "authored":authored,"structure":s.structure,"compositions":s.compositions,"narratives":s.narratives,"entities":s.entities,"reset":reset,"moving":moving,
-            "canUndo":self.doc.history().can_undo(),"canRedo":self.doc.history().can_redo()}),
+            "canUndo":self.doc.history().can_undo() || self.doc.can_untry(),"canRedo":self.doc.history().can_redo()}),
             );
         };
         let now = Unsent {

@@ -3148,6 +3148,16 @@ impl Reactive {
         self.find(leaf).and_then(|l| self.leaf(l).by)
     }
 
+    /// What a leaf is without `producer`: what the best of those beneath it gives.
+    pub(crate) fn beneath(&self, leaf: Leaf, producer: ProducerId) -> Option<Value> {
+        let x = self.leaf(self.find(leaf)?);
+        let under = |p: ProducerId| rank(p) > rank(producer);
+        match x.by {
+            Some(p) if under(p) => x.value.clone(),
+            _ => x.waiting.iter().filter(|w| under(w.0)).min_by_key(|w| rank(w.0)).map(|w| w.1.clone()),
+        }
+    }
+
     /// Whether some producer currently drives this leaf.
     pub fn is_driven(&self, leaf: Leaf) -> bool {
         self.held_by(leaf).is_some()

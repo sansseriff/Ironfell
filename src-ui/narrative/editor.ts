@@ -93,7 +93,9 @@ const open = new Set<NarrativeEditor>();
 
 export class NarrativeEditor {
   readonly view: EditorView;
+  /** What the store has, as last read or sent, and the ids it gave to blocks made here. */
   private stored: StoredBlock[] = [];
+  private minted: Record<string, string> = {};
   private timer: ReturnType<typeof setTimeout> | null = null;
   private inflight: Promise<void> | null = null;
   private dirty = false;
@@ -156,6 +158,8 @@ export class NarrativeEditor {
             transformPastedHTML: (html) => (pasting(), html),
             decorations: (s) => mentionDecorations(s.doc, this.labels, this.shown, this.changed, this.stepDecorations(s.doc)),
             handleDOMEvents: {
+              // What is done next, elsewhere, comes after what was typed.
+              blur: () => { void this.flush(); return false; },
               mouseover: (_v, e) => {
                 const t = (e.target as HTMLElement).closest?.('.nb-mention') as HTMLElement | null;
                 if (t?.dataset.target) this.host.probe(t.dataset.target, 'hover');
@@ -315,11 +319,11 @@ export class NarrativeEditor {
       this.timer = null;
     }
     while (this.inflight) await this.inflight;
-    if (!this.dirty || this.destroyed) return;
+    if (!this.dirty) return;
     this.dirty = false;
     const editorBlocks: { id: string | null; content: ReturnType<typeof blockOf> }[] = [];
-    this.view.state.doc.forEach((n) => editorBlocks.push({ id: n.attrs.id, content: blockOf(n) }));
-    const { edits } = diff(this.stored, editorBlocks);
+    this.view.state.doc.forEach((n) => editorBlocks.push({ id: this.minted[n.attrs.id] ?? n.attrs.id, content: blockOf(n) }));
+    const { edits, keys } = diff(this.stored, editorBlocks);
     if (!edits.length) {
       if (this.wantRefresh) {
         this.wantRefresh = false;
@@ -337,7 +341,11 @@ export class NarrativeEditor {
         return { ok: false as const, error: String(e), minted: undefined };
       });
       if (unsent) this.dirty = true;
-      if (r.ok && r.minted) this.assignIds(r.minted);
+      if (r.ok) {
+        Object.assign(this.minted, r.minted);
+        this.stored = editorBlocks.map((b, i) => ({ ...b.content, id: this.minted[keys.get(i) ?? ''] ?? b.id ?? '' }));
+        if (r.minted && !this.destroyed) this.assignIds(r.minted);
+      }
       this.error = r.ok ? '' : (r.error ?? 'edit refused');
       if (!r.ok) console.warn('[narrative] edit refused:', r.error, edits);
     })();

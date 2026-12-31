@@ -354,6 +354,23 @@ fn keyed_state_scrubs_and_one_occurrence_retimes() {
     assert!((at(&mut store, 3.0) - 0.5).abs() < 1e-9, "half-way through the slow occurrence");
     store.undo(0).unwrap().unwrap();
     assert_eq!(at(&mut store, 3.0), 0.0, "undo restores the transition's own length");
+    // A text that is read has the time, and then the state itself, over the clip.
+    let (edits, _) = iron_document::edit::transaction(&store, &format!(r#"<edit><narrative id="$n" name="a story"/><write narrative="$n">::view{{show={bench}}}
+
+:go[Going.]{{time=2.2}}
+
+:go[There.]{{{entity}.args.vis=shown}}</write></edit>"#), "t", Actor::Model).unwrap();
+    store.apply(edits).unwrap();
+    let text = narrative::find(store.tree(), "a story").unwrap();
+    store.read_to(text, 0, reading::How::At(1.0)).unwrap();
+    store.advance_machines(110.0);
+    assert!((channel(&store, entity, fade) - 0.5).abs() < 1e-9, "at the time the text says");
+    store.read_to(text, 1, reading::How::At(1.0)).unwrap();
+    store.advance_machines(111.0);
+    store.advance_machines(120.0);
+    assert_eq!(channel(&store, entity, fade), 1.0, "in the state the text says");
+    store.stop_reading();
+    assert_eq!(at(&mut store, 3.0), 0.0);
     // Retimed again with the playhead parked, the gate deciding (one view
     // on the bench): the instance at rest is visited all the same (council
     // review of DS-2, Opus).

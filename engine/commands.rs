@@ -106,7 +106,7 @@ impl Editor {
         match id {
             "create-control" | "place-pivot" => self.begin_pivot(id == "place-pivot").map(|_| ()),
             _ if c.selection && self.selection.is_empty() => Err("Select something first".into()),
-            "undo" if !self.doc.history().can_undo() => Err("Nothing to undo".into()),
+            "undo" if !self.doc.history().can_undo() && !self.doc.can_untry() => Err("Nothing to undo".into()),
             "redo" if !self.doc.history().can_redo() => Err("Nothing to redo".into()),
             _ => Ok(()),
         }

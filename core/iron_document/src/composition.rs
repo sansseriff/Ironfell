@@ -478,6 +478,11 @@ impl EmbedTopology {
         &self.cyclic_embeds
     }
 
+    /// The compositions `home` shows itself.
+    pub fn shows(&self, home: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+        self.comp_targets.get(&home).into_iter().flatten().copied()
+    }
+
     /// `home` and every composition it shows through embeds, transitively
     /// (`EN-18`: what a focused page's timeline covers).
     pub fn shown_from(&self, home: NodeId) -> std::collections::BTreeSet<NodeId> {

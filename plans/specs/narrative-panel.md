@@ -489,10 +489,11 @@ stood twice, in the text and in time, and no story had a beginning of its own.
 | An on/off value, or a word, with `until` | so for that long, and then as it was | An engine runs meanwhile, by a clock of its own |
 | A number that means nothing | gets a name, on the param or the input: `names: { melting: 1687 }`, then `heat=melting` | It is written once, where it belongs |
 | How long a step is shown to happen | a moment (0.9 s), or as long as the slowest input in it needs, which can have a `pace` | It is not the text's to say |
-| Where it goes in the graph | a producer's signals, above the document and beneath a hand. What someone writes meanwhile is theirs until a later step takes it from there | A reader can try things |
+| Where it goes in the graph | a producer's signals, above the document and its clips and beneath a hand. Changes are layers: each lies over what is beneath it, as far as it has come | One formula, whatever overlaps |
+| What a person changes meanwhile | where the text has set any of what one drag, number or press changes, all of it is **tried**: seen, kept with the reader and not saved, until a later step takes it or they go back. Else it is saved. Undo takes back what was done last. What an agent writes goes beneath the text | One action, one outcome; nothing is saved where it is not seen |
 | A view block | says which page is meant, and what stands there: `::view{show=springs pitch=2}`, at once | A story begins where it says |
 | The text is edited while it is read | the reader stays at the words they were at, and the page has what the text says now. A story is made once, with the nodes it was made of, and made again when a transaction touches one of them; the panel is told where the reader is | One owner of the place: the store |
-| A page's time | one that the text drives begins at 0, goes back with the reader, and gets its playhead back when the text lets go | The same place is the same picture, whatever way one came |
+| A page's time | worked out: what was tried (the ruler, play), or what the text says (0 until it does), or that of the page it is shown in, or its own. Its own clock is not touched | The same place is the same picture, and there is nothing to put back |
 | A colour of the theme | cannot be set by a step yet, nor taken away from a shape that has one: the error says so | `@accent` is a formula, and signals lie only over values |
 | Reading | scrolling on goes through the steps, back stands at the one before; a press plays; **a drag along the words goes through them**, to and fro, over the end of one into the next | Position in the text is what one scrubs |
 | Names or ids | an agent and markdown use names; the document keeps ids | A thing can be called something else |
@@ -504,6 +505,6 @@ Drag a block's end to let it go on until another step. ← → a step, ↑ ↓ a
 **Agents** (`code-tools.ts`): `tx.createNarrative(name, markdown)` in the transaction that makes the page, `tx.setNarrative`, `iron.narrative(name)` with its steps and changes, and
 `tx.preview({ shots: [{ source, narrative, step }] })`, a picture of a step before anything is committed. A name that finds nothing is an error of the commit.
 
-**Used by** the demo's texts over the page "iron" (`map/`). Checked by `iron-map.ts`, `steps.ts` (what happens to a reader while things are edited, closed, copied and pulled) and `core/iron_document/tests/narrative.rs`.
+**Used by** the demo's texts over the page "iron" (`map/`). Checked by `iron-map.ts`, `steps.ts` (what happens to a reader while things are edited, closed, copied and pulled) and `core/iron_document/tests/{narrative,trying}.rs`.
 
 **Not built:** giving steps time, ties between lines, sound; making a step from what one just did on the page; claims, goals, observations.

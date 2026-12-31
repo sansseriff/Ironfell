@@ -40,6 +40,7 @@ pub struct Snapshot {
 pub struct Other {
     /// Each page's playhead (`EN-20`), and the epoch they move under.
     pub times: BTreeMap<NodeId, f64>,
+    pub laid: BTreeMap<NodeId, f64>,
     pub playhead_epoch: u64,
     pub time_errors: BTreeMap<NodeId, String>,
     /// The session's clocks and the pages they time.
@@ -161,6 +162,7 @@ pub fn snapshot(s: &StoreCore) -> Snapshot {
     let tables = live.iter().filter(|&&n| Some(doc.node(n).map(|x| x.ty)) == Some(table_ty)).filter_map(|&n| Some((n, s.table_grid(n)?.clone()))).collect();
     let other = Other {
         times: s.times.clone(),
+        laid: s.laid.clone(),
         playhead_epoch: s.playhead_epoch(),
         time_errors: s.time_errors().clone(),
         clocks: s.clocks(),
@@ -251,7 +253,7 @@ impl Snapshot {
     pub fn diff(&self, r: &Snapshot) -> Option<String> {
         let (a, b) = (&self.other, &r.other);
         let o = fields!("other", a, b, [
-            times, playhead_epoch, time_errors, clocks, producers, clusters, port_anchors, gesture_in_progress, active_gesture, gesture_status,
+            times, laid, playhead_epoch, time_errors, clocks, producers, clusters, port_anchors, gesture_in_progress, active_gesture, gesture_status,
             has_actions, problem_notes, interaction, motion_enabled, pinned_state, shared_edits, inside_open, running_machines,
             pending_queries, dark, layout_preview, contexts, tables, stale_overrides, expansion_problems, physics_error,
             session_version, selection, scope, client, horizon, session_state,

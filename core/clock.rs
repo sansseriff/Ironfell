@@ -52,7 +52,10 @@ pub fn set(store: &mut Store, fields: &[(&str, Value)]) -> Result<(), String> {
 /// in step with it (`EN-20`).
 pub fn set_on(store: &mut Store, page: NodeId, fields: &[(&str, Value)]) -> Result<(), String> {
     for p in store.pages_shown_from(page) {
-        set_one(store, p, fields)?;
+        // Where a text says the time, what a page shows goes with it.
+        if p == page || !store.time_is_read(p) {
+            set_one(store, p, fields)?;
+        }
     }
     Ok(())
 }
@@ -63,6 +66,10 @@ fn set_one(store: &mut Store, page: NodeId, fields: &[(&str, Value)]) -> Result<
     let mut ops = Vec::new();
     for (field, value) in fields {
         if *field == "t" {
+            continue;
+        }
+        if let ("playing", Value::Bool(on)) = (*field, value) {
+            store.play(page, *on).map_err(|e| e.message)?;
             continue;
         }
         let path = LeafPath::new(FacetKind::Clock, field).map_err(|e| e.to_string())?;

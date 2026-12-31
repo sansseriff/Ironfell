@@ -272,6 +272,22 @@ impl Store {
         self.call("read_to", |s| s.read_to(narrative, n, how))
     }
 
+    pub fn untry(&mut self) -> bool {
+        self.call("untry", |s| s.untry())
+    }
+
+    pub fn try_values(&mut self, values: Vec<(Leaf, Value)>) -> bool {
+        self.call("try_values", |s| s.try_values(values.clone()))
+    }
+
+    pub fn play(&mut self, page: NodeId, on: bool) -> Result<(), ApplyError> {
+        self.call("play", |s| s.play(page, on))
+    }
+
+    pub fn batch(&mut self, on: bool) {
+        self.call("batch", |s| s.batch(on))
+    }
+
     pub fn stop_reading(&mut self) {
         self.call("stop_reading", |s| s.stop_reading())
     }

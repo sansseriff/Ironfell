@@ -96,5 +96,26 @@ same(await now(), { pitch: 2, gap: 4, depth: 0 }, 'a text with another name lets
 await text('five', ':go[A]{gap=1} :go[B]{gap=2}'); await editor('five', (e) => e.stand(1, 1)); await run(`const i = await iron.index(), tx = await iron.tx(); tx.delete(i.narratives.find((n) => n.name === 'five').id); await tx.commit('gone');`); await rest(400);
 same([await now(), await editor('five', (e) => [e.here, e.steps.length]), await p.locator('[data-steps-timeline]').count()], [{ pitch: 2, gap: 4, depth: 0 }, [-1, 0], 0], 'a text that is deleted lets go of the page and of the timeline'); await close('five');
 
+// What a hand changes where the text has set any of it is tried, whole, and not saved; undo goes by what was done last.
+const bar = await run(`const i = await iron.index(), tx = await iron.tx(), page = i.compositions.find((c) => c.name === 'Tank').id; const r = tx.createNode(page, 'rect', { name: 'block', x: 0, y: 200, width: 60, height: 60, fill: '#4e79a7' }); await tx.commit('a block'); return r.id;`) as string;
+await text('six', ':go[Right.]{block.x=100}\n\n:go[Later.]{time=3}\n\nWords.'); await editor('six', (e) => e.stand(0, 1)); await rest(300);
+const place = async () => { const of = async (leaf: string) => Math.round(((await command({ op: 'leaf_json', nodes: [bar], leaf })) as any)[bar]); return [await of('transform2d.x'), await of('transform2d.y'), ((await command({ op: 'version' })) as any).version - v0]; };
+let v0 = 0; v0 = (await place())[2]; const canvas = async () => { const id = await p.evaluate(() => { const x = __dock.panels.find((x: any) => x.title === 'Tank'); x.api.setActive(); return x.id; }); await rest(300); return p.evaluate((id: string) => { const r = __dock.panels.find((x: any) => x.id === id).view.content.element.getBoundingClientRect(); return [r.x, r.y]; }, id); };
+same(await place(), [100, 200, 0], 'where the text has it');
+await command({ op: 'inspect_patch', node: bar, patch: JSON.stringify({ values: { 'transform2d.x': '30' } }) }); same(await place(), [30, 200, 0], 'a number that is typed is tried, and seen');
+const [cx, cy] = await canvas(), grip = [cx + 60, cy + 230]; await p.mouse.move(grip[0], grip[1]); await rest(100); await p.mouse.down(); await p.mouse.move(grip[0] + 40, grip[1] + 40, { steps: 6 }); await p.mouse.up(); await rest(200);
+const dragged = await place(); same([dragged[0] !== 30, dragged[1] !== 200, dragged[2]], [true, true, 0], 'a drag to the side and down is tried whole');
+await p.keyboard.press('Meta+z'); await rest(200); same(await place(), [30, 200, 0], 'undo takes back the drag, all of it'); await p.keyboard.press('Meta+z'); await rest(200); same(await place(), [100, 200, 0], 'and then the number');
+// Words that were typed before a try are saved before it, however soon it comes.
+await editor('six', (e) => { const v = e.view; v.focus(); v.dispatch(v.state.tr.insertText(' More.', v.state.doc.content.size - 1)); }); await p.mouse.move(cx + 120, cy + 230); await p.mouse.down(); await p.mouse.move(cx + 150, cy + 230, { steps: 4 }); await p.mouse.up(); await rest(900);
+const both = await place(); await p.keyboard.press('Meta+z'); await rest(300); same([both[0] !== 100, both[2], (await place())[0], (await said('six')).endsWith('Words. More.')], [true, 1, 100, true], 'undo takes back what was done last, not what was saved last');
+// The time.
+await editor('six', (e) => e.stand(1, 1)); await rest(100); const clock = async () => { const c = await command({ op: 'clock_read' }) as any; return [+c.t.toFixed(2), c.playing]; };
+const t3 = await clock(); await command({ op: 'clock_set', fields: JSON.stringify({ t: 1 }) }); const t1 = await clock(); await close('six'); await rest(200); same([t3, t1, await clock()], [[3, false], [1, false], [0, false]], 'the ruler is tried too, and the page has its own time again after');
+
+// A block is typed, sent, and typed in again before the answer; then the panel is closed at once.
+await text('seven', ':go[One.]{gap=1}'); await editor('seven', (e) => { const v = e.view, end = () => v.state.doc.content.size - 1; v.dispatch(v.state.tr.split(end())); v.dispatch(v.state.tr.insertText('Two', end())); void e.flush(); v.dispatch(v.state.tr.insertText(' and more', end())); });
+await close('seven'); await rest(700); same(await body('seven'), ':go[One.]{gap=1} | Two and more', 'the last words are saved, once, when a text is closed');
+
 same((await run(`const tx = await iron.tx(); const r = await tx.preview({ shots: [{ source: 'Tank', narrative: 'one', step: 5 }] }); return r.shots[0].errors;`)), ['the narrative has no step 5'], 'a picture of a step that is not there is an error');
 await b.close(); console.log(wrong.length ? `FAIL ${wrong.join('; ')}` : 'PASS steps'); process.exit(wrong.length ? 1 : 0);

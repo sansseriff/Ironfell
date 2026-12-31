@@ -112,7 +112,7 @@ All of it is one pull request, #65. Each part has its tests first, is measured, 
 
 | Part | What it is | What it is not yet | State | Lines, by hand, without tests |
 |---|---|---|---|---|
-| **A. What is seen while a text is read** | One time of a page. Layers over what lies beneath. What one changes where the text has set it is a try, and is not saved | Nothing on the page says that a thing is tried, and there is no Keep or Reset. Steps are still words | Built; in review | +384 |
+| **A. What is seen while a text is read** | One time of a page. Layers over what lies beneath. What one changes where the text has set it is a try, and is not saved | Nothing on the page says that a thing is tried, and there is no Keep or Reset. Steps are still words | Built; in review | +444 |
 | **B. Steps are objects** | `line`, `step` and `change` nodes, `over` and `until`; words are links; markdown in and out; schema 34 | The panels look as before | Next, once A is reviewed | about +80: some 330 new, 250 taken away |
 | **C. One place of the reader** | A `Run` in the store, an event of its own; text and timeline both follow it | | | about +10: 100 new, 90 away |
 | **D. What it is for** | The check, + for a step without words, Record, Keep and Reset, *Order the steps by the words* | | | at most +250, all new |
@@ -137,14 +137,15 @@ The user's worry, and rightly (2026-12-30): only use will show it. So it is used
 `reading.rs`, `StoreCore::{playhead, play, try_values, untry, batch}`, `tests/trying.rs`; with today's format, where `until` still means both things. What is saved with Record on still goes by the ways of §5: D.
 
 - *One place decides* whether an action is tried: `try_values`. `apply` asks it for every transaction of a person that only writes values, so none can forget to. A drag, the Inspector and a press ask before, as keys or session values would be made of theirs. `what_was_entered_is_what_is_seen` holds seven ways to it.
-- *A transaction is made on the document alone.* The text is set aside before it and laid again after it, so what the constraints make of a text or a try is never saved, nor put into an agent's edit.
-- *An action is what it was when it began.* A drag, or what a program answers later, remembers the text and the place (`Began`). If the text was left since, nothing comes of it.
+- *While a text is read, a transaction writes what was asked for, and solves for good only the constraints it is itself about.* Iron saves where the constraints put things with every edit, whatever moved them. What a text moves can come there by any way, also through a program, so the way is not asked. The rest is seen where it goes, and is written by the first transaction after, as what a clip moved is. What the text sets itself, the solver takes as the document has it (`beneath_text`), and so does who takes a group apart. Nothing is taken off the page for an edit: what comes in, glides or plays would see that.
+- *An action is decided when it begins.* A drag, or what a program answers later, keeps all that was read then (`Began`), and nothing asks again (`write`). If the text was left since, nothing comes of it; if none was read then, it is saved. What a press calls is tried if the press was.
+- *Whoever changes what a text lies over shows the text again.* That can be forgotten, so the store the tests use looks after every call whether what is shown is what it comes to now (`check_reading`).
 - *Time, then clips, then the text, then machines and programs*, in one frame, whoever moves a page. The time of a page is worked out once (`times_read`).
 - *A try remembers what the text had set where it was tried* (`Tried.over`), and goes when the text sets none of that there any more.
 - *Undo* takes back a try with what a page that played went on to from there. Redo, like a save, is the last thing one did.
 - *What is kept for the session* lies beneath the text, as a clip does, and a press that sets some of it is one action with the rest.
 
-**Known, and left so:** what does more than write values (takes a formula away, adds a facet) is saved whole, also when one patch has a number the text sets; no control sends both. A drag that sets a session value sets it at once. Words that wait behind an earlier write that is still on its way can be saved after a later try, and then undo takes them first.
+**Known, and left so:** a transaction with a key (a machine that says it again) is saved, never tried. What does more than write values (takes a formula away, adds a facet) is saved whole, also when one patch has a number the text sets; no control sends both. What is worked out from what is seen, by the formula of a press or back through one, is worked out from what the text shows. Words that wait behind an earlier write that is still on its way can be saved after a later try, and then undo takes them first.
 
 Along the way: an undo that would put a step into itself after a peer moved things failed, and stayed on top of the undo stack; a block typed before its insert was answered was inserted twice; a panel that was closed lost its last words (all found by Astra, and put right in A).
 

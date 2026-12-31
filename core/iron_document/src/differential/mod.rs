@@ -175,6 +175,7 @@ impl Store {
             }
         }
         self.agree(method);
+        self.subject.check_reading(method);
         if let Some(before) = before
             && from_reference.failed()
             && let Some(d) = snapshot(&self.reference).diff(&before)

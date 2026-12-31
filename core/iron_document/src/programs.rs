@@ -622,6 +622,16 @@ impl StoreCore {
         Ok(())
     }
 
+    pub(crate) fn calls_waiting(&self) -> usize {
+        self.programs.acts.len()
+    }
+
+    /// The calls from the `n`th on are of an action that was tried just now.
+    pub(crate) fn calls_tried(&mut self, n: usize) {
+        let began = self.began_tried();
+        self.programs.acts.iter_mut().skip(n).for_each(|c| c.began = began.clone());
+    }
+
     /// What the worker answered. Whether anything is another.
     pub fn take_in(&mut self, bytes: &[u8]) -> Result<bool, String> {
         match live::read(bytes) {

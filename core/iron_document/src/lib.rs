@@ -1208,7 +1208,7 @@ impl StoreCore {
     /// with the grouping taken again first: a cluster's write can wake a
     /// later one that reads it (council review of DS-9, Sol), or make a
     /// cluster cyclic, which is then not solved (review of DS-7, Sol).
-    fn next_to_solve(&mut self, drivers: &[solve::Driver], solved: &BTreeMap<NodeId, usize>) -> Option<solve::Cluster> {
+    fn next_to_solve(&mut self, drivers: &[solve::Driver], solved: &BTreeMap<NodeId, usize>, about: Option<&BTreeSet<NodeId>>) -> Option<solve::Cluster> {
         self.sync_clusters();
         // Once each; again only if what it reads changed since (its
         // watcher ran), as through a layout another cluster's write moved
@@ -1216,6 +1216,7 @@ impl StoreCore {
         self.to_solve(drivers)
             .into_iter()
             .map(|i| &self.clusters.list[i])
+            .filter(|c| about.is_none_or(|a| a.contains(&c.key())))
             .find(|c| match solved.get(&c.key()) {
                 None => true,
                 Some(&n) => n < RESOLVES && self.reactive.ran(graph::NativeKey::Cluster(c.key())),
@@ -1257,7 +1258,7 @@ impl StoreCore {
         // a finger holds them, or they have not been committed; the rest
         // are as their last solve left them (DS-3a: no pass over all).
         let mut solved = BTreeMap::new();
-        while let Some(c) = self.next_to_solve(&[], &solved) {
+        while let Some(c) = self.next_to_solve(&[], &solved, None) {
             *solved.entry(c.key()).or_insert(0) += 1;
             let c = &c;
             if self.unmoved(c, &[]) {
@@ -2284,7 +2285,7 @@ impl StoreCore {
             return Ok(None);
         }
         let input = TransactionInput { label: label.into(), actor, ts, idempotency_key: None, ops: vec![Op::Set { id: target.node, path: target.path, slot: Slot::Const(v) }], exact: false };
-        self.apply(input).map(Some).map_err(|errors| errors.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))
+        self.write(input).map(Some).map_err(|errors| errors.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))
     }
 
     /// Turn the gesture into one transaction: a `Set` for every leaf the
@@ -2392,7 +2393,7 @@ impl StoreCore {
         // `live_solve_preview` + `self.fingers` remain briefly for `post_apply`
         // warm-starting and are cleared before `cluster_problems_where` runs.
         self.reactive.clear_gesture_preview(Tree::of(&self.docs));
-        let result = self.apply(TransactionInput {
+        let result = self.write(TransactionInput {
             label: label.into(),
             actor,
             ts,
@@ -2885,6 +2886,7 @@ impl StoreCore {
         }
         self.publish_state();
         self.settle(SettleMode::Live { clusters: true });
+        self.show_reading();
         Ok(())
     }
 
@@ -2958,6 +2960,7 @@ impl StoreCore {
     /// history. `Ok(None)` when nothing listens or nothing changes the
     /// document.
     pub fn fire_at(&mut self, listens: NodeId, event: &str, actor: Actor, ts: u64) -> Result<Option<Applied>, String> {
+        let before = self.calls_waiting();
         self.call_listeners(listens, event)?;
         let Some((writes, session, label, emits)) = self.action_writes(listens, event)? else { return Ok(None) };
         let (mut ops, mut values): (Vec<Op>, _) = (Vec::new(), session.clone());
@@ -2968,12 +2971,13 @@ impl StoreCore {
             let literal = Tree::of(&self.docs).leaf(leaf.node, leaf.path).and_then(|s| s.expr()).is_some_and(|e| e.deps().is_empty()) && self.reactive.signal(leaf).is_none();
             let (source, v) = if literal { (leaf, value) } else { handle::resolve_target(Tree::of(&self.docs), &self.reactive, leaf, value)? };
             values.push((source, v.clone()));
-            if self.reactive.read(Tree::of(&self.docs), source).as_ref() != Some(&v) {
+            if self.beneath_text(source).unwrap_or_else(|| self.reactive.read(Tree::of(&self.docs), source)).as_ref() != Some(&v) {
                 ops.push(Op::Set { id: source.node, path: source.path, slot: Slot::Const(v) });
             }
         }
-        // One press is one action: what it keeps for the session is tried with the rest.
+        // One press is one action: what it keeps for the session is tried with the rest, and so is what the programs it calls answer.
         if actor == Actor::Human && self.try_values(values) {
+            self.calls_tried(before);
             self.emit(emits);
             return Ok(None);
         }
@@ -2983,7 +2987,7 @@ impl StoreCore {
             None
         } else {
             let label = label.unwrap_or_else(|| event.to_owned());
-            Some(self.apply(TransactionInput { label, actor, ts, idempotency_key: None, ops, exact: false }).map_err(|errors| errors.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))?)
+            Some(self.write(TransactionInput { label, actor, ts, idempotency_key: None, ops, exact: false }).map_err(|errors| errors.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))?)
         };
         for (leaf, value) in session {
             self.set_state(leaf, value)?;
@@ -3015,8 +3019,10 @@ impl StoreCore {
         for (leaf, value) in writes {
             self.preview_target(leaf.node, leaf.path, value)?;
         }
+        // Where the text has set it, it is tried with the rest when the drag ends.
+        let began = self.gesture.as_ref().map_or_else(|| self.began(), |g| g.began.clone());
         for (leaf, value) in session {
-            self.set_state(leaf, value)?;
+            if began.as_ref().is_some_and(|b| self.is_said(b, leaf)) { self.preview_target(leaf.node, leaf.path, value)? } else { self.set_state(leaf, value)? }
         }
         self.emit(emits);
         Ok(Some(label.unwrap_or_else(|| event.to_owned())))
@@ -3068,14 +3074,14 @@ impl StoreCore {
                 .ok_or_else(|| format!("{label}: set {name}, which is not an input read from a param, slider or overrides"))?;
             let (leaf, value) = handle::resolve_target(doc, &self.reactive, source, query::from_plain(v))?;
             values.push((leaf, value.clone()));
-            if self.reactive.read(doc, leaf).as_ref() != Some(&value) {
+            if self.beneath_text(leaf).unwrap_or_else(|| self.reactive.read(doc, leaf)).as_ref() != Some(&value) {
                 ops.push(Op::Set { id: leaf.node, path: leaf.path, slot: Slot::Const(value) });
             }
         }
         if ops.is_empty() || began.is_some() && self.try_since(began, values) {
             return Ok(None);
         }
-        self.apply(TransactionInput { label: label.to_owned(), actor, ts, idempotency_key: None, ops, exact: false }).map(Some).map_err(|errors| errors.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))
+        self.write(TransactionInput { label: label.to_owned(), actor, ts, idempotency_key: None, ops, exact: false }).map(Some).map_err(|errors| errors.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))
     }
 
     /// Where `node` or something above it listens for `event`.
@@ -6465,9 +6471,15 @@ impl StoreCore {
     /// Apply a transaction atomically. Either every op applies and the
     /// version advances, or nothing applies and every error is reported.
     pub fn apply(&mut self, input: TransactionInput) -> Result<Applied, Vec<ApplyError>> {
-        if input.actor == Actor::Human && self.tries(&input.ops) {
+        // What has a key is said again by a machine, and no act of a person.
+        if input.actor == Actor::Human && input.idempotency_key.is_none() && self.tries(&input.ops) {
             return Ok(Applied { version: self.docs.authored.version(), replayed: true, solver: None });
         }
+        self.write(input)
+    }
+
+    /// `apply`, once it is decided that it is saved and not tried.
+    fn write(&mut self, input: TransactionInput) -> Result<Applied, Vec<ApplyError>> {
         // A transaction from outside a running gesture is classified against
         // it (`gesture`) and applied without its previews.
         let conflict = self.gesture.as_ref().and_then(|g| gesture::conflict(Tree::of(&self.docs), &input.ops, g, &self.drivers));
@@ -6802,7 +6814,7 @@ impl StoreCore {
                 .solved()
                 .keys()
                 .copied()
-                .filter(|l| !doc.is_live(l.node) || !now.contains(&l.node))
+                .filter(|l| self.reading.is_none() && (!doc.is_live(l.node) || !now.contains(&l.node)))
                 .collect()
         };
         let mut solve_changed = false;
@@ -6837,15 +6849,26 @@ impl StoreCore {
             })
             .collect();
         drivers.extend_from_slice(copy_drivers);
+        // While a text is read, much may have moved with it, by whatever ways: only what this transaction is about is solved for good. The rest is seen
+        // where it goes, and is written by the first transaction after, as what a clip moved is.
+        let about: Option<BTreeSet<NodeId>> = self.reading.is_some().then(|| {
+            let nodes = tx.ops.iter().flat_map(|op| match op {
+                Op::Link { rel } => [Some(rel.from), Some(rel.to)],
+                op => reading::touched(op),
+            });
+            let doc = Tree::of(&self.docs);
+            let ends = |n: NodeId| doc.relations_from(n).filter(|r| r.rel == RelKind::Constrains).map(|r| r.to).chain([n]);
+            nodes.flatten().chain(copy_drivers.iter().map(|d| d.leaf.node)).flat_map(ends).filter_map(|n| self.clusters.by_node.get(&n).copied()).collect()
+        });
         let mut solved = BTreeMap::new();
-        while let Some(c) = self.next_to_solve(&drivers, &solved) {
+        while let Some(c) = self.next_to_solve(&drivers, &solved, about.as_ref()) {
             *solved.entry(c.key()).or_insert(0) += 1;
             let c = &c;
             if self.unmoved(c, &drivers) {
                 continue;
             }
             let result = {
-                let read = |l: Leaf| self.reactive.settled(Tree::of(&self.docs), l);
+                let read = |l: Leaf| self.beneath_text(l).unwrap_or_else(|| self.reactive.settled(Tree::of(&self.docs), l));
                 solve::solve_cluster(Tree::of(&self.docs), &read, c, &drivers, &self.fingers)
             };
             if !solve::holds(&result) {
@@ -6911,7 +6934,6 @@ impl StoreCore {
         if self.writes_frozen() {
             return Err(vec![ApplyError { op: 0, kind: ErrorKind::ReadOnly, message: "This document is read-only".into() }]);
         }
-        self.reading_aside();
         // An op naming a derived node on a resting page asks about it: that
         // page's repeats are made from its values as they are now, so the
         // node exists (or not) as it does where everything is observed
@@ -7181,14 +7203,9 @@ impl StoreCore {
     /// after it) written into it.
     pub fn save(&self) -> String {
         let preview = self.reactive.live_solve_preview();
-        if preview.is_empty() || self.gesture.is_some() {
+        // While a text is read, what the constraints come to is of the text, too.
+        if preview.is_empty() || self.gesture.is_some() || self.reading.is_some() {
             return serial::save(&self.docs.authored);
-        }
-        // What a text that is read has the constraints come to is no more saved than what it says.
-        if self.reading.is_some() {
-            let mut alone = self.scratch();
-            alone.stop_reading();
-            return alone.save();
         }
         let mut doc = self.docs.authored.clone();
         // As a transaction writes them: a derived copy's pose in the

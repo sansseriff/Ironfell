@@ -112,12 +112,12 @@ All of it is one pull request, #65. Each part has its tests first, is measured, 
 
 | Part | What it is | What it is not yet | State | Lines, by hand, without tests |
 |---|---|---|---|---|
-| **A. What is seen while a text is read** | One time of a page. Layers over what lies beneath. What one changes where the text has set it is a try, and is not saved | Nothing on the page says that a thing is tried, and there is no Keep or Reset. Steps are still words | Built; in review | +501 |
-| **B. Steps are objects** | `line`, `step` and `change` nodes, `over` and `until`; words are links; markdown in and out; schema 34 | The panels look as before | Next, once A is reviewed | about +80: some 330 new, 250 taken away |
+| **A. What is seen while a text is read** | One time of a page. Layers over what lies beneath. What one changes where the text has set it is a try, and is not saved | Nothing on the page says that a thing is tried, and there is no Keep or Reset. Steps are still words | Built; four rounds, 7/10 and 7/10, open points in [solved-at-rest](solved-at-rest.md) | +490 |
+| **B. Steps are objects** | `line`, `step` and `change` nodes, `over` and `until`; words are links; markdown in and out; schema 34 | The panels look as before, but for the dot of a step without words | Built 2026-12-31; in review | **+780**: 1,820 new, 1,040 away. The estimate was +80 |
 | **C. One place of the reader** | A `Run` in the store, an event of its own; text and timeline both follow it | | | about +10: 100 new, 90 away |
 | **D. What it is for** | The check, + for a step without words, Record, Keep and Reset, *Order the steps by the words* | | | at most +250, all new |
 
-The size of B and C is an estimate, function by function, from the code as it is (2026-12-30). **The limit for A to C is about +1,000 (the user, 2026-12-30).** It was +200 at first, which A alone is over.
+**The limit for A to C is about +1,000 (the user, 2026-12-30).** A and B are +1,270 together, so it is over, and C will take away less than that. The estimate of B was wrong by 700: it counted the three nodes and how a line is read, and nearly nothing for the ways in and out. Those are half of `line.rs` (980 lines, of which some 200 were in `reading.rs`): to find where a new step goes, to change a step that is there and touch nothing else, and to write a line out so that the same comes back in.
 
 **B takes away** `own_steps`, `whole_steps`, `wholeSteps`, `stepId`, the JSON of a mark (`set`, `focus`, `id`), most of `story`, half of `resolve`, `Story::moved`, `held`, `until` in the editor. It adds the three nodes, how a line is read, how markdown is written to one (what is new, what is changed, after which step), and the mark of a step without words. A place becomes the id of a step and how far, not its number.
 **C takes away** `here`, `far`, `came`, `stands`, `reader`, `open`, `playing` and the loop in `part()`.
@@ -132,9 +132,22 @@ The user's worry, and rightly (2026-12-30): only use will show it. So it is used
 
 **It is the wrong thing if** steps are mostly made to hold one change and are named by nobody; if a loop needs a step for each time round; if two texts on one line always end as two lines; if people pull at the changes and never at the steps; or if `over` and `until` are got wrong by most who use them. Then the changes, which are like clips, are what stays, and the step is thought over again.
 
+### B, as it is built
+
+`line.rs` (what a line comes to, the ways in and out), `narrative.rs` (blocks, markdown), `reading.rs` (where one is and what is seen), `tests/steps.rs`. Schema 34.
+
+- **Taken:** a step with a page of its own is the one that takes no time (a view block's). So there is no flag for it, and the steps after it are about that page too, until another.
+- **A change keeps the name of a value,** `heat=melting` or the clip of a `time`, and not the number it was then. If the name means another number later, so does the change.
+- **A place is the id of a step, how far, and what lay before it** (`At`), which is what C's `trail` is.
+- **Where a new step goes** is worked out over the whole text as it will be: what who reads it has met by then, out of all steps that are over with that. One without words counts as met with the one before it.
+- **To write a text back changes nothing:** a change that is written as it stands is left as it is, also one that can do nothing at the moment. 150 random texts are read out and written back with ids (no step is touched) and without (another line, the same).
+- `a_line_comes_to_what_a_second_reader_makes_of_it`: random lines, made and changed node by node, nested, with ends that may not be, beside another line and over a clip, held against a reader written from §1.
+
+**Known, and left so:** a step around others, that has no words itself while those in it have, comes out beside them when the text goes to another document. A line whose text was deleted stays, and nothing in the app shows it; an agent gets its id with the text (`line`). Words copied into another tab of the browser are words. What is broken is told and not yet refused (D).
+
 ### A, as it is built
 
-`reading.rs`, `StoreCore::{playhead, play, try_values, untry, batch}`, `tests/trying.rs`; with today's format, where `until` still means both things. What is saved with Record on still goes by the ways of §5: D.
+`reading.rs`, `StoreCore::{playhead, play, try_values, untry, batch}`, `tests/trying.rs`. What is saved with Record on still goes by the ways of §5: D.
 
 - *One place decides* whether an action is tried: `try_values`. `apply` asks it for every transaction of a person that only writes values, so none can forget to. A drag, the Inspector and a press ask before, as keys or session values would be made of theirs. `what_was_entered_is_what_is_seen` holds seven ways to it.
 - *An edit comes to the same whether someone reads or not.* Iron saves where the constraints put things with every edit, and works that out from what is seen. While a text is read it is worked out on a copy of the store where no one reads (`unread_solve`), and that is what is saved, told and sent to peers; the page itself is not touched, so nothing that comes in, glides or plays is disturbed. In the copy a program that the text had given something else has said what it had said before the text was read. It costs what the plan of an agent's edit costs, some 4 ms on the demo for each edit that is saved, and nothing in a frame. `an_edit_comes_to_the_same_whether_someone_reads_or_not` makes random edits in a store that is read and in one that is not, and holds the documents, what is told and what a peer has of it against each other. (Two rules before this one were guesses and are gone: to take the text off the page for each edit, and to solve only what the edit names.)

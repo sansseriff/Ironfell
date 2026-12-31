@@ -502,7 +502,8 @@ export class NarrativeEditor {
   /** The chapters and paragraphs that have steps in them, from the first of these in the line to the last. */
   outline(): Part[] {
     const out: Part[] = [], open: Part[] = [], n = this.numbers(), has = new Map<number, number[]>();
-    for (const l of links(this.view.state.doc)) if (n.has(l.step)) has.set(l.block, [...(has.get(l.block) ?? []), n.get(l.step)!]);
+    // Where it is told first.
+    for (const l of links(this.view.state.doc)) if (n.has(l.step)) { has.set(l.block, [...(has.get(l.block) ?? []), n.get(l.step)!]); n.delete(l.step); }
     const none = { start: Infinity, end: 0 };
     this.view.state.doc.forEach((b, _pos, i) => {
       if (b.type === schema.nodes.heading) {

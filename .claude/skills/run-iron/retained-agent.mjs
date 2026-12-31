@@ -92,7 +92,7 @@ try {
   const more = await cmd({ op: "narrative_create", name: "Live", markdown: `The :e[square]{${square}} is at :val{${square}.transform2d.x}.`, actor: "human" });
   const live = await cmd({ op: "narrative_value", expression: `fmt(${square}.transform2d.x)` });
   assert.equal(live.text, "500");
-  assert.match((await cmd({ op: "narrative_markdown", source: more.id })).markdown, /:e\[square\]/);
+  assert.match((await cmd({ op: "narrative_markdown", source: more.id, ids: false })).markdown, /:e\[square\]/);
   assert.ok((await cmd({ op: "narrative_targets", query: "squ" })).targets.some((t) => t.id === square));
   await cmd({ op: "agent_undo", instance: (await cmd({ op: "version" })).instance });
   assert.equal((await cmd({ op: "narrative_read", source: more.id })).ok, false);

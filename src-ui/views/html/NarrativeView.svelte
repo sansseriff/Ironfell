@@ -904,6 +904,10 @@
     background: var(--border-strong);
     cursor: pointer;
   }
+  /* The editor puts a break behind one that ends a paragraph: that would be an empty line. */
+  .narrative .editor :global(.nb-quiet ~ .ProseMirror-trailingBreak) {
+    display: none;
+  }
   .narrative .editor :global(.nb-quiet.nb-here),
   .narrative .editor :global(.nb-quiet.nb-past) {
     background: var(--accent);

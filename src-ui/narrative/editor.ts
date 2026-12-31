@@ -113,6 +113,8 @@ export class NarrativeEditor {
   /** The steps without words, and where they stand. */
   private quiet: NarrativeQuiet[] = [];
   private dots: number[] = [];
+  /** Where what was typed last begins, if the cursor has not gone elsewhere since. */
+  private fresh: number | null = null;
   /** Which steps are gone, though words still link to them. */
   private gone = new Set<string>();
   private scrub: { x: number; y: number; on: boolean } | null = null;
@@ -156,6 +158,8 @@ export class NarrativeEditor {
             transformPastedHTML: (html) => (inDocument(host.document()), html),
             decorations: (s) => mentionDecorations(s.doc, this.labels, this.shown, this.changed, this.stepDecorations(s.doc)),
             handleDOMEvents: {
+              copy: () => (inDocument(host.document()), false),
+              cut: () => (inDocument(host.document()), false),
               // What is done next, elsewhere, comes after what was typed.
               blur: () => { void this.flush(); return false; },
               mouseover: (_v, e) => {
@@ -203,11 +207,13 @@ export class NarrativeEditor {
       },
       dispatchTransaction(tr: Transaction) {
         const view = this as unknown as EditorView;
-        const state = view.state.apply(tr);
+        const state = view.state.apply(tr), mine = !tr.getMeta('fromStore');
+        if (tr.docChanged && (mine || editor.fresh !== null)) editor.fresh = tr.mapping.map(editor.fresh ?? view.state.selection.from, -1);
+        else if (mine && tr.selectionSet) editor.fresh = null;
         // They go along with what is typed, until the store says anew where they stand.
         editor.dots = tr.getMeta('read') ? editor.standing(state.doc) : editor.dots.map((d) => tr.mapping.map(d, -1));
         view.updateState(state);
-        if (tr.docChanged && !tr.getMeta('fromStore')) editor.touched();
+        if (mine && tr.docChanged) editor.touched();
         editor.afterUpdate();
       },
     });
@@ -617,7 +623,7 @@ export class NarrativeEditor {
     this.quiet.forEach((q, i) => {
       const n = numbers.get(q.step) ?? -1, page = q.show && this.host.viewName(q.show), at = this.dots[i];
       if (n < 0 && !page || at === undefined || at > doc.content.size) return;
-      const title = `${page ? `Shows ${page} from here on` : told(n)}. ${q.other !== null ? `Told in “${q.other}”` : this.takes(doc, at) ? 'Backspace deletes it' : ''}`;
+      const title = `${page ? `Shows ${page} from here on` : told(n)}. ${q.other !== null ? `Told in “${q.other}”` : 'Backspace deletes it'}`;
       out.push(Decoration.widget(at, () => {
         const dot = document.createElement('span');
         dot.title = title;
@@ -643,11 +649,12 @@ export class NarrativeEditor {
       return pos + 1 + Math.min(q.at, doc.nodeAt(pos)?.content.size ?? 0);
     });
   }
-  /** Whether nothing that is typed can come to stand before a dot there: it is at the beginning of a line, or right behind the words of a step. */
-  private takes(doc: PMNode, at: number) { return !doc.resolve(at).parentOffset || links(doc).some((l) => l.to === at); }
-  /** Backspace behind a dot deletes the step, as it does a letter; but not one that another text has words for. */
+  /** Backspace behind a dot deletes the step, as it does a letter; but not one that another text has words for. What was just typed goes first, a letter or a
+   *  line, on whichever side of the dot it has come to stand. */
   private takeDot(s: EditorState): boolean {
-    const mine = (q: NarrativeQuiet, i: number) => this.dots[i] === s.selection.head && this.takes(s.doc, s.selection.head) && q.other === null && (q.show !== null || this.numbers().has(q.step));
+    const { head } = s.selection;
+    if (this.fresh !== null && head > this.fresh) return false;
+    const mine = (q: NarrativeQuiet, i: number) => this.dots[i] === head && q.other === null && (q.show !== null || this.numbers().has(q.step));
     const i = s.selection.empty ? this.quiet.findLastIndex(mine) : -1, q = this.quiet[i];
     if (!q) return false;
     // Gone at once here: the next press is for what stands before it.

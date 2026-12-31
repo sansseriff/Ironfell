@@ -656,7 +656,13 @@ pub(crate) fn lower(doc: Tree<'_>, into: Into<'_>, said: &[Said], fresh: &mut im
             Some(show) => page(doc, &show).or(had.filter(|p| p.to_string() == show)).or_else(|| { wrong.push(format!("::view: no page is called {show:?}")); None }),
             None => had.filter(|_| !bare),
         }.map(|p| p.to_string());
-        if s.show.is_none() && had.is_none() && !s.id.as_ref().is_some_and(|id| id.is_empty() || id.starts_with('~')) && into.blocks.iter().any(|(_, c)| c.kind == "view" && c.step == s.key) {
+        if s.show.is_some() || had.is_some() || !into.blocks.iter().any(|(_, c)| c.kind == "view" && c.step == s.key) {
+            continue;
+        }
+        // The page of one that this text itself makes is told there.
+        if s.id.as_ref().is_some_and(|id| pageless.contains(id)) {
+            pageless.insert(s.key.clone());
+        } else if !s.id.as_ref().is_some_and(|id| id.is_empty() || id.starts_with('~')) {
             wrong.push("::view says which page: ::view[Caption.]{show=page}".into());
             // Its caption is words, and what else it does, if anything, a step without any.
             pageless.insert(s.key.clone());
@@ -821,7 +827,7 @@ pub(crate) fn lower(doc: Tree<'_>, into: Into<'_>, said: &[Said], fresh: &mut im
     let front = order.first().filter(|s| !linked.contains(s)).and_then(|s| pages[s].1);
     // Also what no text can set, `#7.query.value`; and what is gone and was spoken of already.
     let had: BTreeSet<String> = narrative::blocks(doc, into.narrative).into_iter().flat_map(|(_, c)| c.marks).filter_map(|m| m.target).collect();
-    let shows = |id: &str| id.split_once('.').and_then(|(n, path)| Some((n.parse::<NodeId>().ok()?, path.parse::<LeafPath>().ok()?))).is_some_and(|(n, path)| doc.live(n).is_some_and(|n| n.ty.spec().allows(path.facet)));
+    let shows = |id: &str| id.starts_with('#') && id.split_once('.').and_then(|(n, path)| Some((n.parse::<NodeId>().ok()?, path.parse::<LeafPath>().ok()?))).is_some_and(|(n, path)| doc.live(n).is_some_and(|n| n.ty.spec().allows(path.facet)));
     let known = |t: &str| had.contains(t) || id_in(t).is_some_and(|n| doc.node(n).is_some_and(|n| !n.is_live()));
     for ((_, c), start) in into.blocks.iter_mut().zip(starts).filter(|((b, _), _)| into.written.contains(b)) {
         let before = went[..start].iter().flatten().filter_map(|s| pages.get(s)).max().map_or(front, |x| x.1);

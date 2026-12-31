@@ -154,7 +154,7 @@ Also: what was tried stands in place of the uppermost layer it lies over, so tha
 
 **Third review: Astra 7.5/10, Opus 8/10,** each with 8.5 for what is mended since (`what_the_third_review_found`). Two rules were each kept in one place too few, and hold everywhere now: a dot stands where no letter is typed before it, also after the text is read again; and an id means nothing in another document, for values, ends, mentions and pages as for steps. Also: the store itself refuses to delete a step that another text has words for; two changes that have come to end together both stay; an agent's write goes to the text it read, not to another of that name; words that name what is gone are written back as they are.
 
-**Fourth review: 8/10 from both,** 8.5 for what is mended since (`what_the_fourth_review_found`). Backspace takes a dot only at the beginning of a line or right behind the words of a step, for only there can no letter come to stand before it. Two changes of one thing in one step are two, whatever is written of them. What is pasted or imported and cannot be had here is words: a view, a mention, a value.
+**Fourth review, and a last check: 8/10 from both,** 8.5 for what is mended since (`what_the_fourth_review_found`). Backspace takes what was just typed first, a letter or a line, wherever the dot has come to stand by then; and then the dot (`fresh`). Two changes of one thing in one step are two, whatever is written of them. What is pasted or imported and cannot be had here is words: a view, a mention, a value; also when another document has been opened in the same tab.
 
 Not taken: silent steps only as lines of their own (one between two links of a paragraph would have to go before or behind both).
 

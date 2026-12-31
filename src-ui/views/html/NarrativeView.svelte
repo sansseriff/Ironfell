@@ -212,7 +212,7 @@
       },
       stop: (s) => void doc.command({ op: "narrative_stop", source: s }).catch(() => {}),
       viewName: (show) => titleOf(doc.composition(show)?.name ?? show),
-      document: () => `${TAB} ${doc.generation}`,
+      document: () => `${TAB} ${doc.generation} ${doc.documentEpoch}`,
     }, source);
     e.onStatus = (s) => {
       status = s;

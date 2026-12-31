@@ -127,6 +127,16 @@ for (const word of ['Go', 'So  on']) {
 await editor('before', (e) => { const v = e.view; let to = 0, from = 0; v.state.doc.forEach((n: any, pos: number) => { if (n.type.name === 'view') { from = pos; to = pos + n.nodeSize; } }); v.dispatch(v.state.tr.delete(from, to)); v.dispatch(v.state.tr.setSelection(v.state.selection.constructor.near(v.state.doc.resolve(1)))); v.focus(); }); await rest(900);
 await p.keyboard.type('Now x'); await rest(900); await p.keyboard.press('Backspace'); await rest(700);
 same([(await said('before')).includes('Now :go[Go]'), (await said('before')).startsWith('::step{show=Tank}'), await editor('before', (e) => e.steps.length)], [true, true, four], 'a letter before the first words, behind a page without a block, is what Backspace takes');
+// A line that was made before the first words goes first too; then the step.
+{
+  const front = await said('before'); await editor('before', (e) => { const v = e.view; let at = 0; v.state.doc.forEach((n: any, pos: number) => { if (n.textContent === 'Now Go') at = pos + 5; }); v.dispatch(v.state.tr.setSelection(v.state.selection.constructor.near(v.state.doc.resolve(at)))); v.focus(); });
+  await p.keyboard.press('Enter'); await rest(900); await p.keyboard.press('Backspace'); await rest(700); same(await said('before'), front, 'a line made before the first words is what Backspace takes, also after a pause');
+  await editor('before', (e) => { const v = e.view; v.dispatch(v.state.tr.setSelection(v.state.selection.constructor.near(v.state.doc.resolve(1)))); });
+  await p.keyboard.press('Enter'); await rest(900); await p.keyboard.press('Backspace'); await rest(700); same(await said('before'), front, 'and one that is empty');
+}
+// Who goes to the dot in front of the words in a step, and types nothing, deletes that.
+await editor('before', (e) => { const v = e.view, dots = [...v.dom.querySelectorAll('.nb-quiet')], at = v.posAtDOM(dots.at(-1), 0); v.dispatch(v.state.tr.setSelection(v.state.selection.constructor.near(v.state.doc.resolve(at)))); v.focus(); });
+await p.keyboard.press('Backspace'); await rest(700); same([(await said('before')).includes('So :go[ on]'), (await said('before')).includes('pitch=5')], [true, false], 'Backspace behind a dot before the words in a step deletes it, and no letter');
 await close('before');
 
 // A view and a step from another document are words here.
@@ -167,4 +177,20 @@ await text('seven', ':go[One.]{gap=1}'); await editor('seven', (e) => { const v 
 await close('seven'); await rest(700); same(await body('seven'), ':go[One.]{gap=1} | Two and more', 'the last words are saved, once, when a text is closed');
 
 same((await run(`const tx = await iron.tx(); const r = await tx.preview({ shots: [{ source: 'Tank', narrative: 'one', step: 5 }] }); return r.shots[0].errors;`)), ['the narrative has no step 5'], 'a picture of a step that is not there is an error');
+// Another document is opened in the same tab: what was copied in the first is words there.
+{
+  const q = await (await b.newContext({ viewport: { width: 1400, height: 900 } })).newPage(); await q.goto(BASE + '?new=empty&layout=default'); await q.waitForFunction(() => (globalThis as any).__documentOpened && __iron.scopes);
+  const write = (words: string) => q.evaluate(async (words: string) => {
+    await __iron.scopes.create('empty');
+    const r = await __iron.code.run(`const tx = await iron.tx(), page = tx.createComposition('P'); const k = tx.createParam(page, 'k', 1); tx.createNarrative('t', ${JSON.stringify('::view{show=P}\n\n')} + ${JSON.stringify(words)}); return (await tx.commit('t')).ok;`);
+    __dock.addPanel({ id: 'words', component: 'view', title: 't', params: { spec: { source: 't', notation: 'narrative' } } }).api.setActive();
+    return r;
+  }, words);
+  const ready = () => q.waitForFunction(() => __narrative.get('words')?.editor()?.steps.length), text = () => q.evaluate(async () => (await __iron.command({ op: 'narrative_markdown', source: 't', ids: false })).markdown);
+  await write(':go[Go]{k=2} :e[it]{k} is :val{k}.'); await ready();
+  const copied = await q.evaluate(() => { const v = __narrative.get('words').editor().view; v.focus(); v.dispatch(v.state.tr.setSelection(v.state.selection.constructor.between(v.state.doc.resolve(3), v.state.doc.resolve(v.state.doc.content.size - 1)))); const d = new DataTransfer(); v.dom.dispatchEvent(new ClipboardEvent('copy', { clipboardData: d, bubbles: true, cancelable: true })); return d.getData('text/html') || v.serializeForClipboard(v.state.selection.content()).dom.innerHTML; });
+  await write(':go[Else]{k=3}'); await ready();
+  await q.evaluate((html: string) => { const e = __narrative.get('words').editor(), v = e.view; v.dispatch(v.state.tr.setSelection(v.state.selection.constructor.atEnd(v.state.doc))); v.pasteHTML(html); return e.flush(); }, copied);
+  same([copied.includes('data-go'), (await text()).trim().split('\n\n').slice(1).join(' | ').replace(/ is .*/, '')], [true, ':go[Else]{k=3}Go it'], 'what was copied in one document is words in the next that is opened in the tab');
+}
 await b.close(); console.log(wrong.length ? `FAIL ${wrong.join('; ')}` : 'PASS steps'); process.exit(wrong.length ? 1 : 0);

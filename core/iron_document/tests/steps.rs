@@ -714,9 +714,9 @@ fn what_the_fourth_review_found() {
     assert_eq!((q[0].block, q[0].at, told(&s, n).as_str()), (0, 0, "::step{as=a}\n\nx:go[Go]{as=b}"));
     // A view whose page is not here is words, and what else it did a step without any.
     let (mut s, _) = scene("Words.");
-    let (m, ops, wrong) = narrative::create_ops(s.tree(), "import", narrative::parse_markdown("::view[Look]{}\n\n::view[There]{show=nowhere k0=3}\n\n::view{show=p k0=4}")).unwrap();
+    let (m, ops, wrong) = narrative::create_ops(s.tree(), "import", narrative::parse_markdown("::view[Look]{}\n\n::view[There]{show=nowhere k0=3}\n\n::view{show=p k0=4}\n\n::view[Far]{show=nowhere as=here}\n\n::view[Again]{here}")).unwrap();
     apply(&mut s, ops).unwrap();
-    assert_eq!(wrong.len(), 4, "{wrong:?}");
+    assert_eq!(wrong.len(), 6, "{wrong:?}");
     let md = narrative::to_markdown(s.tree(), m, Form::Edit);
     assert!(md.starts_with("Look\n\n") && !md.contains("::view["), "{md}");
     write(&mut s, &format!("<edit><write narrative=\"{m}\" after=\"all\"><![CDATA[{md}]]></write></edit>")).unwrap();

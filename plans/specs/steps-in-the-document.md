@@ -157,7 +157,7 @@ The user's worry, and rightly (2026-12-30): only use will show it. So it is used
 - A part of a mechanism that the text has moved is dragged: it can jump when it is let go, for it is saved as it comes out where no one reads.
 - `save` while a text is read leaves out where a clip has a constraint put things.
 
-**Open, for the user:** whether to mend these one by one, or to stop saving what the constraints come to and work it out from the document whenever it is wanted ("store facts, derive the rest"). Then nothing that is seen can get into it, with or without a text. It would be a piece of work of its own, in the core and for every document. Tried on 2026-12-30: a crank and rocker solved anew from the saved place in every frame, two turns round, moves as smoothly as when each frame starts from the last, and does not flip.
+**Decided (the user, 2026-12-31):** B is begun now. Meanwhile the cause of these is designed, in [What lasts is worked out from the document at rest](solved-at-rest.md), and both reviewers try to break that before any code. It is built after C, before the trial and before #65 is merged. Until then a page with constraints is not safe to read and save on this branch. (The first idea, to save no solved places at all, does not hold: a double crank flips over. Measured there.)
 
 Along the way: an undo that would put a step into itself after a peer moved things failed, and stayed on top of the undo stack; a block typed before its insert was answered was inserted twice; a panel that was closed lost its last words (all found by Astra, and put right in A).
 

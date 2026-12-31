@@ -91,7 +91,7 @@ One button, one coloured frame, and a chip that names the place ("Recording valu
 - **Undo** takes back tries, latest first, as long as nothing was saved since; then the document's. **The order is that of what one did,** not of when it was saved: words typed before a try are sent before the try is taken. Any edit of one's own that is saved ends that: a try from before it is taken off with Reset. (Try 4, try 6, undo: 4. Keep, undo: what the step said, redo: 4.)
 - **The time of a composition the line drives:** a drag on its ruler is an action like any other, on or off. Play is always a try, and never writes; Undo does not take it back and Keep does not write it.
 - Record is about values. What one draws or deletes changes the document, and the chip says "values". It is a person's own, unsaved, off at first; it waits when its step is gone. Agents and peers say what they write to.
-- **One place decides**, before keys and overrides are made of it, for every way a person changes a value: the values of one action in, one list of ops or one try out. The hook in `commit_gesture` goes into it. (Today a number typed with Record on goes beneath the clip and nothing is seen: 77 typed, still 200.) Undo, replay, peers and agents do not pass it. Edits in the timeline itself change the animation, as now. The state editor
+- **One place decides**, before keys and overrides are made of it, for every way a person changes a value: the values of one action in, one list of ops or one try out. The hook in `commit_gesture` goes into it. (Today there are three ways to a clip: a drag asks Record, the Inspector's fields always make a key, and what is set by a press on the canvas or by `inspect_set` goes beneath the clip, where nothing is seen of it.) Undo, replay, peers and agents do not pass it. Edits in the timeline itself change the animation, as now. The state editor
   keeps its own for now.
 
 ## 6. A run
@@ -110,7 +110,7 @@ transport ask it. No clock is written; its own time stands still beneath, and is
 
 `own_steps`, `whole_steps`, `wholeSteps`, `stepId`, `gos`, the JSON of a mark, `resolve` by matching words; `here`, `far`, `came`, `stands`, `reader`, `open`, `playing`, the loop in `part()`; `Story::moved`, `held`; `move_playhead`, `give_back`, `Reading.times`, `theirs` and what feeds it. Schema 34.
 
-**Part A is built** (2026-12-30): `reading.rs`, `StoreCore::{playhead, play, try_values, untry, batch}`, `tests/trying.rs`; with today's format, where `until` still means both things. A try has no Keep or Reset yet, and nothing on the page says that it is one: that is D.
+**Part A is built** (2026-12-30): `reading.rs`, `StoreCore::{playhead, play, try_values, untry, batch}`, `tests/trying.rs`; with today's format, where `until` still means both things. A try has no Keep or Reset yet, and nothing on the page says that it is one: that is D. Whether an action is tried is decided at one place (`try_values`), which all five ways ask; what is saved with Record on still goes by the ways above: D.
 
 In parts, each with its tests first and each measured: **A** the one time, tries, the one place for writes, the point after a transaction, layers (no change of format; if it does not come out clean, stop). **B** line, step, change, links, markdown. **C** run, event, panels. **D** the check, +, Record, Keep, *Order the steps*.
 **Size**, hand-written without tests, over 606746d0: A to C at most +200. D is new and at most +250. Over either I stop and ask.

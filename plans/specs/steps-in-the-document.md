@@ -17,8 +17,6 @@ Versions one and two made steps objects but let the words say which there are, i
   wrote what and when.
 - **Open: paragraphs that are moved.** Do their steps move with them? Proposed: yes when the paragraph is dragged as a block; no when words are cut and pasted. Where words and steps are in another order, the text shows it and one press puts it right.
 
-and sync are where such rules break. **Where:** PR #65. **The goal it is held against** (user): [setups, lines and runs](../notes/setups-lines-and-runs.md).
-
 ## The idea
 
 **Store what is a fact. Work out the rest when it is asked for.** Nothing is deleted, moved on, mended or written back because something else changed.

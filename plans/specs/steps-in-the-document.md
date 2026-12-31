@@ -120,6 +120,14 @@ transport ask it. No clock is written; its own time stands still beneath, and is
 
 What only writes values can be a try; to take a formula away, or to add a facet, is saved. Left open: words that wait behind an earlier write that is still on its way can be saved after a later try, and then undo takes them first.
 
+**Opus on part A before these (7.5/10).** Its two that must be fixed are among the above (a styled text asks now, for `apply` itself does; what lies over a clip goes with it, whoever moves the page), but the table of every way to change a value that it asks for is not written. Still to do, before part B:
+- Redo is a thing one did: it must end what `fresh` says, as a save does.
+- Undo over a page that was put somewhere and then played does nothing that is seen: the play lies over it.
+- A press that also writes a `keep="session"` param has two outcomes, and its session value hides what the text says.
+- One patch of the Inspector with a number and a formula is saved whole, and the number is not seen; with `replace`, a value can be lost.
+- Two rules can be taken out and no test fails: that a text taken up again is another run (`Began.run`), and that saving sets the text aside (`save`).
+- In B, a place is the id of a step and how far, not its number.
+
 In parts, each with its tests first and each measured: **A** the one time, tries, the one place for writes, the point after a transaction, layers (no change of format; if it does not come out clean, stop). **B** line, step, change, links, markdown. **C** run, event, panels. **D** the check, +, Record, Keep, *Order the steps*.
 **Size**, hand-written without tests, over 606746d0: A to C at most +200. D is new and at most +250. Over either I stop and ask.
 

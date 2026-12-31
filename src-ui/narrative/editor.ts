@@ -147,7 +147,7 @@ export class NarrativeEditor {
           'Mod-b': toggleMark(schema.marks.strong),
           'Mod-i': toggleMark(schema.marks.em),
           'Mod-e': toggleMark(schema.marks.code),
-          Backspace: (s, d, v) => this.takeDot(s) || toParagraphAtStart(s, d, v),
+          Backspace: (s, d, v) => this.takeDot(s) || toParagraphAtStart(s, d, v) || leaveView(s, d, v),
         }),
         keymap(baseKeymap),
         tempIds(temp),
@@ -639,8 +639,8 @@ export class NarrativeEditor {
     const blocks: number[] = [];
     doc.forEach((_b, pos) => blocks.push(pos));
     return this.quiet.map((q) => {
-      const pos = blocks[q.block] ?? 0, b = doc.nodeAt(pos);
-      return pos + 1 + Math.min(q.at || (b?.type === schema.nodes.view ? b.content.size : 0), b?.content.size ?? 0);
+      const pos = blocks[q.block] ?? 0;
+      return pos + 1 + Math.min(q.at, doc.nodeAt(pos)?.content.size ?? 0);
     });
   }
   /** Backspace behind a dot deletes the step, as it does a letter; but not one that another text has words for. */
@@ -655,6 +655,8 @@ export class NarrativeEditor {
     void (async () => {
       await this.flush();
       await this.host.edit(this.source, [{ op: 'delete', id: q.step }], [], 'delete step');
+      // Another text may have words for it by now: then it is there again.
+      await this.refresh();
     })();
     return true;
   }
@@ -825,6 +827,15 @@ const toParagraphAtStart: Command = (state, dispatch) => {
   const { $head, empty } = state.selection;
   if (!empty || $head.parentOffset > 0 || $head.parent.type === schema.nodes.paragraph || $head.depth !== 1) return false;
   return setBlockType(schema.nodes.paragraph)(state, dispatch);
+};
+
+/** Backspace in an empty line behind a page takes the line, and not the page, also if that has no caption. */
+const leaveView: Command = (state, dispatch) => {
+  const { $head, empty } = state.selection, i = $head.index(0);
+  if (!empty || $head.depth !== 1 || $head.parent.content.size || !i || state.doc.child(i - 1).type !== schema.nodes.view) return false;
+  const at = $head.before(1), tr = state.tr.delete(at, $head.after(1));
+  dispatch?.(tr.setSelection(TextSelection.near(tr.doc.resolve(at - 1), -1)));
+  return true;
 };
 
 /** Where words link to a step, from first to last. One in a step stands behind it. */

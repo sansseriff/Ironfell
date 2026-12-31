@@ -5,6 +5,7 @@ import { chromium } from "playwright-core";
 import { writeFileSync } from "node:fs";
 import { engineSession } from "./engine-session.mjs";
 import { settled } from "./settled.mjs";
+import { createNarrative } from "./narrative.mjs";
 const base = process.env.BASE ?? "http://localhost:5385/Ironfell/";
 const panels = (process.env.PANELS ?? "layers,tour,entities,model,library").split(",");
 const sizes = (process.env.SIZES ?? "64,1024,4096").split(",").map(Number);
@@ -134,7 +135,7 @@ async function fixture(browser, kind) {
         { length: Math.ceil(size / 16) },
         (_, i) => `\n\nRead :val{${aliases["$extra" + i * 16]}.transform2d.x}`,
       ).join("");
-    const n = await command(page, "narrative_create", { name: "tour", markdown, actor: "human" });
+    const n = await createNarrative(page, "tour", markdown);
     assert(n.ok);
     await add("tour", n.id, "layers", "narrative");
     await activate("layers");

@@ -1464,10 +1464,12 @@ fn narrative_read(store: &mut Store, source: String) -> String {
         };
         let story = iron_document::line::story(doc, n);
         let words = iron_document::narrative::words(doc, n);
-        let blocks: Vec<Json> = iron_document::narrative::blocks(doc, n)
+        let (ids, contents): (Vec<_>, Vec<_>) = iron_document::narrative::blocks(doc, n).into_iter().unzip();
+        let blocks: Vec<Json> = ids
             .into_iter()
+            .zip(&contents)
             .map(|(id, c)| {
-                let mut v = serde_json::to_value(&c).expect("block serialises");
+                let mut v = serde_json::to_value(c).expect("block serialises");
                 v["id"] = json!(id.to_string());
                 if let Some(marks) = v["marks"].as_array_mut() {
                     for m in marks.iter_mut() {
@@ -1505,7 +1507,6 @@ fn narrative_read(store: &mut Store, source: String) -> String {
         if let Some(last) = steps.last_mut().filter(|_| !wrong.is_empty()) {
             last["errors"].as_array_mut().expect("a list").extend(wrong.into_iter().map(Json::from));
         }
-        let contents: Vec<_> = iron_document::narrative::blocks(doc, n).into_iter().map(|(_, c)| c).collect();
         // Who else has words for them.
         let mine = iron_document::line::line_of(doc, n);
         let others: Vec<_> = iron_document::narrative::narratives(doc).into_iter().filter(|&o| o != n && mine.is_some() && iron_document::line::line_of(doc, o) == mine).map(|o| (iron_document::narrative::name(doc, o), iron_document::narrative::words(doc, o))).collect();

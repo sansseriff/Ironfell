@@ -28,8 +28,13 @@ fn scene() -> (Store, NodeId, NodeId) {
         .apply(tx("add rect", vec![Op::Create { id: rect, ty: TypeId::lookup("rect").unwrap(), parent: Some(page), order: OrderKey::first(), facets: vec![t.wrap(), s.wrap()] }]))
         .unwrap();
     let text = narrative::parse_markdown(&format!("# A lesson\n\nThe :e[box]{{{rect}}} is :val{{{rect}.size.w digits=0}} wide.\n\n- a point"));
-    let (n, ops, _) = narrative::create_ops(store.tree(), "lesson", text).unwrap();
-    store.apply(tx("add narrative", ops)).unwrap();
+    let n = store.authored().next_id();
+    let mut name = facet::Name::default();
+    name.text = Slot::Const(Value::Str("lesson".into()));
+    store.apply(tx("add narrative", vec![Op::Create { id: n, ty: TypeId::lookup("narrative").unwrap(), parent: None, order: OrderKey::after(&store.tree().live(page).unwrap().order), facets: vec![name.wrap()] }])).unwrap();
+    let edits: Vec<Edit> = text.blocks.into_iter().enumerate().map(|(i, block)| Edit::Insert { key: format!("k{i}"), after: i.checked_sub(1).map(|i| format!("k{i}")), block }).collect();
+    let ops = narrative::plan(store.tree(), n, &edits, &text.said, Default::default()).unwrap().ops;
+    store.apply(tx("its words", ops)).unwrap();
     (store, n, rect)
 }
 

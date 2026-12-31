@@ -1726,7 +1726,7 @@ impl Planner<'_, '_> {
             }
             (n, doc.children(n).iter().take_while(|b| **b != id).last().map(|b| b.to_string()), Some(block.to_owned()))
         };
-        let how = narrative::How { after: prev.as_ref().and_then(|p| p.parse().ok()), anew: el.attr("line") == Some("new"), names: true, fresh: 0 };
+        let how = narrative::How { after: prev.as_ref().and_then(|p| p.parse().ok()), anew: el.attr("line") == Some("new"), fresh: 0 };
         // What was read may be another by now: other names, other steps. What this edit itself has changed before is no matter.
         if el.attr("was").is_some_and(|was| was != narrative::to_markdown(self.store.tree(), n, crate::line::Form::Edit)) {
             return Err("the text, its steps or what they name have changed since it was read: read it again".into());

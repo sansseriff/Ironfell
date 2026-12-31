@@ -86,8 +86,9 @@ same(await editor('four', (e) => [e.steps.length, e.view.dom.querySelectorAll('.
 // It goes along with what is typed before it, and Backspace behind it deletes it, as a letter.
 {
   const dot = (e: any) => e.view.posAtDOM(e.view.dom.querySelector('.nb-quiet'), 0);
-  const at = await editor('four', dot); await type('four', (v) => { let to = 0; v.state.doc.forEach((_n: any, pos: number, i: number) => { if (!i) to = pos + 1; }); v.dispatch(v.state.tr.insertText('Well: ', to)); });
-  same(await editor('four', dot), at + 6, 'a dot goes along with the words before it'); await rest(700);
+  await text('dots', ':go[A]{gap=1}\n\n::step{gap=2}\n\n:go[B]{gap=3}');
+  const at = await editor('dots', dot); await type('dots', (v) => { let to = 0; v.state.doc.forEach((n: any, pos: number) => { if (n.textContent === 'A') to = pos + 1; }); v.dispatch(v.state.tr.insertText('Well: ', to)); });
+  same(await editor('dots', dot), at + 6, 'a dot goes along with the words before it'); await close('dots');
   await editor('four', (e) => { const v = e.view, at = v.posAtDOM(v.dom.querySelector('.nb-quiet'), 0); v.dispatch(v.state.tr.setSelection(v.state.selection.constructor.near(v.state.doc.resolve(at)))); v.focus(); });
   const all = await body('four'); await p.keyboard.type('x'); await p.keyboard.press('Backspace'); await rest(700);
   same(await body('four'), all, 'a letter typed behind a dot is what Backspace takes first');
@@ -108,6 +109,17 @@ same([later, (await now()).gap], [3, 4], 'a press on a view block goes back to i
 // Without the block its page is still turned to: a ring says so.
 await editor('four', (e) => { const v = e.view; let to = 0, from = 0; v.state.doc.forEach((n: any, pos: number) => { if (n.type.name === 'view') { from = pos; to = pos + n.nodeSize; } }); v.dispatch(v.state.tr.delete(from, to)); }); await rest(900);
 same(await editor('four', (e) => [...e.view.dom.querySelectorAll('.nb-turn')].map((d: any) => d.title)), ['Shows Tank from here on. Backspace deletes it'], 'a page whose block is gone is there as a ring'); await close('four');
+
+// Words typed at the end of a caption, with a step without words behind the page: Backspace takes a letter, also after a pause.
+await text('caption', ':go[A]{gap=1}'); await run(`const n = await iron.narrative('caption'); const tx = await iron.tx(); tx.setNarrative(n.id, n.markdown.replace(/::view.*/, (v) => v.replace('::view', '::view[Look]') + '\\n\\n::step{pitch=4}')); await tx.commit('a dot');`); await rest(500);
+await editor('caption', (e) => { const v = e.view; let at = 0; v.state.doc.forEach((n: any, pos: number) => { if (n.type.name === 'view') at = pos + n.nodeSize - 1; }); v.dispatch(v.state.tr.setSelection(v.state.selection.constructor.near(v.state.doc.resolve(at), -1))); v.focus(); });
+await p.keyboard.type(' abx'); await rest(900); await p.keyboard.press('Backspace'); await rest(700);
+same((await said('caption')).split('\n\n').slice(0, 2), ['::view[Look ab]{show=Tank}', '::step{pitch=4}'], 'Backspace in a caption takes a letter, also after a pause'); await close('caption');
+
+// A view and a step from another document are words here.
+await text('pasted', ':go[Words.]{gap=1}');
+await editor('pasted', (e) => { const v = e.view; v.dispatch(v.state.tr.setSelection(v.state.selection.constructor.atEnd(v.state.doc))); v.pasteHTML('<p>And</p><div class="nb-view" data-view=\'{"step":"#1","show":"#2","focus":"","doc":"other"}\'>Imported <span data-go=\'{"target":"#1","doc":"other"}\'>words</span></div>'); return e.flush(); });
+same(await body('pasted'), ':go[Words.]{gap=1}And | Imported words', 'what is pasted from another document is words'); await close('pasted');
 
 // A paragraph plays, and someone reads another text: the page is theirs.
 await open('one'); await editor('one', (e) => e.stand(-1, 1)); await rest(100); { const r = (await p.locator('[data-steps-timeline] .ruler').boundingBox())!; await p.mouse.move(r.x + 5, r.y + 10); await p.keyboard.press('ArrowDown'); } await rest(500);

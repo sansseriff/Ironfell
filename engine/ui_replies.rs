@@ -865,6 +865,8 @@ pub struct NarrativeMade {
     pub ok: Yes,
     pub id: String,
     pub version: u64,
+    /// What it speaks of that is not here, and what was left out.
+    pub problems: Vec<String>,
 }
 
 #[derive(serde::Deserialize)]

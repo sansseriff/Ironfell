@@ -476,9 +476,12 @@
     const name = file.name.replace(/\.(md|markdown|txt)$/i, "");
     const r = await doc.command({ op: "narrative_create", name, markdown: await file.text(), actor: "human" });
     if (r.ok) {
+      left = { source: name, problems: r.problems };
       open(name);
     }
   }
+  /** What the last import could not take along. */
+  let left = $state<{ source: string; problems: string[] }>({ source: "", problems: [] });
 
   // ---- for the driver ---------------------------------------------------
   function api() {
@@ -525,7 +528,7 @@
         onChange={(v) => open(v)}
       />
     <span class="state" title={status.error || `v${status.version}`}>
-      {#if status.error && !missing}<span class="err"><TriangleAlert size={12} strokeWidth={1.75} /> {status.error}</span>{:else if status.pending}saving…{:else}saved{/if}
+      {#if status.error && !missing}<span class="err"><TriangleAlert size={12} strokeWidth={1.75} /> {status.error}</span>{:else if left.source === source && left.problems.length}<span class="err" title={left.problems.join("\n")}><TriangleAlert size={12} strokeWidth={1.75} /> {left.problems.length} left out</span>{:else if status.pending}saving…{:else}saved{/if}
     </span>
     <span class="ui-spacer"></span>
     {#if steps.of}

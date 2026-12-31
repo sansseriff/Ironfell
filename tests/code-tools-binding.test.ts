@@ -186,6 +186,7 @@ describe('a run writes only the document it began on (4A-1)', () => {
       const next = await iron.tx(); next.setNarrative('story', 'Newest.'); return await next.commit();`);
     expect(r).toMatchObject({ ok: true, returned: { ok: false, errors: [expect.stringMatching(/read it first/)] } });
     // Another with the same words is another text.
+    expect((e.sent.find((c) => c.op === 'tx_apply') as any).request.intents.map((i: any) => i.narrative)).toEqual(['#9', '#9']);
     const both = await tools.run(`await iron.narrative('#9'); await iron.narrative('#10');
       for (const id of ['#9', '#10']) { const tx = await iron.tx(); tx.setNarrative(id, 'Other.'); await tx.commit(); }`);
     expect(both).toMatchObject({ ok: true });

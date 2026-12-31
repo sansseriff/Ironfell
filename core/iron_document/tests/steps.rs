@@ -473,10 +473,10 @@ fn what_the_first_review_found() {
     assert!(s.try_values(vec![(leaf, Value::Number(1.))]));
     s.go_to(n, 1, How::At(0.5)).unwrap();
     assert_eq!(k(&s, "k0"), Value::Number(1.));
-    // No words at all: the steps stand behind them.
+    // No words of a step at all: the steps stand in front.
     let (s, n) = scene("::step{as=a}\n\nWords.");
     let q = line::quiet(s.tree(), line::line_of(s.tree(), n).unwrap(), &narrative::blocks(s.tree(), n).into_iter().map(|b| b.1).collect::<Vec<_>>());
-    assert_eq!((q[0].block, q[0].at), (0, 6));
+    assert_eq!((q[0].block, q[0].at, q[0].after), (0, 0, false));
     // What it brings into sight is gone, and its page: it can still be written back.
     let (mut s, n) = scene("::view{show=q}\n\n:go[A]{z=1 focus=z}");
     let (q, z) = (named(&s, "q"), named(&s, "z"));
@@ -634,4 +634,66 @@ fn a_name_is_of_the_page_that_is_shown_where_it_stands() {
         }
     }
     assert!(put > 200 && refused < 100 && other > 20, "{put} {refused} {other}");
+}
+
+#[test]
+fn what_the_third_review_found() {
+    let k = |s: &Store, k: &str| s.resolved(named(s, k), "let.value".parse().unwrap()).unwrap();
+    let back = |s: &mut Store, n: NodeId| { let md = narrative::to_markdown(s.tree(), n, Form::Edit); write(s, &format!("<edit><write narrative=\"{n}\" after=\"all\"><![CDATA[{md}]]></write></edit>")).unwrap_or_else(|e| panic!("{e}\n{md}")); };
+    // Two layers of one thing that have come to end together: both stay.
+    let (mut s, n) = scene("::view{show=p}\n\n:go[A]{k0=9 over=b; k0=5} :go[B]{as=b}");
+    let first = line::story(s.tree(), n).changes[0].id;
+    apply(&mut s, vec![Op::Set { id: first, path: "change.over".parse().unwrap(), slot: to(None) }]).unwrap();
+    let was = shape(&s, n, true);
+    s.go_to(n, 0, How::At(0.5)).unwrap();
+    let half = k(&s, "k0");
+    back(&mut s, n);
+    assert_eq!((shape(&s, n, true), k(&s, "k0")), (was, half));
+    // No text deletes a step that another has words for, whatever its panel knows.
+    let a = s.step(n, 0).unwrap().unwrap();
+    write(&mut s, &format!("<edit><narrative id=\"$m\" name=\"short\"/><write narrative=\"$m\">Only :go[this.]{{{a}}}</write></edit>")).unwrap();
+    let e = narrative::plan(s.tree(), n, &[Edit::Delete { id: a.to_string() }], &[], Default::default()).unwrap_err();
+    assert!(e.contains("short has words for it"), "{e}");
+    // The line is gone, and words are typed: when it comes back, the text has it.
+    let line = line::line_of(s.tree(), n).unwrap();
+    apply(&mut s, vec![Op::Delete { id: line }]).unwrap();
+    let ops = narrative::plan(s.tree(), n, &[Edit::Insert { key: "k".into(), after: None, block: BlockContent::paragraph("More.") }], &[], Default::default()).unwrap().ops;
+    assert_eq!(ops.len(), 1, "{ops:?}");
+    // What is gone is not written for elsewhere: a clip, a page, what is looked at.
+    let (mut s, n) = scene("::view{show=q}\n\n::view{show=p}\n\n:go[A]{time=fall k0=2 focus=\"k1 k2\" as=a} :go[a]{a}");
+    let gone = ["fall", "q", "k1"].map(|x| format!("<delete id=\"{}\"/>", named(&s, x))).concat();
+    write(&mut s, &format!("<edit>{gone}</edit>")).unwrap();
+    assert_eq!(told(&s, n), "::view{}\n\n::view{show=p}\n\n:go[A]{k0=2 as=a focus=k2} :go[a]{a}");
+    back(&mut s, n);
+    // An id is nothing in another document, whatever it is of there: what is exported by one is left out, and told; and so is all else that has one.
+    let (s, n) = scene("::view{show=p}\n\n:go[A]{k0=2 as=a} :go[B]{as=b}");
+    let b = narrative::blocks(s.tree(), n)[0].1.step.clone();
+    let (mut t, _) = scene("::view{show=p}\n\n:go[X]{k0=3}");
+    let k1 = named(&t, "k1");
+    let nodes = t.tree().live_nodes().count();
+    let text = format!("::view{{show=p}}\n\n:go[A]{{{k1}=5 k0=7 focus=\"{k1} k2\"}} :go[B]{{k0=1 until={b}; time={b}; as=b}} :e[it]{{{k1}}} :val{{{k1}}} :go[C]{{r.fill=#ff0000}}\n\n::view{{show={b}}}");
+    let (m, ops, wrong) = narrative::create_ops(t.tree(), "import", narrative::parse_markdown(&text)).unwrap();
+    let new: Vec<NodeId> = ops.iter().filter_map(|o| match o { Op::Create { id, .. } => Some(*id), _ => None }).collect();
+    assert!(ops.iter().all(|o| match o { Op::Create { .. } => true, Op::AddFacet { id, .. } | Op::Set { id, .. } => new.contains(id), _ => false }));
+    apply(&mut t, ops).unwrap();
+    assert!(t.tree().live_nodes().count() > nodes && wrong.len() >= 7, "{wrong:?}");
+    let out = told(&t, m);
+    assert!(out.starts_with("::view{show=p}\n\n:go[A]{k0=7 focus=k2} :go[B]{as=b} it "), "{out}");
+    assert!(out.contains(" :go[C]{r.fill=#ff0000}") && !out.contains(&k1.to_string()), "{out}");
+    // Words that name what is gone are written back as they are; what never was is a slip.
+    let (mut s, n) = scene("::view{show=p}\n\n:e[k]{k1} is :val{k1}.");
+    let k1 = named(&s, "k1");
+    write(&mut s, &format!("<edit><delete id=\"{k1}\"/></edit>")).unwrap();
+    back(&mut s, n);
+    assert!(write(&mut s, &format!("<edit><write narrative=\"{n}\">:e[x]{{#zz}}</write></edit>")).unwrap_err().contains("gone, or no id"));
+    // A name with a sign that means something here; and two steps with one name.
+    let (mut s, n) = scene("::view{show=p}\n\n:go[A]{k1=4}");
+    let k1 = named(&s, "k1");
+    write(&mut s, &format!("<edit><set id=\"{k1}\" name=\"E=m\"/></edit>")).unwrap();
+    back(&mut s, n);
+    let e = write(&mut s, &format!("<edit><write narrative=\"{n}\">:go[x]{{k0=1 until=b}} :go[y]{{as=b}} :go[z]{{as=b}}</write></edit>")).unwrap_err();
+    assert!(e.contains("several steps have that name"), "{e}");
+    // The same view twice is no fault, by its name.
+    let (s, n) = scene("::view{show=p as=here}\n\nWords.\n\n::view[Again.]{here}");
+    assert_eq!(told(&s, n), "::view{show=p as=here}\n\nWords.\n\n::view[Again.]{here}");
 }

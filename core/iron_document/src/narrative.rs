@@ -84,18 +84,22 @@ impl BlockContent {
         vec![b.wrap(), r.wrap()]
     }
 
-    /// The steps it speaks of, in the order they are read.
-    pub fn links(&self) -> Vec<String> {
+    /// The words that link to steps, in the order they are read: one in another behind it.
+    pub(crate) fn gos(&self) -> Vec<&Mark> {
         let mut gos: Vec<&Mark> = self.marks.iter().filter(|m| m.kind == "go").collect();
         gos.sort_by_key(|m| (m.start, std::cmp::Reverse(m.end)));
-        Some(&self.step).filter(|s| !s.is_empty()).into_iter().chain(gos.iter().filter_map(|m| m.target.as_ref())).cloned().collect()
+        gos
+    }
+
+    /// The steps it speaks of, in the order they are read.
+    pub fn links(&self) -> Vec<String> {
+        Some(&self.step).filter(|s| !s.is_empty()).into_iter().chain(self.gos().iter().filter_map(|m| m.target.as_ref())).cloned().collect()
     }
 
     /// For each mark, the step it is read in or after: the last that the block speaks of by then.
     pub(crate) fn told_in(&self) -> Vec<Option<String>> {
-        let own = Some(&self.step).filter(|s| !s.is_empty());
-        let last = |at: usize| self.marks.iter().filter(|m| m.kind == "go" && m.start <= at).max_by_key(|m| (m.start, std::cmp::Reverse(m.end))).and_then(|m| m.target.as_ref()).or(own).cloned();
-        self.marks.iter().map(|m| last(m.start)).collect()
+        let (own, gos) = (Some(&self.step).filter(|s| !s.is_empty()), self.gos());
+        self.marks.iter().map(|m| gos.iter().rev().find(|g| g.start <= m.start).and_then(|g| g.target.as_ref()).or(own).cloned()).collect()
     }
 
     /// Each link becomes `to` of it, or none.
@@ -129,6 +133,29 @@ pub struct Text {
 }
 
 impl Text {
+    /// A text from elsewhere: an id in it is none of ours, but may be another thing's here. Its steps are its own; what else is said by an id is left out, and told.
+    fn without_ids(&mut self) -> Vec<String> {
+        let mut wrong = Vec::new();
+        let mut ours = |s: &str| !s.starts_with('#') || { wrong.push(format!("{s}: an id means something only in the document it was written in")); false };
+        for s in &mut self.said {
+            if !s.bare() {
+                s.id = s.id.take().filter(|id| !id.starts_with('#'));
+            }
+            s.show = s.show.take().filter(|p| ours(p));
+            s.focus = s.focus.take().map(|f| f.split_whitespace().filter(|n| ours(n)).collect::<Vec<_>>().join(" "));
+            s.sets.retain(|x| ours(&x.what) && (!x.what.ends_with("time") || ours(&x.to)) && [&x.over, &x.until].into_iter().flatten().all(|e| ours(e)));
+        }
+        for c in &mut self.blocks {
+            c.marks.retain_mut(|m| match (m.kind.as_str(), &mut m.target) {
+                ("mention", Some(t)) => ours(t),
+                // It keeps its place in the words.
+                ("value", Some(t)) if !ours(t) => { *t = t.replace('#', "?"); true }
+                _ => true,
+            });
+        }
+        wrong
+    }
+
     fn add(&mut self, kind: &str, words: &str) -> &mut BlockContent {
         let (text, marks) = parse_inline(words, &mut self.said);
         for s in self.said.iter_mut().rev().take_while(|s| s.at.is_none()) {
@@ -199,22 +226,20 @@ pub fn words(doc: Tree<'_>, narrative: NodeId) -> BTreeMap<NodeId, (NodeId, Stri
     line::first_words(&all).into_iter().map(|(s, w)| (s, (ids[w.block], String::from_utf16_lossy(&words(w.block, w.from, w.to))))).collect()
 }
 
-/// The ops creating a narrative root named `name` that says `text`, after the last root, and what of it speaks of nothing that is here.
+/// The ops creating a narrative root named `name` that says `text`, which comes from elsewhere, after the last root, and what of it speaks of nothing that is here.
 pub fn create_ops(doc: Tree<'_>, name: &str, mut text: Text) -> Result<(NodeId, Vec<Op>, Vec<String>), String> {
     let id = doc.next_id();
     let order = doc.last_root().and_then(|r| doc.live(r)).map_or_else(OrderKey::first, |n| OrderKey::after(&n.order));
     let mut nm = Name::default();
     nm.text = Slot::Const(Value::Str(name.into()));
-    // It comes from elsewhere: an id in it is none of ours, and its steps are its own.
-    for s in text.said.iter_mut().filter(|s| !s.bare() && s.id.as_ref().is_some_and(|id| id.starts_with('#'))) {
-        s.id = None;
-    }
+    let mut wrong = text.without_ids();
     let blocks = text.blocks.into_iter().enumerate();
     let edits: Vec<Edit> = blocks.map(|(k, block)| Edit::Insert { key: format!("w{k}"), after: k.checked_sub(1).map(|p| format!("w{p}")), block }).collect();
     let mut ops = vec![Op::Create { id, ty: ty("narrative"), parent: None, order, facets: vec![nm.wrap()] }];
-    let planned = plan_in(doc, id, &edits, &text.said, How { fresh: 1, anew: true, names: true, ..How::default() })?;
+    let planned = plan_in(doc, id, &edits, &text.said, How { fresh: 1, anew: true, ..How::default() })?;
     ops.extend(planned.ops);
-    Ok((id, ops, planned.wrong))
+    wrong.extend(planned.wrong);
+    Ok((id, ops, wrong))
 }
 
 // ---- edits --------------------------------------------------------------
@@ -263,8 +288,6 @@ pub struct How {
     pub after: Option<NodeId>,
     /// On another line, and not the one it has.
     pub anew: bool,
-    /// What the words name is looked up: they are written, and not from the editor, which has ids.
-    pub names: bool,
     /// How many new ids are taken already.
     pub fresh: u64,
 }
@@ -329,7 +352,12 @@ fn plan_in(doc: Tree<'_>, narrative: NodeId, edits: &[Edit], said: &[Said], how:
                 set.insert(id, block.clone());
             }
             // A step, by the one who sees it in the text.
-            Edit::Delete { id } if let Some(step) = id.parse().ok().filter(|&s| steps.contains(&s)) => out.ops.push(Op::Delete { id: step }),
+            Edit::Delete { id } if let Some(step) = id.parse().ok().filter(|&s| steps.contains(&s)) => {
+                if let Some(o) = narratives(doc).into_iter().find(|&o| o != narrative && words(doc, o).contains_key(&step)) {
+                    return Err(format!("{} has words for it", name(doc, o)));
+                }
+                out.ops.push(Op::Delete { id: step });
+            }
             Edit::Delete { id } => {
                 let id = resolve(id, &out.minted)?;
                 seq.retain(|&x| x != id);
@@ -359,8 +387,8 @@ fn plan_in(doc: Tree<'_>, narrative: NodeId, edits: &[Edit], said: &[Said], how:
     if let Some(a) = how.after.filter(|a| !seq.contains(a) && !current.contains(a)) {
         return Err(format!("{a} is not a block of {narrative}"));
     }
-    let line = if how.anew { None } else { line::line_for(doc, Some(narrative), said, now.iter().map(|b| &b.1)) };
-    let line::Lowered { ops, made, wrong } = line::lower(doc, line::Into { narrative, line, blocks: &mut now, written: &written, after: how.after, names: how.names }, said, &mut fresh)?;
+    let line = if how.anew { None } else { line::line_for(doc, narrative, said, now.iter().map(|b| &b.1)) };
+    let line::Lowered { ops, made, wrong } = line::lower(doc, line::Into { narrative, line, anew: how.anew, blocks: &mut now, written: &written, after: how.after }, said, &mut fresh)?;
     out.wrong = wrong;
     let after = links(&now);
     out.silent = before.into_iter().filter(|s| !how.anew && !after.contains(s) && doc.is_live(*s) && !said.iter().any(|x| x.id.as_ref().is_some_and(|id| id.parse() == Ok(*s)))).collect();

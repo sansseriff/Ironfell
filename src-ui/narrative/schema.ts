@@ -43,7 +43,7 @@ const nodes: Record<string, NodeSpec> = {
   // the node view) names the composition it shows.
   view: block('div', {
     attrs: { ...id, step: { default: '' }, show: { default: '' }, focus: { default: '' } },
-    parseDOM: [{ tag: 'div[data-view]', getAttrs: (el) => { const v = found(el, 'view'); return v && (v.doc === here ? v : {}); } }],
+    parseDOM: [{ tag: 'div[data-view]', getAttrs: (el) => { const v = found(el, 'view'); return v && v.doc === here && v; } }],
     toDOM: (n) => ['div', { class: 'nb-view', 'data-view': kept({ step: n.attrs.step, show: n.attrs.show, focus: n.attrs.focus, doc: here }) }, 0],
   }),
   text: { group: 'inline' },

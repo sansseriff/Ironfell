@@ -1374,11 +1374,29 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       const say = (m: string) => m.replace(/\$n(\d+)/g, 'the node made by call #$1');
       return [...new Set(errors.map((e) => say(e.op === null || e.op === undefined ? e.message : `${this.calls[e.op] ?? `intent ${e.op}`}: ${e.message}`)))];
     }
+    /** The intents, with what the agent read of each narrative it writes anew: another by now is refused, and one it did not read since it wrote it. */
+    private async asRead() {
+      const { texts } = historyOf(await bound()), told = new Set<string>(), unread: string[] = [];
+      const intents = this.intents.map((i) => {
+        // By its name it is the one that was read, if others are called so too.
+        const [read, more] = i.op === 'narrate' ? [...texts].filter(([id, t]) => id === i.narrative || t.name === i.narrative) : [];
+        if (more) { unread.push(`${i.narrative}, one of several of that name,`); return i; }
+        // One that is made here, or written twice here, is nobody else's.
+        if (!read && i.op === 'narrate' && !this.refs.some((r) => r.alias === i.narrative)) unread.push(String(i.narrative));
+        if (!read) return i;
+        if (told.has(read[0])) return { ...i, narrative: read[0] };
+        told.add(read[0]);
+        return { ...i, narrative: read[0], was: read[1].markdown };
+      });
+      return unread.length ? { errors: unread.map((n) => `setNarrative ${n}: read it first, const { id, markdown } = await iron.narrative(…), and pass that back changed, by its id. Someone may have written in it since you did, and its steps have ids`) } : { intents, told };
+    }
     /** Apply once in a throwaway worker. Preview aliases never bind live refs. */
     async preview(o: { composition?: NodeRef; theme?: 'light' | 'dark'; shots?: ({ source: NodeRef; narrative?: NodeRef; step?: number } & Pick<CaptureOptions, 'region' | 'density' | 'theme'>)[]; width?: number; height?: number }) {
       if (!!o?.composition === (o?.shots !== undefined)) throw new Error('preview: pass { composition } or { shots }');
       if (o.shots && o.theme !== undefined) throw new Error('preview: give each shot its theme');
-      const common = { intents: JSON.stringify(this.intents), width: o.width, height: o.height };
+      const texts = await this.asRead();
+      if ('errors' in texts) return { ok: false, version: await version(), errors: texts.errors };
+      const common = { intents: JSON.stringify(texts.intents), width: o.width, height: o.height };
       const checked = await this.checkSources();
       if (checked && 'errors' in checked) return { ok: false, version: await version(), errors: checked.errors };
       const sources = checked ? { sources: checked.diffs } : {};
@@ -1406,19 +1424,12 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       if (checked && 'errors' in checked) return { ok: false, errors: checked.errors, version: await version() };
       const sources: { sources?: unknown; stepsWithoutWords?: string[] } = checked ? { sources: checked.diffs } : {};
       live();
-      const { texts } = historyOf(await bound()), told = new Set<string>(), unread: string[] = [];
-      const intents = this.intents.map((i) => {
-        const read = i.op === 'narrate' ? [...texts].find(([id, t]) => id === i.narrative || t.name === i.narrative) : undefined;
-        // One that is made here, or written twice here, is nobody else's.
-        if (!read && i.op === 'narrate' && !this.refs.some((r) => r.alias === i.narrative)) unread.push(String(i.narrative));
-        if (!read || told.has(read[0])) return i;
-        told.add(read[0]);
-        return { ...i, was: read[1].markdown };
-      });
-      if (unread.length) return { ok: false, version: await version(), errors: unread.map((n) => `setNarrative ${n}: read it first, const { markdown } = await iron.narrative('${n}'), and pass that back changed. Someone may have written in it since you did, and its steps have ids`) };
+      const texts = await this.asRead();
+      if ('errors' in texts) return { ok: false, version: await version(), errors: texts.errors };
+      const { intents, told } = texts;
       const r = await host.command({ op: 'tx_apply', instance: this.instance, request: { label, intents, expect_version: expectVersion ?? null } });
       // It is another now, and so is what the agent thinks of it.
-      if (r.ok) for (const id of told) texts.delete(id);
+      if (r.ok) for (const id of told) historyOf(await bound()).texts.delete(id);
       if (!r.ok) return { ok: false, errors: this.say(r.errors ?? [{ message: r.error ?? 'rejected' }]), version: r.version };
       const ids: Record<string, string> = {};
       for (const ref of this.refs) { ref.id = r.aliases?.[ref.alias]; if (ref.id) ids[ref.alias] = ref.id; }

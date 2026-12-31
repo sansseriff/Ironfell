@@ -565,6 +565,8 @@ pub struct StoreCore {
     laid: BTreeMap<NodeId, f64>,
     /// More transactions are to come before anything is looked at again.
     batch: bool,
+    /// What the constraints come to by the transaction that is made, worked out where no one reads (`reading::unread_solve`).
+    solved_unread: Option<(Vec<Op>, Option<SolverSummary>)>,
     /// How many times a text was taken up (`reading::Began`).
     reads: u64,
     /// Bumped whenever a playhead moves: what the machines compare to
@@ -830,6 +832,7 @@ impl StoreCore {
             reading: self.reading.clone(),
             laid: self.laid.clone(),
             batch: false,
+            solved_unread: None,
             reads: self.reads,
             playhead_epoch: self.playhead_epoch,
             time_errors: self.time_errors.clone(),
@@ -1019,6 +1022,7 @@ impl StoreCore {
             times: BTreeMap::new(),
             laid: BTreeMap::new(),
             batch: false,
+            solved_unread: None,
             reads: 0,
             reading: None,
             playhead_epoch: 0,
@@ -1208,7 +1212,7 @@ impl StoreCore {
     /// with the grouping taken again first: a cluster's write can wake a
     /// later one that reads it (council review of DS-9, Sol), or make a
     /// cluster cyclic, which is then not solved (review of DS-7, Sol).
-    fn next_to_solve(&mut self, drivers: &[solve::Driver], solved: &BTreeMap<NodeId, usize>, about: Option<&BTreeSet<NodeId>>) -> Option<solve::Cluster> {
+    fn next_to_solve(&mut self, drivers: &[solve::Driver], solved: &BTreeMap<NodeId, usize>) -> Option<solve::Cluster> {
         self.sync_clusters();
         // Once each; again only if what it reads changed since (its
         // watcher ran), as through a layout another cluster's write moved
@@ -1216,7 +1220,6 @@ impl StoreCore {
         self.to_solve(drivers)
             .into_iter()
             .map(|i| &self.clusters.list[i])
-            .filter(|c| about.is_none_or(|a| a.contains(&c.key())))
             .find(|c| match solved.get(&c.key()) {
                 None => true,
                 Some(&n) => n < RESOLVES && self.reactive.ran(graph::NativeKey::Cluster(c.key())),
@@ -1258,7 +1261,7 @@ impl StoreCore {
         // a finger holds them, or they have not been committed; the rest
         // are as their last solve left them (DS-3a: no pass over all).
         let mut solved = BTreeMap::new();
-        while let Some(c) = self.next_to_solve(&[], &solved, None) {
+        while let Some(c) = self.next_to_solve(&[], &solved) {
             *solved.entry(c.key()).or_insert(0) += 1;
             let c = &c;
             if self.unmoved(c, &[]) {
@@ -1319,7 +1322,7 @@ impl StoreCore {
 
     /// Record what cluster `c`'s converged solve left for its next one to
     /// compare with (`unmoved`).
-    fn pose(&mut self, c: &solve::Cluster) {
+    pub(crate) fn pose(&mut self, c: &solve::Cluster) {
         self.committed.insert(c.key());
         self.reactive.clear_ran(graph::NativeKey::Cluster(c.key()));
     }
@@ -1912,6 +1915,7 @@ impl StoreCore {
         self.program_event();
         self.reactive.publish(Tree::of(&self.docs), producer, values);
         self.settle(SettleMode::Live { clusters: true });
+        self.show_reading();
     }
 
     /// `publish`, changing only `set` and withdrawing only `unset`: what a
@@ -1921,6 +1925,7 @@ impl StoreCore {
         self.program_event();
         self.reactive.publish_delta(Tree::of(&self.docs), producer, set, unset);
         self.settle(SettleMode::Live { clusters: true });
+        self.show_reading();
     }
 
     /// Release everything a producer published; its leaves read as authored.
@@ -2326,10 +2331,7 @@ impl StoreCore {
         // written.
         let began = gesture.as_ref().map_or_else(|| self.began(), |g| g.began.clone()).filter(|_| actor == Actor::Human);
         if began.is_some() && self.try_since(began, previewed.iter().filter(|(l, _)| self.drivers.contains(l) && Tree::of(&self.docs).is_live(l.node)).map(|(l, v)| (*l, v.clone())).collect::<Vec<_>>()) {
-            self.drivers.clear();
-            self.fingers.clear();
-            self.reactive.clear_previews(Tree::of(&self.docs));
-            self.show_reading();
+            self.let_go();
             return None;
         }
         // A preview of a node that went during the gesture (a copy its
@@ -2401,10 +2403,19 @@ impl StoreCore {
             ops,
             exact: false,
         });
+        self.let_go();
+        Some(result)
+    }
+
+    /// The hand is off: what was seen by it goes, and what a text has the constraints come to is seen again.
+    fn let_go(&mut self) {
         self.drivers.clear();
         self.fingers.clear();
         self.reactive.clear_previews(Tree::of(&self.docs));
-        Some(result)
+        if self.reading.is_some() {
+            self.settle(SettleMode::Live { clusters: true });
+            self.show_reading();
+        }
     }
 
     /// Drop the gesture's previews without a transaction (Esc).
@@ -3016,13 +3027,15 @@ impl StoreCore {
         shown.retain(|l, _| doc.is_live(l.node));
         self.reactive.publish(Tree::of(&self.docs), ProducerId::EVENTS, shown);
         let Some((writes, session, label, emits)) = self.current(|s| s.action_writes(listens, event))? else { return Ok(None) };
+        let began = self.gesture.as_ref().map_or_else(|| self.began(), |g| g.began.clone());
+        let targets = writes.iter().filter_map(|(l, v)| Some(handle::resolve_target(Tree::of(&self.docs), &self.reactive, *l, v.clone()).ok()?.0));
+        // It is tried with all it changes when the drag ends, or none of it.
+        let tried = began.is_some_and(|b| self.is_said(&b, targets.chain(session.iter().map(|s| s.0))));
         for (leaf, value) in writes {
             self.preview_target(leaf.node, leaf.path, value)?;
         }
-        // Where the text has set it, it is tried with the rest when the drag ends.
-        let began = self.gesture.as_ref().map_or_else(|| self.began(), |g| g.began.clone());
         for (leaf, value) in session {
-            if began.as_ref().is_some_and(|b| self.is_said(b, leaf)) { self.preview_target(leaf.node, leaf.path, value)? } else { self.set_state(leaf, value)? }
+            if tried { self.preview_target(leaf.node, leaf.path, value)? } else { self.set_state(leaf, value)? }
         }
         self.emit(emits);
         Ok(Some(label.unwrap_or_else(|| event.to_owned())))
@@ -3078,7 +3091,7 @@ impl StoreCore {
                 ops.push(Op::Set { id: leaf.node, path: leaf.path, slot: Slot::Const(value) });
             }
         }
-        if ops.is_empty() || began.is_some() && self.try_since(began, values) {
+        if began.is_some() && self.try_since(began, values) || ops.is_empty() {
             return Ok(None);
         }
         self.write(TransactionInput { label: label.to_owned(), actor, ts, idempotency_key: None, ops, exact: false }).map(Some).map_err(|errors| errors.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))
@@ -4372,7 +4385,20 @@ impl StoreCore {
         // Its live settles are stages of the transaction: rest is reconciled
         // once, below, inside the net window.
         self.settle_depth += 1;
+        let unread = self.solved_unread.take();
         let summary = match mode {
+            SettleMode::Transaction if let Some((ops, summary)) = unread => {
+                let last = tx.ops.len().saturating_sub(1);
+                for op in ops {
+                    let inverse = op::apply_op(&mut self.docs, last, &op, tx.version).expect("it went where no one reads");
+                    self.geometry.note_ops([&op]);
+                    tx.derived_ops.push(op);
+                    tx.inverse.extend(inverse.iter().cloned());
+                    full_inverse.extend(inverse);
+                }
+                self.after_transaction(tx, expanded, full_inverse, true);
+                summary
+            }
             SettleMode::Transaction => {
                 // Authored edits targeting a copy (directly or via override/
                 // template expansion) clear its `Document::solved` entry first
@@ -6546,6 +6572,8 @@ impl StoreCore {
                 return Err(vec![ApplyError { op: 0, kind: ErrorKind::Unsatisfiable, message: format!("exact transaction not honoured: {}", lines.join("; ")) }]);
             }
         }
+        self.solved_unread = self.unread_solve(&input);
+        let unread = self.solved_unread.is_some();
         // The constraints' problems before, so the reply names those this
         // transaction brought (review of DS-7: after `after_transaction` it
         // was too late to see the grouping's).
@@ -6568,7 +6596,8 @@ impl StoreCore {
         // By node: a constraint already in trouble whose residual moved is
         // not news (review of DS-7, Opus).
         let new: Vec<solve::SolverProblem> = self.cluster_problems_where(|n| !troubled.contains(&n)).into_iter().map(|p| solve::SolverProblem { node: p.node, message: p.message }).collect();
-        if !new.is_empty() || solver.as_ref().is_some_and(|s| !s.problems.is_empty()) {
+        // Where a text is read they were told apart where no one reads.
+        if !unread && (!new.is_empty() || solver.as_ref().is_some_and(|s| !s.problems.is_empty())) {
             let s = solver.get_or_insert_with(SolverSummary::default);
             s.problems.retain(|p| !troubled.contains(&p.node));
             s.problems.extend(new);
@@ -6814,7 +6843,7 @@ impl StoreCore {
                 .solved()
                 .keys()
                 .copied()
-                .filter(|l| self.reading.is_none() && (!doc.is_live(l.node) || !now.contains(&l.node)))
+                .filter(|l| !doc.is_live(l.node) || !now.contains(&l.node))
                 .collect()
         };
         let mut solve_changed = false;
@@ -6849,26 +6878,15 @@ impl StoreCore {
             })
             .collect();
         drivers.extend_from_slice(copy_drivers);
-        // While a text is read, much may have moved with it, by whatever ways: only what this transaction is about is solved for good. The rest is seen
-        // where it goes, and is written by the first transaction after, as what a clip moved is.
-        let about: Option<BTreeSet<NodeId>> = self.reading.is_some().then(|| {
-            let nodes = tx.ops.iter().flat_map(|op| match op {
-                Op::Link { rel } => [Some(rel.from), Some(rel.to)],
-                op => reading::touched(op),
-            });
-            let doc = Tree::of(&self.docs);
-            let ends = |n: NodeId| doc.relations_from(n).filter(|r| r.rel == RelKind::Constrains).map(|r| r.to).chain([n]);
-            nodes.flatten().chain(copy_drivers.iter().map(|d| d.leaf.node)).flat_map(ends).filter_map(|n| self.clusters.by_node.get(&n).copied()).collect()
-        });
         let mut solved = BTreeMap::new();
-        while let Some(c) = self.next_to_solve(&drivers, &solved, about.as_ref()) {
+        while let Some(c) = self.next_to_solve(&drivers, &solved) {
             *solved.entry(c.key()).or_insert(0) += 1;
             let c = &c;
             if self.unmoved(c, &drivers) {
                 continue;
             }
             let result = {
-                let read = |l: Leaf| self.beneath_text(l).unwrap_or_else(|| self.reactive.settled(Tree::of(&self.docs), l));
+                let read = |l: Leaf| self.reactive.settled(Tree::of(&self.docs), l);
                 solve::solve_cluster(Tree::of(&self.docs), &read, c, &drivers, &self.fingers)
             };
             if !solve::holds(&result) {

@@ -935,7 +935,7 @@ fn what_a_program_makes_of_a_try_is_not_saved() {
     assert_eq!(x(&w).1, stood.1, "nor by who edits something else");
     // Who edits the constraint itself has it solved.
     w.edit(&format!(r#"<set id="{}" value="60"/>"#, w.names["$c"]));
-    assert_ne!(x(&w).1, stood.1);
+    assert_eq!((x(&w).1, w.store.tree().leaf(f, "transform2d.y".parse().unwrap()).unwrap().constant().cloned()), (stood.1, Some(Value::Number(60.))), "as it is without the try");
 }
 
 /// A press that writes and calls a program is one action.

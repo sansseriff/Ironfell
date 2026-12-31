@@ -555,6 +555,15 @@ fn what_constraints_come_to_while_a_text_is_read_is_not_saved() {
     s.read_to(n, 0, How::At(1.)).unwrap();
     let (one, saved) = (seen(&s), kept(&s));
     assert!(one.0 == 70. && one.1 != before.1, "it goes along: {one:?}");
+    // A hand does something else, or thinks better of it.
+    hand(&mut s, &[("other", "let.value", 3.)]);
+    assert_eq!(seen(&s), one, "and stays so when a hand is lifted elsewhere");
+    s.undo(0).unwrap().unwrap();
+    let o = named(&s, "other");
+    s.begin_gesture(&[o]);
+    s.preview(o, "let.value".parse().unwrap(), Value::Number(4.));
+    s.cancel_gesture();
+    assert_eq!(seen(&s), one);
     s.read_to(n, 1, How::At(1.)).unwrap();
     hand(&mut s, &[("a", "size.w", 90.)]);
     assert_eq!((saved, kept(&s)), (was.clone(), was));
@@ -588,6 +597,93 @@ fn what_constraints_come_to_while_a_text_is_read_is_not_saved() {
     assert!(seen(&s) != stands && s.save() == written);
     s.stop_reading();
     assert_eq!((seen(&s), s.save()), (stands, saved));
+}
+
+/// The same words, and numbers within 10 px: a distance leaves a way free, and a solve from another start ends a little along it. What a text or a try does here is 40 px and more.
+fn alike(a: &str, b: &str) -> bool {
+    let parts = |s: &str| s.split(|c: char| !(c.is_ascii_alphanumeric() || ".-#".contains(c))).map(str::to_owned).collect::<Vec<_>>();
+    let (a, b) = (parts(a), parts(b));
+    a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| a == b || matches!((a.parse::<f64>(), b.parse::<f64>()), (Ok(a), Ok(b)) if (a - b).abs() < 10.))
+}
+
+/// The same edits on a page that is read, with things tried on it, and on one that is not: what is written, what is told, and what is undone is the same.
+#[test]
+fn an_edit_comes_to_the_same_whether_someone_reads_or_not() {
+    let mut seed = 11u64;
+    let mut r = move |n: usize| { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (seed >> 33) as usize % n };
+    let (mut solved, mut turns) = (0, 0);
+    for case in 0..40 {
+        let make = || {
+            let mut s = Store::new();
+            let plan = iron_document::edit::plan(&s, r#"<edit><composition name="p" dims="2d"><let id="$w" name="wide" value="20"/><group name="g" x="0" y="0" size.w="100" size.h="100" layout.mode="stack_x" layout.gap="10"><rect name="a" w="{= $w.let.value}" h="20"/><rect id="$b" name="b" w="20" h="20"/></group>
+                <rect id="$f" name="f" x="30" y="50" w="10" h="10"/><rect id="$h" name="h" x="60" y="90" w="10" h="10"/><group name="k" x="200" y="0"><rect id="$q" name="q" x="0" y="0" w="10" h="10"/></group><rect id="$e" name="e" x="200" y="30" w="10" h="10"/><constraint id="$j" name="c3" kind="distance" value="30"/><let name="other" value="0"/><constraint id="$c" name="c1" kind="distance" value="50"/><constraint id="$d" name="c2" kind="distance" value="50"/></composition></edit>"#, None).unwrap_or_else(|f| panic!("{}", f.message()));
+            let rels = s.authored().next_relation_ids(6);
+            let mut ops = plan.ops;
+            for (id, c, to, role) in [(rels[4], "$j", "$q", "a"), (rels[5], "$j", "$e", "b"), (rels[0], "$c", "$b", "a"), (rels[1], "$c", "$f", "b"), (rels[2], "$d", "$f", "a"), (rels[3], "$d", "$h", "b")] {
+                let data = [("role".to_owned(), Value::Str(role.into())), ("anchor".to_owned(), Value::Vec2([0., 0.]))].into();
+                ops.push(Op::Link { rel: Relation { id, from: plan.aliases[c], to: plan.aliases[to], rel: RelKind::Constrains, data } });
+            }
+            s.apply(TransactionInput { label: "made".into(), actor: Actor::Model, ts: 0, idempotency_key: None, ops, exact: false }).unwrap();
+            edit(&mut s, "<edit><narrative id=\"$n\" name=\"a story\"/><write narrative=\"$n\">::view{show=p}\n\n:go[One.]{wide=60}\n\n:go[Two.]{h.x=200}\n\n:go[Three.]{other=4}</write></edit>");
+            s
+        };
+        let (mut read, mut unread) = (make(), make());
+        let n = named(&read, "a story");
+        let ids = ["wide", "f", "h", "c1", "other", "b", "k", "e"].map(|k| named(&read, k));
+        for turn in 0..20 {
+            read.read_to(n, r(3) as i64, How::At([0.5, 1.][r(2)])).unwrap();
+            if r(2) == 0 { hand(&mut read, &[("wide", "let.value", 20. + r(90) as f64)]); while !read.can_untry() && read.history().past().len() > unread.history().past().len() { read.undo(0); } }
+            let v = 10. + r(60) as f64;
+            let set = |i: usize, path: &str, v: Value| vec![Op::Set { id: ids[i], path: path.parse().unwrap(), slot: Slot::Const(v) }];
+            let act = match r(11) { 6 if unread.history().past().len() <= 2 => 0, a => a };
+            let ops = match act {
+                0 => set(0, "let.value", Value::Number(v)),
+                1 => set(1, "transform2d.x", Value::Number(v)),
+                2 => set(1, "size.h", Value::Number(v)),
+                3 => set(2, "name.text", Value::Str(format!("h{v}"))),
+                9 => set(6, "transform2d.x", Value::Number(150. + v)),
+                4 => set(3, "constraint.value", Value::Number(v)),
+                5 => set(4, "let.value", Value::Number(v)),
+                _ => vec![],
+            };
+            // What is told: what went wrong, and which wishes are not met by more than a hair.
+            let say = |a: Result<Applied, Vec<ApplyError>>| match a {
+                Ok(a) => format!("{:?}", a.solver.map(|s| (s.problems, s.unmet.into_iter().filter(|u| (u.requested - u.solved).abs() > 1e-3).map(|u| u.leaf).collect::<Vec<_>>())).unwrap_or_default()),
+                Err(e) => format!("{e:?}"),
+            };
+            let act_on = |s: &mut Store| match act {
+                6 => s.undo(0).map(say),
+                7 => s.redo(0).map(say),
+                10 => {
+                    // What the text has moved is dragged from where it is seen, and may come to something else: these it leaves alone.
+                    let k = ids[[7, 6][v as usize % 2]];
+                    s.begin_gesture(&[k]);
+                    s.preview(k, "transform2d.y".parse().unwrap(), Value::Number(v));
+                    s.commit_gesture("a hand", Actor::Human, 0).map(say)
+                }
+                8 => Some(say(s.apply(TransactionInput { label: "exact".into(), actor: Actor::Model, ts: 0, idempotency_key: None, ops: set(2, "transform2d.x", Value::Number(v)), exact: true }))),
+                _ => Some(say(s.apply(TransactionInput { label: "a".into(), actor: Actor::Model, ts: 0, idempotency_key: None, ops: ops.clone(), exact: false }))),
+            };
+            let mut peer = Store::load(&serial::save(read.authored())).unwrap();
+            let (a, b) = [&mut read, &mut unread].map(|s| {
+                let told = act_on(s);
+                solved += s.history().past().last().is_some_and(|t| !t.derived_ops.is_empty()) as usize;
+                (told, serial::save(s.authored()))
+            }).into();
+            assert!(a.0 == b.0 && alike(&a.1, &b.1), "case {case}, turn {turn}, act {act}:\n{a:?}\n\nunread:\n{b:?}");
+            if !matches!(act, 6 | 7) && peer.authored().version() != read.authored().version() {
+                peer.replay_remote(read.history().past().last().unwrap(), &[]).unwrap();
+                assert_eq!(serial::save(peer.authored()), a.1, "what a peer has of it");
+            }
+            turns += 1;
+            // From here on they begin a hair apart.
+            if a.1 != b.1 { break }
+        }
+        read.stop_reading();
+        let seen = |s: &Store| format!("{:?}", [1, 2, 5, 7].map(|i| ["transform2d.x", "transform2d.y"].map(|l| s.resolved(ids[i], l.parse().unwrap()))));
+        assert!(alike(&seen(&read), &seen(&unread)), "case {case}: {} {}", seen(&read), seen(&unread));
+    }
+    assert!(solved > 200 && turns > 250, "{solved} of {turns}");
 }
 
 // ---- A second reader: a step is a line of leaf places, a change a span on it, and what is seen is mixed from the bottom. ----

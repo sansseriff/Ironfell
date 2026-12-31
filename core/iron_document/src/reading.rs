@@ -27,7 +27,7 @@ use crate::markup::{self, Names};
 use crate::narrative::{self, BlockContent, Sets};
 use crate::op::Op;
 use crate::value::{Slot, Value};
-use crate::{StoreCore, Tree, time};
+use crate::{SolverSummary, StoreCore, TransactionInput, Tree, time};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -117,6 +117,8 @@ pub(crate) struct Reading {
     narrative: NodeId,
     /// Another each time a text is taken up.
     run: u64,
+    /// What the programs had said before.
+    said: Arc<BTreeMap<Leaf, Value>>,
     story: Arc<Story>,
     at: Place,
     /// From where to where it is being read, in how many seconds, and since when by the host's clock: the first frame after it was asked for.
@@ -651,7 +653,8 @@ impl StoreCore {
         if let Some(story) = new {
             self.stop_reading();
             self.reads += 1;
-            self.reading = Some(Reading { narrative, run: self.reads, story: Arc::new(story), at: Place { n: 0, far: 0. }, going: None, tried: Vec::new(), plays: BTreeSet::new(), stale: false });
+            let said = Arc::new(self.reactive.published_by(ProducerId::QUERIES));
+            self.reading = Some(Reading { narrative, run: self.reads, said, story: Arc::new(story), at: Place { n: 0, far: 0. }, going: None, tried: Vec::new(), plays: BTreeSet::new(), stale: false });
         }
         let r = self.reading.as_mut().expect("just set");
         let end = Place { n: to, far: 1. };
@@ -690,7 +693,43 @@ impl StoreCore {
         if self.gesture.is_none() && self.reactive.published_by(ProducerId::READING) != leaves {
             self.reactive.clear_live_solve(Tree::of(&self.docs));
         }
-        self.publish(ProducerId::READING, leaves);
+        self.program_event();
+        self.reactive.publish(Tree::of(&self.docs), ProducerId::READING, leaves);
+        self.settle(crate::SettleMode::Live { clusters: true });
+    }
+
+    /// What the constraints come to by this transaction, if a text is read: worked out on a store that is as if no one read. There the programs have not yet
+    /// said anything else of what they are given now; those that the text had given something else are as they were before it.
+    /// `None`: nothing is read, and it is worked out as ever.
+    pub(crate) fn unread_solve(&self, input: &TransactionInput) -> Option<(Vec<Op>, Option<SolverSummary>)> {
+        let said = self.reading.as_ref()?.said.clone();
+        let mut s = self.scratch();
+        s.reactive.due.clear();
+        s.stop_reading();
+        while let due = std::mem::take(&mut s.reactive.due) && !due.is_empty() {
+            let before = said.iter().filter(|(l, _)| due.contains_key(&l.node) && Tree::of(&s.docs).is_live(l.node));
+            let before: BTreeMap<Leaf, Value> = before.filter(|(l, v)| s.reactive.read(Tree::of(&s.docs), **l).as_ref() != Some(v)).map(|(l, v)| (*l, v.clone())).collect();
+            if before.is_empty() {
+                break;
+            }
+            s.publish_delta(ProducerId::QUERIES, before, &[]);
+        }
+        // What a hand holds is solved from where it was held.
+        let doc = Tree::of(&self.docs);
+        s.fingers = self.fingers.clone();
+        for (l, v) in self.reactive.live_solve_preview() {
+            if self.clusters.by_node.get(&l.node).is_some_and(|c| s.fingers.iter().any(|f| self.clusters.by_node.get(&f.node) == Some(c))) {
+                s.reactive.preview_live_solve(doc, *l, v.clone());
+            }
+        }
+        // As it stands there it has been solved: only what this transaction moves is solved again.
+        for c in s.clusters.list.to_vec() {
+            s.pose(&c);
+        }
+        let input = TransactionInput { idempotency_key: None, exact: false, ..input.clone() };
+        // What only the text brings in is not there: then nothing is solved.
+        let Ok(done) = s.apply_now(input) else { return Some(Default::default()) };
+        Some((s.history.past.pop().map(|tx| tx.derived_ops).unwrap_or_default(), done.solver))
     }
 
     /// Which narrative is read.
@@ -838,9 +877,9 @@ impl StoreCore {
         self.began().map(|b| Began { over: b.read.tried.last().map(|t| t.over.clone()).unwrap_or_default(), ..b })
     }
 
-    /// Whether an action that began then is tried, if it changes this.
-    pub(crate) fn is_said(&self, b: &Began, leaf: Leaf) -> bool {
-        !self.over(&b.read.story, b.read.at, &b.read.tried, &[(Key::Leaf(leaf), Value::Bool(true))].into()).is_empty()
+    /// Whether an action that began then is tried, if it changes these.
+    pub(crate) fn is_said(&self, b: &Began, leaves: impl Iterator<Item = Leaf>) -> bool {
+        !self.over(&b.read.story, b.read.at, &b.read.tried, &leaves.map(|l| (Key::Leaf(l), Value::Bool(true))).collect()).is_empty()
     }
 
     /// What a person changes in one action, before any of it is written. Where the text has set any of these, all of it is tried and nothing is

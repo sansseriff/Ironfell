@@ -257,7 +257,7 @@ interface Tx {
   createParam(parent: NodeRef, name: string, value: number | string | boolean, o?: { names?: Record<string, number | string>; pace?: number }): Ref;
   /** A text beside the pages that plays them as it is read (see NARRATIVES). It can speak of what this same transaction makes, by name. */
   createNarrative(name: string, markdown: string): Ref;
-  setNarrative(narrative: NodeRef, markdown: string): void;   // replaces its words: change iron.narrative(name).markdown and pass it back, with the ids of the steps in it
+  setNarrative(narrative: NodeRef, markdown: string): void;   // replaces its words: change iron.narrative(name).markdown and pass it back, with the ids of the steps in it (NARRATIVES); refused if it changed since you read it
   /** A record of manual adjustments: { [itemKey]: { [field]: number } }, written by drags; starts {}. */
   createOverrides(parent: NodeRef, name?: string): Ref;
   /** Define a reusable component once (typed ports, optional kernel, child parts, slots), then place it many times with tx.place. */
@@ -559,10 +559,14 @@ const NARRATIVES = `// ---- NARRATIVES -----------------------------------------
 //   {x=3; running=true until=off}               changes with other ends are set apart by ;
 //   :go[First :go[one]{a=1}, then :go[two]{b=1}.]{c=5}   steps in a step: c changes across both
 //   ::step{gap=2}                               a line of its own: a step without words
-// A step is a thing of its own in the document, and words only link to it: iron.narrative(name).markdown has their ids, :go[The gap closes]{#4F gap=1}. Written back,
-// that is the same step, which now changes exactly what stands there. {#4F} alone is a link more, and leaves it as it is. A step without an id is a new one, after the
-// last one read by then. To leave words out takes no step away: it still happens (commit names them: stepsWithoutWords); tx.delete('#4F') does. The steps of a text
-// are its line, which stays when the text is deleted: delete iron.narrative(name).line too.
+// A step is a thing of its own in the document, and words only link to it. iron.narrative(name).markdown has the ids of its steps; pass it back with them:
+//   :go[The gap closes]{#4F gap=1}   read             :go[It shuts]{#4F gap=2 as=shut}   written: the same step, in other words, which now does this and has a name
+//   :go[It shuts]{#4F}               a link: the step stays as it is        :go[It shuts]{gap=2}   WRONG for a change: a new step, after the old one, which still happens
+// Beside an id stands all that the step is: leave out gap=, as= or focus= and it has none any more (a page stays: ::view{#4A heat=300} still shows its page).
+// A step without an id is a new one, after the last one read by then. To leave words out takes no step away: it still happens (commit names them:
+// stepsWithoutWords); tx.delete('#4F') does. A second text on the same steps, for other readers: createNarrative(name, ':go[Shut.]{#4F} …') with ids of the first;
+// what it writes without an id is a new step for both. The steps are the line of the text, which stays when the text is deleted: if no other text
+// is about it, delete iron.narrative(name).line too.
 //   :e[the bar]{bar}                            names a thing: pointing at the words lights it up
 //   :val{gap digits=1}                          the value as it is now
 // Names are those of the page: a param by its name, a placed part's input as part.input (laser.power=40), a shape's property as shape.property (bar.x, bar.fill, bar.opacity).

@@ -49,7 +49,8 @@
   import { titleOf, type ViewSpec } from "../views";
   import { showComposition } from "../workspace";
   import { telling } from "../../narrative/telling.svelte";
-  import { NarrativeEditor, type CursorInfo, type MentionQuery, type ReadReply } from "../../narrative/editor";
+  import { NarrativeEditor, type CursorInfo, type MentionQuery } from "../../narrative/editor";
+  import type { NarrativeReadReply } from "../../runtime/protocol.generated";
 
   let { spec, panel }: { spec: ViewSpec; panel?: string } = $props();
 
@@ -264,7 +265,7 @@
     void doc.generation;
     const current = editor;
     if (!active() || !current) return;
-    return doc.subscribe<ReadReply>({ op: "narrative_read", source }, r => void current.refresh(r), undefined, panelOf?.());
+    return doc.subscribe<NarrativeReadReply>({ op: "narrative_read", source }, r => void current.refresh(r), undefined, panelOf?.());
   });
   $effect(() => {
     void doc.generation;
@@ -905,8 +906,13 @@
     cursor: pointer;
   }
   /* The editor puts a break behind one that ends a paragraph: that would be an empty line. */
-  .narrative .editor :global(.nb-quiet ~ .ProseMirror-trailingBreak) {
+  .narrative .editor :global(:has(.nb-quiet) > .ProseMirror-trailingBreak) {
     display: none;
+  }
+  /* One that turns to another page: a ring. */
+  .narrative .editor :global(.nb-turn) {
+    background: none;
+    border: 1.5px solid var(--border-strong);
   }
   .narrative .editor :global(.nb-quiet.nb-here),
   .narrative .editor :global(.nb-quiet.nb-past) {

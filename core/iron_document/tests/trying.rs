@@ -729,9 +729,11 @@ impl Page {
             && t.values.keys().all(|&k| self.top(k, then).is_none_or(|c| c.left(x) > 0.) && !self.spans.iter().any(|c| c.key == k && c.from as f64 >= then && c.to as f64 <= x))
     }
     fn seen(&self, doc: &[f64; N], tries: &[Try], key: usize, x: f64) -> f64 {
+        // What was tried stands in the place of the uppermost layer there.
         let mut layers: Vec<(f64, f64)> = Vec::new();
         let mut tried = tries.iter().rev().find_map(|t| Some((self.x(t.at), *t.values.get(&key)?)));
-        for c in self.spans.iter().filter(|c| c.key == key) {
+        let gone = tried.and_then(|(then, _)| self.top(key, then)).map(|c| c as *const Span);
+        for c in self.spans.iter().filter(|c| c.key == key && Some(*c as *const Span) != gone) {
             if let Some((then, v)) = tried && c.from as f64 >= then {
                 layers.push((v, self.top(key, then).map_or(1., |c| c.left(x) / c.left(then))));
                 tried = None;

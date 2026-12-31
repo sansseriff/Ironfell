@@ -1,8 +1,9 @@
-import type { Change, Part, StepSaid } from './editor';
+import type { Part } from './editor';
+import type { NarrativeChange, NarrativeStep } from '../runtime/protocol.generated';
 
 /** The text that is being read, for the timeline: its steps, what they change, and where its reader is. A narrative panel that is looked at puts itself here. */
 export type Told = {
-  source: string; steps: StepSaid[]; changes: Change[]; parts: Part[];
+  source: string; steps: NarrativeStep[]; changes: NarrativeChange[]; parts: Part[];
   /** The step the reader is in, how far through it, and in how many seconds that is reached. */
   here: number; far: { to: number; in: number };
   go(n: number): void; stand(n: number, far: number): void; /** A change is done with this step, or goes back in it. */

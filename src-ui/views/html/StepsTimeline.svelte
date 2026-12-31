@@ -8,7 +8,7 @@
   // step, ↑ and ↓ a paragraph.
   import { onDestroy } from "svelte";
   import type { Told } from "../../narrative/telling.svelte";
-  import type { Change } from "../../narrative/editor";
+  import type { NarrativeChange } from "../../runtime/protocol.generated";
 
   let { told }: { told: Told } = $props();
 
@@ -59,7 +59,7 @@
   let track: HTMLDivElement | undefined = $state();
   const scrub = (e: PointerEvent) => track && follow(e, track, (p) => told.stand(p.n, p.far), (p, moved) => moved || told.go(p.n));
   let pulled: { change: string; end: number } | null = $state(null);
-  const pull = (e: PointerEvent, b: Change) => {
+  const pull = (e: PointerEvent, b: NarrativeChange) => {
     e.stopPropagation();
     if (track) follow(e, track, (p) => (pulled = { change: b.id, end: Math.max(b.start, p.n) + 1 }), () => {
       if (pulled && pulled.end !== b.end) told.until(b.id, told.steps[pulled.end - 1].id);

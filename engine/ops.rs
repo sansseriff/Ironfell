@@ -1506,7 +1506,7 @@ fn narrative_read(store: &mut Store, source: String) -> String {
             last["errors"].as_array_mut().expect("a list").extend(wrong.into_iter().map(Json::from));
         }
         let contents: Vec<_> = iron_document::narrative::blocks(doc, n).into_iter().map(|(_, c)| c).collect();
-        let quiet: Vec<Json> = iron_document::line::line_of(doc, n).map(|l| iron_document::line::quiet(doc, l, &contents)).unwrap_or_default().iter().map(|q| json!({"step": q.step.to_string(), "block": q.block, "at": q.at})).collect();
+        let quiet: Vec<Json> = iron_document::line::line_of(doc, n).map(|l| iron_document::line::quiet(doc, l, &contents)).unwrap_or_default().iter().map(|q| json!({"step": q.step.to_string(), "block": q.block, "at": q.at, "show": story.steps.iter().find(|s| s.id == q.step && s.cut).and_then(|s| s.page).map(|p| p.to_string())})).collect();
         Ok(
             json!({"ok": true, "id": n.to_string(), "line": iron_document::line::line_of(doc, n).map(|l| l.to_string()), "name": iron_document::narrative::name(doc, n), "version": doc.version().0, "blocks": blocks,
                 "steps": steps, "quiet": quiet,
@@ -1531,7 +1531,7 @@ fn narrative_edit(
         let edits: Vec<iron_document::narrative::Edit> =
             serde_json::from_str(&edits).map_err(|e| format!("edits: {e}"))?;
         let mut text = iron_document::narrative::Text { said: serde_json::from_str(&steps).map_err(|e| format!("steps: {e}"))?, ..Default::default() };
-        let wrong = iron_document::line::resolve(store.tree(), &mut text, None, Some(n));
+        let wrong = iron_document::line::resolve(store.tree(), &mut text, iron_document::line::line_of(store.tree(), n), &[]);
         if !wrong.is_empty() {
             return Err(wrong.join("; "));
         }
@@ -1562,10 +1562,10 @@ fn narrative_end(store: &mut Store, source: String, change: String, step: String
         let (own, to) = (story.spans[&c.step], *story.spans.get(&step).ok_or("no such step")?);
         let (leaf, to) = match c.back {
             Some(_) if to.0 < c.end => return Err("it cannot go back before it has come".into()),
-            Some(_) => ("change.until", step),
-            None => ("change.over", if to.1 <= own.1 { c.step } else { step }),
+            Some(_) => ("change.until", Some(step)),
+            None => ("change.over", Some(step).filter(|_| to.1 > own.1)),
         };
-        let slot = iron_document::Slot::Const(iron_document::Value::Ref(to));
+        let slot = iron_document::line::to_ref(to);
         let version = apply_ops(store, "end of a change", "human", vec![iron_document::Op::Set { id, path: leaf.parse().expect("declared"), slot }])?;
         Ok(json!({"ok": true, "version": version}))
     })

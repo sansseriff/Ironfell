@@ -30,7 +30,7 @@ narrative → line
 
 **Where a change may end.** It begins with its step. `over` ends with a later step, or with its own if there is none; `until` names a step that begins at that end or later. Neither may name a step it is in or that is in it, or one of another line. All else is broken (§4), and only that change is left out, not its step.
 
-**What is seen at a place** is one formula. The changes are layers, in the order of the line. Each has a weight, from 0 to 1 during its step (or up to the end of `over`), and back to 0 during the step `until` names. From the bottom up, the value is mixed towards each layer's by its weight; a switch or a word is the layer's
+**What is seen at a place** is one formula. The changes are layers, in the order of the line; those of a step lie beneath those of the steps in it. Each has a weight, from 0 to 1 during its step (or up to the end of `over`), and back to 0 during the step `until` names. From the bottom up, the value is mixed towards each layer's by its weight; a switch or a word is the layer's
 while the weight is over 0 and its return has not begun. The bottom is what is seen without the line, clips included. So a return goes to whatever lies beneath by then, and one that ends under a later change is not seen. It is worked out again when the place, the line or what lies beneath moves (a clip that runs). `held` and its guess go.
 
 ## 2. Words link to steps
@@ -43,10 +43,12 @@ When words and line differ, the text shows it (§4), and *Order the steps by the
 **They agree** when one who reads the text through meets the steps in the order of the line, each at one of its mentions; the words of a step in it count for a step. So a second mention, before or after, is no fault.
 
 - **View blocks** link to a step too: what they set are that step's changes, and it takes no time. So every place in a line is a step.
-- **A step without words** is a small mark in the text after the words of the step before it, not text itself. When the last link to one goes, the mark is there at once, with *Delete the step*, which says if another text speaks of it.
-- **A model** reads and writes `:go[It stops.]{#15 x=3}`, and `::step{#14 x=3}` on a line of its own for one without words. An id: that step, with these changes. No id: a new step, **after the last one that who reads the text through has met by then**, and before what is in that and not met yet (so a look back does not put it early; *Make a step* does the same); `as=stops` names it, and others in the same edit can say `until=stops`. Changes with other ends are set apart: `{x=3; engine=true until=off}`. Ids and names are looked up
+- **The page is a matter of the line,** as all else that a step does: each step is about the page that was turned to last, whichever text did so. It is worked out by one rule (`line::pages`) for who reads, for the names in a text, and for a text that is written out. So a second text needs no view block, and a view block whose words are deleted still turns the page, and is seen as a ring.
+- **A step without words** is a small mark in the text after the words of the step before it, not text itself; Backspace behind it deletes the step, as it does a letter. When the last link to one goes, the mark is there at once, with *Delete the step*, which says if another text speaks of it.
+- **A model** reads and writes `:go[It stops.]{#15 x=3}`, and `::step{#14 x=3}` on a line of its own for one without words. An id: that step, with these changes. No id: a new step, **after the last one that who reads the text through has met by then**, on the page that is shown there, and before what is in that and not met yet (so a look back does not put it early; *Make a step* does the same); `as=stops` names it, and others in the same edit can say `until=stops`. Changes with other ends are set apart: `{x=3; engine=true until=off}`. Ids and names are looked up
   once, for a whole edit, against the version it was read at. **No text takes a step away**, a new text for the whole neither: the reply says which steps have no words now, and still happen. To delete one is an op of its own; `line=new` starts another line and leaves the old one.
-- Pasted in another text of the document it is a link as before. In another document it is plain words.
+- Pasted in another text of the same line, or in one that has no line yet (it has this one then), it is a link as before. In a text of another line, and in another document, it is plain words.
+- **What an agent writes over is what it read:** `iron.narrative` keeps the text it gave, and to write it anew when it is another by now is refused.
 
 ## 3. Making a step
 
@@ -113,7 +115,7 @@ All of it is one pull request, #65. Each part has its tests first, is measured, 
 | Part | What it is | What it is not yet | State | Lines, by hand, without tests |
 |---|---|---|---|---|
 | **A. What is seen while a text is read** | One time of a page. Layers over what lies beneath. What one changes where the text has set it is a try, and is not saved | Nothing on the page says that a thing is tried, and there is no Keep or Reset. Steps are still words | Built; four rounds, 7/10 and 7/10, open points in [solved-at-rest](solved-at-rest.md) | +490 |
-| **B. Steps are objects** | `line`, `step` and `change` nodes, `over` and `until`; words are links; markdown in and out; schema 34 | The panels look as before, but for the dot of a step without words | Built 2026-12-31; in review | **+780**: 1,820 new, 1,040 away. The estimate was +80 |
+| **B. Steps are objects** | `line`, `step` and `change` nodes, `over` and `until`; words are links; markdown in and out; schema 34 | The panels look as before, but for the dot of a step without words | Built 2026-12-31; first review 6.5 and 7, what it found is put right | **+900**: 2,000 new, 1,100 away (120 of it for the first review). The estimate was +80 |
 | **C. One place of the reader** | A `Run` in the store, an event of its own; text and timeline both follow it | | | about +10: 100 new, 90 away |
 | **D. What it is for** | The check, + for a step without words, Record, Keep and Reset, *Order the steps by the words* | | | at most +250, all new |
 
@@ -142,6 +144,13 @@ The user's worry, and rightly (2026-12-30): only use will show it. So it is used
 - **Where a new step goes** is worked out over the whole text as it will be: what who reads it has met by then, out of all steps that are over with that. One without words counts as met with the one before it.
 - **To write a text back changes nothing:** a change that is written as it stands is left as it is, also one that can do nothing at the moment. 150 random texts are read out and written back with ids (no step is touched) and without (another line, the same).
 - `a_line_comes_to_what_a_second_reader_makes_of_it`: random lines, made and changed node by node, nested, with ends that may not be, beside another line and over a clip, held against a reader written from §1.
+
+**First review (2026-12-31): Astra 6.5/10, Opus 7/10.** What they found by hand and by some 80 small scripts is in two tests (`what_the_first_review_found`, `what_the_other_first_review_found`), and three causes were behind most of it:
+- *Where a new step goes was worked out in two passes* (what stands in the text, then what has no words). Now there is one row of events, in the order they are read.
+- *The page was looked for in the words*, in three places, each in its own way. Now by the rule of §2.
+- *A text could be written over one that had changed.* Now it is refused.
+
+Also: what was tried stands in place of the uppermost layer it lies over, so that it goes back to what lies beneath that; a reader stays where they are when their step is split; dots go along with what is typed. The second reader now also holds the page and the focus of each step, and someone who stays while the line changes. Not taken: silent steps only as lines of their own (one between two links of a paragraph would have to go before or behind both).
 
 **Known, and left so:** a step around others, that has no words itself while those in it have, comes out beside them when the text goes to another document. A line whose text was deleted stays, and nothing in the app shows it; an agent gets its id with the text (`line`). Words copied into another tab of the browser are words. What is broken is told and not yet refused (D).
 

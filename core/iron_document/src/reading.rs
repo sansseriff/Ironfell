@@ -146,12 +146,13 @@ impl Story {
     }
 
     fn place(&self, at: &At) -> Place {
-        let now = |s: &NodeId| self.spans.get(s).filter(|(a, b)| a + 1 == *b).map(|s| s.0);
-        match (at.step, at.step.as_ref().and_then(now)) {
-            (None, _) => START,
-            (_, Some(n)) => Place { n, far: at.far },
-            _ => at.before.iter().rev().find_map(now).map_or(START, |n| Place { n, far: 1. }),
-        }
+        // One with others in it is as long as they are.
+        let now = |s: &NodeId, far: f64| self.spans.get(s).map(|&(a, b)| {
+            let (x, y) = (self.count(a) as f64, self.count(b) as f64);
+            if a + 1 == b || far >= 1. { Place { n: b - 1, far: if self.cut(b - 1) { 1. } else { far } } } else { self.there(x + (y - x) * far) }
+        });
+        let Some(step) = at.step else { return START };
+        now(&step, at.far).or_else(|| at.before.iter().rev().find_map(|s| now(s, 1.))).unwrap_or(START)
     }
 
     /// Whether step `n` has begun at `at`: once the reader is in it.
@@ -185,7 +186,7 @@ impl Story {
     }
 
     /// What `key` is at `at`: the changes are layers in the order of the line, each over what is beneath it by its weight. What was tried lies over
-    /// those that had begun by then, and goes with the uppermost of them. `None`: nothing says anything of it.
+    /// those that had begun by then, in the place of the uppermost of them, and goes with it. `None`: nothing says anything of it.
     fn worth(&self, key: Key, at: Place, tried: Option<(Place, &Value)>, beneath: &dyn Fn() -> Option<Value>) -> Option<Value> {
         let mut v = None;
         let mut lay = |top: &Value, w: f64| if w > 0. {
@@ -194,8 +195,9 @@ impl Story {
                 None => Some(top.clone()),
             }
         };
-        let mut hand = tried.map(|(p, t)| (p, t, self.top(key, p).map_or(1., |c| self.stays(c, at) / self.stays(c, p))));
-        for c in self.of(key) {
+        let instead = tried.and_then(|(p, _)| self.top(key, p));
+        let mut hand = tried.map(|(p, t)| (p, t, instead.map_or(1., |c| self.stays(c, at) / self.stays(c, p))));
+        for c in self.of(key).filter(|c| instead.is_none_or(|i| i.id != c.id)) {
             if let Some((_, t, w)) = hand.take_if(|(p, ..)| !self.begun(c.start, *p)) {
                 lay(t, w);
             }
@@ -259,12 +261,11 @@ impl StoreCore {
             None => (story.steps.iter().take_while(|s| s.cut).count().checked_sub(1), How::At(1.)),
             Some(id) => (Some(story.spans.get(&id).ok_or_else(|| format!("{id} is no step that {narrative} speaks of"))?.0), how),
         };
-        // One with others in it is as long as they are.
-        let into = |far: f64| step.and_then(|id| story.spans.get(&id)).filter(|(a, b)| a + 1 < *b).map(|&(a, b)| { let (x, y) = (story.count(a) as f64, story.count(b) as f64); story.there(x + (y - x) * far) });
-        let place = n.map_or(START, |n| match how {
-            How::At(far) => into(far.clamp(0., 1.)).unwrap_or(Place { n, far: if story.cut(n) { 1. } else { far.clamp(0., 1.) } }),
-            _ => Place { n, far: 0. },
-        });
+        let place = match (n, how) {
+            (None, _) => START,
+            (Some(n), How::At(far)) => story.place(&At { step: Some(story.steps[n].id).filter(|_| step.is_none()).or(step), far: far.clamp(0., 1.), before: Arc::new([]) }),
+            (Some(n), _) => Place { n, far: 0. },
+        };
         let (at, end) = (story.at(place), n.map(|n| story.at(Place { n, far: 1. })));
         let found = story.steps.get(place.n).filter(|_| place != START).cloned();
         if let Some(story) = new {

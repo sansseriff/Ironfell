@@ -807,6 +807,8 @@ pub struct NarrativeQuiet {
     pub step: String,
     pub block: usize,
     pub at: usize,
+    /// It turns to this page, and takes no time.
+    pub show: Option<String>,
 }
 
 #[derive(serde::Deserialize)]

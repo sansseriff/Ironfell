@@ -287,7 +287,8 @@ pub(crate) fn ref_of(slot: &Slot) -> Option<NodeId> {
     }
 }
 
-pub(crate) fn to_ref(n: Option<NodeId>) -> Slot {
+/// What a `Ref` leaf holds for `n`, or for nothing.
+pub fn to_ref(n: Option<NodeId>) -> Slot {
     Slot::Const(Value::Ref(n.unwrap_or(NodeId::from_raw(0))))
 }
 
@@ -305,8 +306,26 @@ pub fn steps_in(doc: Tree<'_>, within: NodeId) -> Vec<NodeId> {
     doc.descendants(within).into_iter().filter(|&n| is(doc, n, "step")).collect()
 }
 
+/// The steps of `line` in order, and once each is met: the page that is shown, and which step turned to it. `to`: the pages that some go to from now on.
+fn pages(doc: Tree<'_>, line: Option<NodeId>, to: &BTreeMap<NodeId, NodeId>) -> Vec<(NodeId, Option<NodeId>, Option<NodeId>)> {
+    let mut now = (None, None);
+    let mut turn = |s: NodeId| {
+        if let Some(p) = to.get(&s).copied().or_else(|| page_of(doc, s)).filter(|&p| is(doc, p, "composition")) {
+            now = (Some(p), Some(s));
+        }
+        (s, now.0, now.1)
+    };
+    line.map(|l| steps_in(doc, l)).unwrap_or_default().into_iter().map(&mut turn).collect()
+}
+
+/// The line that a text speaks of: the one `narrative` has, or that of the first step it names.
+pub(crate) fn line_for<'a>(doc: Tree<'_>, narrative: Option<NodeId>, said: &[Said], blocks: impl Iterator<Item = &'a BlockContent>) -> Option<NodeId> {
+    let of = |id: &str| std::iter::successors(id.parse().ok().filter(|&s| is(doc, s, "step")), |&n| doc.parent_of(n)).last().filter(|&l| is(doc, l, "line"));
+    narrative.and_then(|n| line_of(doc, n)).or_else(|| said.iter().filter_map(|s| s.id.clone()).chain(blocks.flat_map(BlockContent::links)).find_map(|id| of(&id)))
+}
+
 /// The page a step goes to, if it goes to one.
-pub(crate) fn page_of(doc: Tree<'_>, step: NodeId) -> Option<NodeId> {
+pub fn page_of(doc: Tree<'_>, step: NodeId) -> Option<NodeId> {
     ref_of(&doc.get::<facet::Step>(step)?.page)
 }
 
@@ -374,8 +393,10 @@ impl Walk<'_> {
         if !kids.iter().any(|&k| is(doc, k, "step")) {
             self.out.steps.push(Step { id, page: self.page, focus: focus.to_owned(), cut: own.is_some(), says: String::new(), errors: Vec::new() });
         }
+        // What a step changes lies beneath what those in it do.
+        let (inner, own): (Vec<_>, Vec<_>) = kids.into_iter().partition(|&k| is(doc, k, "step"));
         let mut mine = Vec::new();
-        for k in kids {
+        for k in own {
             if let Some(c) = doc.get::<facet::Change>(k) {
                 self.out.reads.insert(k);
                 let (what, to, does) = told(&self.book, self.page, c, &mut self.out.reads);
@@ -387,10 +408,9 @@ impl Walk<'_> {
                     }
                     Err(e) => errors.push(format!("{what}={to}: {e}")),
                 }
-            } else if is(doc, k, "step") {
-                self.step(k, focus);
             }
         }
+        inner.into_iter().for_each(|k| self.step(k, focus));
         let end = self.out.steps.len();
         self.out.spans.insert(id, (first, end));
         mine.into_iter().for_each(|i| self.out.changes[i].end = end);
@@ -439,8 +459,9 @@ impl Walk<'_> {
 pub fn story(doc: Tree<'_>, narrative: NodeId) -> Story {
     let mut walk = Walk { book: Book::of(doc), out: Story::default(), page: None, ends: Vec::new() };
     walk.out.reads.insert(narrative);
+    // Also a line that is gone: it can come back.
+    walk.out.reads.extend(doc.get::<facet::Narrative>(narrative).and_then(|n| ref_of(&n.line)));
     if let Some(line) = line_of(doc, narrative) {
-        walk.out.reads.insert(line);
         for s in doc.children(line).to_vec() {
             walk.step(s, "");
         }
@@ -514,15 +535,15 @@ fn put(book: &Book<'_>, page: Option<NodeId>, key: &str, raw: &str) -> Result<Pu
 }
 
 /// Finds what a text speaks of, against the document as it is now: names become ids. What cannot be found or set, in words.
-/// `shown`: the page before the text; `narrative`: what it goes into, if that is there.
-pub fn resolve(doc: Tree<'_>, text: &mut Text, mut shown: Option<NodeId>, narrative: Option<NodeId>) -> Vec<String> {
+/// `line`: what it speaks of, if that is there; `before`: the links in the words before the text.
+pub fn resolve(doc: Tree<'_>, text: &mut Text, line: Option<NodeId>, before: &[String]) -> Vec<String> {
     let (book, mut wrong) = (Book::of(doc), Vec::new());
     let there_is = |id: &str| id.parse().ok().filter(|&n| doc.is_live(n)).map(drop).ok_or_else(|| format!("{id} is gone, or no id"));
     let node = |shown, name: &str| -> Result<String, String> { if name.starts_with('#') { there_is(name).map(|()| name.to_owned()) } else { book.named(shown, name).map(|n| n.to_string()) } };
     let all = |shown, names: &str, wrong: &mut Vec<String>| names.split_whitespace().map(|n| node(shown, n).unwrap_or_else(|e| { wrong.push(e); n.to_owned() })).collect::<Vec<_>>().join(" ");
     // Also what no text can set: `#7.query.value`.
     let shows = |id: &str| id.split_once('.').and_then(|(n, path)| Some((n.parse::<NodeId>().ok()?, path.parse::<LeafPath>().ok()?))).is_some_and(|(n, path)| doc.live(n).is_some_and(|n| n.ty.spec().allows(path.facet)));
-    let steps = narrative.and_then(|n| line_of(doc, n)).map(|l| steps_in(doc, l)).unwrap_or_default();
+    let steps = line.map(|l| steps_in(doc, l)).unwrap_or_default();
     // A step by its id, or by its name: one of this text before one of the line.
     let named: Vec<(String, String)> = text.said.iter().filter_map(|s| Some((s.name.clone()?, s.key.clone()))).chain(steps.iter().filter_map(|&s| Some((called_so(doc, s)?.to_owned(), s.to_string())))).collect();
     let step = |s: &str| -> Result<String, String> {
@@ -535,13 +556,44 @@ pub fn resolve(doc: Tree<'_>, text: &mut Text, mut shown: Option<NodeId>, narrat
             _ => Err("several steps have that name: write its id".to_owned()),
         }
     };
+    // Which steps are meant, and what page each goes to: that stays, unless another is written.
+    let mut to = BTreeMap::new();
+    for s in &mut text.said {
+        let bare = s.bare();
+        if let Some(id) = s.id.take() {
+            s.id = Some(step(&id).unwrap_or_else(|e| { wrong.push(e); String::new() }));
+        }
+        let id: Option<NodeId> = s.id.as_ref().and_then(|id| id.parse().ok());
+        let had = id.and_then(|id| page_of(doc, id));
+        match &s.show {
+            Some(show) => match page(doc, show).or(had.filter(|p| p.to_string() == *show)) {
+                Some(p) => { to.extend(id.map(|id| (id, p))); s.show = Some(p.to_string()); }
+                None => { wrong.push(format!("::view: no page is called {show:?}")); s.show = None; }
+            },
+            None if !bare => s.show = had.map(|p| p.to_string()),
+            None => {}
+        }
+        // Of two that say the same thing's value, the last does.
+        let sets = std::mem::take(&mut s.sets);
+        s.sets = sets.iter().enumerate().filter(|(i, x)| !sets[i + 1..].iter().any(|y| (&y.what, &y.over, &y.until) == (&x.what, &x.over, &x.until))).map(|(_, x)| x.clone()).collect();
+    }
+    let line = pages(doc, line, &to);
+    // The page each is about; how far down the line one has come, and which page that is: a new step goes there. It may have turned it itself.
+    let mut met = BTreeMap::<String, Option<NodeId>>::new();
+    let mut top = line.iter().rposition(|x| before.contains(&x.0.to_string()));
+    let mut now = top.map_or_else(|| line.iter().find_map(|x| x.1), |i| line[i].1);
+    let mut turned = false;
     let last = text.blocks.len();
     for i in 0..last + 1 {
+        let links = text.blocks.get(i).map(BlockContent::links).unwrap_or_default();
+        let mut before = now;
         // What stands before this block, and in it, in the order it is read.
         for s in text.said.iter_mut().filter(|s| text.at.get(&s.key).copied().unwrap_or(last) == i).collect::<Vec<_>>() {
             let own = |shown, s: &mut Said, wrong: &mut Vec<String>| {
-                s.focus = s.focus.take().map(|f| all(shown, &f, wrong));
                 let id = s.id.as_ref().and_then(|id| id.parse::<NodeId>().ok());
+                // What is written as it stands may be gone.
+                let same = |f: &String| id.and_then(|id| doc.get::<facet::Step>(id)).is_some_and(|x| text_of(&x.focus) == f);
+                s.focus = s.focus.take().map(|f| if same(&f) { f } else { all(shown, &f, wrong) });
                 let mut had: Vec<(NodeId, facet::Change)> = id.map(|id| changes_of(doc, id)).unwrap_or_default();
                 for x in &mut s.sets {
                     let end = |e: &Option<String>, c: &Slot| e.as_deref().map(|e| step(e).unwrap_or(e.to_owned())) == ref_of(c).map(|n| n.to_string());
@@ -562,24 +614,36 @@ pub fn resolve(doc: Tree<'_>, text: &mut Text, mut shown: Option<NodeId>, narrat
                     }
                 }
             };
-            if let Some(id) = s.id.take() {
-                match step(&id) {
-                    Ok(id) => s.id = Some(id),
-                    Err(e) => { wrong.push(e); s.id = Some(String::new()); }
+            let there = s.id.as_ref().and_then(|id| line.iter().position(|x| x.0.to_string() == *id));
+            let shown = match there {
+                Some(i) if top.is_some_and(|t| i <= t) => line[i].1,
+                Some(i) => {
+                    let since = line[i].2 != top.and_then(|t| line[t].2);
+                    if since || !turned {
+                        (now, turned) = (line[i].1, false);
+                    }
+                    top = Some(i);
+                    now
                 }
-            }
-            if let Some(show) = s.show.take() {
-                match page(doc, &show) {
-                    Some(p) => { shown = Some(p); s.show = Some(p.to_string()); }
-                    None => { wrong.push(format!("::view: no page is called {show:?}")); shown = None; }
-                }
-            } else if let Some(p) = s.id.as_ref().and_then(|id| page_of(doc, id.parse().ok()?)) {
-                shown = Some(p);
+                None => match (s.id.as_ref().and_then(|id| met.get(id)), &s.show) {
+                    (Some(p), _) => *p,
+                    (None, Some(p)) => { (now, turned) = (p.parse().ok(), true); now }
+                    _ => now,
+                },
+            };
+            met.insert(s.key.clone(), shown);
+            if !links.contains(&s.key) && !links.iter().any(|l| met.contains_key(l)) {
+                before = now;
             }
             own(shown, s, &mut wrong);
         }
         let Some(c) = text.blocks.get_mut(i) else { break };
-        for m in &mut c.marks {
+        if c.kind == "view" && text.said.iter().any(|s| s.key == c.step && s.show.is_none() && s.id.as_ref().is_none_or(|id| id.parse().ok().is_some_and(|id| page_of(doc, id).is_none()))) {
+            wrong.push("::view says which page: ::view[Caption.]{show=page}".into());
+        }
+        let told = c.told_in();
+        for (m, told) in c.marks.iter_mut().zip(told) {
+            let shown = told.and_then(|s| met.get(&s)).copied().unwrap_or(before);
             if m.kind == "mention" {
                 m.target = m.target.take().map(|t| all(shown, &t, &mut wrong));
             }
@@ -602,16 +666,19 @@ fn changes_of(doc: Tree<'_>, step: NodeId) -> Vec<(NodeId, facet::Change)> {
 struct Kids {
     kids: BTreeMap<NodeId, Vec<(NodeId, OrderKey, bool)>>,
     up: BTreeMap<NodeId, NodeId>,
+    /// Which go to a page.
+    turns: BTreeSet<NodeId>,
 }
 
 impl Kids {
     fn of(doc: Tree<'_>, line: Option<NodeId>) -> Self {
-        let mut out = Kids { kids: BTreeMap::new(), up: BTreeMap::new() };
+        let mut out = Kids { kids: BTreeMap::new(), up: BTreeMap::new(), turns: BTreeSet::new() };
         let mut todo: Vec<NodeId> = line.into_iter().collect();
         while let Some(n) = todo.pop() {
             let kids: Vec<_> = doc.children(n).iter().filter_map(|&k| Some((k, doc.live(k)?.order.clone(), is(doc, k, "step")))).collect();
             out.up.extend(kids.iter().map(|k| (k.0, n)));
             todo.extend(kids.iter().filter(|k| k.2).map(|k| k.0));
+            out.turns.extend(page_of(doc, n).map(|_| n));
             out.kids.insert(n, kids);
         }
         out
@@ -639,14 +706,18 @@ impl Kids {
     fn front(&self, parent: NodeId) -> usize {
         self.kids.get(&parent).map_or(0, |all| all.iter().position(|k| k.2).unwrap_or(all.len()))
     }
-    /// A new step in `root`: after the last that is `met`, and before what is in that and not met yet. Out of all that is over with it.
-    fn place(&mut self, id: NodeId, root: NodeId, met: &BTreeSet<NodeId>) -> Result<(NodeId, OrderKey), String> {
+    /// A new step in `root`: after the last that is `met`, with those behind it that are not `linked`, for one without words goes with the one before it,
+    /// but on the page that is shown there; and before what is in that and not met yet. Out of all that is over with it.
+    fn place(&mut self, id: NodeId, root: NodeId, met: &BTreeSet<NodeId>, linked: &BTreeSet<NodeId>) -> Result<(NodeId, OrderKey), String> {
         let order = self.order(root);
-        let (parent, at) = match order.iter().rposition(|s| met.contains(s)) {
+        let from = order.iter().rposition(|s| met.contains(s)).map_or_else(|| order.first().is_some_and(|s| self.turns.contains(s) && !linked.contains(s)) as usize, |i| i + 1);
+        let last = order[..from + order[from..].iter().take_while(|s| !linked.contains(s) && !self.turns.contains(s)).count()].last();
+        let (parent, at) = match last {
             None => (root, self.front(root)),
-            Some(i) => {
-                let mut n = order[i];
-                while self.up[&n] != root && self.order(self.up[&n]).last() == Some(&order[i]) {
+            Some(&last) if !self.order(last).is_empty() => (last, self.front(last)),
+            Some(&last) => {
+                let mut n = last;
+                while self.up[&n] != root && self.order(self.up[&n]).last() == Some(&last) {
                     n = self.up[&n];
                 }
                 (self.up[&n], self.kids[&self.up[&n]].iter().position(|k| k.0 == n).expect("it is in there") + 1)
@@ -659,8 +730,8 @@ impl Kids {
 /// Where a text goes.
 pub(crate) struct Into<'a> {
     pub narrative: NodeId,
-    /// Another line than it has.
-    pub anew: bool,
+    /// What it speaks of from now on; None: a new one, if there is anything new to say.
+    pub line: Option<NodeId>,
     /// What `narrative` will have, in order. The links of what is written are keys of `said`; here they become ids.
     pub blocks: &'a mut [(NodeId, BlockContent)],
     /// Which of them are written now, and the one after which there are none any more.
@@ -670,95 +741,76 @@ pub(crate) struct Into<'a> {
 /// The ops that make the line what `said` says, and the id of each new step by its key. A step that is there is changed where it is, a new one goes after the last
 /// that who reads the text through has met by then (steps-in-the-document.md §2). Nothing is taken away but what a step that is written out no longer says.
 pub(crate) fn lower(doc: Tree<'_>, into: Into<'_>, said: &[Said], fresh: &mut impl Iterator<Item = NodeId>) -> Result<(Vec<Op>, BTreeMap<String, NodeId>), String> {
-    let had = line_of(doc, into.narrative).filter(|_| !into.anew);
     let (mut ops, mut made) = (Vec::new(), BTreeMap::<String, NodeId>::new());
     let index: BTreeMap<&str, usize> = said.iter().enumerate().map(|(i, s)| (s.key.as_str(), i)).collect();
-    let mut tree = Kids::of(doc, had);
-    let line = match had {
-        Some(l) => l,
-        None if said.iter().any(|s| s.id.is_none()) => {
-            let l = fresh.next().expect("reserved");
-            let order = doc.last_root().and_then(|r| doc.live(r)).map_or_else(OrderKey::first, |n| OrderKey::after(&n.order));
-            // A narrative that is made in the same edit comes before it.
-            ops.push(Op::Create { id: l, ty: ty("line"), parent: None, order: OrderKey::after(&order), facets: vec![] });
-            ops.push(if doc.get::<facet::Narrative>(into.narrative).is_some() {
-                Op::Set { id: into.narrative, path: LeafPath { facet: FacetKind::Narrative, field: "line" }, slot: to_ref(Some(l)) }
-            } else {
-                Op::AddFacet { id: into.narrative, facet: facet::Narrative { line: to_ref(Some(l)) }.wrap() }
-            });
-            l
-        }
-        None => NodeId::from_raw(0),
-    };
+    let mut tree = Kids::of(doc, into.line);
+    let line = into.line.or_else(|| said.iter().any(|s| s.id.is_none()).then(|| {
+        let l = fresh.next().expect("reserved");
+        let order = doc.last_root().and_then(|r| doc.live(r)).map_or_else(OrderKey::first, |n| OrderKey::after(&n.order));
+        // A narrative that is made in the same edit comes before it.
+        ops.push(Op::Create { id: l, ty: ty("line"), parent: None, order: OrderKey::after(&order), facets: vec![] });
+        l
+    }));
+    let has = doc.get::<facet::Narrative>(into.narrative);
+    if has.and_then(|n| ref_of(&n.line)) != line {
+        ops.push(if has.is_some() {
+            Op::Set { id: into.narrative, path: LeafPath { facet: FacetKind::Narrative, field: "line" }, slot: to_ref(line) }
+        } else {
+            Op::AddFacet { id: into.narrative, facet: facet::Narrative { line: to_ref(line) }.wrap() }
+        });
+    }
+    let line = line.unwrap_or(NodeId::from_raw(0));
     let mut linked: BTreeSet<NodeId> = into.blocks.iter().flat_map(|(_, c)| c.links()).filter_map(|l| l.parse().ok()).collect();
     linked.extend(said.iter().filter_map(|s| s.id.as_ref()?.parse::<NodeId>().ok()));
-    let mut met = BTreeSet::new();
-    // One without words goes with the one before it.
-    let meet = |met: &mut BTreeSet<NodeId>, tree: &Kids, linked: &BTreeSet<NodeId>, s: Option<NodeId>| {
-        let order = tree.order(line);
-        let from = s.map_or(0, |s| order.iter().position(|x| *x == s).map_or(order.len(), |i| i + 1));
-        met.extend(s);
-        met.extend(order.into_iter().skip(from).take_while(|x| !linked.contains(x)));
-    };
-    meet(&mut met, &tree, &linked, None);
+    // All that is read, in its order: what is said of a step that no words link to comes before the next that is linked, or behind what is written.
+    let mut events: Vec<Result<usize, NodeId>> = Vec::new();
     let mut next = 0;
-    let mut written = BTreeSet::new();
-    let mut say = |upto: usize, met: &mut BTreeSet<NodeId>, linked: &mut BTreeSet<NodeId>, tree: &mut Kids, made: &mut BTreeMap<String, NodeId>, ops: &mut Vec<Op>| -> Result<(), String> {
-        while next < upto {
-            let s = &said[next];
-            next += 1;
-            // What could not be found makes nothing.
-            if s.id.as_deref() == Some("") {
-                continue;
-            }
-            let there = s.id.as_ref().map(|id| made.get(id).copied().or_else(|| id.parse().ok()).ok_or_else(|| format!("{id} is written before the step it names")));
-            let id = match there.transpose()? {
-                Some(id) => id,
-                None => {
-                    let id = fresh.next().expect("reserved");
-                    let root = s.within.as_ref().and_then(|w| made.get(w).copied().or_else(|| w.parse().ok())).filter(|w| tree.up.contains_key(w)).unwrap_or(line);
-                    let (parent, order) = tree.place(id, root, met)?;
-                    let mut f = facet::Step::default();
-                    f.page = to_ref(s.show.as_ref().and_then(|p| p.parse().ok()));
-                    f.focus = Slot::Const(Value::Str(s.focus.clone().unwrap_or_default()));
-                    let mut facets = vec![f.wrap()];
-                    facets.extend(s.name.as_ref().map(|n| named_facet(n)));
-                    ops.push(Op::Create { id, ty: ty("step"), parent: Some(parent), order, facets });
-                    linked.insert(id);
-                    id
-                }
-            };
-            made.insert(s.key.clone(), id);
-            meet(met, tree, linked, Some(id));
-            if !s.bare() && !written.insert(id) {
-                return Err(format!("{id} is written out twice: say once what it changes, and {{{id}}} where else words speak of it"));
-            }
-        }
-        Ok(())
-    };
+    let mut upto = |events: &mut Vec<_>, i: usize| { events.extend((next..i).map(Ok)); next = next.max(i); };
+    if into.last.is_none() {
+        upto(&mut events, said.len());
+    }
     for (b, c) in into.blocks.iter() {
-        let mut links = c.links();
-        links.sort_by_key(|l| index.get(l.as_str()).copied());
-        for l in links {
-            match index.get(l.as_str()) {
-                Some(&i) => say(i + 1, &mut met, &mut linked, &mut tree, &mut made, &mut ops)?,
-                None => if let Some(s) = l.parse().ok().filter(|s| tree.up.contains_key(s)) { meet(&mut met, &tree, &linked, Some(s)) },
-            }
+        for l in c.links() {
+            match index.get(l.as_str()) { Some(&i) => upto(&mut events, i + 1), None => events.extend(l.parse().ok().map(Err)) }
         }
         if Some(*b) == into.last {
-            say(said.len(), &mut met, &mut linked, &mut tree, &mut made, &mut ops)?;
+            upto(&mut events, said.len());
         }
     }
-    say(said.len(), &mut met, &mut linked, &mut tree, &mut made, &mut ops)?;
+    let (mut met, mut written) = (BTreeSet::new(), BTreeSet::new());
+    for e in events {
+        let s = match e {
+            Err(there) => { met.insert(there); continue }
+            // What could not be found makes nothing.
+            Ok(i) if said[i].id.as_deref() == Some("") => continue,
+            Ok(i) => &said[i],
+        };
+        let there = s.id.as_ref().map(|id| made.get(id).copied().or_else(|| id.parse().ok()).ok_or_else(|| format!("{} is spoken of before it is written: say what it does where words speak of it first", index.get(id.as_str()).and_then(|&i| said[i].name.as_deref()).unwrap_or(id))));
+        let id = match there.transpose()? {
+            Some(id) => id,
+            None => {
+                let id = fresh.next().expect("reserved");
+                let root = s.within.as_ref().and_then(|w| made.get(w).copied().or_else(|| w.parse().ok())).filter(|w| tree.up.contains_key(w)).unwrap_or(line);
+                let (parent, order) = tree.place(id, root, &met, &linked)?;
+                let facets = [step_facet(s)].into_iter().chain(s.name.as_ref().map(|n| named_facet(n))).collect();
+                ops.push(Op::Create { id, ty: ty("step"), parent: Some(parent), order, facets });
+                linked.insert(id);
+                id
+            }
+        };
+        made.insert(s.key.clone(), id);
+        met.insert(id);
+        if !s.bare() && !written.insert(id) {
+            return Err(format!("{id} is written out twice: say once what it changes, and {{{id}}} where else words speak of it"));
+        }
+    }
     let find = |s: &Option<String>| s.as_ref().and_then(|s| made.get(s).copied().or_else(|| s.parse().ok()));
     for s in said.iter().filter(|s| !s.bare() && s.id.as_deref() != Some("")) {
         let id = made[&s.key];
         let mut has = if s.id.is_some() { changes_of(doc, id) } else { Vec::new() };
         if s.id.is_some() {
             let old = doc.get::<facet::Step>(id).cloned().unwrap_or_default();
-            let mut set = |path: &str, new: Slot, was: &Slot| if new != *was { ops.push(Op::Set { id, path: path.parse().expect("declared leaf"), slot: new }) };
-            set("step.page", to_ref(s.show.as_ref().and_then(|p| p.parse().ok())), &old.page);
-            set("step.focus", Slot::Const(Value::Str(s.focus.clone().unwrap_or_default())), &old.focus);
+            write_over(&mut ops, id, &step_facet(s), &old.wrap(), &["page", "focus"]);
             match (&s.name, called_so(doc, id)) {
                 (Some(n), Some(was)) if n != was => ops.push(Op::Set { id, path: "name.text".parse().expect("declared leaf"), slot: Slot::Const(Value::Str(n.clone())) }),
                 (Some(n), None) => ops.push(Op::AddFacet { id, facet: named_facet(n) }),
@@ -775,11 +827,7 @@ pub(crate) fn lower(doc: Tree<'_>, into: Into<'_>, said: &[Said], fresh: &mut im
             match has.iter().position(|(_, c)| c.of == new.of && c.prop == new.prop) {
                 Some(i) => {
                     let (id, was) = has.remove(i);
-                    for f in ["value", "over", "until"] {
-                        if new.get(f) != was.get(f) {
-                            ops.push(Op::Set { id, path: LeafPath { facet: FacetKind::Change, field: f }, slot: new.get(f).expect("declared").clone() });
-                        }
-                    }
+                    write_over(&mut ops, id, &new.wrap(), &was.wrap(), &["value", "over", "until"]);
                 }
                 None => {
                     let c = fresh.next().expect("reserved");
@@ -791,10 +839,22 @@ pub(crate) fn lower(doc: Tree<'_>, into: Into<'_>, said: &[Said], fresh: &mut im
         ops.extend(has.into_iter().map(|(id, _)| Op::Delete { id }));
     }
     for (_, c) in into.blocks.iter_mut() {
-        c.relink(|l| if l.starts_with('~') { made.get(l).map(|n| n.to_string()) } else { Some(l.to_owned()) });
+        // Words brought here from a text of another line are words. A link to what is gone stays: that can come back.
+        let other = |l: &str| l.parse().is_ok_and(|s| doc.is_live(s) && !tree.up.contains_key(&s));
+        c.relink(|l| if l.starts_with('~') { made.get(l).map(|n| n.to_string()) } else { Some(l.to_owned()).filter(|l| !other(l)) });
     }
     made.retain(|k, _| said[index[k.as_str()]].id.is_none());
     Ok((ops, made))
+}
+
+/// Of `fields`, those that are another in `new`.
+pub(crate) fn write_over(ops: &mut Vec<Op>, id: NodeId, new: &Facet, was: &Facet, fields: &[&'static str]) {
+    let other = fields.iter().filter(|f| new.get(f) != was.get(f));
+    ops.extend(other.map(|&field| Op::Set { id, path: LeafPath { facet: new.kind(), field }, slot: new.get(field).expect("declared").clone() }));
+}
+
+fn step_facet(s: &Said) -> Facet {
+    facet::Step { page: to_ref(s.show.as_ref().and_then(|p| p.parse().ok())), focus: Slot::Const(Value::Str(s.focus.clone().unwrap_or_default())) }.wrap()
 }
 
 fn named_facet(n: &str) -> Facet {
@@ -884,7 +944,10 @@ pub fn quiet(doc: Tree<'_>, line: NodeId, blocks: &[BlockContent]) -> Vec<Quiet>
             (Some(&(block, _, at, within)), _) => Quiet { step, block, at, within, first: false, after: true },
             (None, _) if let Some(before) = i.checked_sub(1).and_then(|i| out.iter().find(|q| q.step == all[i])) => Quiet { step, ..before.clone() },
             (None, Some(&(block, at, _, within))) => Quiet { step, block, at, within: within + 1, first: true, after: true },
-            _ => { let (block, at) = first.unwrap_or((blocks.len(), 0)); Quiet { step, block, at, within: 0, first: false, after: false } }
+            _ => match first {
+                Some((block, at)) => Quiet { step, block, at, within: 0, first: false, after: false },
+                None => Quiet { step, block: blocks.len().saturating_sub(1), at: blocks.last().map_or(0, |b| b.text.encode_utf16().count()), within: 0, first: false, after: true },
+            }
         };
         out.push(q);
     }
@@ -931,14 +994,13 @@ pub(crate) fn spell(doc: Tree<'_>, narrative: NodeId, blocks: &mut [BlockContent
             let name = narrative::name(doc, p);
             parts.push(attr("show", &if form != Form::View && page(doc, &name) == Some(p) { name } else { p.to_string() }));
         }
-        // Those with the same ends stand together.
+        // Those with the same ends stand together, in their order: each lies over the one before.
         let end = |n: Option<NodeId>| n.map(|n| if form == Form::Export { names.get(&n).cloned().unwrap_or(n.to_string()) } else { n.to_string() });
         let mut groups: Vec<((Option<NodeId>, Option<NodeId>), Vec<String>)> = Vec::new();
         for (_, c) in changes_of(doc, s) {
             let (ends, (what, to)) = ((ref_of(&c.over), ref_of(&c.until)), spell_change(&book, shown, &c, form != Form::View));
-            match groups.iter_mut().find(|g| g.0 == ends) { Some(g) => g.1.push(attr(&what, &to)), None => groups.push((ends, vec![attr(&what, &to)])) }
+            match groups.last_mut().filter(|g| g.0 == ends) { Some(g) => g.1.push(attr(&what, &to)), None => groups.push((ends, vec![attr(&what, &to)])) }
         }
-        groups.sort_by_key(|g| g.0 != (None, None));
         let mut groups = groups.into_iter().map(|((over, until), all)| {
             let ends = [("over", over), ("until", until)].into_iter().filter_map(|(k, n)| Some(attr(k, &end(n)?)));
             all.into_iter().chain(ends).collect::<Vec<_>>().join(" ")
@@ -955,27 +1017,38 @@ pub(crate) fn spell(doc: Tree<'_>, narrative: NodeId, blocks: &mut [BlockContent
         }
         parts.join(" ")
     };
-    let mut shown = None;
-    let mut said = Vec::new();
+    // The page of each is that which the line has there, as `resolve` finds it again.
+    let line = pages(doc, line, &BTreeMap::new());
+    let place = |s: NodeId| line.iter().position(|x| x.0 == s);
+    let at = |s: NodeId| place(s).and_then(|i| line[i].1);
+    // How far one has come: what names something in words before all steps is about the first page, if that is there by then.
+    let mut top = None;
+    let page = |top: Option<usize>| top.map_or_else(|| line.iter().find_map(|x| x.1).filter(|_| form != Form::Export), |i| line[i].1);
     let mut silent = quiet.into_iter().peekable();
+    let mut said = Vec::new();
     for (b, c) in blocks.iter_mut().enumerate() {
-        let own = c.step.parse().ok();
-        shown = own.and_then(|s| page_of(doc, s)).or(shown);
-        c.step = own.map(|s| braces(s, shown)).unwrap_or_default();
-        for m in &mut c.marks {
+        while let Some(q) = silent.next_if(|q| q.block <= b && !q.after) {
+            top = top.max(place(q.step));
+            said.push((q.clone(), braces(q.step, at(q.step))));
+        }
+        let (before, told) = (page(top), c.told_in());
+        top = c.links().iter().map(|l| place(l.parse().expect("a step"))).max().flatten().max(top);
+        c.step = c.step.parse().map(|s| braces(s, at(s))).unwrap_or_default();
+        for (m, told) in c.marks.iter_mut().zip(told) {
             let Some(t) = m.target.clone() else { continue };
+            let shown = told.map_or(before, |s| at(s.parse().expect("a step")));
             m.target = Some(match m.kind.as_str() {
-                "go" => braces(t.parse().expect("a step"), shown),
+                "go" => { let s = t.parse().expect("a step"); braces(s, at(s)) }
                 _ if form == Form::View => t,
                 "value" => leaf(&book, shown, &t).map_or(t, |l| called(&book, shown, l)),
                 _ => t.split_whitespace().map(|n| n.parse().map_or(n.to_owned(), |n| name(&book, shown, n))).collect::<Vec<_>>().join(" "),
             });
         }
         while let Some(q) = silent.next_if(|q| q.block <= b) {
-            shown = page_of(doc, q.step).or(shown);
-            said.push((q.clone(), braces(q.step, shown)));
+            top = top.max(place(q.step));
+            said.push((q.clone(), braces(q.step, at(q.step))));
         }
     }
-    said.extend(silent.map(|q| { let t = braces(q.step, shown); (q, t) }));
+    said.extend(silent.map(|q| { let t = braces(q.step, at(q.step)); (q, t) }));
     said
 }

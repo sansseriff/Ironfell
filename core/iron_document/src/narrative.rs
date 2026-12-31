@@ -79,24 +79,9 @@ impl BlockContent {
 
     /// The `block` and `richtext` facets that store this.
     pub fn facets(&self) -> Vec<Facet> {
-        let mut b = Block::default();
-        b.kind = Slot::Const(Value::Enum(self.kind.clone()));
-        b.level = Slot::Const(Value::Number(self.level as f64));
-        b.step = line::to_ref(self.step.parse().ok());
-        let mut r = RichText::default();
-        r.text = Slot::Const(Value::Str(self.text.clone()));
-        r.marks = Slot::Const(Value::Str(marks_json(&self.marks)));
+        let b = Block { kind: Slot::Const(Value::Enum(self.kind.clone())), level: Slot::Const(Value::Number(self.level as f64)), step: line::to_ref(self.step.parse().ok()) };
+        let r = RichText { text: Slot::Const(Value::Str(self.text.clone())), marks: Slot::Const(Value::Str(marks_json(&self.marks))) };
         vec![b.wrap(), r.wrap()]
-    }
-
-    fn leaves(&self) -> [(&'static str, Slot); 5] {
-        [
-            ("block.kind", Slot::Const(Value::Enum(self.kind.clone()))),
-            ("block.level", Slot::Const(Value::Number(self.level as f64))),
-            ("block.step", line::to_ref(self.step.parse().ok())),
-            ("richtext.text", Slot::Const(Value::Str(self.text.clone()))),
-            ("richtext.marks", Slot::Const(Value::Str(marks_json(&self.marks)))),
-        ]
     }
 
     /// The steps it speaks of, in the order they are read.
@@ -104,6 +89,13 @@ impl BlockContent {
         let mut gos: Vec<&Mark> = self.marks.iter().filter(|m| m.kind == "go").collect();
         gos.sort_by_key(|m| (m.start, std::cmp::Reverse(m.end)));
         Some(&self.step).filter(|s| !s.is_empty()).into_iter().chain(gos.iter().filter_map(|m| m.target.as_ref())).cloned().collect()
+    }
+
+    /// For each mark, the step it is read in or after: the last that the block speaks of by then.
+    pub(crate) fn told_in(&self) -> Vec<Option<String>> {
+        let own = Some(&self.step).filter(|s| !s.is_empty());
+        let last = |at: usize| self.marks.iter().filter(|m| m.kind == "go" && m.start <= at).max_by_key(|m| (m.start, std::cmp::Reverse(m.end))).and_then(|m| m.target.as_ref()).or(own).cloned();
+        self.marks.iter().map(|m| last(m.start)).collect()
     }
 
     /// Each link becomes `to` of it, or none.
@@ -213,12 +205,11 @@ pub fn words(doc: Tree<'_>, narrative: NodeId) -> BTreeMap<NodeId, (NodeId, Stri
     out
 }
 
-/// The page that is shown once `after` (a block's id; none: the beginning) has been read.
-pub(crate) fn shown_at(doc: Tree<'_>, narrative: NodeId, after: Option<&str>) -> Option<NodeId> {
-    let after: NodeId = after?.parse().ok()?;
+/// The steps that are spoken of up to the end of `after` (a block's id; none: the beginning).
+pub(crate) fn links_to(doc: Tree<'_>, narrative: NodeId, after: Option<&str>) -> Vec<String> {
     let blocks = blocks(doc, narrative);
-    let end = blocks.iter().position(|(b, _)| *b == after)? + 1;
-    blocks[..end].iter().rev().find_map(|(_, c)| line::page_of(doc, c.step.parse().ok()?))
+    let end = after.and_then(|a| blocks.iter().position(|(b, _)| b.to_string() == a)).map_or(0, |i| i + 1);
+    blocks[..end].iter().flat_map(|(_, c)| c.links()).collect()
 }
 
 /// The ops creating a narrative root named `name` that says `text`, after the last root, and what of it speaks of nothing that is here.
@@ -227,7 +218,8 @@ pub fn create_ops(doc: Tree<'_>, name: &str, mut text: Text) -> Result<(NodeId, 
     let order = doc.last_root().and_then(|r| doc.live(r)).map_or_else(OrderKey::first, |n| OrderKey::after(&n.order));
     let mut nm = Name::default();
     nm.text = Slot::Const(Value::Str(name.into()));
-    let wrong = line::resolve(doc, &mut text, None, None);
+    let line = line::line_for(doc, None, &text.said, [].iter());
+    let wrong = line::resolve(doc, &mut text, line, &[]);
     let blocks = text.blocks.into_iter().enumerate();
     let edits: Vec<Edit> = blocks.map(|(k, block)| Edit::Insert { key: format!("w{k}"), after: k.checked_sub(1).map(|p| format!("w{p}")), block }).collect();
     let mut ops = vec![Op::Create { id, ty: ty("narrative"), parent: None, order, facets: vec![nm.wrap()] }];
@@ -298,6 +290,7 @@ fn plan_in(doc: Tree<'_>, narrative: NodeId, edits: &[Edit], said: &[Said], how:
         if current.contains(&id) { Ok(id) } else { Err(format!("{s} is not a block of {narrative}")) }
     };
     let mut fresh = (how.fresh..).map(|i| doc.next_id().offset(i));
+    let steps = line::line_of(doc, narrative).map(|l| line::steps_in(doc, l)).unwrap_or_default();
     let mut out = Planned::default();
     // The final sequence, by id; moved and inserted ones get new keys.
     let mut seq: Vec<NodeId> = current.clone();
@@ -341,6 +334,8 @@ fn plan_in(doc: Tree<'_>, narrative: NodeId, edits: &[Edit], said: &[Said], how:
                 content(doc, id).ok_or_else(|| format!("{id} is not a block"))?;
                 set.insert(id, block.clone());
             }
+            // A step, by the one who sees it in the text.
+            Edit::Delete { id } if let Some(step) = id.parse().ok().filter(|&s| steps.contains(&s)) => out.ops.push(Op::Delete { id: step }),
             Edit::Delete { id } => {
                 let id = resolve(id, &out.minted)?;
                 seq.retain(|&x| x != id);
@@ -367,7 +362,8 @@ fn plan_in(doc: Tree<'_>, narrative: NodeId, edits: &[Edit], said: &[Said], how:
     let before = links(&blocks(doc, narrative));
     let mut now: Vec<(NodeId, BlockContent)> = seq.iter().filter_map(|b| Some((*b, created.get(b).or(set.get(b)).cloned().or_else(|| content(doc, *b))?))).collect();
     let last = seq.iter().rev().find(|b| created.contains_key(b) || set.contains_key(b)).copied().or(how.after);
-    let (ops, steps) = line::lower(doc, line::Into { narrative, anew: how.anew, blocks: &mut now, last }, said, &mut fresh)?;
+    let line = if how.anew { None } else { line::line_for(doc, Some(narrative), said, now.iter().map(|b| &b.1)) };
+    let (ops, made) = line::lower(doc, line::Into { narrative, line, blocks: &mut now, last }, said, &mut fresh)?;
     let after = links(&now);
     out.silent = before.into_iter().filter(|s| !after.contains(s) && doc.is_live(*s) && !said.iter().any(|x| x.id.as_ref().is_some_and(|id| id.parse() == Ok(*s)))).collect();
     for (id, c) in now {
@@ -375,10 +371,12 @@ fn plan_in(doc: Tree<'_>, narrative: NodeId, edits: &[Edit], said: &[Said], how:
             *b = c;
         } else if set.contains_key(&id) {
             let old = content(doc, id).expect("looked at above");
-            out.ops.extend(c.leaves().into_iter().zip(old.leaves()).filter(|(new, was)| new != was).map(|((path, slot), _)| Op::Set { id, path: path.parse().expect("declared leaf"), slot }));
+            for ((new, was), fields) in c.facets().iter().zip(&old.facets()).zip([&["kind", "level", "step"][..], &["text", "marks"]]) {
+                line::write_over(&mut out.ops, id, new, was, fields);
+            }
         }
     }
-    out.minted.extend(steps);
+    out.minted.extend(made);
     // Keys: blocks that did not move keep theirs (their relative order is
     // unchanged); each placed one goes between its neighbours.
     let key_of = |id: NodeId| doc.live(id).map(|n| n.order.clone());
@@ -491,19 +489,15 @@ pub fn to_markdown(doc: Tree<'_>, narrative: NodeId, form: Form) -> String {
         let (after, within): (Vec<_>, Vec<_>) = rest.into_iter().partition(|(q, _)| q.within == 0 && !gos().any(|m| m.start >= q.at));
         before.into_iter().for_each(|(_, s)| put(format!("::step{{{s}}}")));
         let id = if form == Form::View { format!("[{}] ", ids[b]) } else { String::new() };
-        put(id + &block_markdown_with(c, &within));
+        put(id + &block_markdown(c, &within));
         after.into_iter().for_each(|(_, s)| put(format!("::step{{{s}}}")));
     }
     quiet.iter().filter(|(q, _)| q.block >= said.len()).for_each(|(_, s)| put(format!("::step{{{s}}}")));
     out
 }
 
-pub fn block_markdown(c: &BlockContent) -> String {
-    block_markdown_with(c, &[])
-}
-
-fn block_markdown_with(c: &BlockContent, quiet: &[&(line::Quiet, String)]) -> String {
-    let inline = || inline_with(&c.text, &c.marks, quiet);
+fn block_markdown(c: &BlockContent, quiet: &[&(line::Quiet, String)]) -> String {
+    let inline = || inline_markdown(&c.text, &c.marks, quiet);
     match c.kind.as_str() {
         "heading" => format!("{} {}", "#".repeat(c.level.clamp(1, 6) as usize), inline()),
         "bullet" => format!("- {}", inline()),
@@ -541,11 +535,7 @@ pub(crate) fn attr_value(v: &str) -> String {
 }
 
 /// A block's text with its marks as markdown and directives.
-pub fn inline_markdown(text: &str, marks: &[Mark]) -> String {
-    inline_with(text, marks, &[])
-}
-
-fn inline_with(text: &str, marks: &[Mark], quiet: &[&(line::Quiet, String)]) -> String {
+pub fn inline_markdown(text: &str, marks: &[Mark], quiet: &[&(line::Quiet, String)]) -> String {
     // Marks by start, longest first, so an outer one opens before an inner; of the same words a step is around the others, and code within all.
     let mut order: Vec<usize> = (0..marks.len()).filter(|&i| marks[i].kind != "value").collect();
     order.sort_by_key(|&i| (marks[i].start, std::cmp::Reverse(marks[i].end), marks[i].kind != "go", marks[i].kind == "code"));
@@ -683,7 +673,10 @@ pub fn parse_markdown(md: &str) -> Text {
         }
         if let Some(r) = t.strip_prefix("::step{") {
             flush(&mut para, &mut out);
-            say(&mut out.said, closing(r, '{', '}').map_or(r, |end| &r[..end]), None);
+            let end = closing(r, '{', '}').unwrap_or(r.len());
+            say(&mut out.said, &r[..end], None);
+            // Words behind it are a paragraph.
+            para.extend(r.get(end + 1..).map(|w| w.trim().to_owned()).filter(|w| !w.is_empty()));
             continue;
         }
         if let Some(rest) = t.strip_prefix("::view") {
@@ -695,9 +688,10 @@ pub fn parse_markdown(md: &str) -> Text {
                 }
                 None => ("", rest),
             };
-            let attrs = rest.strip_prefix('{').and_then(|r| closing(r, '{', '}').map(|e| &r[..e])).unwrap_or_default();
+            let (attrs, rest) = rest.strip_prefix('{').and_then(|r| closing(r, '{', '}').map(|e| (&r[..e], &r[e + 1..]))).unwrap_or(("", rest));
             let step = say(&mut out.said, attrs, None);
             out.add("view", caption).step = step;
+            para.extend(Some(rest.trim().to_owned()).filter(|w| !w.is_empty()));
             continue;
         }
         let hashes = t.chars().take_while(|&c| c == '#').count();
@@ -982,7 +976,7 @@ mod tests {
             let (text, marks) = parse_inline(md, &mut said);
             let mut c = BlockContent { text, marks, ..Default::default() };
             c.relink(|l| said.iter().find(|s| s.key == l).and_then(|s| s.id.clone()));
-            let back = inline_markdown(&c.text, &c.marks);
+            let back = inline_markdown(&c.text, &c.marks, &[]);
             assert_eq!(back, md);
         }
         let (text, marks) = parse_inline("a :e[laser]{#4} b", &mut vec![]);
@@ -998,7 +992,7 @@ mod tests {
     fn offsets_are_utf16() {
         let (text, marks) = parse_inline("µ😀 :e[x]{#4}", &mut vec![]);
         assert_eq!(marks[0].start, 4, "µ is 1 unit, 😀 is 2, the space 1");
-        assert_eq!(inline_markdown(&text, &marks), "µ😀 :e[x]{#4}");
+        assert_eq!(inline_markdown(&text, &marks, &[]), "µ😀 :e[x]{#4}");
     }
 
     #[test]
@@ -1013,8 +1007,8 @@ mod tests {
         assert_eq!((t.said[0].show.as_deref(), t.said[0].focus.as_deref(), b[7].text.as_str(), &b[7].step, t.at[&b[7].step]), (Some("bench"), Some("#9"), "The bench", &t.said[0].key, 7));
         assert_eq!(b[8].text, "tagged line");
         for c in b.iter().filter(|c| c.kind != "view") {
-            let again = parse_markdown(&block_markdown(c)).blocks;
-            assert_eq!(again, vec![c.clone()], "{}", block_markdown(c));
+            let again = parse_markdown(&block_markdown(c, &[])).blocks;
+            assert_eq!(again, vec![c.clone()], "{}", block_markdown(c, &[]));
         }
     }
 }

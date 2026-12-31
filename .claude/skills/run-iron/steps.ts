@@ -83,9 +83,22 @@ await editor('four', (e) => { const v = e.view, [b, c] = [e.steps[1].id, e.steps
 same(await body('four'), '::step{gap=1} | :go[B]{gap=2 over=s4} | :go[C]{gap=3 as=s4} | :go[D]{gap=5}', 'a block that is pulled while the text is typed in is the one that changes');
 // The words of A went, and it happens still: it stands as a dot, and in the text on a line of its own.
 same(await editor('four', (e) => [e.steps.length, e.view.dom.querySelectorAll('.nb-quiet').length]), [4, 1], 'a step whose words were deleted is there without words');
+// It goes along with what is typed before it, and Backspace behind it deletes it, as a letter.
+{
+  const dot = (e: any) => e.view.posAtDOM(e.view.dom.querySelector('.nb-quiet'), 0);
+  const at = await editor('four', dot); await type('four', (v) => { let to = 0; v.state.doc.forEach((_n: any, pos: number, i: number) => { if (!i) to = pos + 1; }); v.dispatch(v.state.tr.insertText('Well: ', to)); });
+  same(await editor('four', dot), at + 6, 'a dot goes along with the words before it'); await rest(700);
+  await editor('four', (e) => { const v = e.view, at = v.posAtDOM(v.dom.querySelector('.nb-quiet'), 0); v.dispatch(v.state.tr.setSelection(v.state.selection.constructor.near(v.state.doc.resolve(at)))); v.focus(); });
+  await p.keyboard.press('Backspace'); await rest(500);
+  same([await editor('four', (e) => [e.steps.length, e.view.dom.querySelectorAll('.nb-quiet').length]), (await body('four')).includes('::step')], [[3, 0], false], 'Backspace behind a dot deletes its step');
+  await p.keyboard.press('Meta+z'); await rest(500); same((await body('four')).includes('::step{gap=1}'), true, 'and undo brings it back');
+}
 // A view block takes the reader to where it stands.
 await editor('four', (e) => e.stand(2, 1)); await rest(100); const later = (await now()).gap; await p.locator('.nb-view-header:visible').first().click(); await rest(300);
-same([later, (await now()).gap], [3, 4], 'a press on a view block goes back to it'); await close('four');
+same([later, (await now()).gap], [3, 4], 'a press on a view block goes back to it');
+// Without the block its page is still turned to: a ring says so.
+await editor('four', (e) => { const v = e.view; let to = 0, from = 0; v.state.doc.forEach((n: any, pos: number) => { if (n.type.name === 'view') { from = pos; to = pos + n.nodeSize; } }); v.dispatch(v.state.tr.delete(from, to)); }); await rest(900);
+same(await editor('four', (e) => [...e.view.dom.querySelectorAll('.nb-turn')].map((d: any) => d.title)), ['Shows Tank from here on. Backspace deletes it'], 'a page whose block is gone is there as a ring'); await close('four');
 
 // A paragraph plays, and someone reads another text: the page is theirs.
 await open('one'); await editor('one', (e) => e.stand(-1, 1)); await rest(100); { const r = (await p.locator('[data-steps-timeline] .ruler').boundingBox())!; await p.mouse.move(r.x + 5, r.y + 10); await p.keyboard.press('ArrowDown'); } await rest(500);

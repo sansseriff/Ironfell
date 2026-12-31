@@ -177,6 +177,17 @@ describe('a run writes only the document it began on (4A-1)', () => {
     }
   });
 
+  test('a narrative is replaced only as it was read, also in a later run, and once', async () => {
+    const e = engine(doc('A', 4));
+    const host = { ...e.host, command: (async (c: any) => c.op === 'narrative_markdown' ? { ok: true, name: 'story', markdown: 'As read.' } : c.op === 'narrative_read' ? { ok: true, id: '#9', name: 'story', line: '#8', steps: [], changes: [] } : e.host.command(c)) as typeof e.host.command };
+    const tools = makeCodeTools(host);
+    await tools.run(`return (await iron.narrative('story')).markdown;`);
+    const r = await tools.run(`const tx = await iron.tx(); tx.setNarrative('#9', 'New.'); tx.setNarrative('#9', 'Newer.'); await tx.commit();
+      const next = await iron.tx(); next.setNarrative('story', 'Newest.'); return await next.commit();`);
+    expect(r).toMatchObject({ ok: true });
+    expect(e.sent.filter((c) => c.op === 'tx_apply').flatMap((c: any) => c.request.intents.map((i: any) => i.was))).toEqual(['As read.', undefined, undefined]);
+  });
+
   test('a run reads the identity once to bind, and once to check what it committed', async () => {
     const e = engine(doc('A', 4));
     const r = await makeCodeTools(e.host).run(`${SET} return await tx.commit();`);

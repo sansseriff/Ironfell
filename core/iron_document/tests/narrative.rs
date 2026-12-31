@@ -294,7 +294,7 @@ fn a_text_that_speaks_of_what_is_not_there_is_refused_and_says_why() {
     let md = narrative::to_markdown(store.tree(), n, line::Form::Export);
     assert_eq!(md.trim_end(), STORY, "it reads as it was written");
     let mut again = narrative::parse_markdown(&md);
-    assert_eq!(line::resolve(store.tree(), &mut again, None, None), Vec::<String>::new());
+    assert_eq!(line::resolve(store.tree(), &mut again, None, &[]), Vec::<String>::new());
 }
 
 fn id_of(store: &Store, name: &str) -> NodeId {
@@ -567,7 +567,7 @@ fn a_text_that_is_read_out_and_written_again_says_the_same() {
     assert!(md.contains(&format!("{{{id}=")), "{md}");
     // The words of a step are around code, whatever comes first in the block.
     let mark = |kind: &str| narrative::Mark { kind: kind.into(), start: 0, end: 1, ..Default::default() };
-    assert_eq!(narrative::inline_markdown("x", &[mark("code"), mark("go")]), ":go[`x`]{}");
+    assert_eq!(narrative::inline_markdown("x", &[mark("code"), mark("go")], &[]), ":go[`x`]{}");
 }
 
 #[test]

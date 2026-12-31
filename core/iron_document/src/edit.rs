@@ -361,7 +361,8 @@ pub(crate) fn intent(v: &serde_json::Value, top: bool, verb: usize, consts: &mut
         }
         "narrate" => {
             let (to, body) = text("narrative").zip(text("text")).ok_or("narrate needs narrative and text")?;
-            return Ok(El { name: "write".into(), attrs: vec![("narrative".into(), to.to_owned()), ("after".into(), "all".into())], text: body.to_owned(), closed: true, ..El::default() });
+            let was = text("was").map(|w| ("was".to_owned(), w.to_owned()));
+            return Ok(El { name: "write".into(), attrs: [("narrative".into(), to.to_owned()), ("after".into(), "all".into())].into_iter().chain(was).collect(), text: body.to_owned(), closed: true, ..El::default() });
         }
         "token" => ("set-token".to_owned(), &["name", "light", "dark"]),
         other => return Err(format!("unknown op {other:?}; ops: create, set, add, delete, reparent, place, link, override, fork, token, context, narrate")),
@@ -1726,7 +1727,13 @@ impl Planner<'_, '_> {
             (n, doc.children(n).iter().take_while(|b| **b != id).last().map(|b| b.to_string()), Some(block.to_owned()))
         };
         let how = narrative::How { after: prev.as_ref().and_then(|p| p.parse().ok()), anew: el.attr("line") == Some("new"), fresh: 0 };
-        let wrong = crate::line::resolve(doc, &mut text, narrative::shown_at(doc, n, prev.as_deref()), Some(n));
+        // What was read may be another by now: other names, other steps. What this edit itself has changed before is no matter.
+        if el.attr("was").is_some_and(|was| was != narrative::to_markdown(self.store.tree(), n, crate::line::Form::Edit)) {
+            return Err("the text, its steps or what they name have changed since it was read: read it again".into());
+        }
+        // On a new line all steps are new.
+        let line = if how.anew { None } else { crate::line::line_for(doc, Some(n), &text.said, [].iter()) };
+        let wrong = crate::line::resolve(doc, &mut text, line, &narrative::links_to(doc, n, prev.as_deref()));
         if !wrong.is_empty() {
             return Err(wrong.join("; "));
         }

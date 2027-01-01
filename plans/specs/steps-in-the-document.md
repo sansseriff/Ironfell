@@ -235,6 +235,29 @@ instance or the source. Because line, step and change are ordinary nodes, the in
 | Same id twice after two people moved words | Two links to one step |
 | Two people move steps in the line at once | As for any node: one order, the same for both |
 
+## 11. What a whole lesson showed
+
+2026-12-31: eight agents retold a film of 19:41 (3Blue1Brown's on the Fourier transform) as one text with 432 steps over eight pages ([the lesson](../../src-ui/demo/fourier/README.md), `?demo=fourier`), and were asked what was hard. It was the test of whether a step is the right thing. 374 steps lie on words, 58 (13 %) have none.
+
+**It holds.** Every scene could be told by steps that change what means something. Each place is the same picture forwards and back, by hand or by number, with no work from the author. Words that link, names for values, and two ends in one pair of braces were liked by all. Nobody needed a master timeline.
+
+**What was missing**, the most often met first. Nothing of it is built, and none of it is decided:
+
+| Wanted | Written instead | What would do |
+|---|---|---|
+| This goes on evenly while I say other things (a clock, a sweep) | The value worked out by hand for each of up to 19 steps; `over=` gives each step an equal share, however long it is | `over=` shares by how long each step takes |
+| Slowly, and softly at both ends | One or the other: a param with a pace goes evenly, one without takes 0.9 s, also for a sweep of eight seconds | How it moves belongs to the change, not to the param: a length, and a curve |
+| This scene, from its beginning | A step without words that sets back all that was left behind. Forgotten ones came back 100 s later | A **setup** (§9): what stands at the beginning of a page, which a step can go to |
+| Set it there, then let it run | Two steps, the first without words; or a value that only ever grows, taken round by the page | A value that jumps |
+| This begins before that is done | The page decides which part of an input comes early, where no reader of the text sees it | A change that begins part of the way through its step |
+| This picture fades into that one | Two inputs, `old` and `fresh`, or 0, 1, 2, 3, 4 with a meaning for odd and even | Open |
+| Two chapters in one text | Names of steps are one list for the whole text: both said `spike`, and the text was refused | The next step of that name |
+| `{a=1 b=2 over=x}` for b alone | It holds for both, without a word about it | Open: say it in the check |
+
+About a third of the inputs of a page (up to 46) only say whether something is there yet. The timeline lists the params of the whole lesson, and not those of the page that is read.
+
+The first three are one thing seen from three sides: a step has no length, and a page has no beginning. Both are in §9 already, as Time and Setup.
+
 ## Not in it
 
 Offsets of marks when two people edit one paragraph (as for every link today); one text with several lines; ties to words; branches; a run with its own copy.

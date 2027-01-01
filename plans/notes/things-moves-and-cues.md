@@ -136,7 +136,7 @@ The same scene again, as a script that builds the page, with nothing said about 
 - Found by it and repaired: a param given to a component came in as its id (`NaN` in the picture, without a word); and a part whose opacity nobody had written stayed faded on the screen when the reader went back (`graph.rs`, `driven`).
 - One scene, two agents each, and it was told by somebody who wanted parts. Whether the guide does it for other pages is not known.
 
-**Next, proposed:** Iron says so at a commit where a page is one program with many inputs of its own, for advice is not always followed.
+**Iron says so, too** (`parts` in what a commit answers): a program that draws straight onto a page out of six params or more that no other program uses. Of the six pages above it names the two that are one program, and nothing in the demo. Whether agents then do it has not been tried.
 
 ### 5.2 What the trial does not show
 

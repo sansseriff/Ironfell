@@ -193,4 +193,11 @@ same((await run(`const tx = await iron.tx(); const r = await tx.preview({ shots:
   await q.evaluate((html: string) => { const e = __narrative.get('words').editor(), v = e.view; v.dispatch(v.state.tr.setSelection(v.state.selection.constructor.atEnd(v.state.doc))); v.pasteHTML(html); return e.flush(); }, copied);
   same([copied.includes('data-go'), (await text()).trim().split('\n\n').slice(1).join(' | ').replace(/ is .*/, '')], [true, ':go[Else]{k=3}Go it'], 'what was copied in one document is words in the next that is opened in the tab');
 }
+// A page that one program draws out of many params of its own is spoken of, and one put together from parts is not.
+const wanted = (grouped: boolean) => run(`const tx = await iron.tx(), page = tx.createComposition('All ${grouped}'), names = ['a', 'b', 'c', 'd', 'e', 'f'];
+const draw = (at, name, of) => tx.createCodeModel(at, { name, inputs: Object.fromEntries(of.map((n) => [n, tx.createParam(page, n, 9)])), source: 'defineModel((i, ui) => ({ scene: Object.keys(i).map((k) => ui.circle({ key: k, cx: 20, cy: 20, r: () => i[k]() })) }))' });
+if (${grouped}) for (const n of names) draw(tx.createNode(page, 'group', { name: 'thing ' + n, width: 40, height: 40 }), n + ' drawing', [n]); else draw(page, 'all of it', names);
+return ((await tx.commit('a page')).parts ?? []).map((x) => x.split(',')[0]);`);
+same([await wanted(false), await wanted(true)], [['all of it draws its page as one program'], []], 'a page that is one program is told to be made of parts');
+
 await b.close(); console.log(wrong.length ? `FAIL ${wrong.join('; ')}` : 'PASS steps'); process.exit(wrong.length ? 1 : 0);

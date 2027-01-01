@@ -342,9 +342,11 @@ interface Tx {
    *  version is the one your commit made. codeModels and layout were read after it, as of observedVersion: when that is
    *  greater, the person or another script edited meanwhile and these may show their edits too; your commit still succeeded.
    *  stale: the document was replaced after your commit succeeded, so nothing was observed. Do not repeat the edit.
+   *  parts: a program that draws a whole page out of many params of its own. Put the page together from parts instead (PARTS), before you go on.
    *  layout, for edited 2D pages, changed visible pages and affected model pages with a problem (use iron.layoutIssues() for all pages): texts that overlap (with where), texts running past their container,
    *  what runs past the presentation frame's ${FRAME_W} × ${FRAME_H} edge, and a large empty part of it. Fix these, then iron.verify() before finishing a turn. */
   commit(label?: string, expectVersion?: number): Promise<{ ok: boolean; version: number; observedVersion?: number; errors?: string[]; stale?: boolean; timedOut?: boolean; sources?: SourceDiff[]; codeModels?: { id: string; busy: boolean; published: number | null; status: string; error?: string; sceneItems: number; dataKeys: string[] }[];
+    parts?: string[];
     layout?: Record<string, { overlappingTexts: { texts: [string, string]; ids: [string, string]; at: number[] }[]; overlapCount: number;
       clippedTexts: { text: string; id: string; container: string; side: string; by: number }[]; clippedCount: number;
       pastEdge: { side: string; by: number; items: number; examples: string[] }[]; largestEmpty: { rect: number[]; share: number } | null }> }>;

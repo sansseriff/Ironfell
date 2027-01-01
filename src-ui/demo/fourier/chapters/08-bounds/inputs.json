@@ -1,0 +1,7 @@
+{
+  "scene": "recap", "expand": 0, "winding": 2.037, "reaction": 0,
+  "interval": 0, "boxed": 0, "limits": { "value": 0, "names": { "infinite": 1, "numeric": 2 } },
+  "scale": { "value": 1, "pace": 0.1 }, "more": 0, "emphasis": 0,
+  "stretch": 1, "inset": 0, "choice": 0, "subscribe": 0, "binge": 0,
+  "players": { "value": 0, "pace": 5.8 }, "rows": { "value": 0, "pace": 1.15 }
+}

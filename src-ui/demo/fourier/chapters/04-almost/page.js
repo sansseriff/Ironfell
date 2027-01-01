@@ -1,7 +1,7 @@
 // What the winding machine makes of other signals: of two beats a second, of two notes at once, and why their sum comes apart again.
-import { BLUE, GREEN, GREY, PINK, RED, TEAL, T, WHITE, YELLOW, clamp, ease, mix, part, stage, val } from 'stage';
+import { BLUE, GREEN, GREY, PINK, RED, TEAL, T, WHITE, YELLOW, clamp, ease, mix, part, stage } from 'stage';
 import { signal, spectrum, speed, timeGraph, turns, wound as woundAt } from 'machine';
-import { creature } from 'creatures';
+import { bubble, classroom } from 'creatures';
 
 defineModel((inputs, ui) => {
   const { scene, named, talk, mood, question, answer, ponder, formula, next, beats, count, winding, wound, mass, whole, old, fresh, hand, played, recalled, blended, second, names, together, machine: set, transformed, spectra, signals, aside, marked, pulled, mixed } = inputs;
@@ -91,18 +91,13 @@ defineModel((inputs, ui) => {
   const paint = () => { const turn = () => 3.15 * mixed(), blot = () => 0.19 * mixed(), edge = (i, r) => { const q = -1.396 + i * Math.PI / 2 + turn() * 2 / r; return [r * Math.cos(q), r * Math.sin(q)]; }, radii = () => Array.from({ length: 260 }, (_, k) => { const a = Math.max(0.02, blot()); return 1 / mix(0.5, 1 / a, k / 259); });
     return [...['#7cb360', '#50b8dd', '#ff7050', '#ffef00'].map((c, i) => M.shape(`paint ${i}`, () => { const rs = radii(), rim = Array.from({ length: 24 }, (_, k) => edge(i + 1 - (k + 1) / 24, 2)); return [...[...rs].reverse().map((r) => edge(i, r)).concat([]), ...rim.reverse(), ...rs.map((r) => edge(i + 1, r))]; }, { fill: c })), M.circle('blot', { r: blot, fill: '#a9a860', color: 'none' })]; };
 
-  // Three who listen and one who explains. Their arms and legs are bent in from where the creatures of the kit have them: `warp` says where a point of a part goes, in heights of the body.
-  const there = () => aside() > 0 ? 1 : talk(), speaks = () => Math.max(part(answer(), 0.1, 0.5), part(next(), 0.3, 0.7), part(ponder(), 0.1, 0.5)), shows = () => part(formula(), 0, 0.4);
-  const body = (key, side, warp, o) => creature({ ...M, shape: (k, pts, more) => M.shape(k, () => { const [a, b] = val(o.at), h = val(o.height); return pts().map(([x, y]) => { const u = (x - a) / h * side, v = (y - b) / h; return [a + side * h * (k.includes('leg') ? u - (k.endsWith('1') ? 0.1 : 0.04) * (1 - v) : k.endsWith('bar') ? warp(u) : u), y]; }); }, more) }, key, { ...o, flip: side < 0 });
-  const listener = (color, i) => body(`listener ${i}`, -1, (x) => { const m = mood(), calm = x > 0 ? 0.84 * x : x; return m >= 0 ? mix(calm, i === 1 && formula() === 0 ? calm : x > -0.33 ? 0.62 * x - 0.125 : x, m) : mix(calm, x > -0.16 ? 0.73 * x - 0.043 : x > -0.33 ? x : 0.7 * x - 0.1, -m); },
-    { at: () => [-5.685 + 2.756 * i, -3.49 + 0.11 * clamp(mood()) - 0.05 * clamp(-mood())], height: () => 2.12 - 0.09 * clamp(mood()) + 0.09 * clamp(-mood()), color, look: [1, 0.4], blink: () => 0.35 * clamp(-mood()), pose: () => mood() < 0 ? ['flat droop', 'flat chin', -mood()] : ['flat droop', i === 1 && formula() === 0 ? 'raise hang' : 'flat head', mood()] });
-  const explainer = () => [body('explainer', 1, (x) => x < 0 ? x : x * mix(0.84, ponder() > 0 ? 0.65 : 1, speaks()), { at: [5.45, -3.49], height: 2.667, look: [-1, 0], pose: () => ponder() > 0 ? ['raise droop', 'raise raise', speaks()] : speaks() > 0 ? [next() > 0 ? 'raise droop' : 'flat droop', 'raise hang', speaks()] : ['flat droop', 'raise droop', shows()] }),
-    M.fade('mouth', () => part(speaks(), 0.4, 0.6), () => M.shape('open mouth', Array.from({ length: 17 }, (_, i) => [4.89 + 0.165 * Math.cos(i / 16 * Math.PI), -1 - 0.11 * Math.sin(i / 16 * Math.PI)]), { fill: '#000000' }))];
-  /** What someone says: [x0, y0, x1, y1] and the point it comes from. It is drawn from the foot of its tail, over the tip and round. */
-  const says = (k, [x0, y0, x1, y1], to, lines, write, size = 0.5) => { const x = (x0 + x1) / 2, y = (y0 + y1) / 2, a = (x1 - x0) / 2, b = (y1 - y0) / 2, side = Math.sign(to[0] - x), foot = (u) => -Math.PI / 2 + Math.asin(u), from = foot(0.065), rim = Array.from({ length: 91 }, (_, i) => { const q = from - (2 * Math.PI - foot(0.27) + from) * i / 90; return [x + side * a * Math.cos(q), y + b * Math.sin(q)]; }), pts = [rim[90], to, ...rim];
-    return ui.when(() => write() > 0, () => [M.shape(k + ' ground', pts, { fill: '#000000', opacity: () => part(write(), 0.4, 0.5) }), M.poly(k + ' rim', pts, { w: 3, to: () => part(write(), 0.07, 0.5) }), lines.map((l, i) => M.text(`${k} ${i}`, l, { at: [x, y + (lines.length > 1 ? 0.09 - 0.6 * i : -0.195)], size, write: () => lines.length > 1 ? part(write(), 0.35 * i, 0.65 + 0.35 * i) : write() }))]); };
-  const talking = () => [['#209fce', '#156d8b', '#50bae0'].map(listener), explainer(), M.fade('question', question, () => says('question', [-1.91, -0.3, 6.1, 1.755], [-1.31, -1.104], ['“Almost” Fourier transform?'], () => 1, 0.483)),
-    says('answer', [-2.465, 0.466, 4.015, 2.955], [3.54, -0.511], ['We’ll get to the real', 'one in a few minutes'], answer, 0.515), says('next', [-3.437, 0.341, 4.096, 2.474], [3.533, -0.489], ['Consider sound editing…'], next), says('ponder', [-0.19, 0.49, 4.015, 3.052], [3.71, -0.52], ['Pause and', 'ponder!'], ponder),
+  // Three who listen and one who explains. Each changes a little after the one to its left.
+  const there = () => aside() > 0 ? 1 : talk(), says = (key, to, box, lines, write, size) => bubble(M, key, { to, box, lines, size, write });
+  const mind = (i) => { const m = mood(), t = 1.7 * Math.abs(m) - 0.35 * i; return m < 0 ? ['rest', formula() > 0 ? 'ponder' : 'doubt', t] : ['rest', i === 1 && formula() === 0 ? 'sceptic' : 'puzzled', t]; };
+  const explains = () => ponder() > 0 ? ['rest', 'cheer', part(ponder(), 0.1, 0.5)] : answer() > 0 ? ['rest', 'speak', part(answer(), 0.1, 0.5)] : ['rest', 'raise', 'speak', part(formula(), 0, 0.4) + part(next(), 0.3, 0.7)];
+  const talking = () => [classroom(M, [0, 1, 2].map((i) => ({ pose: () => mind(i), look: [1, 0.4] })), { pose: explains, look: () => formula() > 0 && next() < 0.5 ? [-0.8, 0.7] : [-1, 0] }),
+    bubble(M, 'question', { to: [-1.31, -1.104], box: [-1.91, -0.3, 6.1, 1.755], lines: ['“Almost” Fourier transform?'], size: 0.483, opacity: question }),
+    says('answer', [3.519, -0.511], [-2.474, 0.452, 4.015, 2.97], ['We’ll get to the real', 'one in a few minutes'], answer, 0.515), says('next', [3.519, -0.496], [-3.452, 0.348, 4.096, 2.481], ['Consider sound editing…'], next), says('ponder', [3.71, -0.52], [-0.19, 0.49, 4.015, 3.052], ['Pause and', 'ponder!'], ponder),
     M.fade('formula', () => formula() > 0 && formula() < 2 ? 1 : 0, () => M.text('the real one', T`\hat g(f)=\int_{-\infty}^{\infty}g(t)e^{-2\pi ift}dt`, { size: 0.524, at: () => { const u = clamp(formula() - 1), v = 1 - u, s = -0.36 * (15 * u * u * v ** 4 + 20 * u ** 3 * v ** 3) + 15 * u ** 4 * v * v + 6 * u ** 5 * v + u ** 6; return [0.43 + 13 * s, 0.2 - 2 * s]; }, write: () => clamp(1.25 * formula()) }))];
 
   const show = (name, make) => ui.when(() => scene() === name, make);

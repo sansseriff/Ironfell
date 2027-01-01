@@ -17,6 +17,12 @@ transcript. Keep it so, and never copy a sentence of the film into `told.md`.
 | `fourier.ts` | puts chapters into a document: `make(page, ['winding'])` |
 | `check.ts` | pictures of the lesson at seconds of the film, beside the film's |
 
+## Open it, change it
+
+`?demo=fourier` opens the lesson, a document made from this folder (`src-ui/demo/fourier.json`). After a change run
+`BASE=<dev server> bun src-ui/demo/fourier/fourier.ts` (~5 s); `tests/fourier-lesson.test.ts` fails until then. `film.ts` records
+the lesson at the film's own times, with the film's sound, into a folder outside the repository.
+
 ## Times
 
 In `told.md` a step may begin with `@12.5-14`: in the film it happens from 12.5 s to 14 s. The builder takes it out, so the

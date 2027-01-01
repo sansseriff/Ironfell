@@ -1,46 +1,24 @@
-import { BLUE, BLUE_D, BLUE_E, RED, T, TEAL, WHITE, YELLOW, clamp, ease, mix, part, pulse, stage } from 'stage';
+import { BLUE, RED, T, TEAL, WHITE, YELLOW, clamp, ease, mix, part, pulse, stage } from 'stage';
 import { signal, speed, spectrum, wound } from 'machine';
-import { creature } from 'creatures';
+import { LISTENERS, bubble, classroom, creature } from 'creatures';
 
 defineModel((inputs, ui) => {
   const { scene, recording: play, listen, scowl, trace, transform, highlight, width, gain, inverse, reconstruct, question, ponder, blink, exchange, clear, bend, winding } = inputs;
   const M = stage(ui), left = -6.415, blush = '#e69caf', rose = '#d45b9b';
   const recording = () => ease(part(play(), 0.524, 1));
 
-  // A slightly narrower stance and a shorter reach when the listener covers both ears.
-  const pi = (key, { at: [x, y], height: h, flip = false, ears = () => 0, puzzled = () => 0, reach = 0.12, ...face }) => {
-    const sign = flip ? 1 : -1;
-    const fit = ([a, b], limb) => {
-      const u = sign * (a - x) / h, v = (b - y) / h;
-      if (limb) {
-        const dx = u > 0.18 ? -0.021 - 0.024 * (2 * v - 1) ** 2 : 0.024 - 0.05 * v - 0.09 * ease((v - 0.1) / 0.54);
-        return [a + sign * h * dx, b];
-      }
-      const hand = clamp((0.06 - u) / 0.43);
-      const dx = -0.072 - (reach + 0.11 * ears()) * (u - 0.23) + hand * (0.055 + puzzled() * 0.19);
-      return [a + sign * h * dx, b + h * (hand * (0.065 * puzzled() - (reach > 0 ? 0.03 : 0)) - 0.33 * ears() * Math.max(0, v - 0.99))];
-    };
-    const fitted = (draw) => (k, points, style) => draw(k, () => {
-      const p = points(), limb = p.some(([, b]) => b < y + 0.3 * h);
-      return p.map((q) => fit(q, limb));
-    }, style);
-    return creature({ ...M, shape: fitted(M.shape), poly: fitted(M.poly) }, key, { at: [x, y], height: h, flip, ...face });
-  };
-  const classroom = (asking) => {
-    const [x, y, rx, ry, angle, tip] = asking ? [0.82, 0.75, 2.72, 1.03, -1.74, [-1.51, -1.26]] : [0.33, 1.41, 3.77, 1.07, -1.4, [3.53, -0.49]];
-    const edge = Array.from({ length: 101 }, (_, i) => { const a = angle + 0.105 + i * (2 * Math.PI - 0.21) / 100; return [x + rx * Math.cos(a), y + ry * Math.sin(a)]; });
-    return [
-      ...[BLUE_D, BLUE_E, BLUE].map((color, i) => pi('student ' + i, {
-        color, flip: true, at: [-5.52 + 2.75 * i, -3.49], height: asking ? 2.15 : 2.18,
-        reach: asking ? -0.01 : 0.2, puzzled: () => asking && i !== 1 ? ponder() : 0,
-        pose: () => !asking ? 'flat chin' : i === 1 ? ['flat raise', 'raise droop', ponder()] : ['flat droop', 'flat head', ponder()],
-        look: () => asking && i === 2 ? mix([1, 0.3], [-1, 1], pulse(question() * 0.5 + ponder() * 0.5)) : [1, 0.35],
-      })),
-      pi('teacher', { at: [5.25, -3.48], height: 2.67, reach: 0, pose: asking ? 'flat droop' : 'flat hang', look: [-1, 0], mouth: asking ? 'flat' : 'open', blink: () => pulse(blink()) }),
-      M.poly('bubble', [tip, ...edge, tip], { w: 3, to: asking ? () => clamp(2 * question()) : 1 }),
-      M.text('remark', asking ? 'Inverse Fourier?' : 'Consider sound editing…', { at: [x, y - 0.17], size: asking ? 0.49 : 0.5, write: asking ? question : 1 }),
-    ];
-  };
+  // How the last chapter ended.
+  const before = () => [
+    classroom(M, [0, 1, 2].map(() => ({ pose: 'ponder', look: [1, 0.35] })), { pose: 'speak' }),
+    bubble(M, 'announced', { box: [-3.452, 0.348, 4.096, 2.481], to: [3.519, -0.496], lines: ['Consider sound editing…'] }),
+  ];
+  const class_ = () => [
+    classroom(M, [0, 1, 2].map((i) => ({
+      pose: () => i === 1 ? ['rest', 'ask', 'raise', part(question(), 0.25, 0.6) + ponder()] : ['rest', 'puzzled', 1.7 * ponder() - 0.35 * i],
+      look: () => i === 2 ? mix([1, 0.3], [-1, 1], pulse(question() * 0.5 + ponder() * 0.5)) : [1, 0.35],
+    })), { look: [-0.8, 0.7], blink: () => pulse(blink()) }),
+    bubble(M, 'remark', { box: [-1.911, -0.296, 3.541, 1.77], to: [-1.519, -1.111], lines: ['Inverse Fourier?'], size: 0.49, write: question, drawn: () => clamp(2 * question()) }),
+  ];
 
   // Repeated pressure fronts spread and die away as the cone moves.
   const speaker = () => {
@@ -50,10 +28,9 @@ defineModel((inputs, ui) => {
     const beats = [0, 0.157, 0.187, 0.28, 0.306, 0.375, 0.417, 0.457, 0.56, 0.61, 0.745, 0.76];
     const fronts = [...beats, 0.842, ...beats.map((t) => 1.684 - t)];
     return [
-      pi('listener', { ears: () => wince() * (1 - scowl()), at: [-5.26, -3.52], height: 2.74, flip: true, color: BLUE_E,
-        pose: () => scowl() ? thinking() ? ['raise raise', 'flat chin', thinking()] : ['head head', 'raise raise', scowl()] : ['flat droop', 'head head', wince()],
-        look: () => mix([1 - wince() + scowl(), -0.4], [1, 1], thinking()), mouth: () => scowl() > 0.4 && thinking() < 0.7 ? 'sad' : 'flat',
-        blink: () => Math.max(pulse(part(scowl(), 0.35, 0.6)), pulse(part(trace(), 0.19, 0.25)), 0.22 * thinking()) }),
+      // He covers his ears, is cross, and wonders what to do about it.
+      creature(M, 'listener', { at: [-5.263, -3.474], height: 2.644, flip: true, color: LISTENERS[1], pose: () => ['rest', 'ears', 'cross', 'ponder', wince() + scowl() + thinking()],
+        look: () => mix(mix([1, -0.1], [0.1, 0.1], wince() - scowl()), [0.7, 0.9], thinking()), blink: () => Math.max(pulse(part(scowl(), 0.35, 0.6)), pulse(part(trace(), 0.19, 0.25))) }),
       M.box('cabinet', [-0.605, -3.33, 0.605, -1.515], { color: WHITE, w: 5 }),
       ...[-0.45, 0.45].map((x) => [M.line('stand ' + x, [x, -3.33], [x, -3.48], { w: 5 }), M.line('foot ' + x, [x - 0.08, -3.48], [x + 0.08, -3.48], { w: 5 })]),
       M.circle('tweeter', { at: [0, -1.82], r: 0.15, w: 5 }), M.circle('woofer', { at: cone, r: 0.45, w: 5 }),
@@ -82,7 +59,7 @@ defineModel((inputs, ui) => {
     M.text(key + ' kind', 'transform', { at: [x, 0.03], color, write: () => part(amount(), 0.35, 1) }),
   ];
   const studio = () => [
-    M.fade('class', () => 1 - recording(), () => classroom(false)),
+    M.fade('class', () => 1 - recording(), before),
     M.fade('playback', () => recording() * (1 - part(down(), 0.6, 1)), () => ui.group({ key: 'leaving', y: () => M.S() * 4 * down(), children: speaker().flat(Infinity) })),
     M.fade('voltage', () => ease(part(trace(), 0, 0.13)), () => time.items),
     ui.when(() => trace() > 0, () => time.graph('sound', (x) => original.at(x / 2) / 3, [0, () => 12 * mix(clamp(trace() / 0.8), ease(trace() / 0.8), 0.72)], { color: BLUE, n: 900, w: () => 4 - 3 * up(), opacity: () => 1 - 0.57 * up() })),
@@ -133,5 +110,5 @@ defineModel((inputs, ui) => {
       M.dot('balance', () => onPlane(mean(winding()).map((v) => v * reset())), { color: () => ui.mix(RED, rose, reset()) }),
     ];
   };
-  return { scene: [ui.when(() => scene() === 'studio', studio), ui.when(() => scene() === 'class', () => classroom(true)), ui.when(() => scene() === 'machine', machine)] };
+  return { scene: [ui.when(() => scene() === 'studio', studio), ui.when(() => scene() === 'class', class_), ui.when(() => scene() === 'machine', machine)] };
 });

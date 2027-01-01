@@ -1,12 +1,11 @@
 // The plane as the plane of complex numbers, e^(xi) turning in it, and the winding and its centre of mass as one formula.
 import { GREEN, PINK, RED, T, TEAL, WHITE, YELLOW, clamp, ease, mix, part, pulse, stage } from 'stage';
 import { centre, signal, spectrum, speed as rate_, timeGraph, winding as wind, wound } from 'machine';
-import { bubble, creature } from 'creatures';
+import { LISTENERS, bubble, classroom, creature } from 'creatures';
 import { END, ROUND, WHOLE, ZERO, beats, complexPlane, exponential, integral, middle, on, panel, plate, rotation, windOn } from 'complex';
 
 defineModel((inputs, ui) => {
   const { scene, back, winding, panel: above, speed, lit, drawn, hand, hands, title, numbers, point, value, wander, arrow, angle, walked, way, units, formula, pointed, rate, seconds, f, minus, scaled, groups, slide, asked, name, boxed, teacher, bend, plot, thin, sampled, carried, adding, sum, index, limit, student, mass } = inputs;
-  const SEA = ['#209fce', '#136e8b', '#50bae0'];   // the three who listen
   const M = stage(ui), g = beats(), px = (x, y) => [(x - 960) / 135, (540 - y) / 135], only = (word, make) => ui.when(() => scene() === word, () => [make()].flat(Infinity));
   const near = (v, n) => clamp(1 - Math.abs(v - n));
 
@@ -35,10 +34,6 @@ defineModel((inputs, ui) => {
   }));
   const added = ui.when(() => adding() > 0 && adding() < 1, () => times[0].map((t, i) => M.dot(`added ${i}`, () => on(wound(g, t, 0.2)), { color: TEAL, r: 0.05, opacity: () => pulse((adding() * 1.5 - i / 19) * 2) })));
 
-  // The student's right arm: hanging, at the head, at the chin. Each is a line through [x, y, how thick].
-  const ARMS = [[[1700, 636, 42], [1752, 640, 40], [1788, 663, 30], [1815, 700, 22], [1842, 735, 14]], [[1700, 636, 42], [1752, 622, 40], [1746, 580, 26], [1698, 561, 18], [1661, 580, 8]], [[1700, 632, 44], [1758, 642, 44], [1750, 682, 42], [1694, 680, 30], [1645, 655, 12]]];
-  const arm = () => { const s = student(), line = s < 1 ? mix(ARMS[0], ARMS[1], ease(s)) : mix(ARMS[1], ARMS[2], ease(s - 1)), bend = (i, t) => { const [a, b, c, d] = [-1, 0, 1, 2].map((k) => line[clamp(i + k, 0, 4)]); return b.map((v, n) => v + t / 2 * (c[n] - a[n] + t * (2 * a[n] - 5 * v + 4 * c[n] - d[n] + t * (3 * (v - c[n]) + d[n] - a[n])))); };
-    const at = Array.from({ length: 41 }, (_, i) => bend(Math.min(3, Math.floor(i / 10)), i < 40 ? i % 10 / 10 : 1)), side = (k) => at.map(([x, y, w], i) => { const [a, b] = [at[Math.max(0, i - 1)], at[Math.min(40, i + 1)]], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return px(x - k * w / 2 * (b[1] - a[1]) / l, y + k * w / 2 * (b[0] - a[0]) / l); }); return [...side(1), ...side(-1).reverse()]; };
 
   const box = (k, key, edges, color) => M.fade(`${key} box`, () => boxed() > 2 * k ? clamp(2 * k + 2 - boxed()) : 0, () => M.box(key + ' frame', edges, { color, to: () => clamp(boxed() - 2 * k) }));
   const plane = () => [
@@ -60,9 +55,8 @@ defineModel((inputs, ui) => {
     M.fade('integral', () => clamp(2 * limit() - 0.6), () => integral(M, 'all')),
     box(0, 'formula', [1.15, 1.15, 3.69, 1.88], YELLOW), box(1, 'interval', [1.08, 0.363, 2.625, 0.96], YELLOW), box(2, 'whole', ROUND, RED),
     M.fade('mass', () => clamp(3 * mass()), () => [middle(M, 'centre', { g, f: winding }), M.arrow('to the centre', px(1094, 411), px(822, 675), { color: RED, w: 6, to: mass })]),
-    M.fade('teacher', () => teacher() > 3 ? 4 - teacher() : clamp(teacher()), () => [creature(M, 'teacher pi', { at: [5.4, -2.07], height: 2.645, look: [-0.9, 0.6], pose: () => teacher() < 2 ? ['flat droop', 'raise droop', teacher() - 1] : ['raise droop', 'raise raise', clamp(teacher() - 2)], mouth: 'flat' }),
-      M.fade('delight', () => clamp(4 * teacher() - 10), () => M.shape('open mouth', [[1599, 486], [1642, 486], [1640, 493], [1630, 498], [1612, 498], [1602, 494]].map((q) => px(...q)), { fill: '#000000' }))]),
-    M.fade('student', () => clamp(1.5 * student()), () => [creature(M, 'student pi', { at: () => mix([5.33, -3.09], [5.37, -3.3], clamp(student() - 1)), height: () => mix(2.53, 2.785, clamp(student() - 1)), color: SEA[1], look: [-0.9, 0.4], blink: () => 0.35 * clamp(student() - 1), pose: 'flat flat', mouth: () => student() < 1.5 ? 'sad' : 'flat' }), M.shape('student arm', arm, { fill: SEA[1] })]),
+    creature(M, 'teacher', { at: [5.244, -2.089], look: [-0.8, 0.7], pose: () => ['rest', 'raise', 'cheer', teacher() - 1], opacity: () => teacher() > 3 ? 4 - teacher() : clamp(teacher()) }),
+    creature(M, 'student', { at: [5.237, -3.222], color: LISTENERS[1], look: () => student() < 1.5 ? [-0.6, 0.9] : [-1, 0.1], pose: () => ['rest', 'puzzled', 'doubt', part(student(), 0.35, 0.9) + clamp(student() - 1)], opacity: () => clamp(1.5 * student()) }),
   ];
 
   // What came before: the plot of a signal of two beats, itself wound up.
@@ -107,9 +101,8 @@ defineModel((inputs, ui) => {
   ];
 
   const question = () => [
-    [[-5.6, SEA[0], 'flat droop', [0.9, 0.3]], [-2.85, SEA[1], null, [0.9, 0.3]], [-0.09, SEA[2], 'flat droop', [-0.5, 1]]].map(([a, color, pose, look], i) => creature(M, `listener ${i}`, { at: [a, -3.5], height: 2.14, color, flip: true, pose: pose ?? (() => ['flat droop', 'flat raise', clamp(2 * asked())]), look })),
-    creature(M, 'speaker', { at: [5.33, -3.5], height: 2.667, look: [-1, 0], mouth: () => asked() > 1 ? 'smile' : 'flat' }),
-    bubble(M, 'why', { box: [...px(702, 555), ...px(1401, 208)], to: px(753, 690), lines: ['Why are you', 'telling us this?'], write: () => clamp(asked()), gap: 0.3, lead: 1.19 }),
+    classroom(M, [{ look: [0.9, 0.3] }, { pose: () => ['rest', 'ask', 2 * asked()], look: [0.9, 0.3] }, { look: [0, 1] }], { pose: () => ['rest', 'glad', asked() - 1], look: [-0.8, 0.7] }),
+    bubble(M, 'why', { box: [-1.911, -0.111, 3.259, 2.467], to: [-1.533, -1.119], lines: ['Why are you', 'telling us this?'], write: () => clamp(asked()) }),
   ];
   return { scene: [only('before', before), only('plane', plane), only('groups', euler), only('question', question), only('machine', machine)] };
 });

@@ -1,21 +1,19 @@
 // Moving the ends of a recording, and stretching a pulse in time.
 import { BLUE, BLUE_D, BLUE_E, BROWN, GREY, RED, T, TEAL, WHITE, YELLOW, clamp, ease, mix, part, pulse, stage, width } from 'stage';
 import { signal, timeGraph, winding as wind } from 'machine';
-import { bubble, creature } from 'creatures';
+import { LISTENERS, bubble, classroom, creature } from 'creatures';
 
 defineModel((inputs, ui) => {
   const { scene, expand, winding, reaction, interval, boxed, limits, scale, more, emphasis, stretch, inset, choice, subscribe, binge, players, rows } = inputs;
   const M = stage(ui), edge = 64 / 9, colors = { freq: RED, time: YELLOW };
   const shot = (name, draw) => ui.when(() => scene() === name, draw);
 
-  const classroom = (again) => {
-    const u = again ? emphasis : reaction;
-    return [[BLUE_D, BLUE_E, BLUE].map((color, i) => creature(M, 'listener ' + i, { at: [-5.5 + 2.75 * i, -3.49], height: 2.16, color, flip: true, look: [1, 0.35], mouth: again ? 'smile' : 'flat',
-        pose: () => again ? 'flat droop' : ['flat droop', i === 2 ? 'hang hang' : 'flat raise', part(u() * 3, i, i + 1)], blink: () => pulse(u() * 6 - i - 1) })),
-      creature(M, 'speaker', { at: [5.3, -3.48], height: 2.67, look: [-1, 0], mouth: 'open', pose: () => again ? ['raise raise', 'flat raise', u()] : 'raise hang' }),
-      bubble(M, 'note', { box: again ? () => mix([-2.245, 0.33, 4.04, 2.39], [-0.5, 0.33, 3.97, 2.39], u()) : [-0.59, 0.47, 4.02, 2.95],
-        to: [3.67, -0.51], lines: again ? () => [u() < 0.5 ? 'Much more to say...' : 'SO MUCH!'] : ['Just one', 'small note...'], w: 3, lead: 1.18, gap: 0.22 })];
-  };
+  const remark = () => [
+    classroom(M, ['hesitate', 'glad', 'sceptic'].map((pose) => ({ pose: () => ['rest', pose, part(reaction(), 0.6, 0.9)], look: [0.9, 0.35] })), { pose: 'speak' }),
+    bubble(M, 'note', { box: [-0.593, 0.474, 4.015, 2.956], to: [3.67, -0.519], lines: ['Just one', 'small note...'] })];
+  const emphatic = () => [
+    classroom(M, [0, 1, 2].map(() => ({ pose: () => ['rest', 'glad', emphasis()], look: [0.9, 0.35] })), { pose: () => ['cheer', 'welcome', emphasis()] }),
+    bubble(M, 'note', { box: () => mix([-2.245, 0.33, 4.04, 2.39], [-0.5, 0.33, 3.97, 2.39], emphasis()), to: [3.64, -0.5], lines: () => [emphasis() < 0.5 ? 'Much more to say...' : 'SO MUCH!'] })];
 
   // The small window on the previous example opens to fill the screen.
   const recap = () => {
@@ -32,7 +30,7 @@ defineModel((inputs, ui) => {
       A.text('output', T`\hat g(\class{freq}{f})`, { at: [-1.72, -0.51], colors }),
       A.fade('pointer', () => 1 - part(winding(), 2.18, 2.23), () => A.arrow('to centre', [-2.4, -0.5], [-4.22, -1.25], { color: RED, w: 6, to: () => part(winding(), 2.06, 2.12) })),
       F.items, F.graph('real', (f) => Math.min(real(f), 2.5 / 0.75), [0, 5], { n: 1000, color: RED }), A.dot('sample', () => F.P(winding(), real(winding())), { r: 0.05 }),
-      creature(A, 'guide', { at: [5.35, -3.65], height: 2.7, look: [-1, 0.3], mouth: 'smile' })];
+      creature(A, 'guide', { at: [5.267, -3.622], height: 2.793, pose: 'glad' })];
   };
 
   const formula = () => [
@@ -79,8 +77,7 @@ defineModel((inputs, ui) => {
   };
 
   const invitation = () => [
-    creature(M, 'host', { at: [0.3, -3.05], height: 2.7, look: () => [1 - 2 * binge(), -0.3], mouth: () => binge() > 0.5 ? 'smile' : 'flat', blink: () => pulse(part(players(), 17, 18.4)),
-      pose: () => players() > 0 ? ['raise droop', 'raise raise', part(players(), 10, 13)] : ['flat raise', 'raise droop', binge()] }),
+    creature(M, 'host', { at: [0.23, -2.99], height: 2.72, pose: () => ['ask', 'raise', 'invite', binge() + part(players(), 10, 13)], look: () => [1 - 2 * binge(), -0.3 * (1 - binge())], blink: () => pulse(part(players(), 17, 18.4)) }),
     M.text('subscribe', 'Subscribe', { at: [2.86, 0.27], color: RED, opacity: 0.84 }),
     M.arrow('link', [3.05, 0.08], [5.86, -2.67], { color: RED, w: 7, to: subscribe }),
     M.text('binge', 'Binge', { at: [-2.45, 0.36], color: BLUE, opacity: () => 0.84 * binge() }),
@@ -128,12 +125,12 @@ defineModel((inputs, ui) => {
     })), M.shape('mask', [[-edge, -0.41], [edge, -0.41], [edge, 4], [-edge, 4]], { fill: '#000000' }),
       M.dashed('rule', [-edge, -0.41], [edge, -0.41], { w: 3 }),
       M.text('credits', 'Credits', { at: [0, 3.23], size: 0.757, opacity: 0.91 }),
-      ...[-1, 1].map((side) => creature(M, 'pi ' + side, { at: [side * 2.87, 2.8], height: 0.52, color: side < 0 ? BLUE_E : BROWN, flip: side < 0, pose: 'flat chin', look: [0.6, 0.6] }))];
+      ...[-1, 1].map((side) => creature(M, 'pi ' + side, { at: [side * 2.893, 3.087], height: 0.608, color: side < 0 ? LISTENERS[1] : BROWN, flip: side < 0, pose: 'doubt', look: [0, 0] }))];
   };
 
   return { scene: [
-    shot('recap', recap), shot('aside', () => classroom(false)),
-    shot('signal', () => [M.fade('recording', () => 1 - more(), recording), M.fade('return', more, () => classroom(true))]),
+    shot('recap', recap), shot('aside', remark),
+    shot('signal', () => [M.fade('recording', () => 1 - more(), recording), M.fade('return', more, emphatic)]),
     shot('pulse', () => [M.fade('uncertainty', () => 1 - choice(), uncertainty), M.fade('invitation', choice, invitation)]),
     shot('credits', credits)
   ] };

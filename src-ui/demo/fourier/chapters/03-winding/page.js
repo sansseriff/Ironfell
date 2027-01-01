@@ -54,7 +54,7 @@ defineModel((inputs, ui) => {
     ui.when(() => boxed() === 'signal', () => M.box('box', [-3.4, 3.12, -1.47, 3.75], { color: RED })),
     ui.when(() => boxed() === 'winding', () => M.box('box', [-2.4, 0.2, 1.97, 0.9], { color: RED })),
 
-    M.fade('creature', here, () => [creature(M, 'pi', { at: () => wire() < 1 ? [5.5, -3.68] : [5.3, -3.68], height: 2.74, pose: () => ['raise droop', 'flat chin', part(wire(), 0.5, 1)], look: [-1, -0.15], mouth: () => wire() < 1 ? 'smile' : 'flat' }),
+    M.fade('creature', here, () => [creature(M, 'pi', { at: [5.244, -3.489], pose: () => ['raise', 'ponder', part(wire(), 0.5, 1)], look: () => wire() < 1 ? [-0.8, 0.6] : [-1, 0] }),
       ui.when(() => wire() > 0 && wire() < 1, () => M.curve('wire', (t) => { const u = wire(), [a, b] = woundAt(full, t, 1.03), c = mix([3.33, 0.1], [-4.511, -1.4], ease(part(u, 0.8, 1))), k = mix(0.42, 1, part(u, 0.8, 1)); return [c[0] + k * a, c[1] + k * b]; }, [0, END], { n: 1200 }))]),
 
     M.fade('the plot', () => bright('plot')() * plot(), () => [S.items,

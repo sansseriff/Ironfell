@@ -1,9 +1,9 @@
 // What is to come: the finished machine for a signal of two beats, those who listen, a chord and its notes, and where else the idea is at home.
-import { BLUE, BROWN, GREEN, GREY, PINK, RED, TEAL, T, WHITE, YELLOW, clamp, ease, mix, part, stage, val, width } from 'stage';
+import { BLUE, GREEN, GREY, PINK, RED, TEAL, T, WHITE, YELLOW, clamp, ease, mix, part, stage, width } from 'stage';
 import { signal, spectrum, timeGraph, turns, wound } from 'machine';
-import { bubble, creature } from 'creatures';
+import { bubble, classroom, creature } from 'creatures';
 
-const LISTENERS = ['#209fce', '#136e8b', '#50bae0'], LIGHT = [[0, 0], [0.6, 0], [0.89, 0.28], [1.2, 0.62], [1.35, 1], [1.6, 1]];
+const LIGHT = [[0, 0], [0.6, 0], [0.89, 0.28], [1.2, 0.62], [1.35, 1], [1.6, 1]];
 const light = (r) => { const i = LIGHT.findIndex(([x]) => x > r), [[a, u], [b, v]] = [LIGHT[i - 1], LIGHT[i]]; return mix(u, v, (r - a) / (b - a)); };
 const NOTES = [['D294', 1.4, 0.175, PINK, 0.926, 0.304], ['A440', 2.1, 0.175, YELLOW, -0.37, 0.296], ['F349', 1.678, 0.16, TEAL, -1.622, 0.259], ['C523', 2.518, 0.172, RED, -2.919, 0.259]];
 const SUBJECTS = ['Extracting frequencies from sound', 'Uncertainty principle', 'Riemann Zeta function and primes', 'Differential equations'];
@@ -33,24 +33,15 @@ defineModel((inputs, ui) => {
   // Those who listen. A copy of the signal goes over and becomes its transform.
   const wave = signal([[1, 2], [1, 3]], 0), over = () => ease(transform()), here = () => audience() <= 1 ? audience() : 1 - part(audience(), 1, 1.29);
   const sent = (t) => { const u = over(); return [mix(-6.615, 1.607, u) + t, mix(2.585 + 0.245 * wave.at(t), 2.452 + wave.mean(t, 5)[0], u)]; };
-  // They stand narrower than the kit draws them, and draw themselves in a little when they think.
-  const slim = (at, k) => { const f = (pts) => () => { const [x0] = val(at); return val(pts).map(([x, y]) => [x0 + (x - x0) * val(k), y]); }; return { ...M, shape: (key, pts, o) => M.shape(key, f(pts), o), poly: (key, pts, o) => M.poly(key, f(pts), o) }; };
-  const person = (key, { at, k, ...more }) => creature(slim(at, k), key, { at, ...more });
-  const listener = (i, think, arm, more) => person(`listener ${i}`, { at: () => [-5.56 + 2.755 * i, -3.5 + 0.08 * think()], height: () => 2.13 - 0.07 * think(), k: () => 0.93 - 0.08 * think(), color: LISTENERS[i], flip: true, pose: () => ['flat droop', arm, think()], ...more });
-  // The words are written while the cloud round them is drawn. A line of no length is an error, so no edge is ever without some.
-  const begun = { ...M, poly: (key, pts, o) => M.poly(key, pts, { ...o, to: () => Math.max(1e-4, val(o.to)) }) };
-  const thought = (key, words, at, size, write, drawn, more) => [bubble(begun, key, { ...more, lines: [], thought: true, write: drawn }), M.text(key + ' words', words, { at, size, write, opacity: more.opacity ?? 1 })];
   const asks = () => Math.min(part(puzzled(), 0.3, 0.8), 1 - part(sure(), 0.08, 0.5)), knows = () => part(sure(), 0.08, 0.5);
   const class_ = () => [
     M.text('Fourier Transform', 'Fourier Transform', { at: [0, 3.326], size: 0.588 }),
     M.curve('wave', (t) => [-6.615 + t, 2.585 + 0.245 * wave.at(t)], [0, 5], { color: BLUE }),
     M.fade('sent', () => transform() > 0 ? 1 : 0, () => [M.curve('transform', sent, [0, 5], { color: () => ui.mix(BLUE, RED, over()) }), M.arrow('becomes', [-1.363, 2.622], [1.378, 2.622], { w: 6, to: over, opacity: over })]),
-    listener(0, () => 0, 'flat droop', { look: [0.9, 0.6] }),
-    listener(1, asks, 'flat head', { look: () => asks() > 0.5 ? [0.3, 1] : [0.9, 0.6] }),
-    listener(2, () => 0.8 * knows(), 'flat chin', { look: () => knows() > 0.5 ? [0.9, 0.5] : [0, 1], mouth: () => knows() > 0.5 ? 'smile' : 'flat' }),
-    person('speaker', { at: [5.28, -3.5], k: () => 0.917 - 0.05 * sigh(), height: 2.68, pose: () => ['flat droop', 'flat chin', 0.5 * sigh()], look: () => sigh() > 0.5 ? [-1, 0] : [-0.9, 0.7] }),
-    thought('question', "What’s that?", [0.526, 0.526], 0.5, puzzled, () => 0.5 * puzzled() ** 4, { box: [-1.72, -0.2, 2.87, 1.74], to: [-1.9, -1.17], opacity: () => 1 - part(sure(), 0.16, 0.5) }),
-    thought('answer', 'Pssht, I got this', [-3.24, 0.654], 0.513, sure, () => 0.75 * sure() ** 1.5, { box: [-5.84, -0.14, -0.7, 1.86], to: [-0.45, -1.16] }),
+    classroom(M, [{ look: [0.9, 0.6] }, { pose: () => ['rest', 'puzzled', asks()], look: () => asks() > 0.5 ? [0.1, 1] : [0.9, 0.6] }, { pose: () => ['rest', 'sure', knows()], look: () => knows() > 0.5 ? [0.9, 0.4] : [0, 1] }],
+      { pose: () => ['rest', 'folded', sigh()], look: () => sigh() > 0.5 ? [-1, 0] : [-0.8, 0.7] }),
+    bubble(M, 'question', { thought: true, box: [-1.815, -0.25, 2.94, 1.77], to: [-1.79, -1.033], lines: ['What’s that?'], write: puzzled, drawn: () => puzzled() ** 4, opacity: () => 1 - part(sure(), 0.16, 0.5) }),
+    bubble(M, 'answer', { thought: true, box: [-5.978, -0.18, -0.625, 1.896], to: [-0.644, -1.004], lines: ['Pssht, I got this'], size: 0.513, write: sure, drawn: () => clamp(1.7 * sure() ** 1.5) }),
   ];
 
   // A chord and the notes in it, with a line that runs over them as they are heard.
@@ -72,7 +63,7 @@ defineModel((inputs, ui) => {
   const lit = (i, far) => clamp((clamp(topics() - i) * 1.3 - far) / 0.3), f3 = signal([[0.5, 3]], 0.75), petal = (p) => [1.215 * p[0], -1.852 + 1.215 * p[1]], think = () => part(topics(), 1.08, 1.5);
   const subjects = () => [
     SUBJECTS.map((words, i) => [...words].map((c, k) => c === ' ' ? [] : M.text(`${i} ${k}`, c, { at: [-6.62 + width(words.slice(0, k), 0.505), 3.15 - 0.948 * i], size: 0.505, align: 'left', opacity: () => 0.19 + 0.81 * lit(i, k / words.length) }))),
-    person('speaker', { at: () => mix([5.28, 0.504], [5.36, 0.444], think()), k: () => 0.917 - 0.06 * think(), height: () => mix(2.68, 2.78, think()), blink: () => 0.35 * think(), pose: () => ['flat droop', 'flat chin', think()], look: () => think() > 0.5 ? [-1, 0] : [-0.9, 0.7], mouth: () => think() > 0.5 ? 'smile' : 'flat' }),
+    creature(M, 'speaker', { at: [5.244, 0.503], height: 2.69, pose: () => ['rest', 'doubt', think()], look: () => think() > 0.5 ? [-1, 0] : [-0.8, 0.7] }),
     M.fade('flower', () => 0.45 + 0.55 * part(flower(), 0, 0.06), () => [
       M.plane('plane', [-2.37, 2.37, -1.335, 1.335], { at: [0, -1.852], unit: 1.215, color: BLUE, strength: 0.8, faint: 0.16 }), M.circle('circle', { at: [0, -1.852], r: 1.215, w: 2, dash: [0.08, 0.08] }),
       M.curve('wound', (t) => petal(wound(f3, t, flower())), [0, 2.935], { w: 2, n: 900 }), M.dot('centre', () => petal(f3.mean(flower(), 2.935)), { color: RED, r: 0.03 })]),

@@ -10,7 +10,7 @@ Here is where it leads: :go[a machine that wraps a signal round a circle, tighte
 
 What the machine finds is called the Fourier transform. :go[You may never have heard of it.]{@17.2-18.2 audience=here puzzled=1 hand=1.306} In short, :go[a signal goes in, and the frequencies in it come out.]{@18.2-19.3 transform=1 hand=0} By the end you will know why.
 
-Or :go[you have used it for years.]{@21.1-22.9 sure=1} :go[Stay all the same:]{@23.4-24.1 sigh=1} the formula is one thing, and it is another to watch each of its parts move. :go[Here it is at work again,]{@25.2-28.65 audience=gone; winding=three over=spike} leaving the first of the two frequencies behind and :go[coming to the second.]{@28.65-32.1 as=spike}
+Or :go[you have used it for years.]{@21.1-22.9 sure=1} :go[Stay all the same:]{@23.4-24.1 sigh=1} the formula is one thing, and it is another to watch each of its parts move. :go[Here it is at work again,]{@25.2-28.65 audience=gone; winding=three over=second} leaving the first of the two frequencies behind and :go[coming to the second.]{@28.65-32.1 as=second}
 
 ## Where it starts, and where it goes
 

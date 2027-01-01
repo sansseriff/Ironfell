@@ -1,8 +1,8 @@
 // From the formula for the centre of mass to the Fourier transform: what is left out, what that does to a signal that lasts, and the whole of it once more.
-import { BLUE, BLUE_E, GREEN, GREY, PINK, RED, TEAL, T, WHITE, YELLOW, clamp, ease, mix, part, setting, stage } from 'stage';
+import { BLUE, GREEN, GREY, PINK, RED, TEAL, T, WHITE, YELLOW, clamp, ease, mix, part, setting, stage } from 'stage';
 import { signal, wound, winding as small, speed } from 'machine';
 import { ZERO, END, ROUND, beats as twoBeats, complexPlane, exponential, middle, on, panel, plate, rotation, transform, windOn } from 'complex';
-import { creature, bubble } from 'creatures';
+import { LISTENERS, bubble, classroom, creature } from 'creatures';
 import { glyphs } from 'computer modern';
 
 // Two formulas in parts, each part where it stands on the screen: [part, how far right, colour].
@@ -12,8 +12,6 @@ const WHOLE_PARTS = [['a', -3.206, WHITE], ['f', -3.199, RED], ['b', -3.167, WHI
 // The parts of the other, and with which step of building it they come.
 const PARTS = [['a', 1.255, WHITE, 5, 0.94], ['b', 1.165, WHITE, 5], ['c', 1.199, WHITE, 4], ['d', 1.212, YELLOW, 4], ['e', 1.212, WHITE, 1], ['2', 1.24, WHITE, 1], ['p', 1.262, WHITE, 1], ['i', 1.3, WHITE, 1], ['f', 1.32, GREEN, 3], ['u', 1.36, YELLOW, 2], ['g', 1.383, WHITE, 5], ['h', 1.373, YELLOW, 5]];
 const BOXES = [[0.756, 2.459, 2.741, 3.193], [0.756, 2.459, 2.741, 3.193], [-0.244, 2.319, 2.733, 3.185], [-1.363, 1.963, 3.304, 3.496]];
-const TELLER = ['flat droop', 'raise droop', 'flat hang', 'flat droop', 'flat droop'], GUIDE = ['flat droop', 'raise droop', 'flat chin', 'flat droop'];
-const between = (poses, v) => { const i = clamp(Math.floor(v), 0, poses.length - 2); return [poses[i], poses[i + 1], v - i]; };
 
 defineModel((inputs, ui) => {
   const { centred, listeners, built, attending, raised, saying, teller, machine, winding, struck, boxed, called, spot, vector, scaled, copies, taken, lit, room, opened, beats, matched, corner, asking, puzzled, summary, named, plot, transformed, framed, wrapped, reading, given, center, pointed, real, imaginary, guide, below, part: said, turning, angle, rate, multiplied, hand, sampled } = inputs;
@@ -80,7 +78,7 @@ defineModel((inputs, ui) => {
       ]; }),
     W.fade('the arrow', () => turning() * (1 - multiplied()), () => [
       plate(W, 'complex plane', 'Complex plane', { at: [0, 3.15] }), plate(W, 'frequency', () => ({ time: 'Time', any: 'Frequency' })[rate()] ?? T`f=1/10`, { at: [2.162, 2.31], color: () => rate() === 'time' ? YELLOW : RED }), W.arrow('this is it', [2.162, 2.12], [2.162, 1.79], { color: RED, w: 5, tip: 0.13 }), rotation(W, 'turning', { at: [1.22, 1.258], f: () => rate() === 'time' ? 0 : 1 }), exponential(W, 'e', { x: angle })]),
-    W.fade('the centre of it', centred, () => [W.arrow('from the formula', [1, 0.95], [-1.04, -1.02], { color: RED, w: 7, tip: 0.25 }), middle(W, 'middle', { g, f: 0.2 }), W.box('round', ROUND, { color: RED }), transform(W, 'integral'), creature(W, 'asks', { at: [5.26, -3.3], height: 2.785, color: BLUE_E, pose: 'flat chin', look: [-1, -0.2] })]),
+    W.fade('the centre of it', centred, () => [W.arrow('from the formula', [1, 0.95], [-1.04, -1.02], { color: RED, w: 7, tip: 0.25 }), middle(W, 'middle', { g, f: 0.2 }), W.box('round', ROUND, { color: RED }), transform(W, 'integral'), creature(W, 'asks', { at: [5.237, -3.222], color: LISTENERS[1], pose: 'doubt' })]),
   ];
 
   // The summary.
@@ -101,16 +99,15 @@ defineModel((inputs, ui) => {
       W.curve('wire', (t) => { const [a, b] = wound(h, t, reading()); return mix(onA(t), [-4.511 + a, -1.4 + b], wrapped()); }, [0, LONG], { color: GREEN, w: 2.5, n: 1400 })]),
     ui.when(() => wrapped() === 1, () => W.dot('where', () => onB(reading(), F(reading())[0]), { r: 0.05 })),
     W.fade('value', center, () => [W.dot('value', middleAt, { color: RED }), ui.when(() => pointed() > 0, () => W.arrow('this value', [-2.39, -0.49], middleAt, { color: RED, w: 5, to: pointed }))]),
-    creature(W, 'guide', { at: [5.35, -3.63], height: 2.8, pose: () => between(GUIDE, guide()), look: () => guide() > 1.5 && guide() < 2.5 ? [-0.3, 0.8] : [-1, 0], mouth: () => guide() > 2.5 ? 'smile' : 'flat' }),
+    creature(W, 'guide', { at: [5.267, -3.622], height: 2.793, pose: () => ['rest', 'raise', 'doubt', 'glad', guide()], look: () => guide() > 1.5 && guide() < 2.5 ? [-0.3, 0.8] : [-1, 0] }),
   ];
 
-  const LISTENERS = [['#219fd0', -5.55, 1], ['#166c88', -2.785, 0], ['#50b9df', -0.037, 2]];
   return { scene: [
     M.fade('the class', () => corner() > 0 ? 1 : listeners(), () => [
-      ...LISTENERS.map(([color, x, turn], i) => creature(M, 'listener ' + i, { at: [x - 0.05, -3.52], height: 2.19, color, flip: true, pose: () => puzzled() > 0 ? ['flat droop', 'flat head', clamp(puzzled() - turn)] : ['flat droop', 'flat chin', clamp(attending() * 1.4 - 0.2 * i)], look: [-1, 0.1] })),
-      creature(M, 'teller', { at: [5.33, -3.48], height: 2.66, pose: () => between(TELLER, teller()), look: [-1, 0], mouth: () => teller() > 1.5 && teller() < 2.5 ? 'open' : teller() > 3.5 ? 'smile' : 'flat' }),
-      bubble(M, 'last thing', { box: [0.593, 0.215, 4.096, 2.015], to: [3.844, -0.496], lines: ['Just one final', 'distinction.'], size: 0.456, lead: 1.17, write: saying }),
-      bubble(M, 'again', { box: [-1.904, -0.104, 3.77, 2.444], to: [-1.489, -1.111], lines: ['Hang on, go over', 'that again?'], size: 0.51, lead: 1.18, gap: 0.3, write: asking })]),
+      classroom(M, [1, 0, 2].map((turn, i) => ({ pose: () => puzzled() > 0 ? ['rest', 'puzzled', puzzled() - turn] : ['rest', 'ponder', attending() * 1.4 - 0.2 * i], look: [0.9, 0.3] })),
+        { pose: () => ['rest', 'raise', 'speak', 'rest', 'glad', teller()], look: () => teller() < 1.5 ? [-0.8, 0.7] : [-1, 0] }),
+      bubble(M, 'last thing', { box: [0.593, 0.215, 4.096, 2.02], to: [3.84, -0.495], lines: ['Just one final', 'distinction.'], size: 0.456, write: saying }),
+      bubble(M, 'again', { box: [-1.91, -0.1, 3.77, 2.45], to: [-1.495, -1.117], lines: ['Hang on, go over', 'that again?'], size: 0.51, write: asking })]),
     M.fade('the whole formula', () => clamp(20 * below()), () => pieces(M, 'whole', WHOLE, WHOLE_PARTS, { size: 0.6, y: () => 2.584 })),
     ui.when(() => said() > 0, () => M.box('part of it', () => { const i = Math.min(2, Math.floor(said())); return mix(BOXES[i], BOXES[i + 1], said() - i); }, { to: said })),
 

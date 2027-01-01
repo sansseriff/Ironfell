@@ -1,5 +1,6 @@
 // The same pressure functions draw the notes, the measuring sticks and their sum.
 import { BLUE, GREEN, GREY, PINK, RED, TEAL, WHITE, YELLOW, clamp, ease, mix, part, pulse, stage, val } from 'stage';
+import { LISTENERS, creature } from 'creatures';
 
 const tau = Math.PI * 2, cos = (n, t) => Math.cos(tau * n * t);
 const edge = 1 / (1 + Math.exp(5));
@@ -13,28 +14,7 @@ defineModel((inputs, ui) => {
   const M = stage(ui), X = (t) => -6.41 + 10 * t, top = () => 2.25 + 0.8 * smooth(count() - 1);
   const scale = () => 1 - smooth(compact()) / 2, row = (i) => mix(top() - smooth(stack()) * 2.6 * (i + 1), [0.93, -0.37, -1.62, -2.92][i], smooth(compact()));
   const traced = () => clamp(drawn() - Math.floor(pitch()));
-  // The listener curls one arm under his chin and points with the other.
-  const listener = (key, chin, point, look, down, blink, smile) => {
-    const L = M.inner({ x: -5.25, y: () => -3.51 - down(), s: 1 / 135 }), blue = '#146b87';
-    const outline = (name, path) => ui.path({ key: key + name, fill: blue, stroke: 'none', d: () => {
-      const [a, ...curves] = path(), p = (pts) => pts.map((v, i) => (i % 2 ? L.Y(v) : L.X(v)).toFixed(2)).join(' ');
-      return 'M' + p(a) + curves.map((q) => 'C' + p(q)).join('') + 'Z';
-    } });
-    const eye = (x) => {
-      const y = () => 380 - 12 * blink(), pupil = () => [x + 12, y() + 10 * look()];
-      return [L.shape(key + ' eye' + x, () => Array.from({ length: 40 }, (_, j) => [x + 28 * cos(1, j / 40), y() + (1 - blink()) * 24 * Math.sin(tau * j / 40)])),
-        L.dot(key + ' pupil' + x, pupil, { color: '#000000', r: () => 12 * (1 - blink()) }),
-        L.dot(key + ' glint' + x, () => [x + 8, pupil()[1] + 6], { r: () => 4 * (1 - blink()) })];
-    };
-    return [eye(11), eye(92),
-      outline('left leg', () => [[-10, 337], [-39, 228, -87, 112, -124, 40], [-149, -2, -91, -17, -78, 17], [-56, 84, -16, 228, 9, 337]]),
-      outline('right leg', () => [[105, 337], [80, 247, 34, 26, 88, 0], [110, -9, 144, 13, 126, 44], [84, 137, 99, 254, 123, 337]]),
-      outline('arm', () => mix([[-52, 366], [-104, 364, -146, 316, -181, 256], [-189, 241, -172, 237, -164, 247], [-130, 301, -97, 322, -52, 322]],
-        [[-52, 369], [-110, 371, -151, 213, 32, 296], [37, 301, 40, 305, 42, 310], [-20, 289, -66, 305, -62, 326]], chin())),
-      outline('bar', () => { const u = chin(), v = point(), x = 221 - 47 * u; return [[-64, 366 + 3 * u], [-18, 367 + 3 * u, x - 19, 367 + 3 * u, x, 366 + 3 * u], [x + 31, 366 + 30 * v, x + 29, 322 - 15 * u + 14 * v, x, 322], [x - 30, 322, -23, 320 + 5 * u, -64, 322 + 3 * u]]; }),
-      L.curve(key + ' mouth', (t) => [48 - 26 * chin() + (13 + 11 * smile()) * t, 339 + 9 * smile() * t * t], [-1, 1], { color: '#000000', w: 4 * 135, n: 15 }),
-    ];
-  };
+  const listener = (key, down, face) => creature(M, key, { at: () => [-5.263, -3.474 - down()], height: 2.644, color: LISTENERS[1], flip: true, ...face });
 
   // Successive fronts spread from the cone. The lower note sends them farther apart.
   const speaker = () => {
@@ -44,11 +24,11 @@ defineModel((inputs, ui) => {
       return ui.when(() => radius() > 0.002 && radius() < 0.89, () => S.circle(key + i, { at: cone, r: () => 5 * radius(), w: () => 5 * (1 - radius()), opacity: () => clamp(1.07 - 0.95 * radius()) }));
     });
     const motion = () => mix(-1.755, 2.695, echo()), reach = () => traced() * (pitch() === 0 ? 7 : 4);
-    const pointing = () => clamp(count()) * (1 - ease((drawn() - 1) * 4));
     return [
-      listener('listening', () => (1 - clamp(count())) * ease(echo() * 4) + clamp(pitch() - 1), pointing,
-        () => echo() < 0.1 || count() > 0 && pitch() !== 1 || axes() > 0 && axes() < 0.75 ? 1 : -0.6, () => 4 * smooth(stack()),
-        () => pulse(part(axes(), 0.02, 0.2)), () => ease(traced() * 4) * (1 - Math.abs(pitch() - 1))),
+      // He thinks it over, has a guess, is glad to hear it, and thinks again.
+      listener('listening', () => 4 * smooth(stack()), {
+        pose: () => ['rest', 'ponder', 'hesitate', 'glad', 'doubt', clamp(echo() * 4) + clamp(1.6 * count()) + clamp((drawn() - 1) * 4) + clamp(pitch() - 1)],
+        look: () => echo() < 0.1 || count() > 0 && pitch() !== 1 || axes() > 0 && axes() < 0.75 ? [0.6, 0.9] : [1, -0.2], blink: () => pulse(part(axes(), 0.02, 0.2)) }),
       S.box('cabinet', [-0.605, -3.33, 0.605, -1.515], { color: WHITE, w: 5 }),
       ...[-0.45, 0.45].map((x) => [S.line('leg' + x, [x, -3.33], [x, -3.48], { w: 5 }), S.line('foot' + x, [x - 0.08, -3.48], [x + 0.08, -3.48], { w: 5 })]),
       S.circle('tweeter', { at: [0, -1.815], r: 0.15, w: 5 }), S.circle('woofer', { at: cone, r: 0.45, w: 5 }),
@@ -147,7 +127,7 @@ defineModel((inputs, ui) => {
       M.fade('sampling', () => 1 - smooth((sample() - 1) * 10), () => [M.line('cursor', () => [x(cursor()), -1], () => [x(cursor()), 3]), M.dot('reading', () => [x(cursor()), total(cursor())], { color: PINK })]),
       M.fade('divider', divider, () => M.dashed('divide', () => P(0, -0.725), () => P(1, -0.725), { to: divider, dash: () => [s() * 0.05, s() * 0.05] })),
       frequencies.map(component),
-      M.fade('observer', () => smooth(aside()), () => listener('thinking', think, () => 0, () => 1, () => 0, () => 0, () => 0)),
+      M.fade('observer', () => smooth(aside()), () => listener('thinking', () => 0, { pose: () => ['rest', 'ponder', think()], look: [0.8, 0.6] })),
       M.fade('frame', () => Math.min(boxed() * 10, 2 - boxed()), () => M.poly('components', [[-2.49, 2.31], [6.7, 2.31], [6.7, -1.27], [-2.49, -1.27], [-2.49, 2.31]], { to: () => smooth(1.8 * boxed()) })),
     ];
   };

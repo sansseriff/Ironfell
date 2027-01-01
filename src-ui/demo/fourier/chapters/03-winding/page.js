@@ -20,14 +20,14 @@ defineModel((inputs, ui) => {
   const P = (t, f) => { const [a, b] = woundAt(g, t, f), [x, y] = at(), u = small(); return [x + u * a, y + u * b]; };
   const tip = () => P(near(hand()), winding());
   // Each point of the graph goes half way round to its place on the circle, clockwise.
-  const bent = (t) => { const a = A.P(t, full.at(t)), b = P(t, 0.17), u = -Math.PI * ease(bend()), c = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], d = [a[0] - c[0], a[1] - c[1]]; return [c[0] + d[0] * Math.cos(u) - d[1] * Math.sin(u), c[1] + d[0] * Math.sin(u) + d[1] * Math.cos(u)]; };
+  const bent = (t) => { const a = A.P(t, full.at(t)), b = P(t, 0.17), u = -Math.PI * bend(), c = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], d = [a[0] - c[0], a[1] - c[1]]; return [c[0] + d[0] * Math.cos(u) - d[1] * Math.sin(u), c[1] + d[0] * Math.sin(u) + d[1] * Math.cos(u)]; };
   const S = spectrum(M, 'plot', { g, f: swept, opacity: 1, title: '', frame: () => 1 });
-  const from = M.ui.derived(() => compact() ? [-6.63, 0.355] : mix([-2.27, 0.38], [-6.53, 0.53], corner()));
+  const from = M.ui.derived(() => compact() ? (corner() ? [-6.63, 0.355] : [-2.4, 0.26]) : mix([-2.27, 0.38], [-6.53, 0.53], corner()));
   const massAt = () => { const [x, y] = at(), u = small(), m = g.mean(winding()), q = wander() % 1, s = Math.sin(Math.PI * q); return [x + u * (m[0] + s * 0.55 * Math.sin(9.5 * q)), y + u * (m[1] + s * 0.62 * Math.sin(14 * q + 0.9))]; };
 
   return { scene: [
     ui.when(() => portion() > 0 && portion() < 2, () => M.shape('portion', () => { const u = clamp(portion()), a = A.P(2.2 - 2.2 * u, 0), b = A.P(2.2 + 2.2 * u, 2); return [a, [b[0], a[1]], b, [a[0], b[1]]]; }, { fill: '#2c6b5c', opacity: () => clamp(2 - portion()) })),
-    ui.when(() => light() > 0 && light() < 1, () => M.circle('light', { at: () => mix([-4, 0], [3.55, -0.9], ease(light() * 1.6)), r: () => mix(5, 0.1, ease(light())), fill: '#333333', color: 'none', opacity: 0.6 })),
+    ui.when(() => light() > 0 && light() < 1, () => M.circle('light', { at: () => mix([-4, 0], [3.55, -0.9], clamp(light() * 2)), r: () => mix(6, 0.1, clamp(light() * 1.2)), fill: '#333333', color: 'none', opacity: 0.3 })),
     M.fade('the signal', bright('signal'), () => [
       ...A.items, signalLabel,
       M.fade('turns', marks, () => turns(M, 'turn', A, winding)),
@@ -55,10 +55,10 @@ defineModel((inputs, ui) => {
     ui.when(() => boxed() === 'winding', () => M.box('box', [-2.4, 0.2, 1.97, 0.9], { color: RED })),
 
     M.fade('creature', here, () => [creature(M, 'pi', { at: () => wire() < 1 ? [5.5, -3.68] : [5.3, -3.68], height: 2.74, pose: () => ['raise droop', 'flat chin', part(wire(), 0.5, 1)], look: [-1, -0.15], mouth: () => wire() < 1 ? 'smile' : 'flat' }),
-      ui.when(() => wire() > 0 && wire() < 1, () => M.curve('wire', (t) => { const u = ease(wire()), [a, b] = woundAt(full, t, 1.03), c = mix([3.33, 0.1], [-4.511, -1.4], ease(part(u, 0.8, 1))), k = mix(0.42, 1, part(u, 0.8, 1)); return [c[0] + k * a, c[1] + k * b]; }, [0, END], { n: 1200 }))]),
+      ui.when(() => wire() > 0 && wire() < 1, () => M.curve('wire', (t) => { const u = wire(), [a, b] = woundAt(full, t, 1.03), c = mix([3.33, 0.1], [-4.511, -1.4], ease(part(u, 0.8, 1))), k = mix(0.42, 1, part(u, 0.8, 1)); return [c[0] + k * a, c[1] + k * b]; }, [0, END], { n: 1200 }))]),
 
     M.fade('the plot', () => bright('plot')() * plot(), () => [S.items,
-      M.text('title', T`x\text{-coordinate for center of mass}`, { at: () => mix([-0.11, 0.21], [0.62, -0.24], ease(almost())), size: () => mix(0.415, 0.39, ease(almost())), align: 'left', color: RED, write: title }),
-      M.text('almost', '“Almost Fourier Transform”', { at: [-0.08, 0.22], size: 0.47, align: 'left', write: () => part(almost(), 0.4, 1) })]),
+      M.text('title', T`x\text{-coordinate for center of mass}`, { at: () => mix([-0.11, 0.21], [0.62, -0.24], almost()), size: () => mix(0.415, 0.39, almost()), align: 'left', color: RED, write: title }),
+      M.text('almost', '“Almost Fourier Transform”', { at: [-0.08, 0.22], size: 0.47, align: 'left', write: () => part(almost(), 0.25, 0.9) })]),
   ] };
 });

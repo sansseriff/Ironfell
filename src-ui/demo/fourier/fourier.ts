@@ -32,7 +32,7 @@ const old = [...lines, ...was.compositions.filter((c) => chapters.some((x) => x.
 if (old.length) { const gone = await iron.tx(); for (const { id } of old) gone.delete(id); const r = await gone.commit('Take the lesson out'); if (!r.ok) throw new Error(JSON.stringify(r).slice(0, 1500)); }
 const tx = await iron.tx(); for (const n in modules) tx.createModule(n, modules[n]);
 for (const c of chapters) {
-  const page = tx.createComposition(c.page), inputs = {}; tx.createNode(page, 'rect', { name: 'screen', x: 0, y: 0, width: 1600, height: 900, fill: '#000000' });
+  const page = tx.createComposition(c.page), inputs = {}; tx.set(page, { background: 'custom', background_color: '#000000' }); tx.createNode(page, 'rect', { name: 'screen', x: 0, y: 0, width: 1600, height: 900, fill: '#000000' });
   for (const [n, v] of Object.entries(c.inputs)) { const o = typeof v === 'object' ? v : { value: v }; inputs[n] = tx.createParam(page, n, o.value, { names: o.names, pace: o.pace }); }
   tx.createCodeModel(page, { name: 'picture', inputs, source: c.source });
 }

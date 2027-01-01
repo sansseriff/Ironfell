@@ -100,7 +100,7 @@ export function stage(ui, { of, x = 0, y = 0, s = 1 } = {}) {
     const p = val(a), q = val(b), l = Math.hypot(q[0] - p[0], q[1] - p[1]) * val(to), u = Math.atan2(q[1] - p[1], q[0] - p[0]), m = Math.hypot(q[0] - p[0], q[1] - p[1]) / 2, d = val(depth), c = Math.min(d * 1.6, l / 4), one = [], two = [];
     const half = (t) => t < c ? [d * 0.5 * Math.sin(t / c * Math.PI / 2) , 0.06 * d + 0.2 * d * t / c] : t > l / 2 - c ? [d * (1 - 0.5 * Math.sin((l / 2 - t) / c * Math.PI / 2)), 0.06 * d + 0.2 * d * (l / 2 - t) / c] : [d * 0.5, 0.26 * d];
     for (let i = 0; i <= 80; i++) { const e = i / 80, t = (1 - Math.cos(Math.PI * e)) / 2 * l / 2, [h, w] = half(t); one.push([m - l / 2 + t, h + w / 2]); two.push([m - l / 2 + t, h - w / 2]); }
-    const ring = [...one, ...[...one].reverse().map(([x, y]) => [2 * m - x, y]), ...[...two].reverse().map(([x, y]) => [2 * m - x, y]), ...two]; 
+    const ring = [...one, ...[...one].reverse().map(([x, y]) => [2 * m - x, y]), ...two.map(([x, y]) => [2 * m - x, y]), ...[...two].reverse()];
     return ring.map(([x, y]) => [p[0] + x * Math.cos(u) - y * Math.sin(u), p[1] + x * Math.sin(u) + y * Math.cos(u)]);
   }, { fill: color, opacity });
   /** Two axes that cross at `at`. x and y: { from, to, unit, step, small, labels, tip, name }; a value of 1 is `unit` long. */

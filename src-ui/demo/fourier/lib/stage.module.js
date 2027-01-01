@@ -57,7 +57,7 @@ export function stage(ui, { of, x = 0, y = 0, s = 1 } = {}) {
   const px = (w) => () => val(w) * S() / 135;              // a width in pixels of the screen 1080 high
   const poly = (key, pts, { color = WHITE, w = 4, fill = 'none', closed = false, from = 0, to = 1, dash, opacity = 1 } = {}) => ui.path({
     key, fill, stroke: color, strokeWidth: px(w), opacity, ...(dash ? { strokeDasharray: () => { const k = S(); return val(dash).map((v) => r(v * k)).join(' '); } } : {}),
-    xy: () => { let p = val(pts); if (val(closed) && p.length) p = [...p, p[0]]; p = along(p, val(from), val(to)); const out = new Float32Array(p.length * 2); p.forEach(([a, b], i) => { out[2 * i] = X(a); out[2 * i + 1] = Y(b); }); return out; },
+    xy: () => { let p = val(pts); if (val(closed) && p.length) p = [...p, p[0]]; const q = along(p, val(from), val(to)); p = q.length > 1 ? q : [p[0] ?? [0, 99], p[0] ?? [0, 99]]; const out = new Float32Array(p.length * 2); p.forEach(([a, b], i) => { out[2 * i] = X(a); out[2 * i + 1] = Y(b); }); return out; },
   });
   /** A curve (x(t), y(t)) for t from a to b: `of` gives [x, y]. Any number of points, straight into the picture. */
   const curve = (key, f, [a, b], { color = YELLOW, w = 4, n = 400, opacity = 1 } = {}) => ui.path({

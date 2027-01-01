@@ -2,9 +2,9 @@
 
 ::view{show=fourier-winding}
 
-Here is the plan. :go[We build a small mathematical machine]{@151.7-151.8 winding=1.55} that is indifferent to most frequencies, and :go[reacts strongly to one of them.]{@153.7-156.8 winding=matching} Once it can do that for one note, it can pull a chord apart.
+Here is the plan. :go[We build a small mathematical machine]{@151.8-151.9 winding=1.55} that is indifferent to most frequencies, and :go[reacts strongly to one of them.]{@153.7-156.8 winding=matching} Once it can do that for one note, it can pull a chord apart.
 
-Start from nothing but :go[a clean signal]{@159.7-160.3 plane=0 wound=0 speed=0 turns=0 label=0 drawn=0} :go[that goes up and down]{@160.3-161.7 drawn=4.4} :go[three times each second,]{@161.8-163.5 braces=3 edges=1 label=1} slow enough to draw every beat. :go[That is its name from here on.]{@164.6-165.4 braces=0 edges=0 label=2}
+Start from nothing but :go[a clean signal]{@159.7-160.3 plane=0 wound=0 speed=0 turns=0 label=0 drawn=0} :go[that rises and falls]{@160.3-161.7 drawn=4.4} :go[three times each second,]{@161.8-163.5 braces=3 edges=1 label=1} slow enough to draw every beat. :go[That is its name from here on.]{@164.6-165.4 braces=0 edges=0 label=2}
 
 We only look at :go[a piece of it,]{@168.3-170.2 portion=1} :go[no more:]{@170.5-171 portion=2} :go[from zero]{@171.7-172.8 bound=first until=between}:step{@172.8-173.6 as=between} :go[to about four and a half seconds.]{@173.7-174.9 bound=last until=seen}:step{@174.9-175 as=seen}
 

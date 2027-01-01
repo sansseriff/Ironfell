@@ -1,7 +1,7 @@
 # Cues and moves
 
 **Status:** design, first version, 2026-12-31. Nothing of it is built. To be attacked by the council before any code. **Where:** PR #65, in place of parts C and D of [steps-in-the-document.md](steps-in-the-document.md).
-**Why:** [things, moves and cues](../notes/things-moves-and-cues.md): a lesson of 432 steps, and one scene that agents built twelve times in six ways. **Held against:** [setups, lines and runs](../notes/setups-lines-and-runs.md).
+**Why:** [things, moves and cues](../notes/things-moves-and-cues.md): a lesson of 432 steps, and one scene that agents built twelve times. **Held against:** [setups, lines and runs](../notes/setups-lines-and-runs.md).
 
 **The user has decided:** steps are objects and text links to them. Pages are made of named parts. Record is one idea for time and for steps; *try, then Keep or Reset* is fine for now. Lessons will be components one day. The step system "adds far too much complexity for what it gives you".
 **To be confirmed by the user:** no step inside a step (§7).

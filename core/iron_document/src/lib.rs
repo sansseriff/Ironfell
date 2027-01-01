@@ -1713,8 +1713,13 @@ impl StoreCore {
                 moved.push((page, t));
             }
         }
+        // A bar or a key that is pulled, or let go of: what it moves goes with it.
+        let pulled = [FacetKind::Timing, FacetKind::Key].into_iter().filter(|k| !self.take_woken(*k).is_empty()).count() > 0;
+        if pulled {
+            self.resample_running(None);
+        }
         if moved.is_empty() {
-            return false;
+            return pulled;
         }
         let pages: Vec<NodeId> = moved.iter().map(|&(p, _)| p).collect();
         self.times.extend(moved.iter().copied());
@@ -1752,13 +1757,14 @@ impl StoreCore {
         // keeps what it gave, as its page does (`EN-9`): only what no clip
         // drives any more is withdrawn. Before the gate decides, every clip runs.
         let t = |c: NodeId| self.clip_time(c);
+        let pulled = self.reactive.gesture_preview();
         let sample = if self.observe_all || !self.gate_initialized {
-            time::sample(doc, &t)
+            time::sample(doc, &t, pulled)
         } else {
             let clip_ty = TypeId::lookup("clip").expect("registered");
             let paused: Vec<NodeId> = doc.nodes_of_type(clip_ty).filter(|c| !self.running_clips.contains(c)).collect();
-            let held = time::sample_clips(doc, &t, paused.iter().copied());
-            let running = time::sample_clips(doc, &t, self.running_clips.iter().copied());
+            let held = time::sample_clips(doc, &t, paused.iter().copied(), pulled);
+            let running = time::sample_clips(doc, &t, self.running_clips.iter().copied(), pulled);
             let mut values = running.values;
             for leaf in held.targets {
                 if let Some(s) = self.reactive.signal(leaf).filter(|s| s.producer == ProducerId::CLIPS) {
@@ -1779,7 +1785,7 @@ impl StoreCore {
         if clips.is_empty() {
             return;
         }
-        let sample = time::sample_clips(Tree::of(&self.docs), &|c| self.clip_time(c), clips.iter().copied());
+        let sample = time::sample_clips(Tree::of(&self.docs), &|c| self.clip_time(c), clips.iter().copied(), self.reactive.gesture_preview());
         for c in clips {
             self.time_errors.remove(c);
         }

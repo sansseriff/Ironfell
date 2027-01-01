@@ -224,6 +224,7 @@
     {:else}
       <input aria-label={displayLabel} class:number={numeric} type="text" inputmode={numeric ? "decimal" : undefined} value={zero ? "" : fieldText()} {placeholder} disabled={locked}
         oninput={(e) => { if (isFormula(e.currentTarget.value)) formula = true; }}
+        onkeydown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
         onchange={(e) => { if (!dragging) change(e.currentTarget); }} />
       {#if unit && !zero}<span class="unit">{unit}</span>{/if}
       {#if f.unit && !isAuto}<span class="unit">{f.unit}</span>{/if}

@@ -99,7 +99,7 @@ pub fn clock_read(store: &mut Store) -> Result<serde_json::Value, String> {
         "loop_in": n("loop_in"),
         "loop_out": n("loop_out"),
         "end": self::end_of_clips(store),
-        "cues": page.and_then(|p| iron_document::timeline_view::timeline_of(store.tree(), p)).map(|t| iron_document::time::cues(store.tree(), t)).unwrap_or_default()
+        "cues": page.and_then(|p| iron_document::timeline_view::timeline_of(store.tree(), p)).map(|t| iron_document::time::cues(store.tree(), t, &Default::default())).unwrap_or_default()
             .iter().map(|c| serde_json::json!({"id": c.id.to_string(), "start": c.start, "end": c.end})).collect::<Vec<_>>(),
     }))
 }

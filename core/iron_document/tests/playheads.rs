@@ -166,7 +166,7 @@ fn a_cue_begins_where_the_one_before_it_ends() {
         ),
     )
     .unwrap();
-    let when = |s: &Store| time::cues(s.tree(), row).iter().map(|c| (c.start, c.end)).collect::<Vec<_>>();
+    let when = |s: &Store| time::cues(s.tree(), row, &Default::default()).iter().map(|c| (c.start, c.end)).collect::<Vec<_>>();
     assert_eq!(when(&store), [(1., 3.5), (4., 5.)]);
     store.set_playhead(a, 2.5);
     assert!((x(&store, ra) - 50.).abs() < 1e-9);
@@ -178,6 +178,50 @@ fn a_cue_begins_where_the_one_before_it_ends() {
     assert_eq!(when(&store), [(1., 4.5), (5., 6.)]);
     assert!((x(&store, ra) - 100.).abs() < 1e-9, "at 4.5 the first has just come to its end");
     store.undo(0).unwrap().unwrap();
+    // While it is pulled, and not written yet, the picture goes with it; and back if it is let go of.
+    store.set_playhead(a, 2.5);
+    store.preview(end, "key.t".parse().unwrap(), Value::Number(4.));
+    assert!((x(&store, ra) - 25.).abs() < 1e-9, "{}", x(&store, ra));
+    store.unpreview(end, "key.t".parse().unwrap());
+    assert!((x(&store, ra) - 50.).abs() < 1e-9);
+    store.set_playhead(a, 4.5);
     assert_eq!(when(&store), [(1., 3.5), (4., 5.)]);
     assert!((x(&store, ra) - 50.).abs() < 1e-9);
+}
+
+/// By hand, in what a text tells: ◇ makes a movement in the cue that is played there and not in another, a value that is given is where it goes, and ◇ takes it away.
+#[test]
+fn a_movement_made_by_hand_is_one_of_the_cue_that_is_played() {
+    let mut store = two_pages();
+    let (a, ra) = (named(&store, "A"), named(&store, "ra"));
+    edit(&mut store, &format!(r#"<edit><clip in="{a}" id="$c" name="first" start="0" prop="transform2d.y"><key t="0" value="0"/></clip><link from="$c" to="{ra}" rel="animates"/></edit>"#)).unwrap();
+    let row = timeline_view::timeline_of(store.tree(), a).unwrap();
+    let clip = |n: &str, from: f64, to: f64| format!(r#"<clip id="${n}" name="{n}" start="0" prop="transform2d.x"><key t="0" value="{from}"/><key t="1" value="{to}"/></clip>"#);
+    edit(&mut store, &format!(r#"<edit><cue in="{row}" name="one" start="0">{}</cue><cue in="{row}" name="two" start="1"><clip name="still" id="$s" start="0" prop="transform2d.y"><key t="0" value="0"/><key t="2" value="0"/></clip></cue><cue in="{row}" name="three" start="1">{}</cue>
+        <link from="$x1" to="{ra}" rel="animates"/><link from="$s" to="{ra}" rel="animates"/><link from="$x3" to="{ra}" rel="animates"/></edit>"#, clip("x1", 0., 10.), clip("x3", 10., 20.))).unwrap();
+    let when = |s: &Store| time::cues(s.tree(), row, &Default::default()).iter().map(|c| (c.start, c.end)).collect::<Vec<_>>();
+    let was = when(&store);
+    assert_eq!(was, [(0., 1.), (2., 4.), (5., 6.)]);
+    let leaf = Leaf { node: ra, path: "transform2d.x".parse().unwrap() };
+    let apply = |s: &mut Store, ops: Vec<Op>| { s.apply(TransactionInput { label: "t".into(), actor: Actor::Human, ts: 0, idempotency_key: None, ops: ops.clone(), exact: false }).unwrap(); timeline_view::go_to_its_end(s, &ops); };
+    // In the second, where x rests.
+    store.set_playhead(a, 2.5);
+    let ops = timeline_view::key_leaf_ops(&store, leaf).unwrap();
+    apply(&mut store, ops);
+    assert_eq!((when(&store), store.playhead(a), x(&store, ra)), (was.clone(), 3., 10.), "nothing of the others moves, and one stands at its end");
+    let ops = timeline_view::set_animated_ops(&store, leaf, Value::Number(50.)).unwrap();
+    apply(&mut store, ops);
+    assert_eq!(x(&store, ra), 50.);
+    store.set_playhead(a, 2.75);
+    assert!((x(&store, ra) - 30.).abs() < 1e-9);
+    // Away again with the diamond at either end.
+    store.set_playhead(a, 2.5);
+    let ops = timeline_view::key_leaf_ops(&store, leaf).unwrap();
+    apply(&mut store, ops);
+    store.set_playhead(a, 3.);
+    assert_eq!((when(&store), x(&store, ra)), (was, 10.));
+    // A value alone makes one too.
+    let ops = timeline_view::set_animated_ops(&store, leaf, Value::Number(70.)).unwrap();
+    apply(&mut store, ops);
+    assert_eq!((store.playhead(a), x(&store, ra)), (3.5, 70.));
 }

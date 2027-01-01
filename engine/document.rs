@@ -1177,7 +1177,7 @@ fn port_text(doc: Tree<'_>, spec: NodeId, field: &str) -> Option<String> {
 
 fn key_state(store: &Store, leaf: iron_document::Leaf) -> &'static str {
     use iron_document::timeline_view as tv;
-    match tv::clip_of(store.tree(), leaf) {
+    match tv::clip_now(store, leaf) {
         None => "none",
         Some((clip, offset)) => {
             let u = store.clip_time(clip) - iron_document::time::start(store.tree(), clip) - offset;
@@ -1378,7 +1378,8 @@ fn inspect_patch(store: &mut Store, node: &str, patch: &str) -> String {
             return Ok(json!({"ok": true}));
         }
         let label = patch.get("label").and_then(|v| v.as_str()).unwrap_or("edit appearance").to_owned();
-        commit_human(store, label, added)?;
+        commit_human(store, label, added.clone())?;
+        iron_document::timeline_view::go_to_its_end(store, &added);
         Ok(json!({"ok": true}))
     };
     let result = run();

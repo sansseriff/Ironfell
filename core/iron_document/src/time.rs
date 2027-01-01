@@ -15,7 +15,7 @@
 //! sampled value, and the conflict is reported rather than resolved.
 
 use crate::Tree;
-use crate::facet::{Clip, Key, LeafPath, Timing};
+use crate::facet::{Clip, Key, LeafPath};
 use crate::document::RelKind;
 use crate::expr::Leaf;
 use crate::id::NodeId;
@@ -180,8 +180,22 @@ pub struct KeyAt {
     pub easing: String,
 }
 
+/// What is being pulled right now and not written yet, by leaf (`Reactive::gesture_preview`): time is told by it while it lasts.
+pub type Pulled = BTreeMap<Leaf, Value>;
+static STILL: Pulled = BTreeMap::new();
+
+/// A number of `id`'s, as it is pulled or else as it is written.
+fn number(doc: Tree<'_>, id: NodeId, facet: crate::facet::FacetKind, field: &str, pulled: &Pulled) -> f64 {
+    let Ok(path) = LeafPath::new(facet, field) else { return 0.0 };
+    pulled.get(&Leaf { node: id, path }).or_else(|| doc.leaf(id, path).and_then(|s| s.constant())).and_then(|v| v.as_f64()).unwrap_or(0.0)
+}
+
 /// A clip's keys with constant values, in time order.
 pub fn keys(doc: Tree<'_>, clip: NodeId) -> Vec<KeyAt> {
+    keys_as(doc, clip, &STILL)
+}
+
+fn keys_as(doc: Tree<'_>, clip: NodeId, pulled: &Pulled) -> Vec<KeyAt> {
     let mut out: Vec<KeyAt> = doc
         .children(clip)
         .iter()
@@ -189,7 +203,7 @@ pub fn keys(doc: Tree<'_>, clip: NodeId) -> Vec<KeyAt> {
             let key = doc.get::<Key>(k)?;
             Some(KeyAt {
                 id: k,
-                t: key.t.constant().and_then(|v| v.as_f64()).unwrap_or(0.0),
+                t: number(doc, k, crate::facet::FacetKind::Key, "t", pulled),
                 value: key.value.constant()?.clone(),
                 easing: key.easing.constant().and_then(|v| v.as_str()).unwrap_or("linear").to_owned(),
             })
@@ -201,22 +215,22 @@ pub fn keys(doc: Tree<'_>, clip: NodeId) -> Vec<KeyAt> {
 
 /// A clip's or a cue's own `start`.
 pub fn own_start(doc: Tree<'_>, id: NodeId) -> f64 {
-    doc.get::<Timing>(id).and_then(|t| t.start.constant()).and_then(|v| v.as_f64()).unwrap_or(0.0)
+    number(doc, id, crate::facet::FacetKind::Timing, "start", &STILL)
 }
 
 /// A clip's start on the clock: its own, or that far into its cue.
 pub fn start(doc: Tree<'_>, clip: NodeId) -> f64 {
-    start_in(doc, clip, &mut BTreeMap::new())
+    start_in(doc, clip, &STILL, &mut BTreeMap::new())
 }
 
 /// `start` for many clips: `known` keeps the cues of each timeline that was looked at.
-fn start_in(doc: Tree<'_>, clip: NodeId, known: &mut BTreeMap<NodeId, Vec<Cue>>) -> f64 {
+fn start_in(doc: Tree<'_>, clip: NodeId, pulled: &Pulled, known: &mut BTreeMap<NodeId, Vec<Cue>>) -> f64 {
     let up = |n: NodeId| doc.live(n).and_then(|x| x.parent);
     let cue = up(clip).filter(|&p| is_cue(doc, p)).and_then(|p| {
         let timeline = up(p)?;
-        known.entry(timeline).or_insert_with(|| cues(doc, timeline)).iter().find(|c| c.id == p).map(|c| c.start)
+        known.entry(timeline).or_insert_with(|| cues(doc, timeline, pulled)).iter().find(|c| c.id == p).map(|c| c.start)
     });
-    cue.unwrap_or(0.0) + own_start(doc, clip)
+    cue.unwrap_or(0.0) + number(doc, clip, crate::facet::FacetKind::Timing, "start", pulled)
 }
 
 fn is_cue(doc: Tree<'_>, n: NodeId) -> bool {
@@ -243,12 +257,13 @@ pub struct Cue {
 
 /// A timeline's cues, one after another: each begins where the one before it ends, after its pause, and lasts as long as
 /// the last of its clips. So a clip that is made longer moves all that comes after its cue.
-pub fn cues(doc: Tree<'_>, timeline: NodeId) -> Vec<Cue> {
+pub fn cues(doc: Tree<'_>, timeline: NodeId, pulled: &Pulled) -> Vec<Cue> {
     let mut at = 0.0;
+    let own = |n: NodeId| number(doc, n, crate::facet::FacetKind::Timing, "start", pulled);
     let all = doc.children(timeline);
     all.iter().copied().filter(|&c| is_cue(doc, c)).map(|id| {
-        let start = at + own_start(doc, id).max(0.0);
-        at = doc.children(id).iter().map(|&c| start + own_start(doc, c) + length(&keys(doc, c))).fold(start, f64::max);
+        let start = at + own(id).max(0.0);
+        at = doc.children(id).iter().map(|&c| start + own(c) + length(&keys_as(doc, c, pulled))).fold(start, f64::max);
         Cue { id, start, end: at }
     })
     .collect()
@@ -282,14 +297,14 @@ pub fn home(doc: Tree<'_>, clip: NodeId) -> Option<NodeId> {
 }
 
 /// Every clip, each at its page's time (`t`, by clip).
-pub fn sample(doc: Tree<'_>, t: &dyn Fn(NodeId) -> f64) -> Sample {
+pub fn sample(doc: Tree<'_>, t: &dyn Fn(NodeId) -> f64, pulled: &Pulled) -> Sample {
     let Some(clip_ty) = TypeId::lookup("clip") else { return Sample::default() };
-    sample_clips(doc, t, doc.nodes_of_type(clip_ty))
+    sample_clips(doc, t, doc.nodes_of_type(clip_ty), pulled)
 }
 
 /// `sample` for the clips given only (the running ones, DS-2): what they
 /// drive and their errors, each at its page's time (`t`, by clip).
-pub fn sample_clips(doc: Tree<'_>, t: &dyn Fn(NodeId) -> f64, clips: impl IntoIterator<Item = NodeId>) -> Sample {
+pub fn sample_clips(doc: Tree<'_>, t: &dyn Fn(NodeId) -> f64, clips: impl IntoIterator<Item = NodeId>, pulled: &Pulled) -> Sample {
     let mut out = Sample::default();
     // Of several clips on one leaf, the one that began last has it.
     let mut began: BTreeMap<Leaf, f64> = BTreeMap::new();
@@ -297,7 +312,7 @@ pub fn sample_clips(doc: Tree<'_>, t: &dyn Fn(NodeId) -> f64, clips: impl IntoIt
     for clip_id in clips {
         let Some(clip) = doc.get::<Clip>(clip_id) else { continue };
         let t = t(clip_id);
-        let start = start_in(doc, clip_id, &mut known);
+        let start = start_in(doc, clip_id, pulled, &mut known);
         let prop = clip.prop.constant().and_then(|v| v.as_str()).unwrap_or("");
         let path: LeafPath = match prop.parse() {
             Ok(p) => p,
@@ -306,7 +321,7 @@ pub fn sample_clips(doc: Tree<'_>, t: &dyn Fn(NodeId) -> f64, clips: impl IntoIt
                 continue;
             }
         };
-        let keys = keys(doc, clip_id);
+        let keys = keys_as(doc, clip_id, pulled);
         if keys.is_empty() {
             out.errors.insert(clip_id, "a clip needs keys".into());
             continue;

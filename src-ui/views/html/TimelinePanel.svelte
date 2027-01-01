@@ -188,7 +188,7 @@
           {/if}
           <span class="keys">
             <IconButton icon={ChevronLeft} size={12} class="is-row" label="Previous key of {row.label}" title="Previous key" onclick={() => key("prev", row.clip)} data-key="prev" />
-            <IconButton icon={Diamond} size={12} class="is-row" label={row.keyed ? `Remove the key of ${row.label} here` : `Add a key of ${row.label} here`} title={row.keyed ? "Remove the key at the playhead" : "Add a key at the playhead"} pressed={row.keyed} onPressedChange={() => keyRow(row)} data-key="toggle" />
+            <IconButton icon={Diamond} size={12} class="is-row" label={row.keyed ? `Remove the key of ${row.label} here` : `Add a key of ${row.label} here`} title={row.keyed ? "Remove what begins or ends at the playhead" : "Add a key, or a movement of its own, at the playhead"} pressed={row.keyed} onPressedChange={() => keyRow(row)} data-key="toggle" />
             <IconButton icon={ChevronRight} size={12} class="is-row" label="Next key of {row.label}" title="Next key" onclick={() => key("next", row.clip)} data-key="next" />
           </span>
         {/if}

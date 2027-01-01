@@ -12,7 +12,9 @@ pub fn rows(store: &Store, id: NodeId, plan: &tv::Plan, zoom: f64) -> Value {
     let rows: Vec<serde_json::Value> = tv::rows(plan)
             .into_iter()
             .map(|r| {
-                let keyed = r.clip.is_some_and(|c| {
+                // Of the clips on its property, the one that has it at the playhead.
+                let clip = r.clip.and_then(|c| Some(tv::clip_now(store, tv::leaf_of(doc, c)?)?.0));
+                let keyed = clip.is_some_and(|c| {
                     let base = iron_document::time::start(doc, c) + doc.relations_from(c).find(|x| x.rel == iron_document::RelKind::Animates).and_then(|x| x.data.get("offset").and_then(|v| v.as_f64())).unwrap_or(0.0);
                     let now = store.clip_time(c);
                     iron_document::time::keys(doc, c).iter().any(|k| (base + k.t - now).abs() <= tv::AT_KEY)
@@ -88,15 +90,19 @@ fn apply_ops(store: &mut Store, label: &str, ops: Vec<Op>) -> Result<u64, String
     if ops.is_empty() {
         return Ok(store.authored().version().0);
     }
-    store
+    let done = store
         .apply(TransactionInput {
             label: label.into(),
             actor: Actor::Human,
             ts: crate::host::timestamp(),
             idempotency_key: None,
-            ops,
+            ops: ops.clone(),
             exact: false,
-        })
+        });
+    if done.is_ok() {
+        tv::go_to_its_end(store, &ops);
+    }
+    done
         .map(|a| a.version.0)
         .map_err(|errors| {
             errors
@@ -125,7 +131,8 @@ pub fn key(store: &mut Store, action: &str, clip: &str) -> Result<Value, String>
             Ok(serde_json::json!({"ok": true, "t": t}))
         }
         "toggle" => {
-            let ops = tv::toggle_key_ops(store, clip)?;
+            // The row's: of the clips on its property, the one that is meant at the playhead.
+            let ops = tv::key_leaf_ops(store, tv::leaf_of(store.tree(), clip).ok_or("the clip animates nothing")?)?;
             let label = if ops
                 .iter()
                 .any(|o| matches!(o, iron_document::Op::Delete { .. }))

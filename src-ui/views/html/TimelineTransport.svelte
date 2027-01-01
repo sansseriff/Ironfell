@@ -67,7 +67,13 @@
     const cue = clock.cues.findLast((c) => c.start <= clock.t + 1e-6)?.id ?? "", r = area();
     if (cue === told || !r || (over() && !clock.playing)) return;
     told = cue;
-    if (cue) void doc.command({ op: "timeline_axis", fields: JSON.stringify({ show: cue, width: r.width, height: r.height }) });
+    if (cue) show(cue, r);
+  });
+  const show = (of: string, r: DOMRect) => void doc.command({ op: "timeline_axis", fields: JSON.stringify({ show: of, width: r.width, height: r.height }) });
+  // And the rows of what is picked elsewhere.
+  $effect(() => {
+    const of = doc.selection[0], r = area();
+    if (of && r && clock.cues.length && !over()) show(of, r);
   });
 
   const FRAME = 1 / 30;

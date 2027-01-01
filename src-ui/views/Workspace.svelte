@@ -130,6 +130,15 @@
   }
   let clipObservers: { disconnect(): void }[] = [];
 
+  // The canvas hears ⌘Z itself, and a text its own. With the focus on neither (a value was just set in the Inspector) it would be nobody's.
+  function undoKey(e: KeyboardEvent) {
+    const at = document.activeElement;
+    if (e.defaultPrevented || !(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== "z" || (at && at !== document.body && at.tagName !== "BUTTON")) return;
+    e.preventDefault();
+    if (e.shiftKey) controllerManager.docClient.redo();
+    else controllerManager.docClient.undo();
+  }
+
   onMount(() => {
     api = createWorkspace(el);
     api.onDidLayoutChange(scheduleClip);
@@ -170,6 +179,8 @@
     api?.dispose();
   });
 </script>
+
+<svelte:window onkeydown={undoKey} />
 
 <div class="workspace">
   <div bind:this={el} class="dock" class:dragging={dragging || dockState.dragging}></div>

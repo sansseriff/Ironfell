@@ -254,9 +254,10 @@ mod tests {
 }
 
 /// Whether no drag moves `hit`: a repeat's copy that its list places and that
-/// answers no stroke, such as a code model's label.
+/// answers no stroke, such as a code model's label. What is drawn in a placed component goes with that, so it takes the press for it.
 pub fn fixed(doc: &Store, hit: NodeId) -> bool {
     hit.repeat_item().is_some()
+        && !hit.path().first().is_some_and(|&n| doc.tree().ty_of(n).is_some_and(|t| t.name() == "use"))
         && ["transform2d.x", "transform2d.y"].iter().all(|p| doc.handle(hit, p.parse().unwrap()).is_locked())
         && doc.listens_for(hit, "drag").is_none()
         && Stroke::of(doc, hit).is_none()

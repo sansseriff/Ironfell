@@ -237,7 +237,7 @@ pub fn plan(store: &StoreCore, clock: NodeId, comp: Option<NodeId>) -> Plan {
     // (`EN-18`): never the whole document's.
     let (clips, entities) = store.timeline_items(page(store));
     let mut clips: Vec<NodeId> = clips.into_iter().filter(|c| !c.is_session() && !c.is_expanded() && doc.is_live(*c)).collect();
-    let cues = page(store).and_then(|p| timeline_of(doc, p)).map(|t| crate::time::cues(doc, t)).unwrap_or_default();
+    let cues = page(store).and_then(|p| timeline_of(doc, p)).map(|t| crate::time::cues(doc, t, &Default::default())).unwrap_or_default();
     // Told by a text, the rows come in the order in which things begin to move.
     if !cues.is_empty() {
         clips.sort_by(|a, b| crate::time::start(doc, *a).total_cmp(&crate::time::start(doc, *b)));
@@ -1350,19 +1350,22 @@ pub fn scroll(store: &mut Store, dy: f64) -> Result<(), String> {
     store.apply_session(vec![op]).map_err(|e| e.message)
 }
 
-/// Bring what happens in `cue` into sight, in a view `width` by `height` document px, if it is not.
-pub fn show(store: &mut Store, cue: NodeId, width: f64, height: f64) -> Result<(), String> {
+/// Bring what happens in `of`, a cue, or the rows of `of`, a part, into sight, in a view `width` by `height` document px, if they are not.
+pub fn show(store: &mut Store, of: NodeId, width: f64, height: f64) -> Result<(), String> {
     let Some((comp, clock)) = find(store).zip(page(store).and_then(|p| store.clock_of(p))) else { return Ok(()) };
     let plan = plan(store, clock, Some(comp));
-    let Some((c, _)) = plan.cues.iter().find(|(c, _)| c.id == cue) else { return Ok(()) };
+    let doc = store.tree();
     let read = |f: &str, d: f64| number(store, comp, FacetKind::Axis, f).unwrap_or(d);
     let (mut t0, pps, mut y0) = (read("t0", 0.0), read("pps", 100.0), read("y0", 0.0));
     let wide = (width - read("label_w", 160.0)) / pps;
-    if c.start < t0 || c.end > t0 + wide - 0.3 {
+    if let Some((c, _)) = plan.cues.iter().find(|(c, _)| c.id == of)
+        && (c.start < t0 || c.end > t0 + wide - 0.3)
+    {
         t0 = (c.start - 0.1 * wide).max(0.0);
     }
-    let moves = |r: &Row| plan.objects.iter().filter(|o| o.target == r.target).flat_map(|o| &o.props).any(|p| Some(&p.prop) == r.prop.as_ref() && p.segments.iter().any(|s| store.tree().parent_of(s.clip) == Some(cue)));
-    let ys: Vec<f64> = rows(&plan).iter().filter(|r| moves(r)).map(|r| r.y).collect();
+    let whole = |n: NodeId| crate::expand::use_entity(doc, n).unwrap_or(n);
+    let meant = |r: &Row| whole(r.target) == whole(of) || plan.objects.iter().filter(|o| o.target == r.target).flat_map(|o| &o.props).any(|p| Some(&p.prop) == r.prop.as_ref() && p.segments.iter().any(|s| doc.parent_of(s.clip) == Some(of)));
+    let ys: Vec<f64> = rows(&plan).iter().filter(|r| r.prop.is_some() && meant(r)).map(|r| r.y).collect();
     let (top, low) = (ys.iter().copied().fold(f64::INFINITY, f64::min) - ROW_H, ys.iter().copied().fold(0.0, f64::max) + ROW_H);
     if !ys.is_empty() && (top < y0 + plan.ruler_h() || low > y0 + height) {
         y0 = (top - plan.ruler_h() - 4.0).max(0.0);
@@ -1403,6 +1406,72 @@ pub fn clip_of(doc: Tree<'_>, leaf: Leaf) -> Option<(NodeId, f64)> {
         let prop = doc.get::<crate::facet::Clip>(r.from)?.prop.constant()?.as_str()?.to_owned();
         (prop == path).then(|| (r.from, r.data.get("offset").and_then(|v| v.as_f64()).unwrap_or(0.0)))
     })
+}
+
+/// What `clip` animates (the first of its targets).
+pub fn leaf_of(doc: Tree<'_>, clip: NodeId) -> Option<Leaf> {
+    let to = doc.relations_from(clip).find(|r| r.rel == RelKind::Animates)?.to;
+    Some(Leaf { node: to, path: doc.get::<crate::facet::Clip>(clip)?.prop.constant()?.as_str()?.parse().ok()? })
+}
+
+/// Every clip animating `leaf`, with the target's stagger offset, and when its first and last keys are.
+fn clips_of(doc: Tree<'_>, leaf: Leaf) -> Vec<(NodeId, f64, f64, f64)> {
+    let path = leaf.path.to_string();
+    let on = |c: NodeId| doc.get::<crate::facet::Clip>(c).and_then(|f| f.prop.constant()).and_then(|v| v.as_str()) == Some(&path);
+    doc.relations_to(leaf.node).filter(|r| r.rel == RelKind::Animates && doc.is_live(r.from) && on(r.from)).filter_map(|r| {
+        let offset = r.data.get("offset").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let (at, keys) = (crate::time::start(doc, r.from) + offset, crate::time::keys(doc, r.from));
+        Some((r.from, offset, at + keys.first()?.t, at + keys.last()?.t))
+    }).collect()
+}
+
+/// Of the clips animating `leaf`, the one that has it at the playhead: the last that has begun, or the first to begin.
+pub fn clip_now(store: &StoreCore, leaf: Leaf) -> Option<(NodeId, f64)> {
+    let all = clips_of(store.tree(), leaf);
+    let now = store.clip_time(all.first()?.0) + AT_KEY;
+    let begun = all.iter().filter(|c| c.2 <= now).max_by(|a, b| a.2.total_cmp(&b.2));
+    begun.or_else(|| all.iter().min_by(|a, b| a.2.total_cmp(&b.2))).map(|c| (c.0, c.1))
+}
+
+/// How long a movement takes that is made by hand, seconds.
+const MOVE: f64 = 0.5;
+
+/// Where a text has cues, what is done to `leaf` at the playhead is a movement of its own in the cue that is played there, unless one goes on there
+/// already (None: that one's keys are meant). It goes from what is seen to `to`, or nowhere yet.
+fn cue_move_ops(store: &StoreCore, leaf: Leaf, to: Option<Value>) -> Option<Vec<Op>> {
+    let doc = store.tree();
+    let page = page_for(store, leaf.node)?;
+    let now = store.playhead(page);
+    let cues = crate::time::cues(doc, timeline_of(doc, page)?, &Default::default());
+    let cue = cues.iter().rev().find(|c| c.start <= now + AT_KEY).or(cues.first())?;
+    if clips_of(doc, leaf).iter().any(|&(c, _, from, end)| doc.parent_of(c) == Some(cue.id) && from <= now + AT_KEY && now <= end + AT_KEY) {
+        return None;
+    }
+    let usual = leaf.path.facet.default_facet();
+    let from = store.resolved(leaf.node, leaf.path).or_else(|| usual.get(leaf.path.field)?.constant().cloned())?;
+    let (to, at) = (to.unwrap_or_else(|| from.clone()), (now - cue.start).max(0.0));
+    let keys = if crate::time::lerp(&from, &to, 0.5).is_some_and(|_| !matches!(from, Value::Bool(_) | Value::Str(_) | Value::Enum(_))) { vec![(0.0, from.clone(), "ease_in_out"), (MOVE, to, "ease_in_out")] } else { vec![(0.0, to, "hold")] };
+    let mut ops = Vec::new();
+    // A clip moves only what is written on the thing itself.
+    if doc.facet(leaf.node, leaf.path.facet).is_none() {
+        ops.push(Op::AddFacet { id: leaf.node, facet: usual });
+    } else if doc.leaf(leaf.node, leaf.path).is_none_or(|s| s.constant().is_none()) {
+        ops.push(Op::Set { id: leaf.node, path: leaf.path, slot: Slot::Const(from) });
+    }
+    ops.extend(new_clip_ops(store, page, leaf, &keys, Some((cue.id, at))));
+    Some(ops)
+}
+
+/// A movement was just made in a cue: the playhead goes to its end, where one says what it comes to.
+pub fn go_to_its_end(store: &mut Store, ops: &[Op]) {
+    let doc = store.tree();
+    let end = ops.iter().find_map(|op| match op {
+        Op::Create { id, ty: t, parent: Some(p), .. } if *t == ty("clip") && doc.live(*p).is_some_and(|n| n.ty.name() == "cue") => Some((crate::time::home(doc, *id)?, crate::time::start(doc, *id) + crate::time::length(&crate::time::keys(doc, *id)))),
+        _ => None,
+    });
+    if let Some((page, t)) = end {
+        store.set_playhead(page, t);
+    }
 }
 
 /// The page the timeline shows and the transport plays (`EN-20`): the
@@ -1518,18 +1587,18 @@ pub fn key_ops(store: &StoreCore, leaves: &[(Leaf, Value)]) -> (Vec<Op>, Vec<Lea
         };
         // The time the leaf is keyed at: its clip's page's playhead, or the
         // page a new clip would go on.
-        let now = match clip_of(doc, *leaf) {
+        let now = match clip_now(store, *leaf) {
             Some((clip, _)) => store.clip_time(clip),
             None => page_for(store, leaf.node).map_or(0.0, |p| store.playhead(p)),
         };
-        let shown = clip_of(doc, *leaf)
+        let shown = clip_now(store, *leaf)
             .and_then(|(clip, offset)| crate::time::value_at(&crate::time::keys(doc, clip), now - crate::time::start(doc, clip) - offset))
             .or_else(|| doc.leaf(leaf.node, leaf.path).and_then(|s| s.constant()).cloned());
         if shown.as_ref().is_some_and(|v| same(v, value)) {
             handled.push(*leaf);
             continue;
         }
-        match clip_of(doc, *leaf) {
+        match clip_now(store, *leaf) {
             Some((clip, offset)) => {
                 let keys = crate::time::keys(doc, clip);
                 let u = now - crate::time::start(doc, clip) - offset;
@@ -1589,7 +1658,9 @@ pub fn step_key(store: &StoreCore, clip: NodeId, dir: i32) -> Option<f64> {
     let offset = doc.relations_from(clip).find(|r| r.rel == RelKind::Animates).and_then(|r| r.data.get("offset").and_then(|v| v.as_f64())).unwrap_or(0.0);
     let base = crate::time::start(doc, clip) + offset;
     let now = store.clip_time(clip);
-    let times = crate::time::keys(doc, clip).into_iter().map(|k| base + k.t);
+    // In a text's cues a property has many clips, and one row.
+    let more = leaf_of(doc, clip).into_iter().flat_map(|l| clips_of(doc, l)).flat_map(|(_, _, a, b)| [a, b]);
+    let times = crate::time::keys(doc, clip).into_iter().map(|k| base + k.t).chain(more);
     if dir < 0 { times.filter(|&t| t < now - AT_KEY).fold(None, |a: Option<f64>, t| Some(a.map_or(t, |a| a.max(t)))) } else { times.filter(|&t| t > now + AT_KEY).fold(None, |a: Option<f64>, t| Some(a.map_or(t, |a| a.min(t)))) }
 }
 
@@ -1603,7 +1674,9 @@ pub fn toggle_key_ops(store: &StoreCore, clip: NodeId) -> Result<Vec<Op>, String
     let keys = crate::time::keys(doc, clip);
     let u = store.clip_time(clip) - crate::time::start(doc, clip) - offset;
     if let Some(k) = keys.iter().find(|k| (k.t - u).abs() <= AT_KEY) {
-        return Ok(vec![Op::Delete { id: if keys.len() <= 1 { clip } else { k.id } }]);
+        // A movement of a text has two ends, and goes with either.
+        let least = if doc.parent_of(clip).and_then(|p| doc.live(p)).is_some_and(|p| p.ty.name() == "cue") { 2 } else { 1 };
+        return Ok(vec![Op::Delete { id: if keys.len() <= least { clip } else { k.id } }]);
     }
     let value = store.resolved(rel.to, path).ok_or("no value to key")?;
     let mut ids = Ids { nodes: doc.next_ids(1).into_iter(), rels: Vec::new().into_iter() };
@@ -1614,14 +1687,15 @@ pub fn toggle_key_ops(store: &StoreCore, clip: NodeId) -> Result<Vec<Op>, String
 
 /// A new clip animating `leaf` with `keys` (clock times, values, easing):
 /// on the timeline of `page` (`page_for`), made if it has none.
-fn new_clip_ops(store: &StoreCore, page: NodeId, leaf: Leaf, keys: &[(f64, Value, &str)]) -> Vec<Op> {
+/// Or in `cue`, that far into it, with the keys' times from there.
+fn new_clip_ops(store: &StoreCore, page: NodeId, leaf: Leaf, keys: &[(f64, Value, &str)], cue: Option<(NodeId, f64)>) -> Vec<Op> {
     let doc = store.tree();
     let mut ids = doc.next_ids(keys.len() + 2).into_iter();
     let mut ops = Vec::new();
-    let tl = timeline_for(doc, page, &mut BTreeMap::new(), &mut || ids.next().expect("an id"), &mut ops);
+    let tl = cue.map_or_else(|| timeline_for(doc, page, &mut BTreeMap::new(), &mut || ids.next().expect("an id"), &mut ops), |c| c.0);
     let clip = ids.next().expect("an id");
     let mut timing = crate::facet::Timing::default();
-    timing.start = Slot::Const(Value::Number(0.0));
+    timing.start = Slot::Const(Value::Number(cue.map_or(0.0, |c| c.1)));
     let mut c = crate::facet::Clip::default();
     c.prop = Slot::Const(Value::Str(leaf.path.to_string()));
     let label = format!("{} {}", name_of(store, leaf.node).unwrap_or_else(|| doc.live(leaf.node).map_or("node", |n| n.ty.name()).to_owned()), leaf.path.field);
@@ -1641,7 +1715,11 @@ fn new_clip_ops(store: &StoreCore, page: NodeId, leaf: Leaf, keys: &[(f64, Value
 /// §12.3): an animated leaf toggles its key at the playhead; an unanimated
 /// one starts an animation with a key there holding its value now.
 pub fn key_leaf_ops(store: &StoreCore, leaf: Leaf) -> Result<Vec<Op>, String> {
-    if let Some((clip, _)) = clip_of(store.tree(), leaf) {
+    let formula = store.tree().leaf(leaf.node, leaf.path).is_some_and(|s| s.expr().is_some());
+    if !formula && let Some(ops) = cue_move_ops(store, leaf, None) {
+        return Ok(ops);
+    }
+    if let Some((clip, _)) = clip_now(store, leaf) {
         return toggle_key_ops(store, clip);
     }
     let value = store.resolved(leaf.node, leaf.path).ok_or("no value to key")?;
@@ -1654,7 +1732,7 @@ pub fn key_leaf_ops(store: &StoreCore, leaf: Leaf) -> Result<Vec<Op>, String> {
         return Err(format!("{} is set by a formula; remove the formula to key it", leaf.path));
     }
     let page = page_for(store, leaf.node).ok_or("there is no page to animate it on")?;
-    Ok(new_clip_ops(store, page, leaf, &[(store.playhead(page), value, if steps { "hold" } else { "easy_ease" })]))
+    Ok(new_clip_ops(store, page, leaf, &[(store.playhead(page), value, if steps { "hold" } else { "easy_ease" })], None))
 }
 
 /// "Draw on" (After Effects' Trim Paths recipe): `trim.end` keyed from 0 at
@@ -1676,7 +1754,7 @@ pub fn draw_on_ops(store: &StoreCore, node: NodeId, secs: f64) -> Result<Vec<Op>
     }
     let page = page_for(store, node).ok_or("there is no page to animate it on")?;
     let now = store.playhead(page);
-    ops.extend(new_clip_ops(store, page, leaf, &[(now, Value::Number(0.0), "easy_ease"), (now + secs.max(0.05), Value::Number(1.0), "easy_ease")]));
+    ops.extend(new_clip_ops(store, page, leaf, &[(now, Value::Number(0.0), "easy_ease"), (now + secs.max(0.05), Value::Number(1.0), "easy_ease")], None));
     Ok(ops)
 }
 
@@ -1685,7 +1763,10 @@ pub fn draw_on_ops(store: &StoreCore, node: NodeId, secs: f64) -> Result<Vec<Op>
 /// or a new key is added there. `None` for a leaf no clip animates.
 pub fn set_animated_ops(store: &StoreCore, leaf: Leaf, value: Value) -> Option<Vec<Op>> {
     let doc = store.tree();
-    let (clip, offset) = clip_of(doc, leaf)?;
+    let (clip, offset) = clip_now(store, leaf)?;
+    if let Some(ops) = cue_move_ops(store, leaf, Some(value.clone())) {
+        return Some(ops);
+    }
     let keys = crate::time::keys(doc, clip);
     let u = store.clip_time(clip) - crate::time::start(doc, clip) - offset;
     if let Some(k) = keys.iter().find(|k| (k.t - u).abs() <= AT_KEY) {

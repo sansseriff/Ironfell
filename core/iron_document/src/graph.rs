@@ -3842,7 +3842,7 @@ impl Reactive {
     fn wake(&mut self, leaf: Leaf) {
         // Playhead scrubs, their cancellation and session writes follow
         // this same path. Only clocks whose inputs moved need resampling.
-        if (leaf.path.facet == FacetKind::Clock && matches!(leaf.path.field, "t" | "page")) || (!self.watched.is_empty() && self.watched.contains(&leaf)) {
+        if (leaf.path.facet == FacetKind::Clock && matches!(leaf.path.field, "t" | "page")) || matches!(leaf.path.facet, FacetKind::Timing | FacetKind::Key) || (!self.watched.is_empty() && self.watched.contains(&leaf)) {
             self.woken.insert(leaf);
         }
         if !self.watched_nodes.is_empty() {
@@ -3886,7 +3886,7 @@ impl Reactive {
 
     /// Clear and replace watched leaves (only on `rebuild_owners` / mode switch).
     pub(crate) fn set_watched_leaves(&mut self, leaves: BTreeSet<Leaf>) {
-        self.woken.retain(|l| l.path.facet == FacetKind::Clock || leaves.contains(l));
+        self.woken.retain(|l| matches!(l.path.facet, FacetKind::Clock | FacetKind::Timing | FacetKind::Key) || leaves.contains(l));
         self.watched = leaves.into_iter().collect();
     }
 

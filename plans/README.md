@@ -43,7 +43,7 @@ How a narrative's steps relate to seconds: [`notes/steps-and-time.md`](notes/ste
 (agreed in outline 2026-12-30; steps are built, as nodes since 2026-12-31, time is not). Lines of steps, texts that link to them, and runs:
 [`specs/steps-in-the-document.md`](specs/steps-in-the-document.md) (design, fourth version, 2026-12-30).
 Whether steps are the right thing at all is in question: [`notes/things-moves-and-cues.md`](notes/things-moves-and-cues.md) (proposal, 2026-12-31; parts C and D wait for it).
-What takes their place: [`specs/cues-and-moves.md`](specs/cues-and-moves.md) (design, second version, 2026-12-31, in review).
+What takes their place: [`specs/cues-and-moves.md`](specs/cues-and-moves.md) (design, third version, 2026-12-31, after two rounds of the council; waits for the user's word on steps inside steps).
 What an edit saves of things under constraints, whoever looks or reads:
 [`specs/solved-at-rest.md`](specs/solved-at-rest.md) (design, third version, 2026-12-31; built after part C of the steps).
 

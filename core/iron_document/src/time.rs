@@ -241,6 +241,8 @@ pub fn sample(doc: Tree<'_>, t: &dyn Fn(NodeId) -> f64) -> Sample {
 /// drive and their errors, each at its page's time (`t`, by clip).
 pub fn sample_clips(doc: Tree<'_>, t: &dyn Fn(NodeId) -> f64, clips: impl IntoIterator<Item = NodeId>) -> Sample {
     let mut out = Sample::default();
+    // Of several clips on one leaf, the one that began last has it.
+    let mut began: BTreeMap<Leaf, f64> = BTreeMap::new();
     for clip_id in clips {
         let Some(clip) = doc.get::<Clip>(clip_id) else { continue };
         let t = t(clip_id);
@@ -286,7 +288,11 @@ pub fn sample_clips(doc: Tree<'_>, t: &dyn Fn(NodeId) -> f64, clips: impl IntoIt
                     }
                 }
             }
-            if let Some(v) = value_at(&keys, t - start - offset) {
+            let from = start + offset + keys[0].t;
+            if let Some(v) = value_at(&keys, t - start - offset)
+                && began.get(&leaf).is_none_or(|b| from >= *b)
+            {
+                began.insert(leaf, from);
                 out.values.insert(leaf, v);
             }
         }

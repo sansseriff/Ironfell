@@ -1,6 +1,7 @@
 // A visible expression reads a resting page. Only its changed inputs count.
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
+import { createNarrative } from "./narrative.mjs";
 const browser = await chromium.launch({
   executablePath: process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   args: ["--use-angle=metal", "--enable-gpu"],
@@ -37,10 +38,7 @@ try {
     w = a + ".size.w";
   const markdown =
     `Top :val{${x}} and :val{${y}}. Again :val{${x}}.` + "\n\nMore text.".repeat(60) + `\n\nBottom :val{${w}}`;
-  const n = await page.evaluate(
-    (markdown) => __iron.command({ op: "narrative_create", name: "marks", markdown, actor: "human" }),
-    markdown,
-  );
+  const n = await createNarrative(page, "marks", markdown);
   assert(n.ok, n.error);
   await page.evaluate(
     (source) =>

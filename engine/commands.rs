@@ -75,7 +75,7 @@ impl Editor {
             "group" => one_step("group", commands::group_ops(tree, ids).map(|(ops, g)| (ops, vec![g]))),
             "ungroup" => one_step(
                 "ungroup",
-                commands::ungroup_ops(tree, &|l| doc.resolved(l.node, l.path), ids),
+                commands::ungroup_ops(tree, &|l| doc.beneath_text(l).unwrap_or_else(|| doc.resolved(l.node, l.path)), ids),
             ),
             "front" => one_step("bring to front", commands::restack_ops(tree, ids, true).map(|o| (o, vec![]))),
             "back" => one_step("send to back", commands::restack_ops(tree, ids, false).map(|o| (o, vec![]))),
@@ -106,7 +106,7 @@ impl Editor {
         match id {
             "create-control" | "place-pivot" => self.begin_pivot(id == "place-pivot").map(|_| ()),
             _ if c.selection && self.selection.is_empty() => Err("Select something first".into()),
-            "undo" if !self.doc.history().can_undo() => Err("Nothing to undo".into()),
+            "undo" if !self.doc.history().can_undo() && !self.doc.can_untry() => Err("Nothing to undo".into()),
             "redo" if !self.doc.history().can_redo() => Err("Nothing to redo".into()),
             _ => Ok(()),
         }

@@ -1,27 +1,20 @@
 import { blocks, flows, links, places } from 'iron parts';
 import { room, story } from 'story';
 import { diagram, wrap } from 'diagram';
+import { player } from 'player';
 
 // The page "How Iron works". Its inputs are params, which only a person's press or drag writes: which `flow` and `place`, and `at` where they put it.
-// at + played is how far along the flow is.
 defineModel(({ flow, place, at }, ui) => {
-  const PACE = 0.32;   // steps a second
   const told = ui.derived(() => story({ blocks, flows }, flow(), place())), last = ui.derived(() => told().steps.length - 1);
-  const playing = ui.state(false), played = ui.state(0), chosen = ui.state(null), p = ui.derived(() => Math.min(last(), Math.max(0, at() + played())));
-  const plays = ui.derived(() => playing() && p() < last()), stop = () => playing.set(false);
-  ui.tick((dt) => { played.update((s) => s + dt * PACE); if (p() === last()) stop(); }, { while: plays });
-  const d = diagram(ui, { blocks, links, places, room: room({ blocks, flows }) }, { steps: () => told().steps, at: p, place, press: 'about' });
+  const chosen = ui.state(null), t = player(ui, { at, last });
+  const d = diagram(ui, { blocks, links, places, room: room({ blocks, flows }) }, { steps: () => told().steps, at: t.p, place, press: 'about' });
 
-  const go = (to, more) => { played.set(0); return { set: { at: Math.min(last(), Math.max(0, to)), ...more } }; };
   const actions = {
-    choose: (which) => { stop(); return go(which.flow ? 0 : p(), which); },
-    on: () => { stop(); return go(Math.floor(p() + 1.001)); },
-    back: () => { stop(); return go(Math.ceil(p() - 1.001)); },
-    play: () => { playing.set(!plays()); return go(plays() || p() < last() ? p() : 0); },
+    ...t.actions, choose: (which) => t.from(which.flow ? 0 : t.p(), which),
     about: (it) => { if (it.phase === 'end') chosen.set(chosen() === d.pressed(it) ? null : d.pressed(it)); return {}; },
   };
 
-  const name = (id) => blocks.find((b) => b.id === id).name, k = ui.derived(() => Math.ceil(p() - 1e-9)), step = ui.derived(() => told().steps[k()]);
+  const name = (id) => blocks.find((b) => b.id === id).name, { k } = t, step = ui.derived(() => told().steps[k()]);
   const where = () => { const { go, in: inside } = step(); return [k() ? `Step ${k()} of ${last()}` : `${last()} step${last() > 1 ? 's' : ''}`, go ? go.map(name).join(' → ') : inside && `in ${name(inside)}`].filter(Boolean).join('   ·   '); };
   const text = (key, x, y, content, props) => ui.text({ key, x, y, content, fontSize: 14, fill: '@ink-2', dominantBaseline: 'middle', inert: true, ...props });
   const lines = (key, x, y, gap, width, content, props) => [0, 1, 2].map((i) => text(`${key}-${i}`, x, y + i * gap, () => wrap(ui, content(), width, props)[i] ?? '', props));
@@ -29,7 +22,7 @@ defineModel(({ flow, place, at }, ui) => {
   const sign = (key, x, content, shape) => [shape, text(key, x + 24, 34, content, { fontSize: 13, fill: '@muted' })];
   return {
     outputs: {
-      last, played, there: d.there, step: k, label: () => plays() ? 'Pause' : 'Play', words: () => step().say, state: () => step(), layout: d.layout, packet: d.packet,
+      ...t.outputs, there: d.there, step: k, words: () => step().say, state: () => step(), layout: d.layout, packet: d.packet,
     },
     actions,
     scene: [

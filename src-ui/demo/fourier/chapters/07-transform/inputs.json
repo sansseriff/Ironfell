@@ -1,0 +1,12 @@
+{
+  "centred": 1, "listeners": 0, "built": 0, "attending": 0, "raised": 0, "saying": 0,
+  "teller": { "value": 0, "names": { "resting": 0, "showing": 1, "speaking": 2, "waiting": 3, "smiling": 4 } },
+  "machine": 0, "winding": { "value": 2.05, "pace": 0.025, "names": { "matching": 2 } }, "struck": 0, "boxed": 0, "called": 0, "spot": 0,
+  "vector": 0, "scaled": 0, "copies": 0, "taken": 4.4, "lit": 1, "room": 4.5, "opened": 0, "beats": 0, "matched": 0,
+  "corner": 0, "asking": 0, "puzzled": 0,
+  "summary": 0, "named": 0, "plot": 0, "transformed": 0, "framed": "none", "wrapped": 0, "reading": { "value": 0, "pace": 0.1325 },
+  "given": 0, "center": 0, "pointed": 0, "real": 0, "imaginary": 0,
+  "guide": { "value": 0, "names": { "resting": 0, "showing": 1, "thinking": 2, "content": 3 } },
+  "below": 0, "part": { "value": 0, "names": { "exponential": 1, "product": 2, "integral": 3 } },
+  "turning": 0, "angle": { "value": 0.05, "pace": 0.73 }, "rate": "any", "multiplied": 0, "hand": { "value": 2.28, "pace": 0.3 }, "sampled": 0
+}

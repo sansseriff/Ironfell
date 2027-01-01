@@ -7,7 +7,7 @@ use iron_document::*;
 use iron_engine::{Editor, Request};
 use std::{cell::{Cell, RefCell}, collections::BTreeMap, rc::Rc, time::Duration};
 
-struct Case { e: Editor, m: Rc<Models>, asks: Rc<Cell<usize>>, told: Rc<Cell<usize>>, ids: BTreeMap<String, NodeId>, fed: Rc<RefCell<Vec<Value>>> }
+struct Case { e: Editor, m: Rc<Models>, asks: Rc<Cell<usize>>, told: Rc<Cell<usize>>, ids: BTreeMap<String, NodeId>, fed: Rc<RefCell<Vec<Value>>>, sent: Rc<RefCell<Vec<Vec<u8>>>> }
 impl Case {
     /// A page `$c` and what `xml` puts in the document. Every `$name` in it is one for the steps.
     fn new(xml: &str) -> Self { let mut c = Self::made(xml); c.rest(); c }
@@ -17,11 +17,14 @@ impl Case {
         let (asked, answering, count, bytes, loud) = (m.clone(), m.clone(), asks.clone(), told.clone(), std::env::var("SAY").is_ok());
         let fed = Rc::new(RefCell::new(Vec::new()));
         let feeds = fed.clone();
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let kept = sent.clone();
         let mut e = Editor::unseen(
             move |batch| {
                 count.set(count.get() + 1);
                 bytes.set(bytes.get() + batch.len());
                 if loud { println!("  asks {}", batch.escape_ascii()); }
+                kept.borrow_mut().push(batch.clone());
                 asked.ask(batch);
             },
             move || answering.take(),
@@ -33,7 +36,7 @@ impl Case {
         let saved = e.document().save();
         e.dispatch("load", &[serde_json::json!(saved)]).unwrap();
         e.message(Request::SetPanelViewport { id: "main".into(), kind: "composition".into(), composition: "A".into(), x: 0., y: 0., w: 800., h: 600. });
-        Case { e, m, asks, told, ids, fed }
+        Case { e, m, asks, told, ids, fed, sent }
     }
     fn tick(&mut self) { self.m.begin(); self.e.tick(); }
     fn ticks(&mut self, n: usize) { for _ in 0..n { self.tick(); std::thread::sleep(Duration::from_millis(4)); } }
@@ -1247,4 +1250,84 @@ fn a_clock_holds_on_a_page_that_is_drawn_on_demand() {
     c.edit(r#"<set id="$c" composition.run="auto"/>"#);
     c.ticks(20);
     assert!(c.num("t", "transform2d.x") > 5. && c.e.restless());
+}
+
+/// Three short stories, moment by moment, for the picture of Iron itself (`map/`): what the graph and its programs hold, and every
+/// byte that goes over to the worker and back. `map/recorded.json` is what they said last; `RECORD=1` writes it anew.
+struct Told { c: Case, now: f64, clock: u64, said: Vec<serde_json::Value>, held: serde_json::Map<String, serde_json::Value> }
+const SHOWN: [&str; 11] = ["pitch.let.value", "gap.let.value", "ruler.size.w", "A.query.input", "A.query.value", "B.query.input", "B.query.value", "total.let.value", "dot.transform2d.x", "bar.size.w", "label.text.content"];
+fn hex(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
+impl Told {
+    fn new() -> Told {
+        let xml = param("pitch", 2.) + &param("gap", 5.) + r#"<rect in="$c" id="$ruler" name="ruler" x="0" y="0" w="{= 40 * $pitch}" h="10"/>"#
+            + &program("A", "pitch: $pitch, gap: $gap", "({ pitch, gap }, ui) => { const clicks = ui.state(0), v = ui.derived(() => pitch() * gap() + clicks()); return { outputs: { v }, actions: { add: () => { clicks.set(clicks() + 1); return { set: { pitch: pitch() + 1 } }; } }, scene: ui.rect({ key: 'bar', x: 0, y: 0, width: v, height: 10 }) }; }")
+            + &program("B", "u: get(get($A, 'data', record()), 'v', 0)", "({ u }, ui) => { const w = ui.derived(() => u() + 1); return { outputs: { w }, scene: ui.text({ key: 'label', x: 0, y: 20, content: () => 'A gives ' + u() }) }; }")
+            + r#"<let id="$total" name="total" value="{= 2 * get(get($B, 'data', record()), 'w', 0)}"/><ellipse in="$c" id="$dot" name="dot" x="{= $total}" y="40" rx="4" ry="4"/>
+                 <group in="$c" id="$sa" name="shapes of A" repeat.each="{= get($A, 'scene', list())}"><rect name="bar"/></group><group in="$c" id="$sb" name="shapes of B" repeat.each="{= get($B, 'scene', list())}"><text name="label" content=""/></group>"#;
+        let c = Case::new(&xml);
+        let said = c.sent.borrow().iter().map(|b| serde_json::json!({ "at": "before", "bytes": hex(b) })).collect();
+        Told { c, now: 1000., clock: 0, said, held: Default::default() }
+    }
+    /// What is another since the last moment, and which cells ran for it, in order.
+    fn say(&mut self, at: &str) {
+        use serde_json::{Value, json};
+        let s = self.c.e.document().shown();
+        let all = s["cells"].as_array().unwrap();
+        let name = |c: &Value| c["leaf"].as_str().filter(|n| SHOWN.contains(n)).map(str::to_owned);
+        let of = |n: &Value| all.iter().find(|c| c["n"] == *n).and_then(name);
+        let mut ran: Vec<_> = all.iter().filter(|c| c["ran"].as_u64().unwrap() > self.clock).filter_map(|c| Some((c["ran"].as_u64()?, name(c)?))).collect();
+        ran.sort();
+        let mut m = json!({ "at": at });
+        if self.held.is_empty() {
+            m["cells"] = all.iter().filter_map(|c| Some(json!({ "name": name(c)?, "height": c["height"], "stage": c["stage"], "formula": c["formula"], "readers": c["readers"].as_array()?.iter().filter_map(of).collect::<Vec<_>>() }))).collect();
+        } else {
+            m["ran"] = ran.into_iter().map(|(_, n)| n).collect();
+        }
+        self.clock = s["clock"].as_u64().unwrap();
+        let mut now: serde_json::Map<String, Value> = all.iter().filter_map(|c| Some((name(c)?, c["value"].clone()))).collect();
+        for k in ["due", "given", "gesture_preview"] { now.insert(k.into(), s[k].clone()); }
+        for k in ["work", "out", "above", "acts"] { now.insert(k.into(), s["programs"][k].clone()); }
+        let (d, pitch) = (self.c.e.document(), self.c.ids["pitch"]);
+        now.insert("docs.pitch".into(), json!(d.tree().leaf(pitch, "let.value".parse().unwrap()).and_then(|s| s.constant().and_then(iron_document::Value::as_f64))));
+        now.insert("history.past".into(), json!(d.history().past().len()));
+        for p in ["A", "B"] { for k in ["handed", "answered"] { now.insert(format!("{p}.{k}"), s["programs"]["all"][p][k].clone()); } }
+        m["now"] = now.iter().filter(|(k, v)| self.held.get(*k) != Some(v)).map(|(k, v)| (k.clone(), v.clone())).collect::<serde_json::Map<_, _>>().into();
+        self.held = now;
+        self.said.push(m);
+    }
+    fn bytes(&mut self, at: &str, b: &[u8]) { self.said.push(serde_json::json!({ "at": at, "bytes": hex(b) })); }
+    fn frame(&mut self) { self.now += 0.016; let n = self.now; self.c.m.begin(); self.c.e.document().advance(n); self.say("advance"); }
+    fn out(&mut self) -> bool {
+        let n = self.now;
+        let Some(b) = self.c.e.document().hand_out(n) else { self.say("rests"); return false };
+        self.say("hand_out");
+        let told = self.c.e.document().tell(&b);
+        self.bytes("told", &told);
+        self.c.m.ask(told);
+        true
+    }
+    fn answers(&mut self) -> Vec<Vec<u8>> { loop { self.c.m.begin(); let a = self.c.m.take(); if !a.is_empty() { return a; } } }
+    fn take(&mut self, all: Vec<Vec<u8>>) { for b in all { self.bytes("answer", &b); let _ = self.c.e.document().take_in(&b); self.say("take_in"); } }
+    fn round(&mut self) { while self.out() { let a = self.answers(); self.take(a); } }
+    fn drag(&mut self, v: f64) { let id = self.c.ids["pitch"]; self.c.e.document().preview(id, "let.value".parse().unwrap(), Value::Number(v)); self.say("preview"); }
+}
+#[test]
+fn the_picture_of_iron_shows_what_iron_does() {
+    let mut all = serde_json::Map::new();
+    for name in ["drag", "late", "click"] {
+        let mut t = Told::new();
+        t.say("rest");
+        match name {
+            "drag" => {
+                t.drag(3.); t.frame(); t.round();
+                t.c.e.document().commit_gesture("set pitch", Actor::Human, 0).unwrap().unwrap(); t.say("commit_gesture"); t.frame(); t.round();
+            }
+            "late" => { t.drag(3.); t.frame(); t.out(); let a = t.answers(); t.frame(); t.drag(4.); t.out(); t.take(a); t.round(); }
+            _ => { t.c.call("A", "add"); t.say("call_action"); t.frame(); t.round(); }
+        }
+        assert_eq!(t.held["total.let.value"], serde_json::json!(match name { "drag" => 32., "late" => 42., _ => 34. }), "{name}");
+        all.insert(name.into(), t.said.into());
+    }
+    let (file, now) = (concat!(env!("CARGO_MANIFEST_DIR"), "/../map/recorded.json"), serde_json::to_string_pretty(&all).unwrap() + "\n");
+    if std::env::var("RECORD").is_ok() { std::fs::write(file, now).unwrap(); } else { assert!(std::fs::read_to_string(file).is_ok_and(|was| was == now), "Iron does something else now than its picture shows. RECORD=1 writes it down; then look at the picture and what is said of it"); }
 }

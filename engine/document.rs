@@ -167,6 +167,9 @@ impl Editor {
             }
             "agent_undo" | "undo" | "redo" => {
                 let redo = name == "redo";
+                if name == "undo" && store.untry() {
+                    return Ok(json!({"ok":true,"version":store.authored().version().0}).to_string());
+                }
                 match if redo { store.redo(timestamp()) } else { store.undo(timestamp()) } {
                     None => fail(if redo { "Nothing to redo" } else { "Nothing to undo" }),
                     Some(Err(es)) => fail(es.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")),
@@ -373,6 +376,8 @@ impl Editor {
             }
             _ => return Err(format!("unknown document operation: {name}")),
         };
+        // What is tried while a text is read is no version of the document.
+        self.changed |= matches!(name, "undo" | "inspect_patch" | "inspect_set" | "clock_set");
         if self.doc.authored().version().0 != version {
             self.changed = true;
             self.selection.retain(|&id| self.doc.tree().is_live(id));
@@ -574,7 +579,7 @@ fn transaction(store: &mut Store, intents: Vec<Json>, label: Option<String>, exp
     let result = match store.apply(input) {
         Ok(applied) => {
             let models = store.committed_models(applied.version);
-            json!({"ok": true, "version": applied.version.0, "aliases": plan.aliases, "solver": applied.solver,
+            json!({"ok": true, "version": applied.version.0, "aliases": plan.aliases, "solver": applied.solver, "silent": Some(&plan.silent).filter(|s| !s.is_empty()),
                 "models": models, "layout_pages": store.layout_pages(&models)})
         }
         Err(errors) => {
@@ -1262,11 +1267,15 @@ pub(super) fn inspector_targets(node: &str, options: &Json) -> Result<Vec<NodeId
 }
 
 /// Resolve reversible writes first so conflicting edits can fail before commit.
-fn inspector_patch_ops(store: &Store, id: NodeId, patch: &Json) -> Result<Vec<iron_document::Op>, String> {
+/// `said`: the values it gives, by the leaves they are of; `None` once it does anything else.
+fn inspector_patch_ops(store: &Store, id: NodeId, patch: &Json, said: &mut Option<Vec<(iron_document::Leaf, iron_document::Value)>>) -> Result<Vec<iron_document::Op>, String> {
     use iron_document::{FacetKind, Leaf, LeafPath, Op, Slot, Value};
     use std::collections::BTreeMap;
     let mut writes: BTreeMap<Leaf, Value> = BTreeMap::new();
     let mut bindings: Vec<Op> = Vec::new();
+    if ["unbind", "add", "remove"].iter().any(|k| patch.get(k).and_then(|v| v.as_array()).is_some_and(|a| !a.is_empty())) {
+        *said = None;
+    }
     if let Some(values) = patch.get("values").and_then(|v| v.as_object()) {
         for (leaf, text) in values {
             let path = leaf.parse::<LeafPath>().map_err(|e| e.to_string())?;
@@ -1274,19 +1283,23 @@ fn inspector_patch_ops(store: &Store, id: NodeId, patch: &Json) -> Result<Vec<ir
                 let formula = formula.replace("$self.", &format!("#{}.args.", id.to_string().trim_start_matches('#')));
                 let expr = iron_document::Expr::parse(&formula).map_err(|e| format!("formula: {e}"))?;
                 bindings.push(Op::Set { id, path, slot: Slot::bound(expr) });
+                *said = None;
                 continue;
             }
             let current = inspector_current(store, id, path).ok_or_else(|| format!("no property {id}.{path}"))?;
             let value = inspector_value(&current, text.as_str().ok_or("a property value must be text")?)?;
             if let Some(keyed) = iron_document::timeline_view::set_animated_ops(store, iron_document::Leaf { node: id, path }, value.clone()) {
+                said.iter_mut().for_each(|s| s.push((Leaf { node: id, path }, value.clone())));
                 bindings.extend(keyed);
                 continue;
             }
             if patch.get("replace").and_then(|v| v.as_bool()) == Some(true) && store.tree().leaf(id, path).is_some_and(|s| s.expr().is_some()) {
                 bindings.push(Op::Set { id, path, slot: Slot::Const(value) });
+                *said = None;
                 continue;
             }
             let (target, value) = iron_document::handle::resolve_target(store.tree(), store.reactive(), Leaf { node: id, path }, value)?;
+            said.iter_mut().for_each(|s| s.push((target, value.clone())));
             if let Some(prior) = writes.insert(target, value.clone())
                 && prior != value
             {
@@ -1354,9 +1367,9 @@ fn inspect_patch(store: &mut Store, node: &str, patch: &str) -> String {
         let patch: Json = serde_json::from_str(patch).map_err(|e| e.to_string())?;
         let ids = inspector_targets(node, &patch)?;
         store.pull_nodes(&ids);
-        let mut added = Vec::new();
+        let (mut added, mut said) = (Vec::new(), Some(Vec::new()));
         for id in ids {
-            for op in inspector_patch_ops(store, id, &patch)? {
+            for op in inspector_patch_ops(store, id, &patch, &mut said)? {
                 if let Op::Set { id, path, slot } = &op {
                     if let Some(Op::Set { slot: prior, .. }) =
                         added.iter().find(|o| matches!(o, Op::Set { id: other, path: p, .. } if other == id && p == path))
@@ -1369,6 +1382,9 @@ fn inspect_patch(store: &mut Store, node: &str, patch: &str) -> String {
                 }
                 added.push(op);
             }
+        }
+        if said.is_some_and(|s| store.try_values(s)) {
+            return Ok(json!({"ok": true}));
         }
         added.retain(|op| match op {
             Op::Set { id, path, slot } => store.tree().leaf(*id, *path) != Some(slot),
@@ -1710,7 +1726,7 @@ fn panel_lists_follow_tombstones_and_undo() {
     let op = iron_document::Op::Reparent { id: plan.aliases["$g"], parent: Some(plan.aliases["$other"]), order: iron_document::OrderKey::first() };
     commit_human(&mut store, "move".into(), vec![op]).unwrap();
     assert!(flags(&mut store).2);
-    let (_, ops) = narrative::create_ops(store.tree(), "notes", &narrative::parse_markdown("hello"));
+    let (_, ops, _) = narrative::create_ops(store.tree(), "notes", narrative::parse_markdown("hello")).unwrap();
     commit_human(&mut store, "new".into(), ops).unwrap();
     assert_eq!(flags(&mut store), (false, true, false));
     store.undo(0).unwrap().unwrap();
@@ -1765,6 +1781,28 @@ fn settling_a_hidden_chain_waits_for_its_upstream_answer() {
     assert_eq!(store.resolved(b, "query.input".parse().unwrap()).unwrap().field("x"), Some(&iron_document::Value::Number(3.)));
     assert!(store.take_turns(due.run, say(b)).unwrap());
     assert_eq!(read(&mut store)["done"], true);
+}
+
+/// A program is looked at again, and nothing comes of it. Whoever was told it is busy hears that it rests.
+#[test]
+fn a_model_that_finds_nothing_new_is_said_to_rest() {
+    let mut store = Store::new();
+    let (tx, plan) = edit::transaction(&store, r#"<edit><composition id="$p"><let id="$v" name="v" value="1"/><code_model id="$m" model="code:js" source="a" input="{= 2}" debounce="0"/></composition></edit>"#, "setup", Actor::Human).unwrap();
+    store.apply(tx).unwrap();
+    let m = plan.aliases["$m"];
+    assert_eq!(answer_all(&mut store, 0., 1.), [m]);
+    let done = |store: &mut Store| serde_json::from_str::<Json>(&settled(store, vec![m.to_string()])).unwrap()["done"].as_bool().unwrap();
+    // Asked for its whole answer for the first time, it has one more turn.
+    assert!(!done(&mut store));
+    assert_eq!(answer_all(&mut store, 1., 1.), [m]);
+    store.take_rested();
+    assert!(done(&mut store));
+    let (tx, _) = edit::transaction(&store, &format!(r#"<edit><set id="{m}" debounce="1"/></edit>"#), "wait longer", Actor::Human).unwrap();
+    store.apply(tx).unwrap();
+    assert!(!done(&mut store) && store.take_rested().is_empty());
+    assert!(answer_all(&mut store, 2., 1.).is_empty(), "it reads what it read");
+    assert_eq!(store.take_rested(), [m].into());
+    assert!(done(&mut store) && store.take_rested().is_empty());
 }
 
 #[test]

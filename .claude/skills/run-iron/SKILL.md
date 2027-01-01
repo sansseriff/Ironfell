@@ -113,6 +113,10 @@ message asks for confirmations); check in before any other step marked ⏱ (over
 | `bun .claude/skills/run-iron/library-code.mjs` (BASE) | ~5 s. Code in the library: a module that a program, a component and a feed import, edited, undone, and what is wrong said. Ends with `PASS library code` |
 | `bun .claude/skills/run-iron/trial.mjs` (BASE) | ~4 s. `iron.trial`: walkthroughs of a red-black tree and a cache checked at every step by a script, data and picture, with nothing committed. Ends with `PASS trial` |
 | `bun .claude/skills/run-iron/diagram.mjs` (BASE) | ~15 s. The demo's page "how iron works": every step of every flow asked by `iron.trial`, then the saved page played, stepped, pressed, dragged and undone by hand. After an edit of `src-ui/demo/how-iron-works/`, first `put-in.mjs` there. Ends with `PASS diagram` |
+| `bun .claude/skills/run-iron/iron-map.ts` (BASE) | ~50 s. The demo's canvas "iron" and the narratives over it: every moment of both regions holds what was recorded, every word that points finds what it means, the steps go through every moment once; then a hand reads "a slider is dragged": wheel, press, buttons, a drag along the words, the timeline of steps with its keys, forth and back, and nothing is written; then an agent makes a page with its text and pictures of its steps. Expect PASS iron map. |
+| `bun src-ui/demo/fourier/fourier.ts` (BASE) | ~5 s. Makes `src-ui/demo/fourier.json` (`?demo=fourier`) from the chapters. Ends with `432 steps`. Run it after a change there, else `tests/fourier-lesson.test.ts` fails |
+| ⏱ `bun src-ui/demo/fourier/film.ts all` (BASE, FILM) | ~16 min, 1–3 min for a short chapter by name. Records the lesson beside the film, whose files are needed and not in the repository |
+| `bun .claude/skills/run-iron/steps.ts` (BASE) | ~50 s. A text that is read while things change under it: a page that opens beside it, a write at the beginning of a step, two texts, a step written before the one that is read, typing elsewhere, copied words, a step whose words were deleted (a dot, deleted with Backspace), a page whose block was deleted (a ring), what Backspace takes beside a dot after a pause, what is pasted from another document, the pulled end of an outer step's block, a panel closed while it plays, what a hand types, drags and puts on the ruler while a text is read (tried, not saved) and what undo takes back, the last words of a panel that is closed, a picture of a step that is not there. Expect PASS steps. |
 | `bun .claude/skills/run-iron/feed.mjs` (BASE, N=100000) | ~15 s. A feed of N particles: they move, a new input shows, undo brings back the input and not them, a hidden page rests, an error or a loop without end holds nothing up, and a deleted one's worker ends. Ends with `PASS a feed`. |
 | `bun .claude/skills/run-iron/live-models.mjs` (BASE, DPR=1 or 2, `SHOTS=<dir>` keeps the pictures that differ and the hung model's) | ~48 s per density; both can run at once. Three walks through the demo's seven pages at the same time. After every stroke, undo, native drag, button and edit from another page, the screen is compared with a second window that has just loaded the document. Then the Ising page's clock, pause, brush and rest, and a model that never ends stopped alone. Expect only `ok` lines and PASS live models. |
 | native `IRON_NATIVE_SCRIPT=src-native/test/live.js` ([command](../../../src-native/README.md)) | ~40 s, one window that must stay in front. Expect `"passed":29` with `checks` empty, and `late: 0` on every page |
@@ -3017,17 +3021,12 @@ lines:
 "Cmd+Z: store undone true, editor undone true"
 "menu offers [\"square\",\"square face\",\"square note\"]"
 "heading now \"A tour of the demo with the square \"; mention of square"
-"hover lights [\"#U\"] (#U); after: []"
 "x is now shown as 612"
 "active tab: pendulum; panel shows pendulum"
 "hybrid: editor shown, outline hidden, target \"Writes at the cursor\"; exploration: editor hidden, outline shown, target \"Conversation only\"; authoring: editor shown, outline hidden, target \"Writes at the cursor\""
-"model turn ok true, changed 1 block(s), marked 1"
 "hybrid"
-"reverted: reverted; model paragraph gone true"
 "stale mentions: [\"shadow\"]"
-"markdown: The :e[square]{#ID} sits at x = :val{#ID.transform2d.x digit"
-"typed in scope Demo"
-"after reload the heading reads \"A tour of the demo (kept)\""
+"markdown: The :e[square]{square} sits at x = :val{square.x digits=0}. "
 (no page errors)
 ```
 
@@ -3108,7 +3107,7 @@ summary bar spans all its keys (display only).
 ```
 "{}"
 "clock at 0, auto-keyframe false, last key at 4; rows [\"o:torus\",\"p:rot\",\"o:square\",\"p:x\"]"
-"scrubbed to 2.60 s; square at x 700; version 1"
+"scrubbed to 2.60 s; square at x 700; version 2"
 "slide: start=\"1.5\""
 "over the last key: cursor trim-end"
 "keys after the drag: [\"0\",\"2.5\"]"

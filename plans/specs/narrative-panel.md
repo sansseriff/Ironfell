@@ -473,3 +473,40 @@ between Authoring and Hybrid preserves the composer’s width and bottom edge.
 Composer size follow-up: reduce surrounding spacing to 75% of the previous
 values: 15 px sides/bottom, 7.5 px above the composer, and 6 px above the chat
 header. All modes retain matching spacing, giving the composer more room.
+
+## 10. Steps: words that change the picture (2026-12-30)
+
+How a text relates to seconds is settled in [steps-and-time.md](../notes/steps-and-time.md). This is what is built. It replaces words that played clips of one long timeline (29 December), where the order
+stood twice, in the text and in time, and no story had a beginning of its own.
+
+**A step is a thing of its own in the document, and words link to it** ([steps-in-the-document.md](steps-in-the-document.md), since 2026-12-31): a line has steps, a step has changes. The line is the order. There are no seconds in it.
+In markdown a link says what its step changes, and to what: `:go[The gap closes]{#4F gap=1 bar.fill=#dd3333}`; without an id it is a new step, `{#4F}` alone is a link more, and `::step{gap=2}` on a line of its own is a step without words.
+
+| Question | Decision | Why |
+|---|---|---|
+| What can be changed | any leaf with a value of its own, named as on the page: a param, `part.input`, `shape.property`; and `time=`, the page's own timeline up to a time or the end of a clip | One names what one sees. What a formula works out is refused, with the reason |
+| What stands at a step | **the document, and all that the text changed up to there**, worked out and never stored (`reading.rs`, `line.rs`) | Put a step elsewhere in the line and what happens goes with it; words that are moved change nothing. Going back is exact |
+| A change over several steps | `over=` a later step, by its id or its name (`as=`); or a step with others in it | A ball rolls from the first sentence to the last and turns red on its way |
+| What goes back again | `until=` a later step, in which it goes back to what lies beneath by then; ends of their own for each change: `{x=3; engine=true until=off}` | An engine runs meanwhile, by a clock of its own |
+| A number that means nothing | gets a name, on the param or the input: `names: { melting: 1687 }`, then `heat=melting` | It is written once, where it belongs |
+| How long a step is shown to happen | a moment (0.9 s), or as long as the slowest input in it needs, which can have a `pace` | It is not the text's to say |
+| Where it goes in the graph | a producer's signals, above the document and its clips and beneath a hand. Changes are layers: each lies over what is beneath it by its weight: it comes, and goes | One formula, whatever overlaps |
+| What a person changes meanwhile | where the text has set any of what one drag, number or press changes, all of it is **tried**: seen, kept with the reader and not saved, until a later step takes it or they go back. Else it is saved. Undo takes back what was done last. What an agent writes goes beneath the text | One action, one outcome; nothing is saved where it is not seen |
+| A view block | says which page is meant, and what stands there: `::view{show=springs pitch=2}`, at once | A story begins where it says |
+| The text is edited while it is read | the reader stays in the step they were in, wherever that is now, or at the end of the last one before it that is there, and the page has what the text says now. A story is made once, with the nodes it was made of, and made again when a transaction touches one of them; the panel is told where the reader is | One owner of the place: the store |
+| A page's time | worked out: what was tried (the ruler, play), or what the text says (0 until it does), or that of the page it is shown in, or its own. Its own clock is not touched | The same place is the same picture, and there is nothing to put back |
+| A colour of the theme | cannot be set by a step yet, nor taken away from a shape that has one: the error says so | `@accent` is a formula, and signals lie only over values |
+| Reading | scrolling on goes through the steps, back stands at the one before; a press plays; **a drag along the words goes through them**, to and fro, over the end of one into the next | Position in the text is what one scrubs |
+| Names or ids | an agent and markdown use names; the document keeps ids | A thing can be called something else |
+| Words that are deleted, copied, or cut in two | links, and nothing else: the step stays, as a dot in the text if no words tell it, and still happens. To take it away is an act of its own | A text can be written anew, and two can tell one line |
+| Two texts of one page | the one read last has the page | |
+
+**The timeline of a text** (`StepsTimeline.svelte`): the ruler counts steps, a row for each thing that changes, blocks that lie across steps and may overlap, chapters and paragraphs as brackets.
+Drag a block's end to have it done with another step, or, if it goes back, to have it do so there. ← → a step, ↑ ↓ a paragraph. The page's own timeline, in seconds, is one press away.
+
+**Agents** (`code-tools.ts`): `tx.createNarrative(name, markdown)` in the transaction that makes the page, `tx.setNarrative`, `iron.narrative(name)` with its steps and changes, and
+`tx.preview({ shots: [{ source, narrative, step }] })`, a picture of a step before anything is committed. A name that finds nothing is an error of the commit.
+
+**Used by** the demo's texts over the page "iron" (`map/`). Checked by `iron-map.ts`, `steps.ts` (what happens to a reader while things are edited, closed, copied and pulled) and `core/iron_document/tests/{narrative,steps,trying}.rs`.
+
+**Not built:** giving steps time, ties between lines, sound; making a step from what one just did on the page; claims, goals, observations.

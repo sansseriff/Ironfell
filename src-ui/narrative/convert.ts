@@ -5,35 +5,15 @@
  * runs under `bun test`.
  */
 import { Fragment, type Mark as PMMark, type Node as PMNode, type Schema } from 'prosemirror-model';
+import type { NarrativeBlock, NarrativeMark } from '../runtime/protocol.generated';
 import { kindOf, nodeName } from './schema';
 
 export const OBJECT = '￼';
 
-export interface StoredMark {
-  type: string;
-  start: number;
-  end: number;
-  target?: string;
-  unit?: string;
-  digits?: number;
-  href?: string;
-  /** From `narrative_read`: the target's name, and whether it is gone. */
-  label?: string;
-  stale?: boolean;
-}
-
-export interface BlockContent {
-  kind: string;
-  level: number;
-  show: string;
-  focus: string;
-  text: string;
-  marks: StoredMark[];
-}
-
-export interface StoredBlock extends BlockContent {
-  id: string;
-}
+/** As `narrative_read` gives it: with what a target is called and whether it is gone, and what a view block's step shows. */
+export type StoredBlock = NarrativeBlock;
+export type StoredMark = NarrativeMark;
+export type BlockContent = Omit<NarrativeBlock, 'id' | 'at'>;
 
 /** A block's content, compared by what is stored (read-only extras dropped). */
 export function sameContent(a: BlockContent, b: BlockContent): boolean {
@@ -44,7 +24,7 @@ export function canonical(b: BlockContent): string {
   const marks = [...b.marks]
     .map((m) => ({ type: m.type, start: m.start, end: m.end, target: m.target ?? null, unit: m.unit ?? null, digits: m.digits ?? null, href: m.href ?? null }))
     .sort((x, y) => x.start - y.start || y.end - x.end || x.type.localeCompare(y.type) || String(x.target).localeCompare(String(y.target)));
-  return JSON.stringify([b.kind, b.kind === 'heading' ? b.level : 1, b.show, b.focus, b.text, marks]);
+  return JSON.stringify([b.kind, b.kind === 'heading' ? b.level : 1, b.step ?? '', b.text, marks]);
 }
 
 /** The store's content of one top-level editor node. */
@@ -89,8 +69,7 @@ export function blockOf(node: PMNode): BlockContent {
   return {
     kind: kindOf(node.type.name),
     level: node.type.name === 'heading' ? node.attrs.level : 1,
-    show: node.attrs.show ?? '',
-    focus: node.attrs.focus ?? '',
+    ...(node.attrs.step && { step: node.attrs.step as string }),
     text,
     marks,
   };
@@ -102,8 +81,9 @@ export function nodeOf(schema: Schema, b: StoredBlock | (BlockContent & { id?: s
   const attrs: Record<string, unknown> = { id: (b as StoredBlock).id ?? null };
   if (type.name === 'heading') attrs.level = Math.min(6, Math.max(1, b.level || 1));
   if (type.name === 'view') {
-    attrs.show = b.show;
-    attrs.focus = b.focus;
+    attrs.step = b.step ?? '';
+    attrs.show = b.show ?? '';
+    attrs.focus = b.focus ?? '';
   }
   return type.create(attrs, inline(schema, b, type.name === 'code_block'));
 }
@@ -125,22 +105,30 @@ function inline(schema: Schema, b: BlockContent, plain: boolean): Fragment {
   }
   const points = [...cuts].sort((a, b) => a - b);
   const out: PMNode[] = [];
+  const over = (a: number, z: number) => spans.flatMap((m) => m.start <= a && m.end >= z
+    ? [schema.marks[m.type].create(m.type === 'link' ? { href: m.href ?? '' } : m.target ? { target: m.target } : {})] : []);
   for (let i = 0; i + 1 < points.length; i++) {
     const [a, z] = [points[i], points[i + 1]];
     if (a >= z) continue;
     const v = values.get(a);
     if (v && z === a + 1 && text[a] === OBJECT) {
-      out.push(schema.nodes.value.create({ target: v.target ?? '', unit: v.unit ?? null, digits: v.digits ?? null }));
+      out.push(schema.nodes.value.create({ target: v.target ?? '', unit: v.unit ?? null, digits: v.digits ?? null }, null, over(a, z)));
       continue;
     }
     const piece = text.slice(a, z).replaceAll(OBJECT, '');
     if (!piece) continue;
-    const ms = spans
-      .filter((m) => m.start <= a && m.end >= z)
-      .map((m) => schema.marks[m.type].create(m.type === 'link' ? { href: m.href ?? '' } : m.target ? { target: m.target } : {}));
-    out.push(schema.text(piece, ms));
+    out.push(schema.text(piece, over(a, z)));
   }
   return Fragment.from(out);
+}
+
+/** What the editor says of a step it makes: a page to go to, or what it changes. `key`: how links name it until it has an id. */
+export interface Said {
+  key: string;
+  show?: string;
+  sets?: { what: string; to: string }[];
+  /** The step whose words it is put into. */
+  within?: string;
 }
 
 export interface Edit {

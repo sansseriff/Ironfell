@@ -2,6 +2,7 @@
 // normal iron_engine worker, in a disposable document. BASE and DPR as usual.
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
+import { createNarrative } from "./narrative.mjs";
 const browser = await chromium.launch({
   executablePath: process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   args: ["--use-angle=metal", "--enable-gpu"],
@@ -89,10 +90,10 @@ try {
   assert.deepEqual(n.blocks.map((b) => b.text), ["Title", "First paragraph."]);
   const text = await page.evaluate(() => window.__iron.view({ fidelity: "full" }));
   const square = text.match(/<rect id="([^"]+)" name="square"/)?.[1] ?? text.match(/<rect[^>]*name="square"[^>]*>/)[0].match(/id="([^"]+)"/)[1];
-  const more = await cmd({ op: "narrative_create", name: "Live", markdown: `The :e[square]{${square}} is at :val{${square}.transform2d.x}.`, actor: "human" });
+  const more = await createNarrative(page, "Live", `The :e[square]{${square}} is at :val{${square}.transform2d.x}.`);
   const live = await cmd({ op: "narrative_value", expression: `fmt(${square}.transform2d.x)` });
   assert.equal(live.text, "500");
-  assert.match((await cmd({ op: "narrative_markdown", source: more.id })).markdown, /:e\[square\]/);
+  assert.match((await cmd({ op: "narrative_markdown", source: more.id, ids: false })).markdown, /:e\[square\]/);
   assert.ok((await cmd({ op: "narrative_targets", query: "squ" })).targets.some((t) => t.id === square));
   await cmd({ op: "agent_undo", instance: (await cmd({ op: "version" })).instance });
   assert.equal((await cmd({ op: "narrative_read", source: more.id })).ok, false);
@@ -113,7 +114,8 @@ try {
   assert.equal((await page.screenshot({ clip })).toString("base64"), rest);
   assert.equal((await work()).placements, before.placements);
   await cmd({ op: "focus", node: square });
-  await wait();
+  // The view glides there in half a second.
+  await page.waitForTimeout(700);
   const cam = await cmd({ op: "view_camera", panel: "viewer" });
   assert.ok(Math.abs(cam.x - 540) < 6 && Math.abs(cam.y - 460) < 6, JSON.stringify(cam));
 

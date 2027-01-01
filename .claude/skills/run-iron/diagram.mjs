@@ -2,7 +2,7 @@
 // step says it changes is marked and nothing else is, its packet runs between the blocks it names, and nothing lies over anything. BASE.
 import { createRequire } from 'node:module'; import { readFileSync } from 'node:fs';
 import { blocks, flows, places } from '../../../src-ui/demo/how-iron-works/parts.module.js';
-import { MODULES, NAME, script } from '../../../src-ui/demo/how-iron-works/put-in.mjs';
+import { MODULES, script } from '../../../src-ui/demo/how-iron-works/put-in.mjs';
 const { chromium } = createRequire(import.meta.url)('playwright-core');
 const BASE = process.env.IRON_URL || process.env.BASE || 'http://localhost:5185/Ironfell/';
 const b = await chromium.launch({ executablePath: process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] });
@@ -12,7 +12,7 @@ p.on('pageerror', (e) => problems.push(`page error: ${e.message}`));
 await p.goto(BASE + '?new=empty');
 await p.waitForFunction(() => window.__documentOpened && window.__iron?.scope().current, null, { timeout: 12_000 });
 const run = async (code) => { const r = await p.evaluate((c) => __iron.code.run(c), code); if (!r.ok) throw Error(JSON.stringify(r).slice(0, 900)); return r.returned; };
-const { model } = await run(script());
+const made = await run(script()), { model } = made['how iron works'];
 
 // What each step has to show, from the content alone: [flow, place, step, go, in, [block.row, text]…].
 const steps = flows.flatMap((f) => Object.keys(places).flatMap((place) => (f.missing?.[place] ? [{}] : f.steps).map((s, k) => ({ flow: f.id, place, at: k + 1, go: s.go ?? [], lit: [...new Set(s.go ?? (s.in ? [s.in] : []))], packet: s.packet ?? '', say: s.say ?? f.missing[place],
@@ -80,7 +80,7 @@ say(r.wrong.marks, 'what a step changes is marked, and nothing else'); say(r.wro
 // The page as it is saved in the demo, with a hand: it moves though the pointer stands still, and rests when it has come.
 const hand = [], check = (ok, what) => { if (!ok) hand.push(what); };
 await p.setViewportSize({ width: 1680, height: 1000 }); await p.goto(BASE + '?demo&layout=default'); await p.waitForFunction(() => window.__documentOpened);
-const d = await run(`const i = await iron.index(), page = i.compositions.find((c) => c.name === '${NAME}').id, sources = (await iron.source.list({ limit: 200 })).sources, text = async (s) => { let out = [], from = 1, r; do { r = await iron.source.read(s.id, { from }); out.push(r.text); from = r.to + 1; } while (r.more); return out.join('\\n').replace(/^ *\\d+ \\| ?/gm, '').replace(/\\s+/g, ''); };
+const d = await run(`const i = await iron.index(), page = i.compositions.find((c) => c.name === 'how iron works').id, sources = (await iron.source.list({ limit: 200 })).sources, text = async (s) => { let out = [], from = 1, r; do { r = await iron.source.read(s.id, { from }); out.push(r.text); from = r.to + 1; } while (r.more); return out.join('\\n').replace(/^ *\\d+ \\| ?/gm, '').replace(/\\s+/g, ''); };
   return { page, model: i.codeModels.find((m) => m.composition === page).id, at: i.params.find((x) => x.name === 'at' && x.composition === page).id, saved: Object.fromEntries(await Promise.all(sources.filter((s) => s.name in ${JSON.stringify(MODULES)}).map(async (s) => [s.name, await text(s)]))) };`);
 for (const [name, file] of Object.entries(MODULES)) check(d.saved[name] === readFileSync(new URL(`../../../src-ui/demo/how-iron-works/${file}.module.js`, import.meta.url), 'utf8').replace(/\s+/g, ''), `the saved ${name} is not the file's: run put-in.mjs`);
 const panel = await p.evaluate((c) => { const { id } = __dock.panels.find((p) => p.params?.spec?.source === c); __dock.getPanel(id).api.setActive(); return id; }, d.page);

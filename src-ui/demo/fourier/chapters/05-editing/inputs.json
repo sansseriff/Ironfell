@@ -1,0 +1,6 @@
+{
+  "scene": "studio", "recording": { "value": 0, "pace": 0.476 }, "listen": { "value": 0, "pace": 0.25 }, "scowl": 0,
+  "trace": { "value": 0, "pace": 0.16 }, "transform": 0, "highlight": 0, "width": 0.4, "gain": 1,
+  "inverse": 0, "reconstruct": 0, "question": 0, "ponder": 0, "blink": 0,
+  "exchange": 0, "clear": 0, "bend": 0, "winding": { "value": 0, "pace": 0.294 }
+}

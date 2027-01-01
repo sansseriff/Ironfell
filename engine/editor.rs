@@ -52,7 +52,10 @@ pub enum Fit {
     /// its size may change.
     Settling(f64),
     To(Rect),
+    /// On its way to what it was asked to show, since this time (ms).
+    Glide { from: Affine, to: Affine, since: f64 },
 }
+const GLIDE_MS: f64 = 500.;
 
 pub struct Editor {
     host: Host,
@@ -567,6 +570,18 @@ impl Editor {
                 Fit::No => continue,
                 Fit::To(r) => Some(r),
                 Fit::Settling(_) => gpu.extent(v.page),
+                Fit::Glide { from, to, since } => {
+                    let u = iron_document::time::ease("ease_in_out", ((now_ms() - since) / GLIDE_MS).clamp(0., 1.));
+                    // The middle of the view goes straight there, and the zoom evenly.
+                    let c = Point::new(v.rect[2] as f64 / 2., v.rect[3] as f64 / 2.);
+                    let (a, b) = (from.as_coeffs()[0], to.as_coeffs()[0]);
+                    let (p, z) = ((from.inverse() * c).lerp(to.inverse() * c, u), a * (b / a).powf(u));
+                    v.transform = if u < 1. { Affine::translate(c.to_vec2() - p.to_vec2() * z) * Affine::scale(z) } else { to };
+                    v.fit = if u < 1. { v.fit } else { Fit::No };
+                    self.changed = true;
+                    self.continuous |= u < 1.;
+                    continue;
+                }
             };
             let Some(r) = page.filter(|r| r.area() > 0.) else { continue };
             if matches!(v.fit, Fit::Settling(since) if still || now_ms() - since > 2000.) {
@@ -1179,11 +1194,13 @@ impl Editor {
             self.motion = motion;
             self.host.emit(json!({"ty":"motion","motion":motion}));
         }
+        // Who waits for a model hears that it rests, also if nothing came of its turn.
+        let rested = self.doc.take_rested();
         let say = |nodes: &[NodeId], expressions: &[String], s: &Unsent, moving: bool| {
             self.host.emit(
                 json!({"ty":"stateChanged","version":version,"sessionVersion":session,"resolvedVersion":self.revision,"nodes":nodes,"expressions":expressions,
             "authored":authored,"structure":s.structure,"compositions":s.compositions,"narratives":s.narratives,"entities":s.entities,"reset":reset,"moving":moving,
-            "canUndo":self.doc.history().can_undo(),"canRedo":self.doc.history().can_redo()}),
+            "canUndo":self.doc.history().can_undo() || self.doc.can_untry(),"canRedo":self.doc.history().can_redo()}),
             );
         };
         let now = Unsent {
@@ -1196,14 +1213,14 @@ impl Editor {
         };
         // Only a commit concerns nodes nobody asked to follow.
         let heard = nodes.iter().copied().filter(|n| authored || self.all || self.interests.contains(n));
-        self.unsent.add(now, heard);
+        self.unsent.add(now, heard.chain(rested.iter().copied()));
         if !moving {
             let all = std::mem::take(&mut self.unsent);
             if authored || reset || all.any() || !expressions.is_empty() {
                 say(&Vec::from_iter(all.nodes.iter().copied()), &expressions, &all, false);
             }
-        } else if self.live.all || self.live.expressions || !self.live_nodes.is_empty() {
-            let live: Vec<_> = nodes.iter().copied().filter(|n| self.live.all || self.live_nodes.contains(n)).collect();
+        } else if self.live.all || self.live.expressions || !self.live_nodes.is_empty() || !rested.is_empty() {
+            let live: Vec<_> = nodes.iter().copied().filter(|n| self.live.all || self.live_nodes.contains(n)).chain(rested).collect();
             if structure || !live.is_empty() || !expressions.is_empty() {
                 let now = Unsent { structure, ..Default::default() };
                 say(&live, &expressions, &now, true);
@@ -1332,6 +1349,34 @@ impl Editor {
                 let (ticket, cancel) =
                     serde_json::from_value(json!(args)).map_err(|e| e.to_string())?;
                 self.picture_poll(ticket, cancel)
+            }
+            "narrative_go" => {
+                use iron_document::reading::How;
+                let (source, step, how): (String, String, String) =
+                    serde_json::from_value(json!(args)).map_err(|e| e.to_string())?;
+                match how.as_str() {
+                    "play" => self.narrative_go(&source, &step, How::Play),
+                    "on" => self.narrative_go(&source, &step, How::On),
+                    _ => Err(format!("a step is come to by play or on, not {how:?}")),
+                }
+                .unwrap_or_else(|error| json!({"ok":false,"error":error}))
+            }
+            "narrative_at" => {
+                let (source, step, far): (String, String, f64) =
+                    serde_json::from_value(json!(args)).map_err(|e| e.to_string())?;
+                self.narrative_go(&source, &step, iron_document::reading::How::At(far))
+                    .unwrap_or_else(|error| json!({"ok":false,"error":error}))
+            }
+            "narrative_stop" => {
+                let [Value::String(source)] = args else {
+                    return Err("expected one string".into());
+                };
+                // Another panel may be reading by now.
+                if source.is_empty() || iron_document::narrative::find(self.doc.tree(), source) == self.doc.read_now() {
+                    self.changed = true;
+                    self.doc.stop_reading();
+                }
+                json!({"ok":true})
             }
             "narrative_probe" => {
                 let (node, action): (String, String) =

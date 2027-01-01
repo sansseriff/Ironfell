@@ -3,6 +3,7 @@
 //! has gone, and what a hidden page costs. The worker is played by the test.
 
 use crate::told::{Told, told};
+use crate::page::Count;
 use iron_document::*;
 use std::collections::BTreeMap;
 
@@ -880,4 +881,79 @@ fn a_link_that_changes_and_not_its_value_is_told() {
     assert_eq!(links(&mut w), (0, false));
     w.store.undo(0).unwrap();
     assert_eq!(links(&mut w), (1, false));
+}
+
+/// What an action answers is what it would have been when it was called: tried, or nothing if the text was left, and never over what was tried since.
+#[test]
+fn an_action_called_while_a_text_is_read_writes_nothing_after_it() {
+    for leave in [false, true] {
+        let mut w = answered();
+        w.edit(r#"<narrative id="$n" name="story"/><write narrative="$n">:go[One.]{pitch=3}</write>"#);
+        let n = narrative::find(w.store.tree(), "story").unwrap();
+        w.store.go_to(n, 0, reading::How::At(1.)).unwrap();
+        w.settle(&|_| Says::default());
+        assert_eq!(w.get("$p", "let.value"), Value::Number(3.));
+        w.store.call_action(w.names["$a"], "act", serde_json::json!({})).unwrap();
+        let (ask, was) = (w.frame(), w.store.save());
+        if leave { w.store.stop_reading() } else { w.store.set_through_handle(w.names["$p"], "let.value".parse().unwrap(), Value::Number(13.), "typed", Actor::Human, 0).unwrap(); }
+        w.answer(&ask, &sets(r#"{"pitch":7}"#));
+        assert_eq!((w.get("$p", "let.value"), w.store.save()), (Value::Number(if leave { 1. } else { 13. }), was));
+    }
+}
+
+/// What one tries goes through a program, a stack and a constraint, and nothing of that is written, whoever else edits.
+#[test]
+fn what_a_program_makes_of_a_try_is_not_saved() {
+    let mut store = Store::new();
+    let plan = iron_document::edit::plan(&store, r#"<edit><composition name="scene" dims="2d"><let id="$p" name="pitch" value="100"/>
+        <code_model id="$m" name="sim" model="code:js" source="defineModel(({pitch}) => ({outputs: {width: () => pitch()}}))" debounce="0" initial="{= record(scene: list(), data: record(width: 100))}" input="{= record(pitch: $p)}"/>
+        <group id="$g" name="g" x="0" y="0" size.w="100" size.h="100" layout.mode="stack_x" layout.gap="10"><rect id="$a" name="a" w="{= get(get($m, 'data', record()), 'width', 100)}" h="20"/><rect id="$b" name="b" w="20" h="20"/></group>
+        <rect id="$f" name="follower" x="110" y="50" w="10" h="10"/><constraint id="$c" kind="distance" value="50"/></composition>
+        <narrative id="$n" name="story"/><write narrative="$n">::view{show=scene}
+
+:go[One.]{pitch=100}</write></edit>"#, None).unwrap_or_else(|f| panic!("{}", f.message()));
+    let names = plan.aliases.clone();
+    let rels = store.authored().next_relation_ids(2);
+    let mut ops = plan.ops;
+    for (id, to, role) in [(rels[0], "$b", "a"), (rels[1], "$f", "b")] {
+        let data = [("role".to_owned(), Value::Str(role.into())), ("anchor".to_owned(), Value::Vec2([0., 0.]))].into();
+        ops.push(Op::Link { rel: Relation { id, from: names["$c"], to: names[to], rel: RelKind::Constrains, data } });
+    }
+    store.apply(TransactionInput { label: "made".into(), actor: Actor::Model, ts: 0, idempotency_key: None, ops, exact: false }).unwrap();
+    let mut w = World { store, names, now: 0. };
+    let says = |t: &Told| Says { fresh: t.source.is_some(), ..data(&[("width", Out::Is(t.input["pitch"].as_f64().unwrap()))]) };
+    w.settle(&says);
+    let (n, f, p) = (w.names["$n"], w.names["$f"], w.names["$p"]);
+    let x = |w: &World| (w.store.resolved(f, "transform2d.x".parse().unwrap()), w.store.tree().leaf(f, "transform2d.x".parse().unwrap()).unwrap().constant().cloned());
+    let (was, stood) = (w.store.save(), x(&w));
+    w.store.go_to(n, 0, reading::How::At(1.)).unwrap();
+    w.store.set_through_handle(p, "let.value".parse().unwrap(), Value::Number(190.), "typed", Actor::Human, 0).unwrap();
+    w.settle(&says);
+    assert_ne!(x(&w).0, stood.0, "it is seen");
+    assert_eq!((x(&w).1, w.store.save()), (stood.1.clone(), was));
+    w.edit(r#"<let name="other" value="1"/>"#);
+    assert!(w.frame().is_empty(), "the program is not asked again");
+    assert_eq!(x(&w).1, stood.1, "nor by who edits something else");
+    // Who edits the constraint itself has it solved.
+    w.edit(&format!(r#"<set id="{}" value="60"/>"#, w.names["$c"]));
+    assert_eq!((x(&w).1, w.store.tree().leaf(f, "transform2d.y".parse().unwrap()).unwrap().constant().cloned()), (stood.1, Some(Value::Number(60.))), "as it is without the try");
+}
+
+/// A press that writes and calls a program is one action.
+#[test]
+fn a_press_that_is_tried_has_what_it_calls_tried() {
+    let mut w = World::new(&PAGE.replace("</edit>", r#"<group id="$button" in="$c"><on event="click" target="$p" to="8" model="{= $a.node}" action="act"/></group><narrative name="story" id="$n"/><write narrative="$n">:go[One.]{pitch=3}</write></edit>"#));
+    let n = w.names["$n"];
+    for leave in [false, true] {
+        w.store.go_to(n, 0, reading::How::At(1.)).unwrap();
+        w.settle(&|_| Says::default());
+        let (was, gap) = (w.store.save(), w.get("$q", "let.value"));
+        w.store.fire(w.names["$button"], "click", Actor::Human, 0).unwrap();
+        let mut ask = w.frame();
+        while ask[0].actions.is_empty() { w.answer(&ask, &|_| Says::default()); ask = w.more(); }
+        if leave { w.store.stop_reading() }
+        w.answer(&ask, &sets(r#"{"gap":7}"#));
+        assert_eq!((w.get("$q", "let.value"), w.store.save() == was), (if leave { gap } else { Value::Number(7.) }, true));
+        w.store.stop_reading();
+    }
 }

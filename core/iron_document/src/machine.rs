@@ -356,8 +356,9 @@ impl Player {
     /// clock, so one on a paused clock holds part-way, and is not reported
     /// running, until its clock runs again.
     /// `epoch` changes whenever a playhead moves, and `clock` is the time a
-    /// clip plays at (its page's playhead, `EN-20`).
-    pub fn advance(&mut self, doc: Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, now: f64, epoch: u64, clock: &dyn Fn(NodeId) -> f64, time: &dyn Fn(NodeId, f64) -> (f64, bool), visit: Option<&std::collections::BTreeSet<NodeId>>) -> (BTreeMap<Leaf, Value>, Vec<Leaf>, Vec<Running>) {
+    /// clip plays at (its page's playhead, `EN-20`). `told`: a text that is
+    /// read says this state, over its clip.
+    pub fn advance(&mut self, doc: Tree<'_>, read: &dyn Fn(Leaf) -> Option<Value>, now: f64, epoch: u64, clock: &dyn Fn(NodeId) -> f64, told: &dyn Fn(Leaf) -> bool, time: &dyn Fn(NodeId, f64) -> (f64, bool), visit: Option<&std::collections::BTreeSet<NodeId>>) -> (BTreeMap<Leaf, Value>, Vec<Leaf>, Vec<Running>) {
         let snap = std::mem::take(&mut self.snap);
         let mut seen = std::collections::BTreeSet::new();
         let mut running = Vec::new();
@@ -391,7 +392,7 @@ impl Player {
                 // State keyed on the timeline (machines.md §4.2): the clock
                 // drives the transition, so scrubbing shows it mid-way,
                 // forwards and backwards.
-                if let Some((values, run)) = clocked(doc, read, def, mc, Leaf { node: e, path }, clock) {
+                if !told(Leaf { node: e, path }) && let Some((values, run)) = clocked(doc, read, def, mc, Leaf { node: e, path }, clock) {
                     seen.insert((e, m));
                     self.clocked.insert(e);
                     if let Some(r) = run {

@@ -32,9 +32,10 @@ commands! {
     scope_template();
     narrative_list();
     narrative_read(source: String);
-    narrative_edit(source: String, edits: String, label: String, actor: String);
+    narrative_edit(source: String, edits: String, steps: String, label: String, actor: String);
+    narrative_end(source: String, change: String, step: String);
     narrative_create(name: String, markdown: String, actor: String);
-    narrative_markdown(source: String);
+    narrative_markdown(source: String, ids: bool);
     timeline_axis(fields: String);
     workspace_strip();
     state_key(key: String);
@@ -44,6 +45,9 @@ commands! {
     inspect_animate(node: String, leaf: String, action: String);
     clock_read();
     clock_set(fields: String);
+    narrative_go(source: String, step: String, how: String);
+    narrative_at(source: String, step: String, far: f64);
+    narrative_stop(source: String);
     narrative_probe(node: String, action: String);
     narrative_targets(query: String);
     narrative_value(expression: String);

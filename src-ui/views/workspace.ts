@@ -424,7 +424,11 @@ export function showComposition(source: string): string | null {
     existing.api.setActive();
     return existing.id;
   }
-  const viewer = current.getPanel('viewer') ? { referencePanel: 'viewer', direction: 'within' } : undefined;
+  // Among the pages; with none open beside the active view, never over it: it may be the text that asks.
+  const known = controllerManager.docClient.compositions, isPage = (s?: ViewSpec) => s?.notation === 'composition' && known.some((e) => !e.session && (e.id === s.source || e.name === s.source));
+  const pages = current.panels.filter((p) => isPage(specOf(p))).sort((a, b) => (lastActive.get(b.id) ?? 0) - (lastActive.get(a.id) ?? 0));
+  const beside = current.getPanel('viewer') ?? pages[0], front = current.activePanel;
+  const viewer = beside ? { referencePanel: beside.id, direction: 'within' } : front ? { referencePanel: front.id, direction: 'right' } : undefined;
   if (c) return addCompositionView(current, c, viewer);
   const id = freshId(current, source);
   current.addPanel({ id, component: 'view', title: titleOf(source), params: { spec: { source, notation: 'composition' } }, position: viewer });

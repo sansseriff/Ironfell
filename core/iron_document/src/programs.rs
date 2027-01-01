@@ -108,6 +108,8 @@ struct Called {
     source: Arc<str>,
     number: u64,
     action: Action,
+    /// The text that was read when it was called, if one was.
+    began: Option<crate::reading::Began>,
 }
 
 /// The batch that is out.
@@ -187,6 +189,14 @@ impl Programs {
     /// Whether a look is due though nothing will come in.
     pub(crate) fn tick_due(&self) -> bool {
         !self.touched.is_empty() || !self.say.is_empty() || self.debounced || self.out.is_none() && !self.acts.is_empty()
+    }
+    /// As it stands, by the names of its fields (`graph/shown.rs`).
+    pub(crate) fn shown(&self, name: &dyn Fn(NodeId) -> String) -> serde_json::Value {
+        use serde_json::json;
+        let names = |s: &BTreeSet<NodeId>| s.iter().map(|n| name(*n)).collect::<Vec<_>>();
+        json!({ "event": self.event, "work": names(&self.work), "above": self.above, "acts": self.acts.iter().map(|a| json!([name(a.node), a.action.name, a.number])).collect::<Vec<_>>(),
+            "out": self.out.as_ref().map(|o| json!({ "run": o.run, "turns": o.turns.iter().map(|n| name(*n)).collect::<Vec<_>>(), "stage": o.stage })),
+            "all": self.all.iter().map(|(n, p)| (name(*n), json!({ "handed": p.handed, "answered": p.answered, "since": p.since.map(|s| [s.oldest, s.newest]), "stopped": p.stopped.map(|s| format!("{s:?}")), "error": p.error }))).collect::<serde_json::Map<_, _>>() })
     }
     fn is_out(&self, n: NodeId) -> bool {
         self.out.as_ref().is_some_and(|o| o.turns.contains(&n))
@@ -605,10 +615,21 @@ impl StoreCore {
         if let Some(p) = self.programs.all.get_mut(&model) {
             p.refused = None;
         }
-        self.programs.acts.push_back(Called { node: model, source, number, action: Action { name: name.to_owned(), args } });
+        let began = self.began();
+        self.programs.acts.push_back(Called { node: model, source, number, action: Action { name: name.to_owned(), args }, began });
         self.programs.say.insert(model);
         self.sync_asked();
         Ok(())
+    }
+
+    pub(crate) fn calls_waiting(&self) -> usize {
+        self.programs.acts.len()
+    }
+
+    /// The calls from the `n`th on are of an action that was tried just now.
+    pub(crate) fn calls_tried(&mut self, n: usize) {
+        let began = self.began_tried();
+        self.programs.acts.iter_mut().skip(n).for_each(|c| c.began = began.clone());
     }
 
     /// What the worker answered. Whether anything is another.
@@ -925,7 +946,7 @@ impl StoreCore {
             }
         }
         self.programs.writing = Some(called.number);
-        let wrote = self.apply_action_writes(n, set, label, Actor::Human, 0);
+        let wrote = self.write_action(n, set, label, Actor::Human, 0, called.began.clone());
         self.programs.writing = None;
         self.reactive.follow(called.number, called.number, self.programs.frame);
         wrote.map(|_| ())

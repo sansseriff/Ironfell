@@ -2,6 +2,7 @@
 // each shows what a freshly opened one shows (plans/specs/one-graph.md §2.8).
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
+import { createNarrative } from "./narrative.mjs";
 const browser = await chromium.launch({
   executablePath: process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   args: ["--use-angle=metal", "--enable-gpu"],
@@ -35,7 +36,7 @@ try {
     '</composition></edit>'));
   assert(ok, JSON.stringify(refused));
   const { $a: a, $b: b, $p: p } = aliases;
-  const n = await page.evaluate((x) => __iron.command({ op: "narrative_create", name: "held", markdown: `It is at :val{${x}}.`, actor: "human" }), b + ".transform2d.x");
+  const n = await createNarrative(page, "held", `It is at :val{${b}.transform2d.x}.`);
   assert(n.ok, n.error);
   await page.evaluate(([p, n]) => {
     __dock.addPanel({ id: "held", component: "view", title: "held", params: { spec: { source: p, notation: "composition" } } }).api.setActive();

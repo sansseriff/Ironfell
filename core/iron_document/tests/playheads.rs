@@ -127,3 +127,24 @@ fn a_timeline_and_a_clip_have_their_places() {
     let inside = edit(&mut store, &format!(r#"<edit><timeline in="{g}" name="t"/></edit>"#)).unwrap_err();
     assert!(inside.contains("a timeline goes directly in a page"), "{inside}");
 }
+
+#[test]
+fn of_two_clips_on_a_leaf_the_one_that_began_last_has_it() {
+    let mut store = two_pages();
+    let (a, ra) = (named(&store, "A"), named(&store, "ra"));
+    // The later one in time is made first, so it has the lower id.
+    edit(
+        &mut store,
+        &format!(r#"<edit><clip in="{a}" id="$late" name="late" start="6" prop="transform2d.x"><key t="0" value="50"/><key t="1" value="60"/></clip><link from="$late" to="{ra}" rel="animates"/></edit>"#),
+    )
+    .unwrap();
+    edit(
+        &mut store,
+        &format!(r#"<edit><clip in="{a}" id="$mid" name="mid" start="3" prop="transform2d.x"><key t="0" value="100"/><key t="1" value="50"/></clip><link from="$mid" to="{ra}" rel="animates"/></edit>"#),
+    )
+    .unwrap();
+    store.set_playhead(a, 7.0);
+    assert!((x(&store, ra) - 60.0).abs() < 1e-9, "the one that began last");
+    store.set_playhead(a, 5.0);
+    assert!((x(&store, ra) - 50.0).abs() < 1e-9, "the one before it holds until it begins");
+}

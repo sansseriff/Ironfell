@@ -571,3 +571,33 @@ fn a_viewer_follows_and_writes_nothing() {
     assert!(b.store.apply(input(vec![rename(x, "b")])).is_err() && b.store.undo(0).is_none());
     converged(&server, &[&a, &b]);
 }
+
+/// A rewind takes one's own unsent step out of the text and puts it back: to who reads it, nothing happened.
+#[test]
+fn a_reader_stays_in_a_step_of_their_own_while_a_peer_s_edit_arrives() {
+    use iron_document::reading::How;
+    let (mut server, [_, x, _]) = Server::new();
+    let (mut a, mut b) = (server.connect(), server.connect());
+    let write = |store: &Store, xml: String| iron_document::edit::transaction(store, &xml, "t", Actor::Human).unwrap().0;
+    let made = write(&a.store, "<edit><let id=\"$p\" name=\"pitch\" value=\"2\"/><narrative id=\"$n\" name=\"a story\"/><write narrative=\"$n\">Words.</write></edit>".into());
+    a.store.apply(made).unwrap();
+    server.flush(&mut a);
+    server.drain(&mut [&mut a, &mut b]);
+    let n = iron_document::narrative::find(a.store.tree(), "a story").unwrap();
+    let pitch = a.store.tree().roots_named("pitch")[0];
+    let step = write(&a.store, format!("<edit><write narrative=\"{n}\" after=\"end\">:go[One.]{{pitch=5}} :go[Two.]{{pitch=8}}</write></edit>"));
+    a.store.apply(step).unwrap();
+    let two = iron_document::line::story(a.store.tree(), n).steps[1].id;
+    a.store.read_to(n, Some(two), How::At(1.)).unwrap();
+    let see = |c: &Client| (c.store.read_place(n), c.store.resolved(pitch, "let.value".parse().unwrap()).and_then(|v| v.as_f64()));
+    assert_eq!(see(&a), (Some((1, 1.)), Some(8.)));
+    assert!(a.store.try_values(vec![(Leaf { node: pitch, path: "let.value".parse().unwrap() }, Value::Number(3.))]));
+    b.edit(vec![rename(x, "b")]);
+    server.flush(&mut b);
+    assert!(server.deliver_at(&mut a, 0).changed);
+    assert_eq!(see(&a), (Some((1, 1.)), Some(3.)), "where they were, with what they tried");
+    server.drain(&mut [&mut a, &mut b]);
+    converged(&server, &[&a, &b]);
+    assert!(a.store.untry());
+    assert_eq!(see(&a).1, Some(8.));
+}

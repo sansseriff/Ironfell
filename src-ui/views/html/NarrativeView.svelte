@@ -11,7 +11,7 @@
   // The composer shows where the model will write ("at the cursor, after
   // §…", or "conversation only"); a model turn's changes to the narrative are
   // marked for review, each kept or reverted (§7 item 6).
-  import { getContext, onDestroy, onMount } from "svelte";
+  import { getContext, onDestroy, onMount, untrack } from "svelte";
   import { Button as BitsButton, DropdownMenu, ToggleGroup } from "bits-ui";
   import Pilcrow from "@lucide/svelte/icons/pilcrow";
   import Heading1 from "@lucide/svelte/icons/heading-1";
@@ -27,6 +27,8 @@
   import Download from "@lucide/svelte/icons/download";
   import Upload from "@lucide/svelte/icons/upload";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
+  import StepBack from "@lucide/svelte/icons/step-back";
+  import StepForward from "@lucide/svelte/icons/step-forward";
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import Check from "@lucide/svelte/icons/check";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
@@ -46,7 +48,9 @@
   import { controllerManager } from "../../controller-manager.svelte";
   import { titleOf, type ViewSpec } from "../views";
   import { showComposition } from "../workspace";
-  import { NarrativeEditor, type CursorInfo, type MentionQuery, type ReadReply } from "../../narrative/editor";
+  import { telling } from "../../narrative/telling.svelte";
+  import { NarrativeEditor, type CursorInfo, type MentionQuery } from "../../narrative/editor";
+  import type { NarrativeReadReply } from "../../runtime/protocol.generated";
 
   let { spec, panel }: { spec: ViewSpec; panel?: string } = $props();
 
@@ -120,6 +124,40 @@
   let narratives: { id: string; name: string; blocks: number }[] = $state([]);
   let outline: { id: string; text: string; level: number; view: boolean }[] = $state([]);
   let follow = $state(true);
+  // ---- steps: words that change what a page shows (§10) -------------------
+  let steps = $state({ at: -1, of: 0 });
+  /** What the timeline shows and does is this text's, once it is looked at. */
+  function tell() {
+    if (!active()) return;
+    if (!editor?.steps.length) return telling.leave(source);
+    telling.show({ source, steps: editor.steps, changes: editor.changes, parts: editor.outline(), here: editor.here, far: editor.far,
+      go: (n) => void step(n - steps.at, true), stand: (n, far) => void editor?.stand(n, far), until: (change, to) => void editor?.until(change, to), step, part });
+  }
+  /** The steps of the next paragraph one after another, or back to the end of the one before. */
+  async function part(by: 1 | -1) {
+    if (!editor) return;
+    const all = editor.outline().filter((p) => p.level === 7), now = steps.at;
+    if (by < 0) return void step((all.findLast((p) => p.end - 1 < now)?.end ?? 0) - 1 - now, false);
+    const to = all.find((p) => p.end - 1 > now), run = ++playing;
+    for (let n = now + 1; to && n < to.end && run === playing; n++) {
+      await step(1, true, run);
+      await new Promise((r) => setTimeout(r, editor!.far.in * 1000 + 250));
+      // Another text has the page by now, or this one is closed.
+      if (!editor?.reads) return;
+    }
+  }
+  let playing = 0;
+  async function step(by: number, play = by > 0, run = ++playing) {
+    if (!editor || run !== playing) return;
+    const to = steps.at + by;
+    if (to >= steps.of) return;
+    stepping = performance.now();
+    if (play) await editor.go(to, "play");
+    else await editor.stand(Math.max(-1, to));
+    editor.parts()[Math.max(0, to)]?.[0]?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }
+  /** While a step scrolls to its words, the scroll says nothing of its own. */
+  let stepping = -1e9;
 
   // ---- the mention menu ----------------------------------------------
   let mention: MentionQuery | null = $state(null);
@@ -143,18 +181,20 @@
   function choose(i: number) {
     const t = targets[i];
     if (!t || !mention || !editor) return;
-    editor.insertMention(mention, t.id, t.name);
+    editor.insertMention(mention, t.id, t.name, t.type);
     mention = null;
   }
 
   // ---- the editor's host ----------------------------------------------
   function makeEditor() {
     if (!host) return;
+    playing++;
+    if (editor) telling.leave(editor.source);
     editor?.destroy();
     host.replaceChildren();
     const e = new NarrativeEditor(host, {
       read: (s) => doc.command({ op: "narrative_read", source: s }),
-      edit: (s, edits, label) => doc.command({ op: "narrative_edit", source: s, edits: JSON.stringify(edits), label, actor: "human" }),
+      edit: (s, edits, steps, label) => doc.command({ op: "narrative_edit", source: s, edits: JSON.stringify(edits), steps: JSON.stringify(steps), label, actor: "human" }),
       watch: (expression, render) => doc.subscribe<{ text: string }>({ op: "narrative_value", expression }, r => render(r.text), undefined, panelOf?.()),
       undo: () => doc.undo(),
       redo: () => doc.redo(),
@@ -163,12 +203,25 @@
         showComposition(show);
         if (focus) void doc.command({ op: "focus", node: focus });
       },
+      go: (source, step, how) => doc.command({ op: "narrative_go", source, step, how }),
+      at: (source, step, far) => doc.command({ op: "narrative_at", source, step, far }),
+      end: (source, change, step) => doc.command({ op: "narrative_end", source, change, step }),
+      show: ({ page, focus }) => {
+        if (page) showComposition(page);
+        if (focus) void doc.command({ op: "focus", node: focus });
+      },
+      stop: (s) => void doc.command({ op: "narrative_stop", source: s }).catch(() => {}),
       viewName: (show) => titleOf(doc.composition(show)?.name ?? show),
+      document: () => `${TAB} ${doc.generation} ${doc.documentEpoch}`,
     }, source);
     e.onStatus = (s) => {
       status = s;
       missing = !!s.error && /no narrative/.test(s.error);
       outline = readOutline(e);
+    };
+    e.onSteps = () => {
+      steps = { at: e.here, of: e.steps.length };
+      tell();
     };
     e.onCursor = (c) => (cursor = c);
     e.onMention = (q) => (mention = q);
@@ -198,16 +251,21 @@
     void loadCompositions().catch(() => {});
   });
   onDestroy(() => {
+    playing++;
+    telling.leave(source);
     void editor?.flush();
     editor?.destroy();
     registry.delete(panel ?? source);
   });
 
   $effect(() => {
+    if (active() && editor) untrack(tell);
+  });
+  $effect(() => {
     void doc.generation;
     const current = editor;
     if (!active() || !current) return;
-    return doc.subscribe<ReadReply>({ op: "narrative_read", source }, r => void current.refresh(r), undefined, panelOf?.());
+    return doc.subscribe<NarrativeReadReply>({ op: "narrative_read", source }, r => void current.refresh(r), undefined, panelOf?.());
   });
   $effect(() => {
     void doc.generation;
@@ -270,19 +328,31 @@
       for (let i = lo; i < blocks.length && blocks[i].getBoundingClientRect().top <= bottom; i++) result.add(blocks[i]);
       return result;
     };
-    let visible = inZone();
+    // The last move above the line that is being read.
+    const read = () => {
+      const all = currentEditor.parts(), line = root.getBoundingClientRect().top + root.clientHeight * 0.42;
+      const n = all.findIndex((parts) => parts && parts[0].getBoundingClientRect().bottom > line);
+      return n < 0 ? all.length - 1 : n - 1;
+    };
+    let visible = inZone(), reached = read();
     let width = root.clientWidth, height = root.clientHeight;
     const resize = new ResizeObserver(() => {
       width = root.clientWidth;
       height = root.clientHeight;
       visible = inZone();
+      reached = read();
     });
     resize.observe(root);
     const scroll = () => {
-      const next = inZone();
+      const next = inZone(), at = read();
+      if (at !== reached && performance.now() - stepping > 700) {
+        if (at > reached) void currentEditor.go(at, "on");
+        else void currentEditor.stand(at);
+      }
+      reached = at;
       if (root.clientWidth === width && root.clientHeight === height) {
         for (const el of next) {
-          if (!visible.has(el) && el.dataset.show && currentEditor.shown !== el.dataset.show) currentEditor.showView(el.dataset.show, el.dataset.focus ?? "");
+          if (!visible.has(el) && el.dataset.show && currentEditor.shown !== el.dataset.show) currentEditor.showView(el.dataset.show, el.dataset.focus ?? "", el);
         }
       }
       width = root.clientWidth;
@@ -388,7 +458,7 @@
 
   async function exportMarkdown() {
     await editor?.flush();
-    const r = await doc.command({ op: "narrative_markdown", source });
+    const r = await doc.command({ op: "narrative_markdown", source, ids: false });
     if (!r.ok) return;
     const url = URL.createObjectURL(new Blob([r.markdown], { type: "text/markdown" }));
     const a = document.createElement("a");
@@ -406,9 +476,12 @@
     const name = file.name.replace(/\.(md|markdown|txt)$/i, "");
     const r = await doc.command({ op: "narrative_create", name, markdown: await file.text(), actor: "human" });
     if (r.ok) {
+      left = { source: name, problems: r.problems };
       open(name);
     }
   }
+  /** What the last import could not take along. */
+  let left = $state<{ source: string; problems: string[] }>({ source: "", problems: [] });
 
   // ---- for the driver ---------------------------------------------------
   function api() {
@@ -417,6 +490,8 @@
       editor: () => editor,
       mode: (m?: Mode) => (m ? (mode = m) : mode),
       flush: () => editor?.flush(),
+      step,
+      steps: () => ({ ...steps }),
       status: () => ({ ...status, missing, cursor: { ...cursor }, target: targetLabel, shown: editor?.shown ?? "" }),
     };
   }
@@ -434,6 +509,8 @@
 <script module lang="ts">
   /** Open narrative panels, by view id, for the driver (`__narrative`). */
   const registry = new Map<string, unknown>();
+  /** This page of the browser: what is copied elsewhere is words. */
+  const TAB = Math.random().toString(36).slice(2);
   if (typeof window !== "undefined") (window as any).__narrative = registry;
 </script>
 
@@ -451,9 +528,16 @@
         onChange={(v) => open(v)}
       />
     <span class="state" title={status.error || `v${status.version}`}>
-      {#if status.error && !missing}<span class="err"><TriangleAlert size={12} strokeWidth={1.75} /> {status.error}</span>{:else if status.pending}saving…{:else}saved{/if}
+      {#if status.error && !missing}<span class="err"><TriangleAlert size={12} strokeWidth={1.75} /> {status.error}</span>{:else if left.source === source && left.problems.length}<span class="err" title={left.problems.join("\n")}><TriangleAlert size={12} strokeWidth={1.75} /> {left.problems.length} left out</span>{:else if status.pending}saving…{:else}saved{/if}
     </span>
     <span class="ui-spacer"></span>
+    {#if steps.of}
+      <span class="steps">
+        <IconButton icon={StepBack} label="One step back" disabled={steps.at < 0} onclick={() => step(-1)} />
+        <span class="count">{steps.at + 1} / {steps.of}</span>
+        <IconButton icon={StepForward} label="One step on" disabled={steps.at + 1 >= steps.of} onclick={() => step(1)} />
+      </span>
+    {/if}
     <!-- The shared segmented look (Segmented.svelte) with each mode's
          `data-mode-button`, which the driver's scripts click. -->
     <ToggleGroup.Root type="single" class="ui-segmented is-inline modes" aria-label="Layout" value={mode} onValueChange={(v) => v && (mode = v as Mode)}>
@@ -588,6 +672,12 @@
 </section>
 
 <style>
+  /* How far the line under a move's words is filled. */
+  @property --far {
+    syntax: "<number>";
+    inherits: false;
+    initial-value: 0;
+  }
   .narrative {
     padding: 0 !important;
     gap: 0 !important;
@@ -609,6 +699,19 @@
   }
   .bar :global(.modes) {
     flex: none;
+  }
+  .steps {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    gap: 2px;
+  }
+  .count {
+    min-width: 4.5ch;
+    text-align: center;
+    color: var(--fg-muted);
+    font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
   }
   .err {
     display: inline-flex;
@@ -777,6 +880,57 @@
   }
   .narrative .editor :global(.nb-mention:hover) {
     background: var(--accent-soft);
+  }
+  /* Steps with others in them: their own words take no turn. */
+  .narrative .editor :global(.nb-outer) {
+    border-bottom: 1px dotted var(--border-strong);
+    padding-bottom: 5px;
+  }
+  /* Words that change the picture: a line under them, and a ground when it is their turn. */
+  .narrative .editor :global(.nb-go) {
+    cursor: pointer;
+  }
+  .narrative .editor :global(.nb-far) {
+    padding-bottom: 2px;
+    background: linear-gradient(var(--accent), var(--accent)) 0 100% / calc(var(--far) * 100%) 1.5px no-repeat,
+      linear-gradient(var(--border-strong), var(--border-strong)) 0 100% / 100% 1.5px no-repeat;
+    transition: --far var(--far-in) linear var(--far-after);
+  }
+  /* A step without words. */
+  .narrative .editor :global(.nb-quiet) {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin: 0 3px;
+    padding: 0;
+    vertical-align: middle;
+    border-radius: 50%;
+    background: var(--border-strong);
+    cursor: pointer;
+  }
+  /* The editor puts a break behind one that ends a paragraph: that would be an empty line. */
+  .narrative .editor :global(:has(.nb-quiet) > .ProseMirror-trailingBreak) {
+    display: none;
+  }
+  /* One that turns to another page: a ring. */
+  .narrative .editor :global(.nb-turn) {
+    background: none;
+    border: 1.5px solid var(--border-strong);
+  }
+  .narrative .editor :global(.nb-quiet.nb-here),
+  .narrative .editor :global(.nb-quiet.nb-past) {
+    background: var(--accent);
+  }
+  .narrative .editor :global(.nb-scrubbing),
+  .narrative .editor :global(.nb-scrubbing .nb-go) {
+    cursor: ew-resize;
+  }
+  .narrative .editor :global(.nb-far:hover),
+  .narrative .editor :global(.nb-far.nb-here) {
+    background-color: var(--accent-soft);
+  }
+  .narrative .editor :global(.nb-past) {
+    color: var(--fg-muted);
   }
   .narrative .editor :global(.nb-stale) {
     color: var(--fg-faint);

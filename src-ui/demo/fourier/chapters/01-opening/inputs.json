@@ -1,0 +1,7 @@
+{
+  "showing": "film", "eye": 0, "credit": 0,
+  "winding": { "value": 0, "names": { "none": 0, "two": 2, "three": 3 } }, "hand": { "value": 0, "pace": 0.2214 },
+  "audience": { "value": 0, "pace": 1, "names": { "here": 1, "gone": 2 } }, "puzzled": 0, "transform": 0, "sure": 0, "sigh": 0,
+  "heard": { "value": 0, "pace": 1 },
+  "topics": 1, "flower": { "value": 0, "pace": 0.1 }
+}

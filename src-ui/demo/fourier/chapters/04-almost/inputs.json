@@ -1,0 +1,9 @@
+{
+  "scene": "first", "named": true, "talk": 0, "mood": { "value": 0, "names": { "pondering": -1, "calm": 0, "puzzled": 1 } },
+  "question": 1, "answer": 0, "ponder": 0, "formula": { "value": 0, "pace": 0.85 }, "next": 0,
+  "beats": 3, "count": 2, "winding": { "value": 3, "names": { "two": 2, "three": 3 } }, "wound": 1, "mass": 2, "whole": true, "old": 3, "fresh": 1, "hand": { "value": 0, "pace": 0.22 },
+  "played": { "value": 2.8, "pace": 1.4 }, "recalled": 0, "blended": 0,
+  "second": 0, "names": 0, "together": 0, "machine": 0,
+  "transformed": 0, "spectra": 0, "signals": 0, "aside": 0, "marked": { "value": 0, "names": { "none": 0, "flat": 2, "peaks": 4, "sum": 5 } },
+  "pulled": 0, "mixed": { "value": 1, "pace": 0.287 }
+}

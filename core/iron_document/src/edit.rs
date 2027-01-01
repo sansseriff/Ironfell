@@ -22,7 +22,7 @@
 //!   <context name="…">…</context>
 //!   <import-svg in="#4" x="100" y="50"><svg …>…</svg></import-svg>
 //!   <link-figures a="#l" b="#Q" keep="#v"/>
-//!   <write narrative="#N" after="#B">markdown</write>
+//!   <write narrative="#N" after="#B">markdown</write>   (after="all": in place of what it says; line="new": and its steps on another line)
 //!   <rewrite block="#B">markdown</rewrite>
 //! </edit>
 //! ```
@@ -80,6 +80,8 @@ pub struct Plan {
     pub verbs: Vec<String>,
     /// Lines for the `<applied>` answer: what was created, placed, built.
     pub summary: Vec<String>,
+    /// The steps that a text spoke of and has no words for now. They still happen.
+    pub silent: Vec<NodeId>,
     pub expect_version: u64,
     pub exact: bool,
 }
@@ -357,8 +359,13 @@ pub(crate) fn intent(v: &serde_json::Value, top: bool, verb: usize, consts: &mut
             }
             return Ok(El { name: op.to_owned(), attrs, inner, ..El::default() });
         }
+        "narrate" => {
+            let (to, body) = text("narrative").zip(text("text")).ok_or("narrate needs narrative and text")?;
+            let was = text("was").map(|w| ("was".to_owned(), w.to_owned()));
+            return Ok(El { name: "write".into(), attrs: [("narrative".into(), to.to_owned()), ("after".into(), "all".into())].into_iter().chain(was).collect(), text: body.to_owned(), closed: true, ..El::default() });
+        }
         "token" => ("set-token".to_owned(), &["name", "light", "dark"]),
-        other => return Err(format!("unknown op {other:?}; ops: create, set, add, delete, reparent, place, link, override, fork, token, context")),
+        other => return Err(format!("unknown op {other:?}; ops: create, set, add, delete, reparent, place, link, override, fork, token, context, narrate")),
     };
     let mut attrs = Vec::new();
     for k in keys {
@@ -445,7 +452,7 @@ fn plan_elements(store: &StoreCore, children: &[El], expect_version: u64, exact:
         return Err(parse(format!("id=\"{v}\": $self and names starting with two _ are the planner's own")));
     }
     let verbs: Vec<String> = children.iter().map(describe).collect();
-    let mut p = Planner { store, svg, math, verbs: &verbs, consts, scratch: store.scratch(), ops: Vec::new(), op_verb: Vec::new(), summary: Vec::new(), nodes: BTreeMap::new(), places: BTreeMap::new(), pending: Vec::new() };
+    let mut p = Planner { store, svg, math, verbs: &verbs, consts, scratch: store.scratch(), ops: Vec::new(), op_verb: Vec::new(), summary: Vec::new(), silent: Vec::new(), nodes: BTreeMap::new(), places: BTreeMap::new(), pending: Vec::new() };
     for (i, el) in children.iter().enumerate() {
         if !VERBS.contains(&el.name.as_str()) && TypeId::lookup(&el.name).is_none() {
             return Err(Failure::Errors(vec![p.error(i, "parse", format!("<{}> is not a verb or a node type; verbs: {}", el.name, VERBS.join(", ")))]));
@@ -496,7 +503,8 @@ fn plan_elements(store: &StoreCore, children: &[El], expect_version: u64, exact:
     }
     let mut summary: Vec<String> = aliases.iter().map(|(a, id)| format!("  <created alias=\"{a}\" id=\"{id}\"/>")).collect();
     summary.extend(p.summary);
-    Ok(Plan { ops: p.ops, aliases, op_verb: p.op_verb, verbs, summary, expect_version, exact })
+    let silent = p.silent;
+    Ok(Plan { ops: p.ops, aliases, op_verb: p.op_verb, verbs, summary, silent, expect_version, exact })
 }
 
 /// [`plan`] as a transaction, for callers that apply an edit as the system
@@ -538,6 +546,7 @@ struct Planner<'a, 'v> {
     ops: Vec<Op>,
     op_verb: Vec<usize>,
     summary: Vec<String>,
+    silent: Vec<NodeId>,
     nodes: BTreeMap<String, (NodeId, TypeId)>,
     places: BTreeMap<String, Named>,
     /// Ops of plain verbs (set, add, delete, reparent, link, unlink) not yet
@@ -1688,53 +1697,59 @@ impl Planner<'_, '_> {
         };
         let (source, after, block) = (id_of("narrative")?, id_of("after")?, id_of("block")?);
         let doc = self.scratch.tree();
-        let (n, edits, keys) = if el.name == "write" {
+        let text = narrative::parse_markdown(&body);
+        let mut edits = Vec::new();
+        let mut keys = Vec::new();
+        // The block before what is written, and one that it takes the place of.
+        let (n, mut prev, mut first) = if el.name == "write" {
             let source = source.ok_or("<write> needs narrative=\"#N\" (and after=\"#B\", or after=\"end\")")?;
             let n = narrative::find(doc, &source).ok_or_else(|| format!("no narrative {source:?}"))?;
-            let mut prev = match after.as_deref().unwrap_or("end") {
+            let prev = match after.as_deref().unwrap_or("end") {
                 "" => None,
                 "end" => doc.children(n).last().map(|b| b.to_string()),
+                "all" => {
+                    edits.extend(doc.children(n).iter().map(|b| Edit::Delete { id: b.to_string() }));
+                    None
+                }
                 a => Some(a.to_owned()),
             };
-            let mut edits = Vec::new();
-            let mut keys = Vec::new();
-            for (k, block) in narrative::parse_markdown(&body).into_iter().enumerate() {
-                let key = format!("w{k}");
-                edits.push(Edit::Insert { key: key.clone(), after: prev.clone(), block });
-                keys.push(key.clone());
-                prev = Some(key);
-            }
-            if edits.is_empty() {
+            if text.blocks.is_empty() && text.said.is_empty() {
                 return Err("nothing to write: the markdown has no blocks".into());
             }
-            (n, edits, keys)
+            (n, prev, None)
         } else {
             let block = block.as_deref().ok_or("<rewrite> needs block=\"#B\"")?;
             let id = block.parse::<NodeId>().map_err(|e| e.to_string())?;
             let n = doc.live(id).and_then(|b| b.parent).filter(|p| narrative::narratives(doc).contains(p)).ok_or_else(|| format!("{block} is not a narrative block"))?;
-            let mut edits = Vec::new();
-            let mut keys = Vec::new();
-            let mut prev = block.to_owned();
-            for (k, b) in narrative::parse_markdown(&body).into_iter().enumerate() {
-                if k == 0 {
-                    edits.push(Edit::Set { id: block.to_owned(), block: b });
-                    keys.push(block.to_owned());
-                } else {
-                    let key = format!("r{k}");
-                    edits.push(Edit::Insert { key: key.clone(), after: Some(prev.clone()), block: b });
-                    prev = key.clone();
-                    keys.push(key);
-                }
-            }
-            if edits.is_empty() {
+            if text.blocks.is_empty() {
                 edits.push(Edit::Delete { id: block.to_owned() });
             }
-            (n, edits, keys)
+            (n, doc.children(n).iter().take_while(|b| **b != id).last().map(|b| b.to_string()), Some(block.to_owned()))
         };
-        let planned = narrative::plan(doc, n, &edits)?;
+        let how = narrative::How { after: prev.as_ref().and_then(|p| p.parse().ok()), anew: el.attr("line") == Some("new"), fresh: 0 };
+        // What was read may be another by now: other names, other steps. What this edit itself has changed before is no matter.
+        if el.attr("was").is_some_and(|was| was != narrative::to_markdown(self.store.tree(), n, crate::line::Form::Edit)) {
+            return Err("the text, its steps or what they name have changed since it was read: read it again".into());
+        }
+        for (k, block) in text.blocks.into_iter().enumerate() {
+            let key = match first.take() {
+                Some(id) => { edits.push(Edit::Set { id: id.clone(), block }); id }
+                None => { let key = format!("w{k}"); edits.push(Edit::Insert { key: key.clone(), after: prev, block }); key }
+            };
+            keys.push(key.clone());
+            prev = Some(key);
+        }
+        let planned = narrative::plan(doc, n, &edits, &text.said, how)?;
+        if !planned.wrong.is_empty() {
+            return Err(planned.wrong.join("; "));
+        }
+        let silent: Vec<String> = planned.silent.iter().map(ToString::to_string).collect();
+        self.silent.extend(planned.silent);
         let blocks: Vec<String> = keys.into_iter().map(|k| planned.minted.get(&k).map_or(k, |v| v.to_string())).collect();
         self.push(i, planned.ops).map_err(|es| es.iter().map(|e| e.message.clone()).collect::<Vec<_>>().join("; "))?;
-        self.summary.push(format!("  <{} blocks=\"{}\"/>", el.name, blocks.join(" ")));
+        // They still happen: only their words are gone.
+        let silent = if silent.is_empty() { String::new() } else { format!(" steps-without-words=\"{}\"", silent.join(" ")) };
+        self.summary.push(format!("  <{} blocks=\"{}\"{silent}/>", el.name, blocks.join(" ")));
         Ok(())
     }
 }

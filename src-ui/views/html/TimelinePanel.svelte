@@ -20,6 +20,9 @@
   import { controllerManager } from "../../controller-manager.svelte";
   import IconButton from "../../lib/ui/IconButton.svelte";
   import TimelineTransport from "./TimelineTransport.svelte";
+  import StepsTimeline from "./StepsTimeline.svelte";
+  import { telling } from "../../narrative/telling.svelte";
+  import Segmented from "../../lib/ui/Segmented.svelte";
   import StateEditor from "./StateEditor.svelte";
   import PromoteDialog from "./PromoteDialog.svelte";
   import WandSparkles from "@lucide/svelte/icons/wand-sparkles";
@@ -35,6 +38,12 @@
   type Rows = { ok: boolean; rows: Row[]; y0: number; zoom: number; label_w: number; ruler_h: number; row_h: number; top: number; inset: number; inside: Inside | null };
   let layout: Rows = $state({ ok: false, rows: [], y0: 0, zoom: 1, label_w: 160, ruler_h: 56, row_h: 22, top: 0, inset: 0, inside: null });
   let root: HTMLDivElement | undefined = $state();
+  // A text that is being read has steps, and its timeline counts those. The
+  // page's own, in seconds, is one press away: one switch, which stands in the
+  // same place over both.
+  let seconds = $state(false);
+  const text = $derived(machines.editing ? null : telling.now);
+  const told = $derived(seconds ? null : text);
 
   // Document px to this column's CSS px: the canvas view's zoom is CSS px
   // per document px (the engine applies the display's pixel ratio), so no
@@ -88,10 +97,12 @@
 
   /** The timeline view's box: the overlay this sits in covers it. */
   const area = () => root?.parentElement?.getBoundingClientRect();
+  // Under the timeline of steps nothing of this is seen, so it is not read.
+  const covered = () => !!told || doc.holdsStill(panel);
   let over = false;
   let frame = 0;
   const loop = () => {
-    if (over && !doc.holdsStill(panel)) void read();
+    if (over && !covered()) void read();
     frame = over ? requestAnimationFrame(loop) : 0;
   };
   const onMove = (e: PointerEvent) => {
@@ -102,8 +113,8 @@
   // Polled: the canvas scrolls and the plan changes without telling the
   // shell. Every frame while the pointer is over the timeline, so the rows
   // follow a canvas scroll; a few times a second otherwise.
-  const timer = setInterval(() => !over && !doc.holdsStill(panel) && read(), 250);
-  read();
+  const timer = setInterval(() => !over && !covered() && read(), 250);
+  $effect(() => { if (!told) void read(); });
   window.addEventListener("pointermove", onMove, true);
   onDestroy(() => {
     cancelAnimationFrame(frame);
@@ -151,7 +162,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="timeline-column canvas-ui" class:inside={!!inside} bind:this={root} style:left="{css(layout.inset)}px" style:top="{css(layout.top)}px" style:width="{css(layout.label_w)}px" onwheel={wheel} data-timeline-column>
+<div class="timeline-column canvas-ui" class:inside={!!inside} class:counted={!!text} bind:this={root} style:left="{css(layout.inset)}px" style:top="{css(layout.top)}px" style:width="{css(layout.label_w)}px" onwheel={wheel} data-timeline-column>
   <div class="rows" style:top="{css(layout.ruler_h)}px">
     {#each layout.rows as row (row.kind + row.target + (row.prop ?? ""))}
       <div class="row {row.kind}" class:error={row.error} class:picked={inside && rowPicked(row)} style:top="{top(row.y) - css(layout.top + layout.ruler_h)}px" style:height="{css(layout.row_h)}px" data-row={row.kind} data-target={row.target} data-prop={row.prop}>
@@ -197,10 +208,14 @@
   </div>
   <div class="corner" style:height="{css(layout.ruler_h)}px">
     {#if inside}<span class="corner-label">Part · property</span>
-    {:else}<TimelineTransport {area} over={() => over} />{/if}
+    {:else if !told}<TimelineTransport {area} over={() => over} />{/if}
   </div>
 </div>
 <PromoteDialog entity={promoting?.entity ?? null} label={promoting?.label ?? ""} onClose={() => { promoting = null; void read(); }} />
+{#if told}<StepsTimeline {told} />{/if}
+{#if text}
+  <div class="counts canvas-ui" style:width="{css(layout.label_w)}px"><Segmented label="What the timeline counts" items={[{ value: "steps", label: "Steps" }, { value: "seconds", label: "Seconds" }]} value={seconds ? "seconds" : "steps"} onChange={(v) => (seconds = v === "seconds")} /></div>
+{/if}
 {#if machines.editing}
   <StateEditor zoom={layout.zoom} inside={layout.inside} {panel} />
 {/if}
@@ -228,12 +243,28 @@
     top: 0;
     border-bottom: 1px solid var(--border);
   }
+  .counts {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    z-index: 4;
+    box-sizing: border-box;
+    padding: 4px 8px;
+    border-top: 1px solid var(--border);
+    border-right: 1px solid var(--border);
+    background: var(--bg-timeline);
+    pointer-events: auto;
+  }
   .rows {
     position: absolute;
     left: 0;
     right: 0;
     bottom: 0;
     overflow: hidden;
+  }
+  /* Above the switch. */
+  .counted .rows {
+    bottom: 37px;
   }
   .row {
     position: absolute;

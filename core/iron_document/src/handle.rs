@@ -410,7 +410,7 @@ fn handle_in(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf, depth: usize) -> Ha
         return Handle::Locked(format!("{leaf} is driven by time"));
     }
     if let Some(signal) = reactive.signal(leaf) {
-        if signal.producer == ProducerId::CLIPS && slot.expr().is_none() {
+        if matches!(signal.producer, ProducerId::CLIPS | ProducerId::READING) && slot.expr().is_none() {
             return Handle::Direct;
         }
         return Handle::Locked(match signal.producer {

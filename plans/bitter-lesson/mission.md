@@ -605,7 +605,11 @@ line when it is done or has a plan.
 10. **What `iron.get` of a program's shape does not say:** its words and colours. It has its place, kind and key;
     the rest `iron.trial` has.
 11. **The end of a drag works everything beneath it out twice:** the preview is taken off, then the same value is written
-    (`StoreCore::commit_gesture`, `clear_gesture_preview` before `apply`). Found by the review of the diagram.
+    (`StoreCore::commit_gesture`, `clear_gesture_preview` before `apply`). Found by the review of the diagram; the narrative "the slider is let go" shows it.
+12. **Steps have no time yet** ([steps-and-time.md](../notes/steps-and-time.md)): giving a step time and taking it off, what drives and what rides along, ties between lines, the solver.
+13. **"Seven working models" still only turns pages.** Its paragraphs can now change things on their pages, and none do.
+14. **A step is made by writing it.** Change something on the page, press a button, and it is the step of the words that are selected.
+15. **Quiet while one works:** a button that holds still what goes on by itself.
 
 ### Native agents · integrated
 

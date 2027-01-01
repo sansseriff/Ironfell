@@ -52,7 +52,10 @@ pub fn set(store: &mut Store, fields: &[(&str, Value)]) -> Result<(), String> {
 /// in step with it (`EN-20`).
 pub fn set_on(store: &mut Store, page: NodeId, fields: &[(&str, Value)]) -> Result<(), String> {
     for p in store.pages_shown_from(page) {
-        set_one(store, p, fields)?;
+        // Where a text says the time, what a page shows goes with it.
+        if p == page || !store.time_is_read(p) {
+            set_one(store, p, fields)?;
+        }
     }
     Ok(())
 }
@@ -61,8 +64,19 @@ fn set_one(store: &mut Store, page: NodeId, fields: &[(&str, Value)]) -> Result<
     let clock = store.ensure_clock(page).map_err(|e| e.message)?;
     // `t` goes through `set_playhead`, which resamples once.
     let mut ops = Vec::new();
+    // Time starts at 0. Put there to play from is no change of its own.
+    let mut t = match fields.iter().find(|(f, _)| *f == "t") {
+        Some((_, v)) => Some(v.as_f64().ok_or("clock.t is a number")?.max(0.0)),
+        None => None,
+    };
     for (field, value) in fields {
         if *field == "t" {
+            continue;
+        }
+        if let ("playing", Value::Bool(on)) = (*field, value) {
+            let from = t.filter(|_| *on);
+            store.play(page, *on, from).map_err(|e| e.message)?;
+            t = t.filter(|_| from.is_none());
             continue;
         }
         let path = LeafPath::new(FacetKind::Clock, field).map_err(|e| e.to_string())?;
@@ -75,9 +89,7 @@ fn set_one(store: &mut Store, page: NodeId, fields: &[(&str, Value)]) -> Result<
     if !ops.is_empty() {
         store.apply_session(ops).map_err(|e| e.message)?;
     }
-    if let Some((_, v)) = fields.iter().find(|(f, _)| *f == "t") {
-        // Time starts at 0.
-        let t = v.as_f64().ok_or("clock.t is a number")?.max(0.0);
+    if let Some(t) = t {
         store.set_playhead(page, t);
     }
     Ok(())

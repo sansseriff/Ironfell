@@ -21,6 +21,6 @@
       "src/*": ["src-ui/*"]
     }
   },
-  "exclude": ["src-ui/wasm/**", "src-ui/demo/how-iron-works/**"],
+  "exclude": ["src-ui/wasm/**", "src-ui/demo/how-iron-works/**", "src-ui/demo/fourier/**"],
   "include": ["core/iron_document/src/std/component.ts", "src-ui/**/*.ts", "src-ui/**/*.js", "src-ui/**/*.svelte"]
 }

@@ -36,3 +36,19 @@ pub fn page_of(store: &mut Store) -> NodeId {
         None => page(store),
     }
 }
+
+/// A reader who counts: `n` is a step that takes its time, the first being 0; −1: before the first.
+pub trait Count {
+    fn step(&self, text: NodeId, n: i64) -> Result<Option<NodeId>, String>;
+    fn go_to(&mut self, text: NodeId, n: i64, how: reading::How) -> Result<(Option<line::Step>, f64), String>;
+}
+impl Count for Store {
+    fn step(&self, text: NodeId, n: i64) -> Result<Option<NodeId>, String> {
+        let Ok(n) = usize::try_from(n) else { return Ok(None) };
+        line::story(self.tree(), text).steps.iter().filter(|s| !s.cut).nth(n).map(|s| Some(s.id)).ok_or_else(|| format!("no step {n}"))
+    }
+    fn go_to(&mut self, text: NodeId, n: i64, how: reading::How) -> Result<(Option<line::Step>, f64), String> {
+        let step = self.step(text, n)?;
+        self.read_to(text, step, how)
+    }
+}

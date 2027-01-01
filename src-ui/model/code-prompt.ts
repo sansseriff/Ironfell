@@ -92,6 +92,7 @@ declare const iron: {
    *  what that panel shows of it now; density = PNG px per composition px (default 1, a panel's screen px).
    *  { theme: 'dark' } (or 'light') pictures it in that theme from a throwaway copy: check both before finishing.
    *  No overlays either way. Over 1568 px a side, or a bad region, is refused: crop smaller or lower density. */
+  narrative(name: NodeRef): Promise<{ id: string; name: string; line: string | null; markdown: string; steps: { step: number; id: string; words: string; changes: string; errors?: string[] }[]; changes: { what: string; to: string; steps: [number, number] }[] }>;   // errors: what it speaks of is gone, or can't be set any more
   capture(source: string, options?: CaptureOptions): Promise<{ version: number; node?: string; frame?: CaptureFrame; pixels: CapturePixels; image: { name: string; mediaType: string; data: string } }>;
   fromPixel(frame: CaptureFrame, pixel: [number, number]): [number, number]; // capture px → composition px (2D frames only)
   toPixel(frame: CaptureFrame, point: [number, number]): [number, number];   // composition px → capture px (2D frames only)
@@ -167,6 +168,7 @@ interface Index {
   placed: { id: string; def: string; name: string; entity: string; inputs: Record<string, unknown> }[];   // other placed parts
   overrides: { id: string; name: string; entries: Record<string, Record<string, number>> }[];
   codeModels: { id: string; name: string; composition: string; inputs: ModelInput[]; status: 'ready' | 'error' | 'pending' | 'idle'; error?: string; dataKeys: string[]; sceneItems: number }[];
+  narratives: { id: string; name: string; blocks: number }[];
   otherNodes: { id: string; type: string; name?: string; parent: string }[];   // text, shapes, buttons, annotations…
   selection: string[];
 }
@@ -250,10 +252,15 @@ interface Tx {
   defineContext(name: string, spec: ContextSpec): void;
   setViewContext(page: NodeRef, name: string): void;
   createComposition(name: string, dims?: '2d' | '3d'): Ref;
-  createParam(parent: NodeRef, name: string, value: number | string | boolean): Ref;
+  /** names: values that mean something, by name: { names: { melting: 1687 } }. A narrative sets the param to them by that name.
+   *  pace: how many of its units a second a narrative takes it through, evenly; else a step takes a moment. */
+  createParam(parent: NodeRef, name: string, value: number | string | boolean, o?: { names?: Record<string, number | string>; pace?: number }): Ref;
+  /** A text beside the pages that plays them as it is read (see NARRATIVES). It can speak of what this same transaction makes, by name. */
+  createNarrative(name: string, markdown: string): Ref;
+  setNarrative(narrative: NodeRef, markdown: string): void;   // replaces its words: change iron.narrative(name).markdown and pass it back, with the ids of the steps in it (NARRATIVES); refused if you have not read it since your last commit, or it changed since
   /** A record of manual adjustments: { [itemKey]: { [field]: number } }, written by drags; starts {}. */
   createOverrides(parent: NodeRef, name?: string): Ref;
-  /** Define a reusable component once (typed ports, optional kernel, child parts, slots), then place it many times with tx.place. */
+  /** A thing with a name and settings of its own (typed ports, optional kernel, child parts, slots), placed once or many times with tx.place. What a page is made of: see PARTS. */
   defineComponent(name: string, spec: ComponentSpec): Ref;
   /** Code in the document's library, an ES module: export const snell = (...) => ...; Every model, kernel and feed can
    *  import { snell } from 'optics'. It is not run or drawn by itself. Read and edit it as any source (iron.source, tx.editModel). */
@@ -327,19 +334,39 @@ interface Tx {
    *  iron_run attaches the image. Width and height set the 2D layout report viewport, not the PNG dimensions. */
   preview(o: { composition: NodeRef; theme?: 'light' | 'dark'; width?: number; height?: number }): Promise<PreviewShot & { version?: number; sources?: SourceDiff[] }>;
   // 1–8 ordered compositions or cameras, including refs made in this transaction. One isolated copy.
+  // narrative and step: as its reader sees the page once that many of its steps were read (0: before the first).
+  // An empty transaction pictures what is committed: (await iron.tx()).preview({ shots: [{ source: 'springs', narrative: 'why it slips', step: 2 }] }).
   // Region and density are 2D only. Successful images survive individual failures. Running clocks may advance.
-  preview(o: { shots: { source: NodeRef; region?: [number,number,number,number]; density?: number; theme?: 'light' | 'dark' }[]; width?: number; height?: number }): Promise<{ ok: boolean; version?: number; shots?: PreviewShot[]; errors?: string[]; sources?: SourceDiff[] }>;
+  preview(o: { shots: { source: NodeRef; region?: [number,number,number,number]; density?: number; theme?: 'light' | 'dark'; narrative?: NodeRef; step?: number }[]; width?: number; height?: number }): Promise<{ ok: boolean; version?: number; shots?: PreviewShot[]; errors?: string[]; sources?: SourceDiff[] }>;
   /** Applies everything atomically. Waits for affected models. If timedOut, the edit succeeded but results may still be pending. Do not repeat the edit.
    *  version is the one your commit made. codeModels and layout were read after it, as of observedVersion: when that is
    *  greater, the person or another script edited meanwhile and these may show their edits too; your commit still succeeded.
    *  stale: the document was replaced after your commit succeeded, so nothing was observed. Do not repeat the edit.
+   *  parts: a program that draws a whole page out of many params of its own. Put the page together from parts instead (PARTS), before you go on.
    *  layout, for edited 2D pages, changed visible pages and affected model pages with a problem (use iron.layoutIssues() for all pages): texts that overlap (with where), texts running past their container,
    *  what runs past the presentation frame's ${FRAME_W} × ${FRAME_H} edge, and a large empty part of it. Fix these, then iron.verify() before finishing a turn. */
   commit(label?: string, expectVersion?: number): Promise<{ ok: boolean; version: number; observedVersion?: number; errors?: string[]; stale?: boolean; timedOut?: boolean; sources?: SourceDiff[]; codeModels?: { id: string; busy: boolean; published: number | null; status: string; error?: string; sceneItems: number; dataKeys: string[] }[];
+    parts?: string[];
     layout?: Record<string, { overlappingTexts: { texts: [string, string]; ids: [string, string]; at: number[] }[]; overlapCount: number;
       clippedTexts: { text: string; id: string; container: string; side: string; by: number }[]; clippedCount: number;
       pastEdge: { side: string; by: number; items: number; examples: string[] }[]; largestEmpty: { rect: number[]; share: number } | null }> }>;
 }
+
+// ---- PARTS: what a page is made of (before you write a program) ----
+// A person and an agent read a page by the names of its parts, and take hold of them by these names. So a page is made of its things: what somebody would point at, speak of, move, show or hide.
+// First write these nouns down, as you would tell somebody what is to be seen. Each is a part with that name, and a small program in it draws this one thing. Never one program for a whole page:
+// from outside it is a single thing, and nothing it draws has a name that a text, a drag, a timeline or another program could use.
+//   a component: it has settings of its own, or there are two of it. The settings stay on it, by what they mean: spring.stretch.
+//     const Spring = tx.defineComponent('spring', { width: 300, height: 60, inputs: { stretch: 0, heat: 300 }, kernel: source });
+//     tx.place(Spring, page, { name: 'spring', x: 200, y: 300, inputs: { heat } });            // heat: a param of the page
+//   a group with its drawing in it: it has none.
+//     const heater = tx.createNode(page, 'group', { name: 'heater', x: 0, y: 0, width: 400, height: 90 });
+//     tx.createCodeModel(heater, { name: 'heater drawing', inputs: { heat }, source });
+// Every part has x, y and opacity from the start (spring.opacity). Write no input that only says whether something is there, how strongly it is seen or where it stands.
+// A param of the page is for what several things follow (a temperature, a time, a scale) or a person turns. What only one thing follows is that thing's setting.
+// Code that several programs need is a module (tx.createModule). Parts lie over one another in the order they are made.
+// A thing of many pieces is one part (an axis with its ticks, a formula, a hundred particles). Five to fifteen parts on a page are usual; a part can be made of parts.
+// At the end read only the names of the parts and their settings: do they tell what the page shows? Can each thing your text speaks of be taken hold of by its name?
 
 ${LIVE_MODELS}
 // Scene items, drawn natively by Iron in composition px (3D: mesh3d and polyline3 only). Where a type below says number,
@@ -518,6 +545,63 @@ ${LIVE_EXAMPLES[1].source}
 ${'`'} });
 sim.place('std:button', stage, { x: 40, y: 32, width: 90, inputs: { label: gas.out('label'), model: gas, action: 'toggle' } });
 console.log(await sim.commit('Add a gas'));
+
+// ---- IDIOM 7: a narrative: a text whose words move the page (NARRATIVES) ------
+const why = await iron.tx();
+const oven = why.createComposition('Oven', '2d');
+const heat = why.createParam(oven, 'heat', 300, { names: { melting: 1687 } });   // °C: the crystal and the heater both follow it, so it is the page's
+// Each thing that the text speaks of is a part (PARTS). The clamp has a setting of its own, how far it is open.
+const Clamp = why.defineComponent('clamp', { width: 60, height: 180, inputs: { open: 0 }, kernel: ${'`'}defineModel(({ open }, ui) => ({ scene: [0, 1].map((i) => ui.rect({ key: 'jaw' + i, x: 0, y: () => i ? 110 + 40 * open() : 30 - 40 * open(), width: 60, height: 40, fill: '#6b7280' })) }));${'`'} });
+const Crystal = why.defineComponent('crystal', { width: 300, height: 40, inputs: { heat: 300 }, kernel: ${'`'}defineModel(({ heat }, ui) => ({ scene: [ui.rect({ key: 'bar', x: 0, y: 0, width: () => 200 + 0.05 * heat(), height: 40, fill: '#4e79a7' })] }));${'`'} });
+why.place(Crystal, oven, { name: 'crystal', x: 220, y: 230, inputs: { heat } });
+why.place(Clamp, oven, { name: 'clamp', x: 180, y: 160 });
+const heater = why.createNode(oven, 'group', { name: 'heater', x: 220, y: 360, width: 300, height: 40 });   // no settings: a group and its drawing
+why.createCodeModel(heater, { name: 'heater drawing', inputs: { heat }, source: ${'`'}defineModel(({ heat }, ui) => ({ scene: [0, 1, 2, 3, 4].map((i) => ui.circle({ key: 'coil' + i, cx: 30 + 60 * i, cy: 20, r: 12, fill: 'none', strokeWidth: 4, stroke: () => ui.mix('#9ca3af', '#ea580c', Math.min(1, heat() / 1687)) })) }));${'`'} });
+const text = why.createNarrative('Why it lets go', ${'`'}# Why it lets go
+
+::view[A crystal in an oven.]{show=Oven heat=300}
+
+The crystal is clamped at one end. :go[Turn the oven up,]{heat=900} and it grows.
+
+:go[At its melting point]{heat=melting focus=crystal} the :go[clamp opens]{clamp.open=1} and it :go[falls.]{crystal.y=300 heater.opacity=0.3}
+${'`'});
+const seen = await why.preview({ shots: [1, 3].map(step => ({ source: oven, narrative: text, step })) });   // look before you commit
+if (!seen.ok) return seen;
+return await why.commit('Tell why it lets go');   // a name that finds nothing, or a value that can't be set, is an error here
+
+`;
+
+/** How a narrative is written (narrative-panel.md §10). */
+const NARRATIVES = `// ---- NARRATIVES ------------------------------------------------------------
+// A narrative is markdown (headings, paragraphs, lists, quotes, code) in a panel beside the pages. It is told in steps: the person goes on with an
+// arrow key, reads or scrolls, or drags along the words, and the page follows. A new step has the place its words have. It says nothing of seconds: there are none in it.
+//   ::view[Caption.]{show=springs pitch=2}      a line of its own: from here on, page 'springs' is meant, with pitch at 2
+//   :go[The gap closes]{gap=1 bar.fill=#dd3333}  a step: with these words gap goes to 1 and the bar turns red, together
+//   :go[The ball rolls,]{ball.x=400 over=stops} … :go[turns red,]{ball.fill=#dd3333} … :go[and stops.]{as=stops}
+//                                               a change that takes until a later step is done, which has a name (as) for it; others happen meanwhile
+//   :go[The wheel turns.]{wheel.running=true until=off} … :go[It is switched off.]{as=off}   goes back in that step to what the page and the steps up to there make of it
+//   {x=3; running=true until=off}               changes with other ends are set apart by ;
+//   :go[First :go[one]{a=1}, then :go[two]{b=1}.]{c=5}   steps in a step: c changes across both
+//   ::step{gap=2}                               a line of its own: a step without words
+// A step is a thing of its own in the document, and words only link to it. iron.narrative(name).markdown has the ids of its steps; pass it back with them:
+//   :go[The gap closes]{#4F gap=1}   read             :go[It shuts]{#4F gap=2 as=shut}   written: the same step, in other words, which now does this and has a name
+//   :go[It shuts]{#4F}               a link: the step stays as it is        :go[It shuts]{gap=2}   WRONG for a change: a new step, after the old one, which still happens
+// Beside an id stands all that the step is: leave out gap=, over=, until=, as= or focus= and it has none any more (a page stays: ::view{#4A heat=300} still shows its page).
+// A step without an id is a new one, after the last one read by then. To leave words out takes no step away: it still happens (commit names them:
+// stepsWithoutWords); tx.delete('#4F') does. A second text on the same steps, for other readers: createNarrative(name, ':go[Shut.]{#4F} …') with ids of the first;
+// what it writes without an id is a new step for both, and a new ::view turns the page for both: it needs none, or a link to the one there is, ::view{#4A}.
+// Moved words move no step. To move one: in one transaction tx.delete('#4F') and write it without its id where it belongs, and anew each until= or over= that named it. The steps are the line of the text, which stays when the text is deleted: if no other text
+// is about it, delete iron.narrative(name).line too.
+//   :e[the bar]{bar}                            names a thing: pointing at the words lights it up
+//   :val{gap digits=1}                          the value as it is now
+// Names are those of the page: a param by its name, a placed part's input as part.input (laser.power=40), a shape's property as shape.property (bar.x, bar.fill, bar.opacity).
+// focus="bar ruler" on a step brings things into sight. time="name of a clip" (or a number) plays the page's own timeline up to its end.
+// What stands at a step is the document and all that was changed up to there, so say only what changes. Reading writes nothing, and what a formula works out can't be set: set what it reads.
+// A colour of the theme (@accent) is such a formula: a step writes #rrggbb, on a shape whose own colour is #rrggbb. To change between theme colours, set a param they are chosen by.
+// A step says what happens to a thing, by its name: heater.opacity=1, spring.stretch=40, crystal.y=220 (see PARTS). Change what means something: one knob of a part (laser.power) rather than ten colours.
+// What goes on by itself while the person thinks (a wheel that keeps turning) is no change with an end: let the step switch it on, and say until when. The wheel turns by a clock of its own (ui.tick, std:clock) whatever step is read.
+// A number that means nothing to a reader should have a name: createParam(page, 'heat', 300, { names: { melting: 1687 } }), then heat=melting.
+// Write words a person wants to read. A step lies on the words that say the same; most sentences have none.
 `;
 
 export const CODE_RULE = `FORMULA OR CODE: a formula ({ bind }) only wires values, or follows a drag or the cursor in the same frame (a part's x bound to a param, a colour to a token). Anything that is an algorithm (loops, searches, fits, layout, scales, ticks, path generation, statistics, colour maps, solvers) goes in a code model's source.
@@ -534,6 +618,7 @@ TOOLS
 - iron_index / iron_library / iron_human_delta: shortcuts for iron.index() / iron.library.list() and describe(name) / iron.humanDelta().
 
 ${IRON_D_TS}
+${NARRATIVES}
 ${IDIOMS}
 RULE
 ${CODE_RULE}`;

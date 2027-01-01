@@ -1,0 +1,10 @@
+{
+  "echo": { "value": 0, "pace": 0.25 }, "axes": 0, "count": { "value": 0, "pace": 1 },
+  "pitch": { "value": 0, "names": { "D": 1, "both": 2 } },
+  "drawn": { "value": 0, "pace": 0.2, "names": { "A": 1, "D": 2, "both": 3 } },
+  "stack": { "value": 0, "pace": 1 }, "guide": 0, "measure": 0, "add": 0, "combine": { "value": 0, "pace": 1 },
+  "scan": { "value": 0, "pace": 0.1 }, "whole": 0, "highlight": 0, "where": { "value": 0.2857, "names": { "opposite": 0.35714 } },
+  "compact": { "value": 0, "pace": 1 }, "extra": 0, "recording": { "value": 0, "pace": 1 }, "sample": { "value": 0, "pace": 0.125 },
+  "lift": { "value": 0, "pace": 1 }, "divider": 0, "parts": { "value": 0, "pace": 1.33 }, "aside": { "value": 0, "pace": 1 }, "think": 0, "boxed": { "value": 0, "pace": 0.65 },
+  "scene": "sound", "stir": { "value": 0, "pace": 0.25 }
+}

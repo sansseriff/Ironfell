@@ -46,7 +46,7 @@ export interface CodeHost {
 type Box = [number, number, number, number];
 export type LayoutReport = import('../runtime/protocol.generated').LayoutReport;
 export type ApplyReply = DocumentReplies['tx_apply'];
-type CodeCommand = Extract<DocumentCommand, { op: 'version' | 'doc_tree' | 'doc_find' | 'scene_views' | 'doc_changes' | 'leaf_json' | 'settled' | 'model_status' | 'settled_page' | 'library_list' | 'library_describe' | 'trial_source' | 'tokens' | 'contexts' | 'connections' | 'counterparts' | 'spatial_query' | 'tx_apply' | 'tx_plan' | 'agent_undo' }>;
+type CodeCommand = Extract<DocumentCommand, { op: 'version' | 'doc_tree' | 'doc_find' | 'scene_views' | 'doc_changes' | 'leaf_json' | 'settled' | 'model_status' | 'settled_page' | 'library_list' | 'library_describe' | 'trial_source' | 'tokens' | 'contexts' | 'connections' | 'counterparts' | 'spatial_query' | 'tx_apply' | 'tx_plan' | 'agent_undo' | 'narrative_list' | 'narrative_read' | 'narrative_markdown' }>;
 /** The person's view of a page at 1:1, px: the presentation frame (capture-frame.ts). */
 const VIEW = PRESENTATION_SIZE;
 type LeafFilter = boolean | string[];
@@ -152,7 +152,7 @@ type Align = 'flex-start' | 'start' | 'center' | 'flex-end' | 'end' | 'stretch';
 type Justify = 'flex-start' | 'start' | 'center' | 'flex-end' | 'end' | 'space-between';
 type LayoutItemOpts = { flexGrow?: number; alignSelf?: Align | 'auto'; position?: 'absolute'; gridColumn?: number | string; gridRow?: number | string; slot?: string };
 type BoxOpts = { x?: number; y?: number; width?: number; height?: number; name?: string } & LayoutItemOpts;
-type PortSpecDef = { type?: string; default: unknown; group?: string; show?: 'pin' | 'auto' | 'settings' };
+type PortSpecDef = { type?: string; default: unknown; group?: string; show?: 'pin' | 'auto' | 'settings'; names?: Record<string, number | string>; pace?: number };
 type Pose3 = { position?: number[]; rotation?: number[]; scale?: number[] };
 type PlacementOpts = Omit<BoxOpts, 'position'> & (Pose3 | { position?: 'absolute' });
 interface ComponentSpec {
@@ -408,6 +408,8 @@ interface History {
   instance: string | null; baseline: number | null; reported: Map<string, any>;
   /** The version the agent's last write (commit or undo) left. */
   wrote: number | null;
+  /** Each narrative as the agent read it last, by its id: only that is replaced by what it writes. */
+  texts: Map<string, { name: string; markdown: string }>;
 }
 
 export class DocumentReplaced extends Error {
@@ -416,7 +418,7 @@ export class DocumentReplaced extends Error {
 }
 
 export function makeCodeTools(host: CodeHost) {
-  const fresh = (instance: string | null): History => ({ instance, baseline: null, reported: new Map(), wrote: null });
+  const fresh = (instance: string | null): History => ({ instance, baseline: null, reported: new Map(), wrote: null, texts: new Map() });
   let history: History = fresh(null);
   /** The history of `at`'s instance, replacing another instance's. */
   const historyOf = (at: DocumentIdentity) => {
@@ -671,10 +673,11 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
   };
 
   async function index() {
-    const [data, groups] = await Promise.all([
+    const [data, groups, texts] = await Promise.all([
       inventory({ types: ['composition', 'let', 'slider', 'code_model', 'query', 'accumulate', 'use', 'entity'], pageChildren: true,
         leaves: ['composition.dims', 'let.value', 'slider.value', 'slider.min', 'slider.max', 'query.source', 'query.model', 'accumulate.value', 'args'] }),
       sceneViews(),
+      rpc({ op: 'narrative_list' }),
     ]);
     const [comps, lets, sliders, clocks, uses, entities] = ['composition', 'let', 'slider', 'accumulate', 'use', 'entity']
       .map(type => ({ nodes: data.nodes.filter(n => n.type === type) }));
@@ -710,6 +713,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
         const s = st.get(m.id);
         return { id: m.id, name: m.name ?? '', composition: m.page ?? null, inputs: m.inputs ?? [], status: s?.status, ...(s?.error ? { error: s.error } : {}), dataKeys: s?.dataKeys ?? [], sceneItems: s?.sceneItems ?? 0, sourceLines: String(value(m, 'query.source') ?? '').split('\n').length };
       }),
+      narratives: texts.ok ? texts.narratives : [],
       otherNodes: other, otherNodesTotal: other.length, selection: selection(),
     };
   }
@@ -942,11 +946,24 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       this.create(null, 'composition', r, { name, dims });
       return r;
     }
-    createParam(parent: NodeRef, name: string, value: number | string | boolean) {
+    createParam(parent: NodeRef, name: string, value: number | string | boolean, o: { names?: Record<string, number | string>; pace?: number } = {}) {
       this.begin(`createParam ${JSON.stringify(name)}`);
       const r = this.ref('let');
-      this.create(parent, 'let', r, { name, value });
+      this.create(parent, 'let', r, { name, value, ...(o.names ? { names: JSON.stringify(o.names) } : {}), ...(o.pace ? { pace: o.pace } : {}) });
       return r;
+    }
+    /** A text that walks through pages: markdown whose words change what is shown (narrative-panel.md §10). */
+    createNarrative(name: string, markdown: string) {
+      this.begin(`createNarrative ${JSON.stringify(name)}`);
+      const r = this.ref('narrative');
+      this.create(null, 'narrative', r, { name });
+      this.push({ op: 'narrate', narrative: r.alias, text: markdown });
+      return r;
+    }
+    /** Replace all that a narrative says. */
+    setNarrative(narrative: NodeRef, markdown: string) {
+      this.begin(`setNarrative ${narrative}`);
+      this.push({ op: 'narrate', narrative: narrative.toString(), text: markdown });
     }
     createOverrides(parent: NodeRef, name = 'overrides') {
       this.begin(`createOverrides ${JSON.stringify(name)}`);
@@ -998,9 +1015,12 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
         ...(isLayer ? { 'layout_item.column': 1, 'layout_item.row': 1, 'layout_item.w': 'fill', 'layout_item.h': 'fill' } : {}),
         ...layoutItemProps(opts, this.layoutOf(parent)),
       };
-      for (const [rawKey, v] of Object.entries(inputs)) {
-        if (v === undefined) continue;
-        const k = camel(rawKey);
+      // A param given to an input of the document's own components that holds a value is that value, as for a code model. An input of the library can want the node itself (a button's target).
+      const holds = (def instanceof Ref ? def : this.defs.get(def))?.inDefaults ?? {}, value = (v: unknown) => v !== null && ['number', 'boolean', 'string'].includes(typeof v);
+      for (const [rawKey, given] of Object.entries(inputs)) {
+        if (given === undefined) continue;
+        const k = camel(rawKey), isParam = given instanceof Ref || (typeof given === 'string' && /^#[\w/~]+$/.test(given)), v = isParam && this.typeOf(given as NodeRef) === 'let' && value(holds[rawKey]) ? this.out(given as NodeRef) : given;
+        if (v && typeof v === 'object' && 'bind' in v) throw new Error(`place ${defLabel}: ${rawKey}: { bind } is for the properties of a shape. An input takes a value, a param, or what a part or a program gives out: part.out('name')`);
         const field = r.dims === '3d' && (Object.hasOwn(triples, k) || ['x','y','rot'].includes(k)) ? 'args.' + k : k;
         props[field] = typeof v === 'number' || typeof v === 'boolean' || (typeof v === 'string' && !/^#[\w/~]+$/.test(v)) ? v : bind(formula(v));
       }
@@ -1072,7 +1092,7 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
         inAliases.set(k, pr.alias);
         def.inDefaults[k] = p.default;
         body.push(inputPort(k, toSlot(p.default), {
-          id: pr.alias, ...(p.type ? { datatype: p.type } : {}), ...(p.group ? { group: p.group } : {}), ...(p.show ? { show: p.show } : {}),
+          id: pr.alias, ...(p.type ? { datatype: p.type } : {}), ...(p.group ? { group: p.group } : {}), ...(p.show ? { show: p.show } : {}), ...(p.names ? { names: JSON.stringify(p.names) } : {}), ...(p.pace ? { pace: p.pace } : {}),
         }));
       }
       for (const [k, dtype] of Object.entries(spec.outputs ?? {})) {
@@ -1357,18 +1377,36 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       const say = (m: string) => m.replace(/\$n(\d+)/g, 'the node made by call #$1');
       return [...new Set(errors.map((e) => say(e.op === null || e.op === undefined ? e.message : `${this.calls[e.op] ?? `intent ${e.op}`}: ${e.message}`)))];
     }
+    /** The intents, with what the agent read of each narrative it writes anew: another by now is refused, and one it did not read since it wrote it. */
+    private async asRead() {
+      const { texts } = historyOf(await bound()), told = new Set<string>(), unread: string[] = [];
+      const intents = this.intents.map((i) => {
+        // By its name it is the one that was read, if others are called so too.
+        const [read, more] = i.op === 'narrate' ? [...texts].filter(([id, t]) => id === i.narrative || t.name === i.narrative) : [];
+        if (more) { unread.push(`${i.narrative}, one of several of that name,`); return i; }
+        // One that is made here, or written twice here, is nobody else's.
+        if (!read && i.op === 'narrate' && !this.refs.some((r) => r.alias === i.narrative)) unread.push(String(i.narrative));
+        if (!read) return i;
+        if (told.has(read[0])) return { ...i, narrative: read[0] };
+        told.add(read[0]);
+        return { ...i, narrative: read[0], was: read[1].markdown };
+      });
+      return unread.length ? { errors: unread.map((n) => `setNarrative ${n}: read it first, const { id, markdown } = await iron.narrative(…), and pass that back changed, by its id. Someone may have written in it since you did, and its steps have ids`) } : { intents, told };
+    }
     /** Apply once in a throwaway worker. Preview aliases never bind live refs. */
-    async preview(o: { composition?: NodeRef; theme?: 'light' | 'dark'; shots?: ({ source: NodeRef } & Pick<CaptureOptions, 'region' | 'density' | 'theme'>)[]; width?: number; height?: number }) {
+    async preview(o: { composition?: NodeRef; theme?: 'light' | 'dark'; shots?: ({ source: NodeRef; narrative?: NodeRef; step?: number } & Pick<CaptureOptions, 'region' | 'density' | 'theme'>)[]; width?: number; height?: number }) {
       if (!!o?.composition === (o?.shots !== undefined)) throw new Error('preview: pass { composition } or { shots }');
       if (o.shots && o.theme !== undefined) throw new Error('preview: give each shot its theme');
-      const common = { intents: JSON.stringify(this.intents), width: o.width, height: o.height };
+      const texts = await this.asRead();
+      if ('errors' in texts) return { ok: false, version: await version(), errors: texts.errors };
+      const common = { intents: JSON.stringify(texts.intents), width: o.width, height: o.height };
       const checked = await this.checkSources();
       if (checked && 'errors' in checked) return { ok: false, version: await version(), errors: checked.errors };
       const sources = checked ? { sources: checked.diffs } : {};
       await ready();
       const r = await host.preview(o.composition
         ? { ...common, composition: String(o.composition), ...(o.theme !== undefined ? { theme: o.theme } : {}) }
-        : { ...common, shots: o.shots!.map(s => ({ ...s, source: String(s.source) })) });
+        : { ...common, shots: o.shots!.map(({ narrative, ...s }) => ({ ...s, source: String(s.source), ...(narrative !== undefined ? { narrative: String(narrative) } : {}) })) });
       // Preserve an explicit cancellation without attaching any obsolete shots.
       if (ctx.signal?.aborted && !r.ok && r.errors?.length)
         return { ok: false, version: r.version, errors: this.say(r.errors) };
@@ -1387,15 +1425,21 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       // Caught here with lines; the planner checks the same again, atomically, with any revisions.
       const checked = await this.checkSources();
       if (checked && 'errors' in checked) return { ok: false, errors: checked.errors, version: await version() };
-      const sources = checked ? { sources: checked.diffs } : {};
+      const sources: { sources?: unknown; stepsWithoutWords?: string[] } = checked ? { sources: checked.diffs } : {};
       live();
-      const r = await host.command({ op: 'tx_apply', instance: this.instance, request: { label, intents: this.intents, expect_version: expectVersion ?? null } });
+      const texts = await this.asRead();
+      if ('errors' in texts) return { ok: false, version: await version(), errors: texts.errors };
+      const { intents, told } = texts;
+      const r = await host.command({ op: 'tx_apply', instance: this.instance, request: { label, intents, expect_version: expectVersion ?? null } });
+      // It is another now, and so is what the agent thinks of it.
+      if (r.ok) for (const id of told) historyOf(await bound()).texts.delete(id);
       if (!r.ok) return { ok: false, errors: this.say(r.errors ?? [{ message: r.error ?? 'rejected' }]), version: r.version };
       const ids: Record<string, string> = {};
       for (const ref of this.refs) { ref.id = r.aliases?.[ref.alias]; if (ref.id) ids[ref.alias] = ref.id; }
       this.intents = [];
       this.calls = [];
       this.edits = [];
+      if (r.silent) sources.stepsWithoutWords = r.silent;
       // The write succeeded. Observations of another instance are discarded without
       // telling the caller to retry an already committed transaction. Peer edits
       // to the same instance keep the feedback, labelled with the version observed.
@@ -1405,16 +1449,29 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
         const readiness = await waitForModels(host, r.models, 10000, ctx.signal);
         if (replaced()) return stale;
         const layout = readiness.timedOut ? null : await layoutReport(r.layout_pages, readiness);
+        const parts = await partsWanted(readiness.codeModels);
         // Read after the observations, so they reflect no edit later than `observedVersion`.
         const now = await identify();
         if (now.instance !== this.instance) return stale;
         wrote(now, r.version, layout);
-        return { ok: true, version: r.version, observedVersion: now.version, ...readiness, ...(layout ? { layout } : {}), ...sources };
+        return { ok: true, version: r.version, observedVersion: now.version, ...readiness, ...(layout ? { layout } : {}), ...(parts.length ? { parts } : {}), ...sources };
       } catch (error) {
         if (replaced() || error instanceof DocumentReplaced) return stale;
         throw error;
       }
     }
+  }
+
+  /** The programs that draw a whole page out of many params of their own: from outside such a page is one thing (the guide's PARTS). */
+  async function partsWanted(ran: { id: string; sceneItems: number }[]): Promise<string[]> {
+    const draws = new Set(ran.filter((m) => m.sceneItems > 0).map((m) => m.id));
+    if (!draws.size) return [];
+    const models = (await inventory({ type: 'code_model' })).nodes, lets = (m: NodeDto) => (m.inputs ?? []).filter((i) => i.source?.type === 'let'), readers = new Map<string, number>();
+    for (const m of models) for (const id of new Set(lets(m).map((i) => i.source!.id))) readers.set(id, (readers.get(id) ?? 0) + 1);
+    return models.filter((m) => draws.has(m.id) && m.page && m.parent === m.page).flatMap((m) => {
+      const own = lets(m).filter((i) => readers.get(i.source!.id) === 1).map((i) => i.name);
+      return own.length < 6 ? [] : [`${m.name || m.id} draws its page as one program, out of ${own.length} params that no other uses (${own.slice(0, 6).join(', ')}${own.length > 6 ? ', …' : ''}). Nobody can take hold of what it draws by a name. Make the things on the page parts, each with its own settings (PARTS in the guide)`];
+    });
   }
 
   /** What each 2D page's layout gets wrong, as the person's view shows it (BL-16): overlapping
@@ -1642,6 +1699,16 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
       live();
       ctx.images.push(image);
       return { node, frame: presented(frame), pixels, version, image };
+    },
+    /** A narrative as it is written, and its steps in the order they are read. */
+    async narrative(name: NodeRef) {
+      const text = await rpc({ op: 'narrative_markdown', source: String(name), ids: true });
+      const r = await rpc({ op: 'narrative_read', source: String(name) });
+      if (!text.ok) throw new Error(text.error);
+      if (!r.ok) throw new Error(r.error);
+      historyOf(await bound()).texts.set(r.id, { name: r.name, markdown: text.markdown });
+      return { id: r.id, name: r.name, line: r.line, markdown: text.markdown, steps: r.steps.map((s, i) => ({ step: i + 1, id: s.id, words: s.words, changes: s.says, ...(s.errors.length ? { errors: s.errors } : {}) })),
+        changes: r.changes.filter((c) => c.end > c.start).map((c) => ({ what: c.what, to: c.to, steps: [c.start + 1, c.end] })) };
     },
     fromPixel,
     toPixel,

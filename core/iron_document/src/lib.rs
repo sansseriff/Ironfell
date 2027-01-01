@@ -91,11 +91,13 @@ pub mod list;
 pub mod step;
 pub mod programs;
 pub mod query;
+pub mod line;
 pub mod narrative;
 pub mod variation;
 pub mod promote;
 pub mod table;
 pub mod tables;
+pub mod reading;
 pub mod time;
 pub mod palette;
 pub mod types;
@@ -553,9 +555,21 @@ pub struct StoreCore {
     history: History,
     recent_keys: VecDeque<(String, Version)>,
     reactive: graph::Reactive,
+    /// What reading a narrative changes, and how far that is (reading.rs):
+    /// session state, never saved.
+    reading: Option<reading::Reading>,
     /// Each page's playhead, in seconds (`EN-20`), as its clock last
     /// read: what its clips were sampled at. Runtime state, never saved.
     times: BTreeMap<NodeId, f64>,
+    /// The time each page stands at instead, while a text is read that says
+    /// so (`StoreCore::lay_times`).
+    laid: BTreeMap<NodeId, f64>,
+    /// More transactions are to come before anything is looked at again.
+    batch: bool,
+    /// What the constraints come to by the transaction that is made, worked out where no one reads (`reading::unread_solve`).
+    solved_unread: Option<(Vec<Op>, Option<SolverSummary>)>,
+    /// How many times a text was taken up (`reading::Began`).
+    reads: u64,
     /// Bumped whenever a playhead moves: what the machines compare to
     /// revisit states keyed on the timeline.
     playhead_epoch: u64,
@@ -605,6 +619,8 @@ pub struct StoreCore {
     /// The traces and accumulators on running clocks, maintained incrementally
     /// by `sync_owners` / `sync_gate` (`EN-8b`).
     running_steps: (BTreeSet<NodeId>, BTreeSet<NodeId>),
+    /// The queries and programs that someone was told are busy (`request_models`), until `take_rested` says they are no more.
+    awaited: BTreeSet<NodeId>,
     /// Accumulators the store has learned of and not yet given a value:
     /// until one steps, its `value` reads `initial` (`seed_accumulators`).
     unseeded_accs: BTreeSet<NodeId>,
@@ -816,6 +832,11 @@ impl StoreCore {
             recent_keys: VecDeque::new(),
             reactive,
             times: self.times.clone(),
+            reading: self.reading.clone(),
+            laid: self.laid.clone(),
+            batch: false,
+            solved_unread: None,
+            reads: self.reads,
             playhead_epoch: self.playhead_epoch,
             time_errors: self.time_errors.clone(),
             clusters: self.clusters.clone(),
@@ -836,6 +857,7 @@ impl StoreCore {
             machines: self.machines.clone(),
             steps: self.steps.clone(),
             running_steps: self.running_steps.clone(),
+            awaited: Default::default(),
             unseeded_accs: self.unseeded_accs.clone(),
             machines_full: true,
             machines_dirty: self.machines_dirty.clone(),
@@ -1002,6 +1024,11 @@ impl StoreCore {
             recent_keys: VecDeque::new(),
             reactive: graph::Reactive::default(),
             times: BTreeMap::new(),
+            laid: BTreeMap::new(),
+            batch: false,
+            solved_unread: None,
+            reads: 0,
+            reading: None,
             playhead_epoch: 0,
             time_errors: Default::default(),
             clusters: Default::default(),
@@ -1022,6 +1049,7 @@ impl StoreCore {
             machines: machine::Player::default(),
             steps: step::Steps::default(),
             running_steps: Default::default(),
+            awaited: Default::default(),
             unseeded_accs: BTreeSet::new(),
             machines_full: true,
             machines_dirty: BTreeSet::new(),
@@ -1299,7 +1327,7 @@ impl StoreCore {
 
     /// Record what cluster `c`'s converged solve left for its next one to
     /// compare with (`unmoved`).
-    fn pose(&mut self, c: &solve::Cluster) {
+    pub(crate) fn pose(&mut self, c: &solve::Cluster) {
         self.committed.insert(c.key());
         self.reactive.clear_ran(graph::NativeKey::Cluster(c.key()));
     }
@@ -1575,9 +1603,10 @@ impl StoreCore {
 
     /// A page's playhead (`EN-20`): its clock's `t` as read (a gesture's
     /// preview of it counts), timeline.md §4.1; 0 for a page that has
-    /// never had one.
+    /// never had one. While a text is read that says its time, that
+    /// (`reading.rs`); its own stands still beneath.
     pub fn playhead(&self, page: NodeId) -> f64 {
-        self.times.get(&page).copied().unwrap_or(0.0)
+        self.laid.get(&page).or_else(|| self.times.get(&page)).copied().unwrap_or(0.0)
     }
 
     /// The time a clip is sampled at: its page's playhead.
@@ -1595,6 +1624,26 @@ impl StoreCore {
     /// running clips are resampled; leaves whose animated value moved are
     /// reported like any other resolved change.
     pub fn set_playhead(&mut self, page: NodeId, t: f64) {
+        if self.time_is_read(page) {
+            return self.try_time(page, t, false);
+        }
+        self.move_playhead(page, t);
+    }
+
+    /// Let `page` play, or hold it: its own clock, or while a text says its time, from where that has it. `t`: from there.
+    pub fn play(&mut self, page: NodeId, on: bool, t: Option<f64>) -> Result<(), ApplyError> {
+        let clock = self.ensure_clock(page)?;
+        if self.time_is_read(page) {
+            self.play_read(page, on, t);
+            return Ok(());
+        }
+        if let Some(t) = t {
+            self.move_playhead(page, t);
+        }
+        self.apply_session(vec![Op::Set { id: clock, path: clock_path("playing"), slot: Slot::Const(Value::Bool(on)) }])
+    }
+
+    fn move_playhead(&mut self, page: NodeId, t: f64) {
         // Taken first, so the op's own sync finds nothing to do and the
         // resample below runs once.
         self.program_event();
@@ -1605,6 +1654,7 @@ impl StoreCore {
         }
         self.resample_running(Some(&[page]));
         self.settle(SettleMode::Live { clusters: true });
+        self.show_reading();
     }
 
     /// The composition the timeline shows: its clips and its instances'
@@ -1685,12 +1735,15 @@ impl StoreCore {
         let id = *self.docs.authored.next_session_ids(ops.len() + 1).last().expect("one id");
         let mut clock = FacetKind::Clock.default_facet();
         let _ = clock.set("page", Slot::Const(Value::Ref(page)));
-        let _ = clock.set("t", Slot::Const(Value::Number(self.playhead(page))));
+        let _ = clock.set("t", Slot::Const(Value::Number(self.times.get(&page).copied().unwrap_or(0.0))));
         let doc = Tree::of(&self.docs);
         let last = doc.children(root).last().and_then(|&n| doc.order_of(n));
         let order = last.map_or_else(OrderKey::first, |o| OrderKey::after(&o));
         ops.push(Op::Create { id, ty: ty("clock"), parent: Some(root), order, facets: vec![clock] });
         self.session_ops(ops)?;
+        if self.time_is_read(page) {
+            self.show_reading();
+        }
         Ok(id)
     }
 
@@ -1700,9 +1753,14 @@ impl StoreCore {
     fn sync_clock(&mut self) -> bool {
         let clocks = self.take_woken(FacetKind::Clock);
         let doc = Tree::of(&self.docs);
-        let mut moved = Vec::new();
+        let (mut moved, mut read) = (Vec::new(), false);
         for c in clocks {
             let Some(page) = doc.get::<facet::Clock>(c).and_then(|v| v.page.constant()?.as_ref()) else { continue };
+            // A ruler dragged, or let go of, where a text says the time.
+            if self.time_is_read(page) {
+                read = true;
+                continue;
+            }
             let leaf = Leaf { node: c, path: clock_path("t") };
             let Some(Value::Number(t)) = self.reactive.read(doc, leaf) else { continue };
             if t != self.playhead(page) && t.is_finite() {
@@ -1710,7 +1768,10 @@ impl StoreCore {
             }
         }
         if moved.is_empty() {
-            return false;
+            if read {
+                self.show_reading();
+            }
+            return read;
         }
         let pages: Vec<NodeId> = moved.iter().map(|&(p, _)| p).collect();
         self.times.extend(moved.iter().copied());
@@ -1723,7 +1784,7 @@ impl StoreCore {
         let mut follow: Vec<(NodeId, f64)> = Vec::new();
         for &(p, t) in &moved {
             for q in self.pages_shown_from(p) {
-                if q != p && self.playhead(q) != t && !follow.iter().any(|&(f, _)| f == q) {
+                if q != p && !self.time_is_read(q) && self.playhead(q) != t && !follow.iter().any(|&(f, _)| f == q) {
                     follow.push((q, t));
                 }
             }
@@ -1737,6 +1798,7 @@ impl StoreCore {
             }
             let _ = self.session_ops(ops);
         }
+        self.show_reading();
         true
     }
 
@@ -1843,6 +1905,7 @@ impl StoreCore {
             ProducerId::CLIPS => "clips".to_owned(),
             ProducerId::NETWORK => "network".to_owned(),
             ProducerId::LAYOUT => "layout".to_owned(),
+            ProducerId::READING => "the narrative that is being read".to_owned(),
             p => self.producers.get(&p).cloned().unwrap_or_else(|| format!("producer {}", p.0)),
         }
     }
@@ -1857,6 +1920,7 @@ impl StoreCore {
         self.program_event();
         self.reactive.publish(Tree::of(&self.docs), producer, values);
         self.settle(SettleMode::Live { clusters: true });
+        self.show_reading();
     }
 
     /// `publish`, changing only `set` and withdrawing only `unset`: what a
@@ -1866,6 +1930,7 @@ impl StoreCore {
         self.program_event();
         self.reactive.publish_delta(Tree::of(&self.docs), producer, set, unset);
         self.settle(SettleMode::Live { clusters: true });
+        self.show_reading();
     }
 
     /// Release everything a producer published; its leaves read as authored.
@@ -2094,7 +2159,7 @@ impl StoreCore {
         }
         let id = GestureId(self.next_gesture);
         self.next_gesture += 1;
-        self.gesture = Some(gesture::ActiveGesture { id, nodes: nodes.iter().copied().collect(), unkeyed: false });
+        self.gesture = Some(gesture::ActiveGesture { id, nodes: nodes.iter().copied().collect(), unkeyed: false, began: self.began() });
         id
     }
 
@@ -2223,11 +2288,14 @@ impl StoreCore {
             (Some(Value::Number(a)), Value::Number(b)) => (a - b).abs() < 1e-9,
             (c, v) => c == Some(v),
         };
+        if actor == Actor::Human && self.try_values([(target, v.clone())]) {
+            return Ok(None);
+        }
         if same {
             return Ok(None);
         }
         let input = TransactionInput { label: label.into(), actor, ts, idempotency_key: None, ops: vec![Op::Set { id: target.node, path: target.path, slot: Slot::Const(v) }], exact: false };
-        self.apply(input).map(Some).map_err(|errors| errors.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))
+        self.write(input).map(Some).map_err(|errors| errors.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))
     }
 
     /// Turn the gesture into one transaction: a `Set` for every leaf the
@@ -2261,13 +2329,20 @@ impl StoreCore {
         // by the visible mode (timeline.md §12.2), not their authored value,
         // unless the gesture's view records none.
         let unkeyed = gesture.as_ref().is_some_and(|g| g.unkeyed);
+        // Combine live-solve and user-gesture previews (gesture wins) for driven leaves.
+        let mut previewed: BTreeMap<Leaf, Value> = self.reactive.live_solve_preview().clone();
+        previewed.extend(self.reactive.gesture_preview().iter().map(|(l, v)| (*l, v.clone())));
+        // Where a text that is read has set any of it, it is tried and not
+        // written.
+        let began = gesture.as_ref().map_or_else(|| self.began(), |g| g.began.clone()).filter(|_| actor == Actor::Human);
+        if began.is_some() && self.try_since(began, previewed.iter().filter(|(l, _)| self.drivers.contains(l) && Tree::of(&self.docs).is_live(l.node)).map(|(l, v)| (*l, v.clone())).collect::<Vec<_>>()) {
+            self.let_go();
+            return None;
+        }
         // A preview of a node that went during the gesture (a copy its
         // owner's expansion removed) commits nothing: the node is not there
         // to write to, whether it is a tombstone or gone outright.
         let gone = |l: &Leaf| !Tree::of(&self.docs).is_live(l.node);
-        // Combine live-solve and user-gesture previews (gesture wins) for driven leaves.
-        let mut previewed: BTreeMap<Leaf, Value> = self.reactive.live_solve_preview().clone();
-        previewed.extend(self.reactive.gesture_preview().iter().map(|(l, v)| (*l, v.clone())));
         let driven: Vec<(Leaf, Value)> = previewed
             .iter()
             .filter(|_| !unkeyed)
@@ -2325,7 +2400,7 @@ impl StoreCore {
         // `live_solve_preview` + `self.fingers` remain briefly for `post_apply`
         // warm-starting and are cleared before `cluster_problems_where` runs.
         self.reactive.clear_gesture_preview(Tree::of(&self.docs));
-        let result = self.apply(TransactionInput {
+        let result = self.write(TransactionInput {
             label: label.into(),
             actor,
             ts,
@@ -2333,10 +2408,19 @@ impl StoreCore {
             ops,
             exact: false,
         });
+        self.let_go();
+        Some(result)
+    }
+
+    /// The hand is off: what was seen by it goes, and what a text has the constraints come to is seen again.
+    fn let_go(&mut self) {
         self.drivers.clear();
         self.fingers.clear();
         self.reactive.clear_previews(Tree::of(&self.docs));
-        Some(result)
+        if self.reading.is_some() {
+            self.settle(SettleMode::Live { clusters: true });
+            self.show_reading();
+        }
     }
 
     /// Drop the gesture's previews without a transaction (Esc).
@@ -2818,6 +2902,7 @@ impl StoreCore {
         }
         self.publish_state();
         self.settle(SettleMode::Live { clusters: true });
+        self.show_reading();
         Ok(())
     }
 
@@ -2891,18 +2976,26 @@ impl StoreCore {
     /// history. `Ok(None)` when nothing listens or nothing changes the
     /// document.
     pub fn fire_at(&mut self, listens: NodeId, event: &str, actor: Actor, ts: u64) -> Result<Option<Applied>, String> {
+        let before = self.calls_waiting();
         self.call_listeners(listens, event)?;
         let Some((writes, session, label, emits)) = self.action_writes(listens, event)? else { return Ok(None) };
-        let mut ops: Vec<Op> = Vec::new();
+        let (mut ops, mut values): (Vec<Op>, _) = (Vec::new(), session.clone());
         for (leaf, value) in writes {
             // A formula that reads nothing (overrides a drag wrote,
             // `record(G1: …)`) is a value spelled as a formula: a press
             // replaces it, as it would a constant.
             let literal = Tree::of(&self.docs).leaf(leaf.node, leaf.path).and_then(|s| s.expr()).is_some_and(|e| e.deps().is_empty()) && self.reactive.signal(leaf).is_none();
             let (source, v) = if literal { (leaf, value) } else { handle::resolve_target(Tree::of(&self.docs), &self.reactive, leaf, value)? };
-            if self.reactive.read(Tree::of(&self.docs), source).as_ref() != Some(&v) {
+            values.push((source, v.clone()));
+            if self.beneath_text(source).unwrap_or_else(|| self.reactive.read(Tree::of(&self.docs), source)).as_ref() != Some(&v) {
                 ops.push(Op::Set { id: source.node, path: source.path, slot: Slot::Const(v) });
             }
+        }
+        // One press is one action: what it keeps for the session is tried with the rest, and so is what the programs it calls answer.
+        if actor == Actor::Human && self.try_values(values) {
+            self.calls_tried(before);
+            self.emit(emits);
+            return Ok(None);
         }
         // The document writes first: session state is written, and the
         // events queued, only once the transaction is accepted.
@@ -2910,7 +3003,7 @@ impl StoreCore {
             None
         } else {
             let label = label.unwrap_or_else(|| event.to_owned());
-            Some(self.apply(TransactionInput { label, actor, ts, idempotency_key: None, ops, exact: false }).map_err(|errors| errors.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))?)
+            Some(self.write(TransactionInput { label, actor, ts, idempotency_key: None, ops, exact: false }).map_err(|errors| errors.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))?)
         };
         for (leaf, value) in session {
             self.set_state(leaf, value)?;
@@ -2939,11 +3032,15 @@ impl StoreCore {
         shown.retain(|l, _| doc.is_live(l.node));
         self.reactive.publish(Tree::of(&self.docs), ProducerId::EVENTS, shown);
         let Some((writes, session, label, emits)) = self.current(|s| s.action_writes(listens, event))? else { return Ok(None) };
+        let began = self.gesture.as_ref().map_or_else(|| self.began(), |g| g.began.clone());
+        let targets = writes.iter().filter_map(|(l, v)| Some(handle::resolve_target(Tree::of(&self.docs), &self.reactive, *l, v.clone()).ok()?.0));
+        // It is tried with all it changes when the drag ends, or none of it.
+        let tried = began.is_some_and(|b| self.is_said(&b, targets.chain(session.iter().map(|s| s.0))));
         for (leaf, value) in writes {
             self.preview_target(leaf.node, leaf.path, value)?;
         }
         for (leaf, value) in session {
-            self.set_state(leaf, value)?;
+            if tried { self.preview_target(leaf.node, leaf.path, value)? } else { self.set_state(leaf, value)? }
         }
         self.emit(emits);
         Ok(Some(label.unwrap_or_else(|| event.to_owned())))
@@ -2980,21 +3077,29 @@ impl StoreCore {
     /// inputs read (a param, a slider's level, overrides), through their
     /// handles, as one transaction: one undo step (bitter-lesson `BL-5`).
     pub fn apply_action_writes(&mut self, model: NodeId, writes: &serde_json::Value, label: &str, actor: Actor, ts: u64) -> Result<Option<Applied>, String> {
+        self.write_action(model, writes, label, actor, ts, self.began())
+    }
+
+    /// `apply_action_writes`, of an action that was called at `began`.
+    pub(crate) fn write_action(&mut self, model: NodeId, writes: &serde_json::Value, label: &str, actor: Actor, ts: u64, began: Option<reading::Began>) -> Result<Option<Applied>, String> {
         let Some(fields) = writes.as_object().filter(|f| !f.is_empty()) else { return Ok(None) };
         let doc = Tree::of(&self.docs);
+        let mut values = Vec::new();
+        let began = began.filter(|_| actor == Actor::Human);
         let mut ops = Vec::new();
         for (name, v) in fields {
             let source = handle::input_source(doc, &self.reactive, model, name)
                 .ok_or_else(|| format!("{label}: set {name}, which is not an input read from a param, slider or overrides"))?;
             let (leaf, value) = handle::resolve_target(doc, &self.reactive, source, query::from_plain(v))?;
-            if self.reactive.read(doc, leaf).as_ref() != Some(&value) {
+            values.push((leaf, value.clone()));
+            if self.beneath_text(leaf).unwrap_or_else(|| self.reactive.read(doc, leaf)).as_ref() != Some(&value) {
                 ops.push(Op::Set { id: leaf.node, path: leaf.path, slot: Slot::Const(value) });
             }
         }
-        if ops.is_empty() {
+        if began.is_some() && self.try_since(began, values) || ops.is_empty() {
             return Ok(None);
         }
-        self.apply(TransactionInput { label: label.to_owned(), actor, ts, idempotency_key: None, ops, exact: false }).map(Some).map_err(|errors| errors.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))
+        self.write(TransactionInput { label: label.to_owned(), actor, ts, idempotency_key: None, ops, exact: false }).map(Some).map_err(|errors| errors.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))
     }
 
     /// Where `node` or something above it listens for `event`.
@@ -3709,9 +3814,9 @@ impl StoreCore {
                 let read = |l: Leaf| reactive.read(doc, l);
                 let clocks = &self.clocks;
                 let owners = &self.owner_index;
-                let times = &self.times;
-                let clip_time = |c: NodeId| time::home(doc, c).and_then(|p| times.get(&p).copied()).unwrap_or(0.0);
-                self.machines.advance(doc, &read, now, self.playhead_epoch, &clip_time, &|e, now| (clocks.time(doc, owners, e, now), clocks.held(doc, owners, e)), visit.as_ref())
+                let (laid, times) = (&self.laid, &self.times);
+                let clip_time = |c: NodeId| time::home(doc, c).and_then(|p| laid.get(&p).or_else(|| times.get(&p)).copied()).unwrap_or(0.0);
+                self.machines.advance(doc, &read, now, self.playhead_epoch, &clip_time, &|l| reactive.driven_by(l, ProducerId::READING), &|e, now| (clocks.time(doc, owners, e, now), clocks.held(doc, owners, e)), visit.as_ref())
             };
             running = now_running;
             // A leaf the graph holds against the machines (bound, or a
@@ -3784,7 +3889,18 @@ impl StoreCore {
         let mut waiting: BTreeSet<_> = ids.iter().copied().collect();
         self.pull_read_inputs(&leaves, Some(&mut waiting));
         // A feed on the way is waited for only until it has begun.
-        waiting.into_iter().filter(|n| ids.contains(n) || !self.is_feed(*n) || self.query_busy(*n)).collect()
+        let asked: Vec<_> = waiting.into_iter().filter(|n| ids.contains(n) || !self.is_feed(*n) || self.query_busy(*n)).collect();
+        let busy: Vec<_> = asked.iter().copied().filter(|&n| self.query_busy(n)).collect();
+        self.awaited.extend(busy);
+        asked
+    }
+
+    /// Of those that someone was told are busy, the ones that are at rest now. One that was looked at again and found nothing new
+    /// comes to rest without a value that changes, so whoever waits for it hears it from here.
+    pub fn take_rested(&mut self) -> BTreeSet<NodeId> {
+        let (busy, rested) = std::mem::take(&mut self.awaited).into_iter().partition(|&n| self.query_busy(n));
+        self.awaited = busy;
+        rested
     }
 
     /// Scope a picture to the pages, entities and cross-page reads it shows.
@@ -4285,7 +4401,20 @@ impl StoreCore {
         // Its live settles are stages of the transaction: rest is reconciled
         // once, below, inside the net window.
         self.settle_depth += 1;
+        let unread = self.solved_unread.take();
         let summary = match mode {
+            SettleMode::Transaction if let Some((ops, summary)) = unread => {
+                let last = tx.ops.len().saturating_sub(1);
+                for op in ops {
+                    let inverse = op::apply_op(&mut self.docs, last, &op, tx.version).expect("it went where no one reads");
+                    self.geometry.note_ops([&op]);
+                    tx.derived_ops.push(op);
+                    tx.inverse.extend(inverse.iter().cloned());
+                    full_inverse.extend(inverse);
+                }
+                self.after_transaction(tx, expanded, full_inverse, true);
+                summary
+            }
             SettleMode::Transaction => {
                 // Authored edits targeting a copy (directly or via override/
                 // template expansion) clear its `Document::solved` entry first
@@ -5146,8 +5275,12 @@ impl StoreCore {
         }
         self.sync_gate(now);
         self.check_demand();
-        let (moving, running, stepping, queries, entering, played) = self.recorded(|s| (s.advance_motion(now), s.advance_machines(now), s.advance_steps(now), s.advance_queries(now), s.advance_presence(now), s.advance_playheads(now)));
-        let playing = !played.is_empty();
+        // Time first, then what a text says at it: what runs reads both.
+        let played = self.recorded(|s| s.advance_playheads(now));
+        // Whatever it moves, and wherever that is drawn.
+        let playing = !played.is_empty() || self.is_reading();
+        self.advance_reading(now);
+        let (moving, running, stepping, queries, entering) = self.recorded(|s| (s.advance_motion(now), s.advance_machines(now), s.advance_steps(now), s.advance_queries(now), s.advance_presence(now)));
         // What they read of resting cells is pulled, and they run again.
         let read = self.settle_reads();
         if read {
@@ -5231,7 +5364,15 @@ impl StoreCore {
                     stop = true;
                 }
             }
-            self.set_playhead(page, t);
+            if self.time_is_read(page) {
+                self.try_time(page, t, true);
+                if stop {
+                    self.play_read(page, false, None);
+                }
+                played.push(page);
+                continue;
+            }
+            self.move_playhead(page, t);
             if stop {
                 let _ = self.session_ops(vec![Op::Set { id: clock, path: clock_path("playing"), slot: Slot::Const(Value::Bool(false)) }]);
             }
@@ -6309,7 +6450,7 @@ impl StoreCore {
     /// expansion wrote for it, replaced by the single net before-vs-after
     /// `ViewDelta` once multi-wave expansion and `settle_repeats` finish.
     /// Derived ops are never history: undo, redo and replay re-derive.
-    fn after_transaction(&mut self, tx: &Transaction, _expanded: &mut engine::views::ViewDelta, _full_inverse: &[Op], resolve_live: bool) {
+    fn after_transaction(&mut self, tx: &Transaction, _expanded: &mut engine::views::ViewDelta, full_inverse: &[Op], resolve_live: bool) {
         self.feedback.clear();
         self.restless.clear();
         let had_live_solve = self.gesture.is_none() && self.drivers.is_empty() && self.fingers.is_empty() && !self.reactive.live_solve_preview().is_empty();
@@ -6328,6 +6469,7 @@ impl StoreCore {
         let _ = self.settle_repeats();
         self.sync_clusters();
         self.settle(SettleMode::Live { clusters: resolve_live && had_live_solve });
+        self.note_reading(tx.ops.iter().chain(&tx.derived_ops).chain(full_inverse));
     }
 
     /// The authored document: what is saved, and what mints ids. It holds
@@ -6371,12 +6513,23 @@ impl StoreCore {
     /// Apply a transaction atomically. Either every op applies and the
     /// version advances, or nothing applies and every error is reported.
     pub fn apply(&mut self, input: TransactionInput) -> Result<Applied, Vec<ApplyError>> {
+        // What has a key is said again by a machine, and no act of a person.
+        if input.actor == Actor::Human && input.idempotency_key.is_none() && self.tries(&input.ops) {
+            return Ok(Applied { version: self.docs.authored.version(), replayed: true, solver: None });
+        }
+        self.write(input)
+    }
+
+    /// `apply`, once it is decided that it is saved and not tried.
+    fn write(&mut self, input: TransactionInput) -> Result<Applied, Vec<ApplyError>> {
         // A transaction from outside a running gesture is classified against
         // it (`gesture`) and applied without its previews.
         let conflict = self.gesture.as_ref().and_then(|g| gesture::conflict(Tree::of(&self.docs), &input.ops, g, &self.drivers));
         let glides = self.gesture.as_ref().and(self.reactive.glide.clone());
         let suspended = self.suspend_gesture();
+        let human = input.actor == Actor::Human;
         let result = self.apply_now(input);
+        let saved = human && result.as_ref().is_ok_and(|a| !a.replayed);
         if let Some(s) = suspended {
             let moved = match (&result, &self.gesture) {
                 (Ok(a), Some(g)) if !a.replayed => self.history.past.last().and_then(|tx| gesture::moved(&tx.derived_ops, g)),
@@ -6390,7 +6543,18 @@ impl StoreCore {
                 }
             }
         }
+        if saved {
+            self.saved_reading();
+        }
+        self.read_again();
         result
+    }
+
+    /// Several transactions that are one to whoever looks: a sync's rewinds,
+    /// remote writes and reapplied ones.
+    pub fn batch(&mut self, on: bool) {
+        self.batch = on;
+        self.read_again();
     }
 
     fn apply_now(&mut self, mut input: TransactionInput) -> Result<Applied, Vec<ApplyError>> {
@@ -6424,6 +6588,8 @@ impl StoreCore {
                 return Err(vec![ApplyError { op: 0, kind: ErrorKind::Unsatisfiable, message: format!("exact transaction not honoured: {}", lines.join("; ")) }]);
             }
         }
+        self.solved_unread = self.unread_solve(&input);
+        let unread = self.solved_unread.is_some();
         // The constraints' problems before, so the reply names those this
         // transaction brought (review of DS-7: after `after_transaction` it
         // was too late to see the grouping's).
@@ -6446,7 +6612,8 @@ impl StoreCore {
         // By node: a constraint already in trouble whose residual moved is
         // not news (review of DS-7, Opus).
         let new: Vec<solve::SolverProblem> = self.cluster_problems_where(|n| !troubled.contains(&n)).into_iter().map(|p| solve::SolverProblem { node: p.node, message: p.message }).collect();
-        if !new.is_empty() || solver.as_ref().is_some_and(|s| !s.problems.is_empty()) {
+        // Where a text is read they were told apart where no one reads.
+        if !unread && (!new.is_empty() || solver.as_ref().is_some_and(|s| !s.problems.is_empty())) {
             let s = solver.get_or_insert_with(SolverSummary::default);
             s.problems.retain(|p| !troubled.contains(&p.node));
             s.problems.extend(new);
@@ -6538,7 +6705,13 @@ impl StoreCore {
             let viewing = std::mem::take(&mut self.viewing);
             let run = self.run(input, true);
             self.viewing = viewing;
-            run?
+            match run {
+                Ok(r) => r,
+                Err(e) => {
+                    self.read_again();
+                    return Err(e);
+                }
+            }
         };
         self.commit(rollback);
         if let Some(found) = problems {
@@ -6553,6 +6726,7 @@ impl StoreCore {
             self.history.past.push(applied.clone());
         }
         self.history.record(applied.clone());
+        self.read_again();
         Ok((Applied { version, replayed: false, solver: None }, applied))
     }
 
@@ -6574,7 +6748,7 @@ impl StoreCore {
             ops: tx.undo_ops(),
             exact: false,
         };
-        Some(match self.run(input, true) {
+        let done = match self.run(input, true) {
             Ok(Run { tx: mut applied, mut expanded, mut full_inverse, problems, shared: _, rollback, edited_copy_leaves, copy_drivers }) => {
                 self.commit(rollback);
                 self.machines.snap.extend(snap);
@@ -6594,10 +6768,15 @@ impl StoreCore {
                 })
             }
             Err(e) => {
-                self.history.past.push(tx);
+                // What a peer did since stands in its way, and will the next time: it is let go of, and the one before it can be had.
+                if self.writes_frozen() {
+                    self.history.past.push(tx);
+                }
                 Err(e)
             }
-        })
+        };
+        self.read_again();
+        Some(done)
     }
 
     pub fn redo(&mut self, ts: u64) -> Option<Result<Applied, Vec<ApplyError>>> {
@@ -6615,7 +6794,7 @@ impl StoreCore {
             ops: tx.replay_ops(),
             exact: false,
         };
-        Some(match self.run(input, true) {
+        let done = match self.run(input, true) {
             Ok(Run { tx: mut applied, mut expanded, mut full_inverse, problems, shared: _, rollback, edited_copy_leaves, copy_drivers }) => {
                 self.commit(rollback);
                 self.machines.snap.extend(snap);
@@ -6635,10 +6814,18 @@ impl StoreCore {
                 })
             }
             Err(e) => {
-                self.history.future.push(tx);
+                // What a peer did since stands in its way, and will the next time: it is let go of, and the one before it can be had.
+                if self.writes_frozen() {
+                    self.history.future.push(tx);
+                }
                 Err(e)
             }
-        })
+        };
+        if done.is_ok() {
+            self.saved_reading();
+        }
+        self.read_again();
+        Some(done)
     }
 
     /// Solve what the transaction moved and write the solutions as its
@@ -7050,7 +7237,8 @@ impl StoreCore {
     /// after it) written into it.
     pub fn save(&self) -> String {
         let preview = self.reactive.live_solve_preview();
-        if preview.is_empty() || self.gesture.is_some() {
+        // While a text is read, what the constraints come to is of the text, too.
+        if preview.is_empty() || self.gesture.is_some() || self.reading.is_some() {
             return serial::save(&self.docs.authored);
         }
         let mut doc = self.docs.authored.clone();

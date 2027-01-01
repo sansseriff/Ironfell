@@ -170,7 +170,8 @@ impl Room {
         let checkpoint = (push.is_some() && !frames.is_empty()).then(|| self.outbox());
         let mut receipt = Receipt { push, ..Receipt::default() };
         if frames.is_empty() { return Ok(receipt); }
-        self.guard(store, |room, store| {
+        store.batch(true);
+        let done = self.guard(store, |room, store| {
             for frame in frames {
                 let msg = serde_json::from_str(frame).map_err(|_| SyncError::Protocol("invalid frame".into()))?;
                 for event in room.session.receive(msg)? {
@@ -180,7 +181,9 @@ impl Room {
                 room.seen = store.authored().version();
             }
             Ok(receipt)
-        }).map_err(|cause| {
+        });
+        store.batch(false);
+        done.map_err(|cause| {
             store.freeze_writes();
             RoomError::Reload { after, outbox: checkpoint, cause: Box::new(cause) }
         })

@@ -1767,6 +1767,28 @@ fn settling_a_hidden_chain_waits_for_its_upstream_answer() {
     assert_eq!(read(&mut store)["done"], true);
 }
 
+/// A program is looked at again, and nothing comes of it. Whoever was told it is busy hears that it rests.
+#[test]
+fn a_model_that_finds_nothing_new_is_said_to_rest() {
+    let mut store = Store::new();
+    let (tx, plan) = edit::transaction(&store, r#"<edit><composition id="$p"><let id="$v" name="v" value="1"/><code_model id="$m" model="code:js" source="a" input="{= 2}" debounce="0"/></composition></edit>"#, "setup", Actor::Human).unwrap();
+    store.apply(tx).unwrap();
+    let m = plan.aliases["$m"];
+    assert_eq!(answer_all(&mut store, 0., 1.), [m]);
+    let done = |store: &mut Store| serde_json::from_str::<Json>(&settled(store, vec![m.to_string()])).unwrap()["done"].as_bool().unwrap();
+    // Asked for its whole answer for the first time, it has one more turn.
+    assert!(!done(&mut store));
+    assert_eq!(answer_all(&mut store, 1., 1.), [m]);
+    store.take_rested();
+    assert!(done(&mut store));
+    let (tx, _) = edit::transaction(&store, &format!(r#"<edit><set id="{m}" debounce="1"/></edit>"#), "wait longer", Actor::Human).unwrap();
+    store.apply(tx).unwrap();
+    assert!(!done(&mut store) && store.take_rested().is_empty());
+    assert!(answer_all(&mut store, 2., 1.).is_empty(), "it reads what it read");
+    assert_eq!(store.take_rested(), [m].into());
+    assert!(done(&mut store) && store.take_rested().is_empty());
+}
+
 #[test]
 fn explicit_model_reads_wait_through_shared_or_visible_inputs() {
     for shared in [true, false] {

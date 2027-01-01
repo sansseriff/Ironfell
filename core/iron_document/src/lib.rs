@@ -605,6 +605,8 @@ pub struct StoreCore {
     /// The traces and accumulators on running clocks, maintained incrementally
     /// by `sync_owners` / `sync_gate` (`EN-8b`).
     running_steps: (BTreeSet<NodeId>, BTreeSet<NodeId>),
+    /// The queries and programs that someone was told are busy (`request_models`), until `take_rested` says they are no more.
+    awaited: BTreeSet<NodeId>,
     /// Accumulators the store has learned of and not yet given a value:
     /// until one steps, its `value` reads `initial` (`seed_accumulators`).
     unseeded_accs: BTreeSet<NodeId>,
@@ -836,6 +838,7 @@ impl StoreCore {
             machines: self.machines.clone(),
             steps: self.steps.clone(),
             running_steps: self.running_steps.clone(),
+            awaited: Default::default(),
             unseeded_accs: self.unseeded_accs.clone(),
             machines_full: true,
             machines_dirty: self.machines_dirty.clone(),
@@ -1022,6 +1025,7 @@ impl StoreCore {
             machines: machine::Player::default(),
             steps: step::Steps::default(),
             running_steps: Default::default(),
+            awaited: Default::default(),
             unseeded_accs: BTreeSet::new(),
             machines_full: true,
             machines_dirty: BTreeSet::new(),
@@ -3784,7 +3788,18 @@ impl StoreCore {
         let mut waiting: BTreeSet<_> = ids.iter().copied().collect();
         self.pull_read_inputs(&leaves, Some(&mut waiting));
         // A feed on the way is waited for only until it has begun.
-        waiting.into_iter().filter(|n| ids.contains(n) || !self.is_feed(*n) || self.query_busy(*n)).collect()
+        let asked: Vec<_> = waiting.into_iter().filter(|n| ids.contains(n) || !self.is_feed(*n) || self.query_busy(*n)).collect();
+        let busy: Vec<_> = asked.iter().copied().filter(|&n| self.query_busy(n)).collect();
+        self.awaited.extend(busy);
+        asked
+    }
+
+    /// Of those that someone was told are busy, the ones that are at rest now. One that was looked at again and found nothing new
+    /// comes to rest without a value that changes, so whoever waits for it hears it from here.
+    pub fn take_rested(&mut self) -> BTreeSet<NodeId> {
+        let (busy, rested) = std::mem::take(&mut self.awaited).into_iter().partition(|&n| self.query_busy(n));
+        self.awaited = busy;
+        rested
     }
 
     /// Scope a picture to the pages, entities and cross-page reads it shows.
@@ -6594,7 +6609,10 @@ impl StoreCore {
                 })
             }
             Err(e) => {
-                self.history.past.push(tx);
+                // What a peer did since stands in its way, and will the next time: it is let go of, and the one before it can be had.
+                if self.writes_frozen() {
+                    self.history.past.push(tx);
+                }
                 Err(e)
             }
         })
@@ -6635,7 +6653,10 @@ impl StoreCore {
                 })
             }
             Err(e) => {
-                self.history.future.push(tx);
+                // What a peer did since stands in its way, and will the next time: it is let go of, and the one before it can be had.
+                if self.writes_frozen() {
+                    self.history.future.push(tx);
+                }
                 Err(e)
             }
         })

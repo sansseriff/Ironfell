@@ -13,12 +13,13 @@ const TOKENS = [
   { id: null, name: 'ink-2', light: '#52514eff', dark: '#c3c2b7ff' },
 ];
 
-function bench() {
+function bench(answers: Record<string, any> = {}, ran: any[] = []) {
   const writes: any[] = [];
   const asked: any[] = [];
   const host: CodeHost = {
     view: async () => '<document/>',
     command: (async (command: any) => {
+      if (command.op in answers) return answers[command.op];
       switch (command.op) {
         case 'version': return { version: 1, instance: 'i1', scope: 's' };
         case 'tokens': return { dark: true, tokens: TOKENS };
@@ -27,7 +28,7 @@ function bench() {
         default: return { version: 1, nodes: [], truncated: false, total: 0 };
       }
     }) as CodeHost['command'],
-    subscribe: (_, value) => { value({ done: true, seq: 1, models: [] } as any); return () => {}; },
+    subscribe: (_, value) => { value({ done: true, seq: 1, models: ran } as any); return () => {}; },
     picture: async (source, options) => { asked.push(options); return { name: source, mediaType: 'image/png', data: '', node: '#1' } as any; },
     preview: async () => ({ ok: true, version: 1 }),
     selection: () => [],
@@ -57,6 +58,37 @@ describe('theme tokens in the SDK', () => {
     expect(made('plain')['fill.color']).toBe('@ink');
     expect(made('red')['fill.color']).not.toBe('@ink');
     expect(made('box')['fill.color']).toBeUndefined();
+  });
+
+  test('a param given to a component of the page is its value, to a library part the param itself, and { bind } is refused', async () => {
+    const { tools, writes } = bench();
+    const r = await tools.run(`
+      const tx = await iron.tx(), heat = tx.createParam('#2', 'heat', 300);
+      const Spring = tx.defineComponent('spring', { inputs: { heat: 0 }, kernel: 'defineModel(() => ({}))' });
+      tx.place(Spring, '#2', { name: 'by ref', inputs: { heat } });
+      tx.place('std:button', '#2', { name: 'by the library', inputs: { target: heat } });
+      return await tx.commit('t');`) as any;
+    expect(r.ok).toBe(true);
+    const made = (name: string) => writes[0].intents.find((i: any) => i.props?.name === name).props, heat = writes[0].intents.find((i: any) => i.props?.name === 'heat').id;
+    expect(made('by ref').heat.bind).toBe(heat);
+    expect(made('by the library').target.bind).toBe(`${heat}.node`);
+    const bad = await tools.run(`const tx = await iron.tx(); tx.place('std:slider', '#2', { inputs: { level: { bind: '1' } } });`) as any;
+    expect(bad.ok).toBe(false); expect(JSON.stringify(bad)).toContain('{ bind } is for the properties of a shape');
+  });
+
+  test('a page that one program draws out of many params of its own is spoken of, and one put together from parts is not', async () => {
+    const names = ['a', 'b', 'c', 'd', 'e', 'f'], inputs = (of: string[]) => of.map((name) => ({ name, source: { type: 'let', id: `#l${name}` } }));
+    const said = async (models: any[]) => {
+      const ran = models.map((m) => ({ id: m.id, sceneItems: 1, busy: false }));
+      const { tools } = bench({ tx_apply: { ok: true, version: 2, layout_pages: {}, aliases: {}, models: models.map((m) => m.id) }, doc_find: { version: 1, nodes: models.map((m) => ({ type: 'code_model', page: '#2', ...m })), truncated: false, total: models.length } }, ran);
+      const r = await tools.run(`const tx = await iron.tx(); tx.createParam('#2', 'x', 1); return await tx.commit('t');`) as any;
+      expect(r.ok).toBe(true);
+      return (r.returned.parts ?? []).map((p: string) => p.split(',')[0]);
+    };
+    expect(await said([{ id: '#9', name: 'all of it', parent: '#2', inputs: inputs(names) }])).toEqual(['all of it draws its page as one program']);
+    expect(await said(names.map((n, i) => ({ id: `#${10 + i}`, name: n, parent: `#g${i}`, inputs: inputs([n]) })))).toEqual([]);
+    // What others follow too is the page's own.
+    expect(await said([{ id: '#9', name: 'one', parent: '#2', inputs: inputs(names) }, { id: '#8', name: 'two', parent: '#2', inputs: inputs(names) }])).toEqual([]);
   });
 
   test('tx.token makes or recolours a token, and a token or hex works inside a record input', async () => {

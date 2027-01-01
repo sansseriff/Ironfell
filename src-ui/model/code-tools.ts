@@ -998,9 +998,12 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
         ...(isLayer ? { 'layout_item.column': 1, 'layout_item.row': 1, 'layout_item.w': 'fill', 'layout_item.h': 'fill' } : {}),
         ...layoutItemProps(opts, this.layoutOf(parent)),
       };
-      for (const [rawKey, v] of Object.entries(inputs)) {
-        if (v === undefined) continue;
-        const k = camel(rawKey);
+      // A param given to an input of the document's own components that holds a value is that value, as for a code model. An input of the library can want the node itself (a button's target).
+      const holds = (def instanceof Ref ? def : this.defs.get(def))?.inDefaults ?? {}, value = (v: unknown) => v !== null && ['number', 'boolean', 'string'].includes(typeof v);
+      for (const [rawKey, given] of Object.entries(inputs)) {
+        if (given === undefined) continue;
+        const k = camel(rawKey), isParam = given instanceof Ref || (typeof given === 'string' && /^#[\w/~]+$/.test(given)), v = isParam && this.typeOf(given as NodeRef) === 'let' && value(holds[rawKey]) ? this.out(given as NodeRef) : given;
+        if (v && typeof v === 'object' && 'bind' in v) throw new Error(`place ${defLabel}: ${rawKey}: { bind } is for the properties of a shape. An input takes a value, a param, or what a part or a program gives out: part.out('name')`);
         const field = r.dims === '3d' && (Object.hasOwn(triples, k) || ['x','y','rot'].includes(k)) ? 'args.' + k : k;
         props[field] = typeof v === 'number' || typeof v === 'boolean' || (typeof v === 'string' && !/^#[\w/~]+$/.test(v)) ? v : bind(formula(v));
       }
@@ -1405,16 +1408,29 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
         const readiness = await waitForModels(host, r.models, 10000, ctx.signal);
         if (replaced()) return stale;
         const layout = readiness.timedOut ? null : await layoutReport(r.layout_pages, readiness);
+        const parts = await partsWanted(readiness.codeModels);
         // Read after the observations, so they reflect no edit later than `observedVersion`.
         const now = await identify();
         if (now.instance !== this.instance) return stale;
         wrote(now, r.version, layout);
-        return { ok: true, version: r.version, observedVersion: now.version, ...readiness, ...(layout ? { layout } : {}), ...sources };
+        return { ok: true, version: r.version, observedVersion: now.version, ...readiness, ...(layout ? { layout } : {}), ...(parts.length ? { parts } : {}), ...sources };
       } catch (error) {
         if (replaced() || error instanceof DocumentReplaced) return stale;
         throw error;
       }
     }
+  }
+
+  /** The programs that draw a whole page out of many params of their own: from outside such a page is one thing (the guide's PARTS). */
+  async function partsWanted(ran: { id: string; sceneItems: number }[]): Promise<string[]> {
+    const draws = new Set(ran.filter((m) => m.sceneItems > 0).map((m) => m.id));
+    if (!draws.size) return [];
+    const models = (await inventory({ type: 'code_model' })).nodes, lets = (m: NodeDto) => (m.inputs ?? []).filter((i) => i.source?.type === 'let'), readers = new Map<string, number>();
+    for (const m of models) for (const id of new Set(lets(m).map((i) => i.source!.id))) readers.set(id, (readers.get(id) ?? 0) + 1);
+    return models.filter((m) => draws.has(m.id) && m.page && m.parent === m.page).flatMap((m) => {
+      const own = lets(m).filter((i) => readers.get(i.source!.id) === 1).map((i) => i.name);
+      return own.length < 6 ? [] : [`${m.name || m.id} draws its page as one program, out of ${own.length} params that no other uses (${own.slice(0, 6).join(', ')}${own.length > 6 ? ', …' : ''}). Nobody can take hold of what it draws by a name. Make the things on the page parts, each with its own settings (PARTS in the guide)`];
+    });
   }
 
   /** What each 2D page's layout gets wrong, as the person's view shows it (BL-16): overlapping

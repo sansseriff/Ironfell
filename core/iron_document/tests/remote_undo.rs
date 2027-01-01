@@ -376,3 +376,22 @@ fn undo_cannot_delete_an_input_a_peer_now_uses() {
     assert!(room.a.tree().is_live(input));
     assert_eq!(get(&room.a, room.r, "transform2d.y"), 0.0);
 }
+
+/// A lift out of a group that a peer has since put in what was lifted: to undo it would put each in the other. It says so once, and what was done before
+/// it can be undone.
+#[test]
+fn an_undo_that_a_peer_s_nesting_forbids_is_let_go_of() {
+    let Room { mut a, mut b, comp, group, .. } = room();
+    let [inner] = a.authored().next_ids(1)[..] else { panic!() };
+    a.apply(tx("a group in it", vec![Op::Create { id: inner, ty: ty("group"), parent: Some(group), order: OrderKey::first(), facets: vec![Transform2d::default().wrap()] }])).unwrap();
+    b.replay_remote(&last(&a), &[]).unwrap();
+    a.apply(tx("moved", vec![set(group, "transform2d.x", 5.0)])).unwrap();
+    b.replay_remote(&last(&a), &[]).unwrap();
+    a.apply(tx("lifted", vec![Op::Reparent { id: inner, parent: Some(comp), order: OrderKey::first() }])).unwrap();
+    b.replay_remote(&last(&a), &[]).unwrap();
+    b.apply(tx("nested", vec![Op::Reparent { id: group, parent: Some(inner), order: OrderKey::first() }])).unwrap();
+    a.replay_remote(&last(&b), &[]).unwrap();
+    assert!(a.undo(0).unwrap().is_err());
+    a.undo(0).unwrap().unwrap();
+    assert_eq!(get(&a, group, "transform2d.x"), 0.0);
+}

@@ -253,7 +253,7 @@ interface Tx {
   createParam(parent: NodeRef, name: string, value: number | string | boolean): Ref;
   /** A record of manual adjustments: { [itemKey]: { [field]: number } }, written by drags; starts {}. */
   createOverrides(parent: NodeRef, name?: string): Ref;
-  /** Define a reusable component once (typed ports, optional kernel, child parts, slots), then place it many times with tx.place. */
+  /** A thing with a name and settings of its own (typed ports, optional kernel, child parts, slots), placed once or many times with tx.place. What a page is made of: see PARTS. */
   defineComponent(name: string, spec: ComponentSpec): Ref;
   /** Code in the document's library, an ES module: export const snell = (...) => ...; Every model, kernel and feed can
    *  import { snell } from 'optics'. It is not run or drawn by itself. Read and edit it as any source (iron.source, tx.editModel). */
@@ -333,13 +333,31 @@ interface Tx {
    *  version is the one your commit made. codeModels and layout were read after it, as of observedVersion: when that is
    *  greater, the person or another script edited meanwhile and these may show their edits too; your commit still succeeded.
    *  stale: the document was replaced after your commit succeeded, so nothing was observed. Do not repeat the edit.
+   *  parts: a program that draws a whole page out of many params of its own. Put the page together from parts instead (PARTS), before you go on.
    *  layout, for edited 2D pages, changed visible pages and affected model pages with a problem (use iron.layoutIssues() for all pages): texts that overlap (with where), texts running past their container,
    *  what runs past the presentation frame's ${FRAME_W} × ${FRAME_H} edge, and a large empty part of it. Fix these, then iron.verify() before finishing a turn. */
   commit(label?: string, expectVersion?: number): Promise<{ ok: boolean; version: number; observedVersion?: number; errors?: string[]; stale?: boolean; timedOut?: boolean; sources?: SourceDiff[]; codeModels?: { id: string; busy: boolean; published: number | null; status: string; error?: string; sceneItems: number; dataKeys: string[] }[];
+    parts?: string[];
     layout?: Record<string, { overlappingTexts: { texts: [string, string]; ids: [string, string]; at: number[] }[]; overlapCount: number;
       clippedTexts: { text: string; id: string; container: string; side: string; by: number }[]; clippedCount: number;
       pastEdge: { side: string; by: number; items: number; examples: string[] }[]; largestEmpty: { rect: number[]; share: number } | null }> }>;
 }
+
+// ---- PARTS: what a page is made of (before you write a program) ----
+// A person and an agent read a page by the names of its parts, and take hold of them by these names. So a page is made of its things: what somebody would point at, speak of, move, show or hide.
+// First write these nouns down, as you would tell somebody what is to be seen. Each is a part with that name, and a small program in it draws this one thing. Never one program for a whole page:
+// from outside it is a single thing, and nothing it draws has a name that a clip, a drag, a text or another program could use.
+//   a component: it has settings of its own, or there are two of it. The settings stay on it, by what they mean: spring.stretch.
+//     const Spring = tx.defineComponent('spring', { width: 300, height: 60, inputs: { stretch: 0, heat: 300 }, kernel: source });
+//     tx.place(Spring, page, { name: 'spring', x: 200, y: 300, inputs: { heat } });            // heat: a param of the page
+//   a group with its drawing in it: it has none.
+//     const heater = tx.createNode(page, 'group', { name: 'heater', x: 0, y: 0, width: 400, height: 90 });
+//     tx.createCodeModel(heater, { name: 'heater drawing', inputs: { heat }, source });
+// Every part has x, y and opacity from the start (spring.opacity). Write no input that only says whether something is there, how strongly it is seen or where it stands.
+// A param of the page is for what several things follow (a temperature, a time, a scale) or a person turns. What only one thing follows is that thing's setting.
+// Code that several programs need is a module (tx.createModule). Parts lie over one another in the order they are made.
+// A thing of many pieces is one part (an axis with its ticks, a formula, a hundred particles). Five to fifteen parts on a page are usual; a part can be made of parts.
+// At the end read only the names of the parts and their settings: do they tell what the page shows? Can each thing that somebody would speak of be taken hold of by its name?
 
 ${LIVE_MODELS}
 // Scene items, drawn natively by Iron in composition px (3D: mesh3d and polyline3 only). Where a type below says number,

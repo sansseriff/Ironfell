@@ -53,9 +53,15 @@ The first version of this note said: nobody writes an animation as such a list, 
 
 ## 3. Why Iron has such trouble with it
 
-1. **What a program draws is not a thing to Iron.** A script says `c.arrow.hide()`. In Iron the arrow belongs to its program, and the way in is an input that is declared in one file, read in a second and set in a third. Tried today: a step can move or fade a
-   *single* drawn shape by its raw id (`#19c/~ball.opacity=0`), and not by its name; a group is not there at all; what the program itself calls a shape's properties (`cx`, `strokeWidth`) cannot be set. So each thing that comes and goes cost an input.
-   Our own guide made it worse: "no input for each shape, only what means something". That is right for what a *reader* turns, and wrong for what an *author* moves.
+1. **We drew each page as one program, and names stop at a program's door.** (Corrected 2026-12-31: this said that Iron cannot take hold of what a program draws. It can, if the thing is a part of its own.) Tried:
+   - A **component with a program inside**, placed as `arrow`: a step can say `arrow.length=150`, `arrow.opacity=0.2` and `arrow.x=100`. All three work today, and for place and opacity its author did nothing.
+   - **Inside one program** every shape has a name too, its `key`, which is required. But steps do not look there (`line.rs`, `named` passes over what is derived), so only the raw id works (`#19c/~ball.opacity=0`), and only for what the document keeps of a shape: `cx`, or how thick a path's line is, is refused.
+     `ui.group`, which is how a program says "these five shapes are the formula", is dissolved before the document hears of it (`live.ts`): its place and opacity are worked into the shapes.
+   - A **code model placed by itself** has a name and neither place nor opacity that a step can set.
+
+   The lesson has eight pages, each one program of 64 to 153 lines, with 13 to 46 inputs. That was not the agents' choice: the lesson's README and the brief asked for one `page.js` a page, and the kit draws things as functions, as one does in JavaScript. So what came and went inside it cost an input each. Our guide added to it: "if a step needs many
+   values, the page lacks an input". That is right for what a *reader* turns, and wrong for what an *author* moves.
+   Not tried: a whole scene made of such parts, where several follow one value (`taken` moves the coil, the strip and the arrow), which would stay a param of the page.
 2. **Iron keeps values, and animation is verbs.** All of the document is "this property is this". Undo, overrides and the inspector are about that, and it is good for a drawing. "Flash it", "go round once, then stop" has no place there, so it becomes values that someone has to set back.
 3. **The text carried the program.** Three things with three lives were written in one line: the words, what happens, and how long it takes. Rewording a sentence meant editing around the other two.
 4. **Time was refused, and everybody had it in a drawer.** Each author worked from seconds kept in notes beside the steps, which the builder threw away. Not wanting a master timeline was right; not wanting to say "two seconds" was not.
@@ -65,7 +71,7 @@ None of this is the price of having a UI.
 
 ## 4. What it would be
 
-- **Things.** What a program draws has a name and properties, and can be taken hold of from outside by that name, whether it was drawn by hand, by a program or came as a component. Every thing has a few from the start (there or not, where, how far drawn): that is what the 35 inputs were. Its author adds those that mean something (`winding`).
+- **Things.** What a story moves has a name and properties, and is taken hold of from outside by that name. Placed components are that already (§3): there or not and where come with them, and their inputs are what means something (`winding`, how far drawn). Whether a name inside a program should be reachable too (`picture.arrow`, with `ui.group` kept as a thing) is open: first see how far parts go.
 - **Cues.** A name on some words. That is all the text knows of the animation.
 - **Moves.** A cue has a list of them. Each: a thing, a property, to where, when it begins (seconds after the cue), how long it takes (0: at once), which way (soft or even). Moves of one cue follow or overlap as they like, and one may run on past the next cue. A move takes the thing from wherever it is.
 - **Programs can make moves.** Where a loop or a calculation is wanted, a code model gives a list of moves, as it gives a list of shapes now. These are seen on the timeline like the others, and say which program made them.

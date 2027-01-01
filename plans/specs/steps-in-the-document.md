@@ -260,6 +260,8 @@ About a third of the inputs of a page (up to 46) only say whether something is t
 
 The first three are one thing seen from three sides: a step has no length, and a page has no beginning. Both are in §9 already, as Time and Setup.
 
+**In question since (2026-12-31).** The user doubts that repairs lead anywhere, and the hardest chapter rewritten with all of them says the same: a fifth shorter, as many inputs. [Things, moves and cues](../notes/things-moves-and-cues.md) says why, and what could stand in place of steps. Parts C and D of §7 wait for that.
+
 ## Not in it
 
 Offsets of marks when two people edit one paragraph (as for every link today); one text with several lines; ties to words; branches; a run with its own copy.

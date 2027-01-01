@@ -59,6 +59,22 @@ describe('theme tokens in the SDK', () => {
     expect(made('box')['fill.color']).toBeUndefined();
   });
 
+  test('a param given to a component of the page is its value, to a library part the param itself, and { bind } is refused', async () => {
+    const { tools, writes } = bench();
+    const r = await tools.run(`
+      const tx = await iron.tx(), heat = tx.createParam('#2', 'heat', 300);
+      const Spring = tx.defineComponent('spring', { inputs: { heat: 0 }, kernel: 'defineModel(() => ({}))' });
+      tx.place(Spring, '#2', { name: 'by ref', inputs: { heat } });
+      tx.place('std:button', '#2', { name: 'by the library', inputs: { target: heat } });
+      return await tx.commit('t');`) as any;
+    expect(r.ok).toBe(true);
+    const made = (name: string) => writes[0].intents.find((i: any) => i.props?.name === name).props, heat = writes[0].intents.find((i: any) => i.props?.name === 'heat').id;
+    expect(made('by ref').heat.bind).toBe(heat);
+    expect(made('by the library').target.bind).toBe(`${heat}.node`);
+    const bad = await tools.run(`const tx = await iron.tx(); tx.place('std:slider', '#2', { inputs: { level: { bind: '1' } } });`) as any;
+    expect(bad.ok).toBe(false); expect(JSON.stringify(bad)).toContain('{ bind } is for the properties of a shape');
+  });
+
   test('tx.token makes or recolours a token, and a token or hex works inside a record input', async () => {
     const { tools, writes } = bench();
     const r = await tools.run(`

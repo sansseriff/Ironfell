@@ -31,6 +31,9 @@ far through it. Steps follow one another: each begins when those before it are d
 
 ## How to write a page
 
+**Not as it is done here.** Each page is one program with up to 46 inputs, because the brief for it said so. From outside that is a single thing: its arrow or its formula has no name that a step can use, and most of the inputs only say whether something is there. Make a page of named parts
+(the guide's PARTS, `src-ui/model/code-prompt.ts`; why: [things, moves and cues](../../../plans/notes/things-moves-and-cues.md)). What follows holds for what is inside a part.
+
 - An input is something that means something: how fast the signal is wound (`winding`), how much of a curve is drawn
   (`drawn`), what is looked at (`looking`). Not a number for each shape. The program works out the picture from them, for any
   value, in any order: a reader can go back, and can drag them.

@@ -460,6 +460,15 @@ fn a_property_that_a_shape_has_not_got_yet_begins_as_it_is_seen() {
 }
 
 #[test]
+fn going_back_over_a_property_that_a_shape_has_not_got_is_told_to_who_draws_it() {
+    use reading::How;
+    let (mut store, n) = page_and_text("::view{show=springs}\n\n:go[Turn.]{pitch=3} :go[Fade.]{bar.opacity=0.25}").unwrap();
+    let bar = iron_document::expr::Leaf { node: id_of(&store, "bar"), path: "appearance.opacity".parse().unwrap() };
+    let mut told = |step| { store.go_to(n, step, How::At(1.)).unwrap(); store.take_changes().values.contains(&bar) };
+    assert_eq!((told(0), told(1), told(0), told(1), told(0)), (false, true, true, true, true));
+}
+
+#[test]
 fn a_clip_can_be_called_something_else_and_any_sign_can_be_in_a_value() {
     let (mut store, n) = page_and_text("::view{show=springs}\n\n:go[Down.]{time=fall}").unwrap();
     let clip = id_of(&store, "fall");

@@ -61,7 +61,7 @@ The first version of this note said: nobody writes an animation as such a list, 
 
    The lesson has eight pages, each one program of 64 to 153 lines, with 13 to 46 inputs. That was not the agents' choice: the lesson's README and the brief asked for one `page.js` a page, and the kit draws things as functions, as one does in JavaScript. So what came and went inside it cost an input each. Our guide added to it: "if a step needs many
    values, the page lacks an input". That is right for what a *reader* turns, and wrong for what an *author* moves.
-   Not tried: a whole scene made of such parts, where several follow one value (`taken` moves the coil, the strip and the arrow), which would stay a param of the page.
+   A whole scene made of such parts: §5.1.
 2. **Iron keeps values, and animation is verbs.** All of the document is "this property is this". Undo, overrides and the inspector are about that, and it is good for a drawing. "Flash it", "go round once, then stop" has no place there, so it becomes values that someone has to set back.
 3. **The text carried the program.** Three things with three lives were written in one line: the words, what happens, and how long it takes. Rewording a sentence meant editing around the other two.
 4. **Time was refused, and everybody had it in a drawer.** Each author worked from seconds kept in notes beside the steps, which the builder threw away. Not wanting a master timeline was right; not wanting to say "two seconds" was not.
@@ -71,7 +71,8 @@ None of this is the price of having a UI.
 
 ## 4. What it would be
 
-- **Things.** What a story moves has a name and properties, and is taken hold of from outside by that name. Placed components are that already (§3): there or not and where come with them, and their inputs are what means something (`winding`, how far drawn). Whether a name inside a program should be reachable too (`picture.arrow`, with `ui.group` kept as a thing) is open: first see how far parts go.
+- **Things.** What a page shows is made of named parts: a component where a thing has settings of its own (`arrow.times`), a named group with its drawing in it where it has none. Where it is and how strongly it is seen come with every part. **Parts are first of all how a person and an agent read the document** (user,
+  2026-12-31: "we WANT them to use components well because that just simplifies our understanding of the doc"); that they can be moved by name follows from it. So reaching into a program by name (`picture.arrow`) may come on top, and not in place of parts: a page of one program would stay unreadable, however much of it could be reached.
 - **Cues.** A name on some words. That is all the text knows of the animation.
 - **Moves.** A cue has a list of them. Each: a thing, a property, to where, when it begins (seconds after the cue), how long it takes (0: at once), which way (soft or even). Moves of one cue follow or overlap as they like, and one may run on past the next cue. A move takes the thing from wherever it is.
 - **Programs can make moves.** Where a loop or a calculation is wanted, a code model gives a list of moves, as it gives a list of shapes now. These are seen on the timeline like the others, and say which program made them.
@@ -116,8 +117,31 @@ takes longer and goes on under three other things; a sentence that moves with wh
 - **No way cured the forgotten reset.** "At once back to 6 s, the arrow once, the beats gone" was three things to remember, in every one.
 - **Lengths or ends?** With lengths, those who knew the ends did sums. With ends, making something early longer means shifting all after it. Both complained.
 
-**What it does not show.** One scene, chosen from a chapter I had just rewritten, and the wanted times were given as a table, which helps whatever looks like a table. I wrote the script kit, and knew what steps were bad at when I chose the first change. The `over=` that shares by how long steps take would
-have saved most of that one. Agents did the work; no person tried any of it by hand. What §4 now proposes was itself not tried in Iron: the table on the plain page is the nearest to it.
+### 5.1 Do agents make parts?
+
+The same scene again, as a script that builds the page, with nothing said about how to build it up. What stands on the page, as Iron lists it:
+
+| Guide | By | Things on the page | Loose params | s |
+|---|---|---|---|---|
+| as it was | Opus | one program, `picture` | 18 | 682 |
+| as it was | Astra | one program, `Transform` | 16 | 227 |
+| PARTS, first draft | Opus | look, strip, beats, coil, centre, name, formula, strike, speed, twoMore, fiveMore, arrow, two, lines | 5 | 495 |
+| PARTS, first draft | Astra | spotlight, lines, signal, rate, coil, centre, arrow, pair, five, integral, strike, frame, name, beats, two | 11 | 252 |
+| PARTS, as it is now | Opus | plane, coil, look, two-more, five-more, arrow, centre, speed, strip, beats, formula, name, two | 5 | 300 |
+| PARTS, as it is now | Astra | plane, coil, speed, centre, light, integral, strip, arrow | 5 | 201 |
+
+- **They do not by themselves, and they do when the guide says so.** The old guide spoke of components as something to define once and place many times, no example made one, and it said "if a step needs many values, the page lacks an input". The pictures are as good in all of them.
+- **A draft that named groups first left settings loose** (`times`, `brace`, `flight`): a group has none of its own. So a component comes first now.
+- What is loose beyond what several things share is there because of steps (`longer`, `expand`): a fresh start, and one thing after another inside a step (§4, moves).
+- Found by it and repaired: a param given to a component came in as its id (`NaN` in the picture, without a word); and a part whose opacity nobody had written stayed faded on the screen when the reader went back (`graph.rs`, `driven`).
+- One scene, two agents each, and it was told by somebody who wanted parts. Whether the guide does it for other pages is not known.
+
+**Next, proposed:** Iron says so at a commit where a page is one program with many inputs of its own, for advice is not always followed.
+
+### 5.2 What the trial does not show
+
+One scene, chosen from a chapter I had just rewritten, and the wanted times were given as a table, which helps whatever looks like a table. I wrote the script kit, and knew what steps were bad at when I chose the first change. The `over=` that shares by how long steps take would
+have saved most of that one. Agents did the work; no person tried any of it by hand. The moves that §4 proposes were not tried in Iron: the table on the plain page is the nearest to it.
 
 ## 6. What speaks against it, and what is not known
 

@@ -260,7 +260,7 @@ interface Tx {
   setNarrative(narrative: NodeRef, markdown: string): void;   // replaces its words: change iron.narrative(name).markdown and pass it back, with the ids of the steps in it (NARRATIVES); refused if you have not read it since your last commit, or it changed since
   /** A record of manual adjustments: { [itemKey]: { [field]: number } }, written by drags; starts {}. */
   createOverrides(parent: NodeRef, name?: string): Ref;
-  /** Define a reusable component once (typed ports, optional kernel, child parts, slots), then place it many times with tx.place. */
+  /** A thing with a name and settings of its own (typed ports, optional kernel, child parts, slots), placed once or many times with tx.place. What a page is made of: see PARTS. */
   defineComponent(name: string, spec: ComponentSpec): Ref;
   /** Code in the document's library, an ES module: export const snell = (...) => ...; Every model, kernel and feed can
    *  import { snell } from 'optics'. It is not run or drawn by itself. Read and edit it as any source (iron.source, tx.editModel). */
@@ -349,6 +349,22 @@ interface Tx {
       clippedTexts: { text: string; id: string; container: string; side: string; by: number }[]; clippedCount: number;
       pastEdge: { side: string; by: number; items: number; examples: string[] }[]; largestEmpty: { rect: number[]; share: number } | null }> }>;
 }
+
+// ---- PARTS: what a page is made of (before you write a program) ----
+// A person and an agent read a page by the names of its parts, and take hold of them by these names. So a page is made of its things: what somebody would point at, speak of, move, show or hide.
+// First write these nouns down, as you would tell somebody what is to be seen. Each is a part with that name, and a small program in it draws this one thing. Never one program for a whole page:
+// from outside it is a single thing, and nothing it draws has a name that a text, a drag, a timeline or another program could use.
+//   a component: it has settings of its own, or there are two of it. The settings stay on it, by what they mean: spring.stretch.
+//     const Spring = tx.defineComponent('spring', { width: 300, height: 60, inputs: { stretch: 0, heat: 300 }, kernel: source });
+//     tx.place(Spring, page, { name: 'spring', x: 200, y: 300, inputs: { heat } });            // heat: a param of the page
+//   a group with its drawing in it: it has none.
+//     const heater = tx.createNode(page, 'group', { name: 'heater', x: 0, y: 0, width: 400, height: 90 });
+//     tx.createCodeModel(heater, { name: 'heater drawing', inputs: { heat }, source });
+// Every part has x, y and opacity from the start (spring.opacity). Write no input that only says whether something is there, how strongly it is seen or where it stands.
+// A param of the page is for what several things follow (a temperature, a time, a scale) or a person turns. What only one thing follows is that thing's setting.
+// Code that several programs need is a module (tx.createModule). Parts lie over one another in the order they are made.
+// A thing of many pieces is one part (an axis with its ticks, a formula, a hundred particles). Five to fifteen parts on a page are usual; a part can be made of parts.
+// At the end read only the names of the parts and their settings: do they tell what the page shows? Can each thing your text speaks of be taken hold of by its name?
 
 ${LIVE_MODELS}
 // Scene items, drawn natively by Iron in composition px (3D: mesh3d and polyline3 only). Where a type below says number,
@@ -531,15 +547,21 @@ console.log(await sim.commit('Add a gas'));
 // ---- IDIOM 7: a narrative: a text whose words move the page (NARRATIVES) ------
 const why = await iron.tx();
 const oven = why.createComposition('Oven', '2d');
-const heat = why.createParam(oven, 'heat', 300, { names: { melting: 1687 } });   // °C
-why.createNode(oven, 'rect', { name: 'crystal', x: 200, y: 160, width: { bind: ${'`'}200 + 0.05 * ${'$'}{heat}${'`'} }, height: 60, fill: '#4e79a7' });
+const heat = why.createParam(oven, 'heat', 300, { names: { melting: 1687 } });   // °C: the crystal and the heater both follow it, so it is the page's
+// Each thing that the text speaks of is a part (PARTS). The clamp has a setting of its own, how far it is open.
+const Clamp = why.defineComponent('clamp', { width: 60, height: 180, inputs: { open: 0 }, kernel: ${'`'}defineModel(({ open }, ui) => ({ scene: [0, 1].map((i) => ui.rect({ key: 'jaw' + i, x: 0, y: () => i ? 110 + 40 * open() : 30 - 40 * open(), width: 60, height: 40, fill: '#6b7280' })) }));${'`'} });
+const Crystal = why.defineComponent('crystal', { width: 300, height: 40, inputs: { heat: 300 }, kernel: ${'`'}defineModel(({ heat }, ui) => ({ scene: [ui.rect({ key: 'bar', x: 0, y: 0, width: () => 200 + 0.05 * heat(), height: 40, fill: '#4e79a7' })] }));${'`'} });
+why.place(Crystal, oven, { name: 'crystal', x: 220, y: 230, inputs: { heat } });
+why.place(Clamp, oven, { name: 'clamp', x: 180, y: 160 });
+const heater = why.createNode(oven, 'group', { name: 'heater', x: 220, y: 360, width: 300, height: 40 });   // no settings: a group and its drawing
+why.createCodeModel(heater, { name: 'heater drawing', inputs: { heat }, source: ${'`'}defineModel(({ heat }, ui) => ({ scene: [0, 1, 2, 3, 4].map((i) => ui.circle({ key: 'coil' + i, cx: 30 + 60 * i, cy: 20, r: 12, fill: 'none', strokeWidth: 4, stroke: () => ui.mix('#9ca3af', '#ea580c', Math.min(1, heat() / 1687)) })) }));${'`'} });
 const text = why.createNarrative('Why it lets go', ${'`'}# Why it lets go
 
 ::view[A crystal in an oven.]{show=Oven heat=300}
 
 The crystal is clamped at one end. :go[Turn the oven up,]{heat=900} and it grows.
 
-:go[At its melting point]{heat=melting focus=crystal} it :go[lets go.]{crystal.fill="#e15759" crystal.y=220}
+:go[At its melting point]{heat=melting focus=crystal} the :go[clamp opens]{clamp.open=1} and it :go[falls.]{crystal.y=300 heater.opacity=0.3}
 ${'`'});
 const seen = await why.preview({ shots: [1, 3].map(step => ({ source: oven, narrative: text, step })) });   // look before you commit
 if (!seen.ok) return seen;
@@ -574,7 +596,7 @@ const NARRATIVES = `// ---- NARRATIVES -----------------------------------------
 // focus="bar ruler" on a step brings things into sight. time="name of a clip" (or a number) plays the page's own timeline up to its end.
 // What stands at a step is the document and all that was changed up to there, so say only what changes. Reading writes nothing, and what a formula works out can't be set: set what it reads.
 // A colour of the theme (@accent) is such a formula: a step writes #rrggbb, on a shape whose own colour is #rrggbb. To change between theme colours, set a param they are chosen by.
-// Change what means something, and let the page do the rest: one knob of a component (laser.power) rather than ten colours. If a step needs many values, the page lacks an input.
+// A step says what happens to a thing, by its name: heater.opacity=1, spring.stretch=40, crystal.y=220 (see PARTS). Change what means something: one knob of a part (laser.power) rather than ten colours.
 // What goes on by itself while the person thinks (a wheel that keeps turning) is no change with an end: let the step switch it on, and say until when. The wheel turns by a clock of its own (ui.tick, std:clock) whatever step is read.
 // A number that means nothing to a reader should have a name: createParam(page, 'heat', 300, { names: { melting: 1687 } }), then heat=melting.
 // Write words a person wants to read. A step lies on the words that say the same; most sentences have none.

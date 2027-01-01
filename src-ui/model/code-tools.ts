@@ -1015,9 +1015,12 @@ function session(host: CodeHost, ctx: Session, historyOf: (at: DocumentIdentity)
         ...(isLayer ? { 'layout_item.column': 1, 'layout_item.row': 1, 'layout_item.w': 'fill', 'layout_item.h': 'fill' } : {}),
         ...layoutItemProps(opts, this.layoutOf(parent)),
       };
-      for (const [rawKey, v] of Object.entries(inputs)) {
-        if (v === undefined) continue;
-        const k = camel(rawKey);
+      // A param given to an input of the document's own components that holds a value is that value, as for a code model. An input of the library can want the node itself (a button's target).
+      const holds = (def instanceof Ref ? def : this.defs.get(def))?.inDefaults ?? {}, value = (v: unknown) => v !== null && ['number', 'boolean', 'string'].includes(typeof v);
+      for (const [rawKey, given] of Object.entries(inputs)) {
+        if (given === undefined) continue;
+        const k = camel(rawKey), isParam = given instanceof Ref || (typeof given === 'string' && /^#[\w/~]+$/.test(given)), v = isParam && this.typeOf(given as NodeRef) === 'let' && value(holds[rawKey]) ? this.out(given as NodeRef) : given;
+        if (v && typeof v === 'object' && 'bind' in v) throw new Error(`place ${defLabel}: ${rawKey}: { bind } is for the properties of a shape. An input takes a value, a param, or what a part or a program gives out: part.out('name')`);
         const field = r.dims === '3d' && (Object.hasOwn(triples, k) || ['x','y','rot'].includes(k)) ? 'args.' + k : k;
         props[field] = typeof v === 'number' || typeof v === 'boolean' || (typeof v === 'string' && !/^#[\w/~]+$/.test(v)) ? v : bind(formula(v));
       }

@@ -3312,7 +3312,8 @@ impl Reactive {
         for &(leaf, _) in &leaves {
             if let Some(l) = self.find(leaf)
                 && !self.is(l, PREVIEWED)
-                && self.shown(doc, l).is_some()
+                // Also where nothing lies beneath what was let go: who draws it has to take it away.
+                && doc.is_live(leaf.node)
             {
                 self.note(leaf, l);
             }

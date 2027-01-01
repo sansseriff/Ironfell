@@ -1,0 +1,7 @@
+{
+  "drawn": 4.4, "label": 2, "braces": 0, "edges": 0, "portion": 0, "bound": "none",
+  "plane": 1, "bend": 0, "wound": 1, "winding": { "value": 1.55, "names": { "slow": 0.2, "half": 0.5, "matching": 3 } },
+  "speed": 1, "turns": 1, "hand": { "value": 0, "pace": 0.29 }, "ray": { "value": 0, "pace": 0.7 }, "arrow": true, "line": true, "rest": 1, "beats": 0, "boxed": "none",
+  "creature": 0, "wire": 0, "center": 0, "pointer": 0, "named": 0,
+  "corner": 0, "plot": 0, "wander": 0, "title": 0, "swept": 0, "looking": "all", "glow": 0, "compact": false, "lift": 1, "light": 0, "almost": 0
+}

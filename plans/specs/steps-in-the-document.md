@@ -256,6 +256,8 @@ instance or the source. Because line, step and change are ordinary nodes, the in
 
 About a third of the inputs of a page (up to 46) only say whether something is there yet. The timeline lists the params of the whole lesson, and not those of the page that is read.
 
+**Against the signs in §7.** Steps that mostly hold one change, and are named by nobody: it is so. 313 of 440 (with the pages' own) hold one, 103 more, 24 none, and 22 have a name. What speaks for them is that 374 have words, which say what they are for. The other signs were not tried here: no loop, no second text, no person who made one by hand, and no lesson changed afterwards. So this answers whether a long lesson can be told in steps, and not yet whether steps are better than changes with words on them.
+
 The first three are one thing seen from three sides: a step has no length, and a page has no beginning. Both are in §9 already, as Time and Setup.
 
 ## Not in it

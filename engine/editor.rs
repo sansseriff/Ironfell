@@ -1194,6 +1194,8 @@ impl Editor {
             self.motion = motion;
             self.host.emit(json!({"ty":"motion","motion":motion}));
         }
+        // Who waits for a model hears that it rests, also if nothing came of its turn.
+        let rested = self.doc.take_rested();
         let say = |nodes: &[NodeId], expressions: &[String], s: &Unsent, moving: bool| {
             self.host.emit(
                 json!({"ty":"stateChanged","version":version,"sessionVersion":session,"resolvedVersion":self.revision,"nodes":nodes,"expressions":expressions,
@@ -1211,14 +1213,14 @@ impl Editor {
         };
         // Only a commit concerns nodes nobody asked to follow.
         let heard = nodes.iter().copied().filter(|n| authored || self.all || self.interests.contains(n));
-        self.unsent.add(now, heard);
+        self.unsent.add(now, heard.chain(rested.iter().copied()));
         if !moving {
             let all = std::mem::take(&mut self.unsent);
             if authored || reset || all.any() || !expressions.is_empty() {
                 say(&Vec::from_iter(all.nodes.iter().copied()), &expressions, &all, false);
             }
-        } else if self.live.all || self.live.expressions || !self.live_nodes.is_empty() {
-            let live: Vec<_> = nodes.iter().copied().filter(|n| self.live.all || self.live_nodes.contains(n)).collect();
+        } else if self.live.all || self.live.expressions || !self.live_nodes.is_empty() || !rested.is_empty() {
+            let live: Vec<_> = nodes.iter().copied().filter(|n| self.live.all || self.live_nodes.contains(n)).chain(rested).collect();
             if structure || !live.is_empty() || !expressions.is_empty() {
                 let now = Unsent { structure, ..Default::default() };
                 say(&live, &expressions, &now, true);

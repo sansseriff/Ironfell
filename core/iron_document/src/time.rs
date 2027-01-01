@@ -199,9 +199,59 @@ pub fn keys(doc: Tree<'_>, clip: NodeId) -> Vec<KeyAt> {
     out
 }
 
-/// A clip's start on the clock.
+/// A clip's or a cue's own `start`.
+pub fn own_start(doc: Tree<'_>, id: NodeId) -> f64 {
+    doc.get::<Timing>(id).and_then(|t| t.start.constant()).and_then(|v| v.as_f64()).unwrap_or(0.0)
+}
+
+/// A clip's start on the clock: its own, or that far into its cue.
 pub fn start(doc: Tree<'_>, clip: NodeId) -> f64 {
-    doc.get::<Timing>(clip).and_then(|t| t.start.constant()).and_then(|v| v.as_f64()).unwrap_or(0.0)
+    start_in(doc, clip, &mut BTreeMap::new())
+}
+
+/// `start` for many clips: `known` keeps the cues of each timeline that was looked at.
+fn start_in(doc: Tree<'_>, clip: NodeId, known: &mut BTreeMap<NodeId, Vec<Cue>>) -> f64 {
+    let up = |n: NodeId| doc.live(n).and_then(|x| x.parent);
+    let cue = up(clip).filter(|&p| is_cue(doc, p)).and_then(|p| {
+        let timeline = up(p)?;
+        known.entry(timeline).or_insert_with(|| cues(doc, timeline)).iter().find(|c| c.id == p).map(|c| c.start)
+    });
+    cue.unwrap_or(0.0) + own_start(doc, clip)
+}
+
+fn is_cue(doc: Tree<'_>, n: NodeId) -> bool {
+    doc.live(n).is_some_and(|x| x.ty.name() == "cue")
+}
+
+/// The least that `leaf` can be if it is the start of a clip in a cue, or the time of a key of one.
+pub fn floor(doc: Tree<'_>, leaf: Leaf) -> Option<f64> {
+    let up = |n: NodeId| doc.live(n).and_then(|x| x.parent);
+    match leaf.path.facet {
+        crate::facet::FacetKind::Timing => up(leaf.node).filter(|&p| is_cue(doc, p)).map(|_| 0.0),
+        crate::facet::FacetKind::Key if leaf.path.field == "t" => up(leaf.node).filter(|&c| up(c).is_some_and(|p| is_cue(doc, p))).map(|c| -own_start(doc, c)),
+        _ => None,
+    }
+}
+
+/// Something that happens at some words of a text, and when on the clock.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cue {
+    pub id: NodeId,
+    pub start: f64,
+    pub end: f64,
+}
+
+/// A timeline's cues, one after another: each begins where the one before it ends, after its pause, and lasts as long as
+/// the last of its clips. So a clip that is made longer moves all that comes after its cue.
+pub fn cues(doc: Tree<'_>, timeline: NodeId) -> Vec<Cue> {
+    let mut at = 0.0;
+    let all = doc.children(timeline);
+    all.iter().copied().filter(|&c| is_cue(doc, c)).map(|id| {
+        let start = at + own_start(doc, id).max(0.0);
+        at = doc.children(id).iter().map(|&c| start + own_start(doc, c) + length(&keys(doc, c))).fold(start, f64::max);
+        Cue { id, start, end: at }
+    })
+    .collect()
 }
 
 /// The clip's value `u` seconds after its start: `None` before its first key
@@ -243,10 +293,11 @@ pub fn sample_clips(doc: Tree<'_>, t: &dyn Fn(NodeId) -> f64, clips: impl IntoIt
     let mut out = Sample::default();
     // Of several clips on one leaf, the one that began last has it.
     let mut began: BTreeMap<Leaf, f64> = BTreeMap::new();
+    let mut known = BTreeMap::new();
     for clip_id in clips {
         let Some(clip) = doc.get::<Clip>(clip_id) else { continue };
         let t = t(clip_id);
-        let start = start(doc, clip_id);
+        let start = start_in(doc, clip_id, &mut known);
         let prop = clip.prop.constant().and_then(|v| v.as_str()).unwrap_or("");
         let path: LeafPath = match prop.parse() {
             Ok(p) => p,

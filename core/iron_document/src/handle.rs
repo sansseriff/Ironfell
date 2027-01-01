@@ -742,6 +742,10 @@ pub fn bounds(doc: Tree<'_>, reactive: &Reactive, leaf: Leaf) -> Option<(f64, f6
             _ => None,
         };
     }
+    // What a cue does begins with it, and not before.
+    if let Some(floor) = crate::time::floor(doc, leaf) {
+        return Some((floor, f64::INFINITY));
+    }
     // An instance's argument its own slider shows (a placed `std:slider`'s
     // level): held to that slider's range.
     if leaf.path.facet == crate::facet::FacetKind::Args {

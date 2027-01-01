@@ -5228,7 +5228,11 @@ impl StoreCore {
             let (rate, lo, hi) = (number(self, "rate"), number(self, "loop_in"), number(self, "loop_out"));
             let mut t = self.playhead(page) + dt * rate;
             let mut stop = false;
-            if hi > lo {
+            let until = number(self, "until");
+            if until > 0.0 {
+                stop = t >= until;
+                t = t.min(until);
+            } else if hi > lo {
                 if t >= hi {
                     t = lo + (t - hi) % (hi - lo);
                 }

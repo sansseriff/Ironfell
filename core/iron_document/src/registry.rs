@@ -547,6 +547,13 @@ static TYPES: &[TypeSpec] = &[
         name: "timeline",
         facets: &[(K::Name, false)],
         default_host: Host::Canvas,
+        children: ChildPolicy::Only(&["clip", "cue"]),
+    },
+    // What happens at some words of a text (`time::cues`): clips that begin with it. Its `start` is the pause before it.
+    TypeSpec {
+        name: "cue",
+        facets: &[(K::Timing, true), (K::Name, false)],
+        default_host: Host::Canvas,
         children: ChildPolicy::Only(&["clip"]),
     },
     TypeSpec {

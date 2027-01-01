@@ -85,6 +85,10 @@ export class NarrativeEditor {
   private destroyed = false;
   /** Mention targets' names and whether they are gone, from the last read. */
   labels = new Map<string, { label: string; stale: boolean }>();
+  /** What happens at words that are linked to a cue (`clock_read`), and the one the reader is at. A click on them plays it. */
+  cues = new Set<string>();
+  cueNow = '';
+  onCue: (id: string) => void = () => {};
   /** The composition a view block last showed, for its highlight. */
   shown = '';
   /** Blocks a model turn changed, marked until reviewed. */
@@ -118,7 +122,7 @@ export class NarrativeEditor {
         tempIds(() => `~${++this.temp}`),
         new Plugin({
           props: {
-            decorations: (s) => mentionDecorations(s.doc, this.labels, this.shown, this.changed),
+            decorations: (s) => mentionDecorations(s.doc, this.labels, this.shown, this.changed, (id) => this.cues.has(id) ? (id === this.cueNow ? 'nb-cue nb-cue-now' : 'nb-cue') : ''),
             handleDOMEvents: {
               mouseover: (_v, e) => {
                 const t = (e.target as HTMLElement).closest?.('.nb-mention') as HTMLElement | null;
@@ -129,6 +133,15 @@ export class NarrativeEditor {
                 const t = (e.target as HTMLElement).closest?.('.nb-mention') as HTMLElement | null;
                 if (t) this.host.probe('', 'unhover');
                 return false;
+              },
+              // To play is not to write: the caret stays out of the words.
+              mousedown: (v, e) => {
+                const t = (e.target as HTMLElement).closest?.('.nb-mention') as HTMLElement | null;
+                if (e.button || e.metaKey || e.ctrlKey || e.altKey || !t?.dataset.target || !this.cues.has(t.dataset.target)) return false;
+                e.preventDefault();
+                (v.dom as HTMLElement).blur();
+                this.onCue(t.dataset.target);
+                return true;
               },
               click: (_v, e) => {
                 const t = (e.target as HTMLElement).closest?.('.nb-mention') as HTMLElement | null;
@@ -153,6 +166,16 @@ export class NarrativeEditor {
         editor.afterUpdate();
       },
     });
+  }
+
+  /** The cues there are, and where the reader is among them. */
+  showCues(ids: string[], now: string) {
+    if (now === this.cueNow && ids.length === this.cues.size && ids.every((i) => this.cues.has(i))) return;
+    this.cues = new Set(ids);
+    const moved = now !== this.cueNow;
+    this.cueNow = now;
+    this.view.dispatch(this.view.state.tr.setMeta('fromStore', true));
+    if (moved) this.view.dom.querySelector('.nb-cue-now')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
 
   destroy() {
@@ -552,7 +575,7 @@ const toParagraphAtStart: Command = (state, dispatch) => {
 };
 
 /** Stale mentions struck through; a mention reading its target's name as a chip. */
-function mentionDecorations(doc: PMNode, labels: Map<string, { label: string; stale: boolean }>, shown: string, changed: Set<string>): DecorationSet {
+function mentionDecorations(doc: PMNode, labels: Map<string, { label: string; stale: boolean }>, shown: string, changed: Set<string>, cue: (id: string) => string): DecorationSet {
   const decos: Decoration[] = [];
   doc.forEach((node, pos) => {
     if (changed.has(node.attrs.id)) decos.push(Decoration.node(pos, pos + node.nodeSize, { class: 'nb-changed' }));
@@ -563,7 +586,7 @@ function mentionDecorations(doc: PMNode, labels: Map<string, { label: string; st
     const m = node.marks.find((x) => x.type === schema.marks.mention);
     if (!m) return;
     const info = labels.get(m.attrs.target);
-    const cls = [info?.stale ? 'nb-stale' : '', info && node.text === info.label ? 'nb-chip' : ''].filter(Boolean).join(' ');
+    const cls = [info?.stale ? 'nb-stale' : '', cue(m.attrs.target) || (info && node.text === info.label ? 'nb-chip' : '')].filter(Boolean).join(' ');
     if (cls) decos.push(Decoration.inline(pos, pos + node.nodeSize, { class: cls, title: info?.stale ? `${m.attrs.target} no longer exists` : `${info?.label ?? ''} (${m.attrs.target})` }));
   });
   return DecorationSet.create(doc, decos);

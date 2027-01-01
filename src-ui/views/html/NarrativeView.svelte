@@ -36,6 +36,8 @@
   import TextInput from "../../lib/ui/TextInput.svelte";
   import EmptyState from "../../lib/ui/EmptyState.svelte";
   import BookOpen from "@lucide/svelte/icons/book-open";
+  import StepBack from "@lucide/svelte/icons/step-back";
+  import StepForward from "@lucide/svelte/icons/step-forward";
   import SquarePlay from "@lucide/svelte/icons/square-play";
   import PenLine from "@lucide/svelte/icons/pen-line";
   import Rows2 from "@lucide/svelte/icons/rows-2";
@@ -172,6 +174,7 @@
     };
     e.onCursor = (c) => (cursor = c);
     e.onMention = (q) => (mention = q);
+    e.onCue = (id) => void play(cues.find((c) => c.id === id));
     e.mentionKeys = (ev) => {
       if (!mention || !targets.length) return false;
       if (ev.key === "ArrowDown") pick = (pick + 1) % targets.length;
@@ -242,6 +245,38 @@
     void editor?.flush();
     source = name;
     makeEditor();
+  }
+
+  // ---- what happens at the words: cues on the page's timeline -----------
+  // Each is a stretch of the page's time. → plays the next and stops, ← goes to the end of the one before.
+  type Cue = { id: string; start: number; end: number };
+  let cues: Cue[] = $state.raw([]), at = { t: 0, playing: false };
+  async function readCues() {
+    const r = await doc.command({ op: "clock_read" }).catch(() => null);
+    if (!r?.ok) return;
+    cues = r.cues;
+    at = { t: r.t, playing: r.playing };
+    editor?.showCues(cues.map((c) => c.id), cues.findLast((c) => c.start <= r.t + 1e-6)?.id ?? "");
+  }
+  $effect(() => {
+    if (!active()) return;
+    const timer = setInterval(() => void readCues(), 100);
+    return () => clearInterval(timer);
+  });
+  const clock = (fields: Record<string, number | boolean>) => doc.command({ op: "clock_set", fields: JSON.stringify(fields) }).then(readCues);
+  const play = (c: Cue | undefined) => c && clock({ t: c.start, until: Math.max(c.end, 1e-6), playing: true });
+  async function turn(by: 1 | -1) {
+    await readCues();
+    const begun = cues.findLastIndex((c) => c.start < at.t - 1e-4);
+    if (by < 0) return clock({ t: cues[begun - 1]?.end ?? 0, playing: false });
+    return play(cues[begun >= 0 && !at.playing && cues[begun].end > at.t + 1e-4 ? begun : begun + 1]);
+  }
+  function turnKey(e: KeyboardEvent) {
+    const t = e.target as HTMLElement | null;
+    if (!cues.length || !active() || !["ArrowLeft", "ArrowRight"].includes(e.key) || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || t?.isContentEditable || /^(INPUT|TEXTAREA)$/.test(t?.tagName ?? "")) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    void turn(e.key === "ArrowRight" ? 1 : -1);
   }
 
   // ---- view blocks follow the reading position ------------------------
@@ -437,6 +472,8 @@
   if (typeof window !== "undefined") (window as any).__narrative = registry;
 </script>
 
+<svelte:window onkeydowncapture={turnKey} />
+
 <section class="html-view narrative" data-mode={mode}>
   <header class="ui-panel-header bar">
     <Select
@@ -454,6 +491,10 @@
       {#if status.error && !missing}<span class="err"><TriangleAlert size={12} strokeWidth={1.75} /> {status.error}</span>{:else if status.pending}saving…{:else}saved{/if}
     </span>
     <span class="ui-spacer"></span>
+    {#if cues.length}
+      <IconButton icon={StepBack} label="Back" title="To the end of the one before (←)" data-cue-back onclick={() => void turn(-1)} />
+      <IconButton icon={StepForward} label="Next" title="Play what comes next, and stop (→)" data-cue-next onclick={() => void turn(1)} />
+    {/if}
     <!-- The shared segmented look (Segmented.svelte) with each mode's
          `data-mode-button`, which the driver's scripts click. -->
     <ToggleGroup.Root type="single" class="ui-segmented is-inline modes" aria-label="Layout" value={mode} onValueChange={(v) => v && (mode = v as Mode)}>
@@ -774,6 +815,13 @@
     border-bottom: none;
     border-radius: var(--radius-sm);
     padding: 0 3px;
+  }
+  .narrative .editor :global(.nb-cue) {
+    border-bottom: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  }
+  .narrative .editor :global(.nb-cue-now) {
+    background: var(--accent-soft);
+    border-bottom-color: var(--accent);
   }
   .narrative .editor :global(.nb-mention:hover) {
     background: var(--accent-soft);

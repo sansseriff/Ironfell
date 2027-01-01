@@ -148,3 +148,36 @@ fn of_two_clips_on_a_leaf_the_one_that_began_last_has_it() {
     store.set_playhead(a, 5.0);
     assert!((x(&store, ra) - 50.0).abs() < 1e-9, "the one before it holds until it begins");
 }
+
+/// What happens at the words of a text: each cue begins where the one before it ends, after its pause, so what is made longer moves what comes after it.
+#[test]
+fn a_cue_begins_where_the_one_before_it_ends() {
+    let mut store = two_pages();
+    let (a, ra) = (named(&store, "A"), named(&store, "ra"));
+    // A first clip makes the timeline.
+    edit(&mut store, &format!(r#"<edit><clip in="{a}" id="$c" name="first" start="0" prop="transform2d.y"><key t="0" value="0"/></clip><link from="$c" to="{ra}" rel="animates"/></edit>"#)).unwrap();
+    let row = timeline_view::timeline_of(store.tree(), a).unwrap();
+    edit(
+        &mut store,
+        &format!(
+            r#"<edit><cue in="{row}" id="$one" name="one" start="1"><clip id="$x" name="go" start="0.5" prop="transform2d.x"><key t="0" value="0"/><key id="$end" name="end" t="2" value="100"/></clip></cue>
+            <cue in="{row}" id="$two" name="two" start="0.5"><clip id="$y" name="back" start="0" prop="transform2d.x"><key t="0" value="100"/><key t="1" value="0"/></clip></cue>
+            <link from="$x" to="{ra}" rel="animates"/><link from="$y" to="{ra}" rel="animates"/></edit>"#
+        ),
+    )
+    .unwrap();
+    let when = |s: &Store| time::cues(s.tree(), row).iter().map(|c| (c.start, c.end)).collect::<Vec<_>>();
+    assert_eq!(when(&store), [(1., 3.5), (4., 5.)]);
+    store.set_playhead(a, 2.5);
+    assert!((x(&store, ra) - 50.).abs() < 1e-9);
+    store.set_playhead(a, 4.5);
+    assert!((x(&store, ra) - 50.).abs() < 1e-9);
+    // The end of the first is pulled out by a second.
+    let end = store.tree().nodes().find(|n| n.is_live() && store.tree().get::<facet::Name>(n.id).and_then(|f| f.text.constant()).and_then(|v| v.as_str()) == Some("end")).unwrap().id;
+    edit(&mut store, &format!(r#"<edit><set id="{end}" t="3"/></edit>"#)).unwrap();
+    assert_eq!(when(&store), [(1., 4.5), (5., 6.)]);
+    assert!((x(&store, ra) - 100.).abs() < 1e-9, "at 4.5 the first has just come to its end");
+    store.undo(0).unwrap().unwrap();
+    assert_eq!(when(&store), [(1., 3.5), (4., 5.)]);
+    assert!((x(&store, ra) - 50.).abs() < 1e-9);
+}

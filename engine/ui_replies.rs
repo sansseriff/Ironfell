@@ -632,6 +632,15 @@ pub struct Clock {
     pub loop_in: f64,
     pub loop_out: f64,
     pub end: f64,
+    pub cues: Vec<ClockCue>,
+}
+
+/// What happens at some words of a text, and when.
+#[derive(serde::Deserialize)]
+pub struct ClockCue {
+    pub id: String,
+    pub start: f64,
+    pub end: f64,
 }
 
 // replies: clock_read

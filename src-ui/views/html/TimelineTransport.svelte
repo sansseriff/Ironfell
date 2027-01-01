@@ -28,8 +28,8 @@
   /** The timeline view's box, and whether the pointer is over it. */
   let { area, over }: { area: () => DOMRect | undefined; over: () => boolean } = $props();
 
-  type Clock = { ok: boolean; page_name?: string; t: number; playing: boolean; autokey: boolean; rate: number; end: number; loop_in: number; loop_out: number };
-  let clock: Clock = $state({ ok: false, page_name: "", t: 0, playing: false, autokey: false, rate: 1, end: 0, loop_in: 0, loop_out: 0 });
+  type Clock = { ok: boolean; page_name?: string; t: number; playing: boolean; autokey: boolean; rate: number; end: number; loop_in: number; loop_out: number; cues: { id: string; start: number }[] };
+  let clock: Clock = $state({ ok: false, page_name: "", t: 0, playing: false, autokey: false, rate: 1, end: 0, loop_in: 0, loop_out: 0, cues: [] });
   const looping = $derived(clock.loop_out > clock.loop_in);
   let editing = $state(false);
   let draft = $state("");
@@ -61,6 +61,15 @@
   const timer = setInterval(() => doc.motion !== "drag" && read(), 100);
   read();
 
+  // What a text plays is brought into sight; who scrubs here sees it already.
+  let told = "";
+  $effect(() => {
+    const cue = clock.cues.findLast((c) => c.start <= clock.t + 1e-6)?.id ?? "", r = area();
+    if (cue === told || !r || (over() && !clock.playing)) return;
+    told = cue;
+    if (cue) void doc.command({ op: "timeline_axis", fields: JSON.stringify({ show: cue, width: r.width, height: r.height }) });
+  });
+
   const FRAME = 1 / 30;
   function fit() {
     const r = area();
@@ -85,6 +94,8 @@
       return;
     }
     if (!over()) return;
+    // Where a text has cues, ← and → go through them (NarrativeView).
+    if (clock.cues.length && !e.shiftKey && e.key.startsWith("Arrow")) return;
     const step = e.shiftKey ? 1 : FRAME;
     const actions: Record<string, () => void> = {
       " ": toggle,

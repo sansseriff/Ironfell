@@ -49,6 +49,8 @@ to work by key only, never by a bare "step 1" or "phase 5".** A key is never reu
 renumbered. Work that moves keeps its key and gains a line saying where it went. New
 work under a plan gets the next free number.
 
+**In trial, 2027-01-01:** [moving things by hand](notes/moves-by-hand.md): words of a text linked to bars on the timeline that a person can pull. Kept or thrown away after the user has tried it.
+
 | Prefix | Plan | Numbering |
 |---|---|---|
 | `EN` | [`handoff-engine.md`](handoff-engine.md) | `EN-0`–`EN-2c` done; `EN-3`–`EN-6b` retired (reverted 2026-11-23); done: `EN-12`, `EN-13`, `EN-7`, `EN-8a`, `EN-8b`, `EN-8c.0`, `EN-8c` (council-reviewed 2026-11-24), `EN-17`, `EN-9`, `EN-10`, `EN-14`; next: `EN-18`; then: `EN-20`, `EN-19`, `EN-15`, `EN-16`, `EN-11` |

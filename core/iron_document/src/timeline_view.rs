@@ -65,6 +65,8 @@ pub struct Plan {
     pub inside: Option<Inside>,
     /// The composition whose clips it lists (`Store::timeline_focus`).
     pub focus: Option<NodeId>,
+    /// What happens at the words of a text: each cue, when it begins and its name.
+    pub cues: Vec<(crate::time::Cue, String)>,
 }
 
 /// The `end` of a plan skipped while hidden: no real plan has it, so the
@@ -167,6 +169,7 @@ pub struct Prop {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Segment {
     pub clip: NodeId,
+    /// The relation's offset, and where the clip's cue begins.
     pub offset: f64,
     pub label: String,
     pub keys: Vec<NodeId>,
@@ -233,7 +236,12 @@ pub fn plan(store: &StoreCore, clock: NodeId, comp: Option<NodeId>) -> Plan {
     // The focused composition's clips and instances, from the owner index
     // (`EN-18`): never the whole document's.
     let (clips, entities) = store.timeline_items(page(store));
-    let clips: Vec<NodeId> = clips.into_iter().filter(|c| !c.is_session() && !c.is_expanded() && doc.is_live(*c)).collect();
+    let mut clips: Vec<NodeId> = clips.into_iter().filter(|c| !c.is_session() && !c.is_expanded() && doc.is_live(*c)).collect();
+    let cues = page(store).and_then(|p| timeline_of(doc, p)).map(|t| crate::time::cues(doc, t)).unwrap_or_default();
+    // Told by a text, the rows come in the order in which things begin to move.
+    if !cues.is_empty() {
+        clips.sort_by(|a, b| crate::time::start(doc, *a).total_cmp(&crate::time::start(doc, *b)));
+    }
     for &clip in &clips {
         let prop = doc.get::<crate::facet::Clip>(clip).and_then(|c| c.prop.constant()).and_then(|v| v.as_str()).unwrap_or("").to_owned();
         let start = crate::time::start(doc, clip);
@@ -242,7 +250,9 @@ pub fn plan(store: &StoreCore, clock: NodeId, comp: Option<NodeId>) -> Plan {
         for r in doc.relations_from(clip).filter(|r| r.rel == RelKind::Animates && doc.is_live(r.to)) {
             let offset = r.data.get("offset").and_then(|v| v.as_f64()).unwrap_or(0.0);
             end = end.max(start + offset + crate::time::length(&keys));
-            let i = match objects.iter().position(|o| o.target == r.to) {
+            // A part's settings are its entity's, and how it is seen its picture's: one thing to who looks.
+            let whole = |n: NodeId| crate::expand::use_entity(doc, n).unwrap_or(n);
+            let i = match objects.iter().position(|o| whole(o.target) == whole(r.to)) {
                 Some(i) => i,
                 None => {
                     objects.push(Object { target: r.to, label: label_of(store, r.to), props: Vec::new() });
@@ -266,6 +276,7 @@ pub fn plan(store: &StoreCore, clock: NodeId, comp: Option<NodeId>) -> Plan {
                 let i = n.iter().position(|x| *x == v).unwrap_or(0);
                 Some((v, i))
             });
+            let offset = offset + start - crate::time::own_start(doc, clip);
             let segment = Segment { clip, offset, label: label.clone(), keys: keys.iter().map(|k| k.id).collect(), bands, states, before };
             match o.props.iter_mut().find(|p| p.prop == prop) {
                 Some(p) => p.segments.push(segment),
@@ -304,7 +315,7 @@ pub fn plan(store: &StoreCore, clock: NodeId, comp: Option<NodeId>) -> Plan {
     // leave the structure alone.
     let seen = t0 + 2400.0 / pps.max(1.0);
     let end = ((end.max(seen) / 5.0).ceil() * 5.0 + 5.0).max(10.0);
-    Plan { clock, objects, end, tick: tick_for(pps), errors, light: false, inside: None, focus: page(store) }
+    Plan { clock, objects, end, tick: tick_for(pps), errors, light: false, inside: None, focus: page(store), cues: cues.into_iter().map(|c| (label_of(store, c.id), c)).map(|(l, c)| (c, l)).collect() }
 }
 
 /// A property's name in a row: `X`, `Opacity`, `Fill`.
@@ -381,7 +392,7 @@ fn inside_plan(store: &StoreCore, clock: NodeId, comp: Option<NodeId>, pin: &cra
     let curves = tweens.values().map(|&w| (w, store.resolved(w, LeafPath::new(FacetKind::Tween, "ease").expect("field")).and_then(|v| v.as_str().map(str::to_owned)).filter(|e| !e.trim().is_empty()).unwrap_or_else(|| whole.clone()))).collect();
     let picked = store.selection().into_iter().flat_map(|(n, _)| projected_tweens(doc, n)).filter(|w| tweens.values().any(|x| x == w)).collect();
     let inside = Inside { def: pin.def, machine: pin.machine, from: from.to_owned(), to: to.to_owned(), transition: p.as_ref().map(|p| p.transition), own, secs, open: store.inside_open().clone(), picked, earliest, curves };
-    Plan { clock, objects, end: secs, tick: tick_for(pps), errors: BTreeSet::new(), light: false, inside: Some(inside), focus: page(store) }
+    Plan { clock, objects, end: secs, tick: tick_for(pps), errors: BTreeSet::new(), light: false, inside: Some(inside), focus: page(store), cues: Vec::new() }
 }
 
 /// Where `page`'s animation ends, seconds: each of its clips' last key, or
@@ -539,10 +550,11 @@ struct Want {
 
 /// The role groups, bottom to top, and the built-in context each names
 /// (std_contexts.xml): what their children afford is that data.
-const GROUPS: [(&str, &str); 6] = [
+const GROUPS: [(&str, &str); 7] = [
     ("backdrop", "std:timeline-static"),
     ("tracks", "std:timeline-tracks"),
     ("keys", "std:timeline-keys"),
+    ("cues", "std:timeline-overlay"),
     ("headers", "std:timeline-static"),
     ("ruler", "std:timeline-ruler"),
     ("overlay", "std:timeline-overlay"),
@@ -746,12 +758,14 @@ fn wants(plan: &Plan, comp: NodeId) -> Vec<Want> {
     // diamond per key.
     let rows = rows(plan);
     let mut ri = rows.iter();
+    // What a text tells is short and there to be pulled: its bars are as thick as a finger on a key.
+    let bar = if plan.cues.is_empty() { 2.0 } else { 10.0 };
     let key_x = |s: &Segment, k: NodeId| format!("{}.timing.start + {} + {k}.key.t", s.clip, lit(s.offset));
     for o in &plan.objects {
         let row = ri.next().expect("an object row");
         // A state lane says everything its keys do, so it has no summary.
         let all: Vec<String> = o.props.iter().filter(|p| !p.lane).flat_map(|p| &p.segments).flat_map(|s| s.keys.iter().map(move |&k| key_x(s, k))).collect();
-        if !all.is_empty() {
+        if !all.is_empty() && plan.cues.is_empty() {
             let (lo, hi) = (fold("min", &all), fold("max", &all));
             push("backdrop", format!("summary {}", o.target), "rect", vec![place(&at(&lo), &ry(row.y + 5.0)), sized(&format!("max(({hi}) - ({lo}), 0) * {pps}"), &lit(ROW_H - 10.0)), rounded(3.0), paint(pal.summary)], None);
         }
@@ -844,7 +858,7 @@ fn wants(plan: &Plan, comp: NodeId) -> Vec<Want> {
                 let x = at(&format!("{}.timing.start + {} + {lo}", s.clip, lit(s.offset)));
                 // A state lane's stretches stand in for its bar.
                 if s.states.is_empty() || plan.errors.contains(&s.clip) {
-                    push("tracks", format!("bar {} {}", s.clip, o.target), "rect", vec![place(&x, &ry(row.y + ROW_H / 2.0 - 1.0)), sized(&format!("max(({hi}) - ({lo}), 0) * {pps}"), "2"), rounded(1.0), paint(colour)], Some(s.clip));
+                    push("tracks", format!("bar {} {}", s.clip, o.target), "rect", vec![place(&x, &ry(row.y + (ROW_H - bar) / 2.0)), sized(&format!("max(({hi}) - ({lo}), 0) * {pps}"), &lit(bar)), rounded(bar / 4.0), paint(colour)], Some(s.clip));
                 }
                 // A diamond per key: a drag moves the key in time (it
                 // projects the key), Delete deletes it.
@@ -871,6 +885,17 @@ fn wants(plan: &Plan, comp: NodeId) -> Vec<Want> {
                 }
             }
         }
+    }
+    // A line where each cue begins, over the bars, and its name on the ruler where there is room for it before the next.
+    for (i, (cue, name)) in plan.cues.iter().enumerate() {
+        let x = at(&lit(cue.start));
+        push("cues", format!("cue {}", cue.id), "rect", vec![place(&x, &lit(RULER_H)), sized("1", &h), paint(pal.tick)], None);
+        let room = plan.cues.get(i + 1).map_or(FAR, |(n, _)| n.start - cue.start);
+        let need = name.chars().count() as f64 * 6.2 + 10.0;
+        let mut f = vec![place(&format!("{x} + 3 - ({} * {pps} >= {} ? 0 : {})", lit(room), lit(need), lit(FAR * 2.0)), &lit(RULER_H - 30.0))];
+        f.extend(words(name, 11.0, 600.0));
+        f.push(paint(pal.label));
+        push("ruler", format!("cue name {}", cue.id), "text", f, None);
     }
     push("headers", "header".into(), "rect", vec![place("0", "0"), sized(&lw, &h), paint(pal.header)], None);
     // The playhead's line, over everything and transparent to the pointer.
@@ -1325,6 +1350,28 @@ pub fn scroll(store: &mut Store, dy: f64) -> Result<(), String> {
     store.apply_session(vec![op]).map_err(|e| e.message)
 }
 
+/// Bring what happens in `cue` into sight, in a view `width` by `height` document px, if it is not.
+pub fn show(store: &mut Store, cue: NodeId, width: f64, height: f64) -> Result<(), String> {
+    let Some((comp, clock)) = find(store).zip(page(store).and_then(|p| store.clock_of(p))) else { return Ok(()) };
+    let plan = plan(store, clock, Some(comp));
+    let Some((c, _)) = plan.cues.iter().find(|(c, _)| c.id == cue) else { return Ok(()) };
+    let read = |f: &str, d: f64| number(store, comp, FacetKind::Axis, f).unwrap_or(d);
+    let (mut t0, pps, mut y0) = (read("t0", 0.0), read("pps", 100.0), read("y0", 0.0));
+    let wide = (width - read("label_w", 160.0)) / pps;
+    if c.start < t0 || c.end > t0 + wide - 0.3 {
+        t0 = (c.start - 0.1 * wide).max(0.0);
+    }
+    let moves = |r: &Row| plan.objects.iter().filter(|o| o.target == r.target).flat_map(|o| &o.props).any(|p| Some(&p.prop) == r.prop.as_ref() && p.segments.iter().any(|s| store.tree().parent_of(s.clip) == Some(cue)));
+    let ys: Vec<f64> = rows(&plan).iter().filter(|r| moves(r)).map(|r| r.y).collect();
+    let (top, low) = (ys.iter().copied().fold(f64::INFINITY, f64::min) - ROW_H, ys.iter().copied().fold(0.0, f64::max) + ROW_H);
+    if !ys.is_empty() && (top < y0 + plan.ruler_h() || low > y0 + height) {
+        y0 = (top - plan.ruler_h() - 4.0).max(0.0);
+    }
+    let (_, mut ops) = axis_ops(store, t0, pps)?;
+    ops.push(Op::Set { id: comp, path: LeafPath::new(FacetKind::Axis, "y0").expect("axis field"), slot: Slot::Const(Value::Number(y0)) });
+    store.apply_session(ops).map_err(|e| e.message)
+}
+
 /// Fit every clip into `width` document px of the view (`F`): the axis
 /// starts at 0, and the last clip's end sits a little short of the edge.
 pub fn fit(store: &mut Store, width: f64) -> Result<(), String> {
@@ -1436,7 +1483,7 @@ struct Ids {
 fn insert_key(doc: Tree<'_>, clip: NodeId, keys: &[crate::time::KeyAt], u: f64, value: Value, ids: &mut Ids, ops: &mut Vec<Op>) {
     let mut t = u;
     if u < 0.0 {
-        let start = crate::time::start(doc, clip);
+        let start = crate::time::own_start(doc, clip);
         ops.push(Op::Set { id: clip, path: LeafPath::new(FacetKind::Timing, "start").expect("timing.start"), slot: Slot::Const(Value::Number(start + u)) });
         for k in keys {
             ops.push(Op::Set { id: k.id, path: key_path("t"), slot: Slot::Const(Value::Number(k.t - u)) });

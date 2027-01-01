@@ -99,6 +99,8 @@ pub fn clock_read(store: &mut Store) -> Result<serde_json::Value, String> {
         "loop_in": n("loop_in"),
         "loop_out": n("loop_out"),
         "end": self::end_of_clips(store),
+        "cues": page.and_then(|p| iron_document::timeline_view::timeline_of(store.tree(), p)).map(|t| iron_document::time::cues(store.tree(), t)).unwrap_or_default()
+            .iter().map(|c| serde_json::json!({"id": c.id.to_string(), "start": c.start, "end": c.end})).collect::<Vec<_>>(),
     }))
 }
 
@@ -109,12 +111,16 @@ pub fn clock_set(store: &mut Store, fields: &str) -> Result<serde_json::Value, S
     for (k, v) in &map {
         let value = match (k.as_str(), v) {
             ("playing" | "autokey", serde_json::Value::Bool(b)) => iron_document::Value::Bool(*b),
-            ("t" | "rate" | "loop_in" | "loop_out", serde_json::Value::Number(x)) => {
+            ("t" | "rate" | "loop_in" | "loop_out" | "until", serde_json::Value::Number(x)) => {
                 iron_document::Value::Number(x.as_f64().unwrap_or(0.0))
             }
             _ => return Err(format!("clock_set: bad field {k} = {v}")),
         };
         out.push((k.as_str(), value));
+    }
+    // Who starts it, and does not say how far, plays on.
+    if map.contains_key("playing") && !map.contains_key("until") {
+        out.push(("until", iron_document::Value::Number(0.0)));
     }
     self::set(store, &out)?;
     let t = self::page(store).map_or(0.0, |p| store.playhead(p));
@@ -164,6 +170,8 @@ pub fn timeline_axis(store: &mut Store, fields: &str) -> Result<serde_json::Valu
                 slot: iron_document::Slot::Const(iron_document::Value::Number(t.max(0.0))),
             }])
             .map_err(|e| e.message)?;
+    } else if let Some(cue) = v.get("show").and_then(|x| x.as_str()).and_then(|x| x.parse().ok()) {
+        tv::show(store, cue, n("width").unwrap_or(0.0), n("height").unwrap_or(0.0))?;
     } else if let Some(w) = n("fit") {
         tv::fit(store, w)?;
     } else if let Some(dy) = n("scroll") {

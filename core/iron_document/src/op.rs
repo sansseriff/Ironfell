@@ -328,7 +328,7 @@ fn check_parent(
     if child_ty.name() == "timeline" && pn.ty.name() != "composition" {
         return Err(cx.err(ErrorKind::ChildNotAdmitted, format!("a timeline goes directly in a page (a composition), not in {p} ({})", pn.ty)));
     }
-    if child_ty.name() == "clip" && pn.ty.name() != "timeline" {
+    if child_ty.name() == "clip" && !matches!(pn.ty.name(), "timeline" | "cue") {
         return Err(cx.err(ErrorKind::ChildNotAdmitted, format!("a clip goes in a page's timeline, not in {p} ({}): <clip in=\"#page\"> puts it there", pn.ty)));
     }
     if !pn.ty.spec().admits_child(child_ty) {

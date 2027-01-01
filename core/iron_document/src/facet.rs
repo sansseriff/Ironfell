@@ -801,6 +801,8 @@ facets! {
         rate: Number = Value::Number(1.0),
         loop_in: Number = Value::Number(0.0),
         loop_out: Number = Value::Number(0.0),
+        // Play up to here and stop (0: on).
+        until: Number = Value::Number(0.0),
     }
 
     /// How a projection is being looked at along one axis (timeline.md
